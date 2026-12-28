@@ -15,6 +15,8 @@
 #include "user/include/signal.h"
 #include "user/include/sys/resource.h"
 #include "user/include/sys/mman.h"
+#include "user/include/string.h"
+#include "user/include/sys/utsname.h"
 #include "user/include/sys/wait.h"
 #include "user/include/time.h"
 #include "user/include/unistd.h"
@@ -29,6 +31,8 @@
 #include <stdint.h>
 #include <sys/resource.h>
 #include <sys/mman.h>
+#include <string.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -38,6 +42,19 @@ namespace {
 
 int g_file = -1;
 alignas(4096) unsigned char g_page[4096]{};
+
+/**
+ * @brief Queries both identity interfaces and checks the two node names agree.
+ */
+void IdentityCycle() noexcept {
+    struct utsname record;
+    char           name[256];
+    if (uname(&record) || gethostname(name, sizeof(name)) || !record.sysname[0] ||
+        !record.release[0] || !record.version[0] || strcmp(record.machine, "aarch64") ||
+        strcmp(name, record.nodename)) {
+        _exit(201);
+    }
+}
 
 /**
  * @brief Charges and releases a resident page without including page fault latency.
@@ -948,3 +965,11 @@ extern "C" void MeasureNamedSemaphore(
     measure("named-semaphore-cycle", NamedSemaphoreCycle, 32, 32);
 }
 #endif
+
+/**
+ * @brief Times the same identity queries on both systems.
+ * @param measure Shared benchmark driver for one named operation.
+ */
+extern "C" void MeasureIdentity(void (*measure)(const char*, void (*)())) noexcept {
+    measure("system-identity", IdentityCycle);
+}

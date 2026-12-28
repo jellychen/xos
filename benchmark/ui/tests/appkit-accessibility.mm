@@ -10,6 +10,9 @@
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/controller/container/list-view.h"
+#if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
+#include "ui/view/controller/container/tree-table-view.h"
+#endif
 #include "ui/view/controller/basic/button.h"
 #include "ui/view/controller/basic/combo-box.h"
 #include "ui/view/controller/basic/image.h"
@@ -321,6 +324,14 @@ bool CheckAppKitAccessibility(Application& app) {
             !root->AddChild(combo) || !root->AddChild(image)) {
             return false;
         }
+#if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
+        auto tree = std::make_shared<TreeTableView>();
+        constexpr TreeNode nodes[] = {{100,0,true}, {22,1}, {23,1}, {77,0}};
+        if (!tree->SetNodes(nodes) || !tree->SetColumns({{"Name", 130}}) ||
+            !tree->SetSize({140, 160}) || !tree->SetAttribute("position", "absolute") ||
+            !tree->SetAttribute("left", "260") || !tree->SetAttribute("top", "106") ||
+            !tree->SetAttribute("accessibility-label", "Outline") || !root->AddChild(tree)) return false;
+#endif
         auto      host   = ElementHost::Attach(window, root);
         NSWindow* native = nil;
         for (NSWindow* candidate in NSApp.windows) {
@@ -342,6 +353,22 @@ bool CheckAppKitAccessibility(Application& app) {
             return false;
         }
 
+#if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
+        auto outline = FindControl(view, @"Outline");
+        if (![outline.accessibilityRole isEqual:NSAccessibilityOutlineRole] ||
+            outline.accessibilityRowCount != 4) return false;
+        id<NSAccessibility> folder = outline.accessibilityRows[0];
+        id<NSAccessibility> leaf = outline.accessibilityRows[1];
+        if (!folder.isAccessibilityDisclosed || !folder.isAccessibilityExpanded ||
+            folder.accessibilityDisclosureLevel != 0 || leaf.accessibilityDisclosureLevel != 1 ||
+            [leaf isAccessibilitySelectorAllowed:@selector(setAccessibilityDisclosed:)]) return false;
+        [folder setAccessibilityDisclosed:NO];
+        if (leaf.isAccessibilityElement || folder.isAccessibilityElement ||
+            outline.accessibilityRowCount != 2 || tree->IsExpanded(100)) return false;
+        id<NSAccessibility> closed = outline.accessibilityRows[0];
+        [closed setAccessibilityExpanded:YES];
+        if (outline.accessibilityRowCount != 4 || !tree->IsExpanded(100)) return false;
+#endif
         auto apply      = FindControl(view, @"Apply");
         auto remember   = FindControl(view, @"Remember");
         auto notes      = FindControl(view, @"Notes");

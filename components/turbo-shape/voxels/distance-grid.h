@@ -115,8 +115,9 @@ public:
     /**
      * @brief Performs the rasterize step for level sets.
      * @param triangles Triangles in input order.
+     * @param solid Classify from unbounded space instead of oriented crossings.
      */
-    void Rasterize(const std::vector<Triangle3>& triangles);
+    void Rasterize(const std::vector<Triangle3>& triangles, bool solid = false);
 
     /**
      * @brief Resolves alternating face signs and isolated body-diagonal pairs.
@@ -125,7 +126,7 @@ public:
     [[nodiscard]] bool ResolveAmbiguities();
 
     /**
-     * @brief Visits connected samples starting at the seed.
+     * @brief Refresh interior spans from the signed narrow band.
      */
     void FloodFill();
 
@@ -254,6 +255,10 @@ private:
      * @brief Updates the interior.
      */
     void UpdateInterior();
+
+    /** @brief Sign distances from six-connected exterior reachability across uncut lattice edges.
+     */
+    bool FillExterior(const std::vector<Triangle3>& triangles);
 
     /**
      * @brief Spacing.

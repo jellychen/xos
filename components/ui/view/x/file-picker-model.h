@@ -84,6 +84,9 @@ public:
         PickerSort                   sort,
         bool                         reverse);
 
+    /** Sort only the existing projection. The underlying entries retain their addresses. */
+    void Sort(PickerSort sort, bool reverse);
+
     /** @brief Return the current absolute directory. */
     [[nodiscard]] const std::filesystem::path& Directory() const noexcept {
         return directory_;

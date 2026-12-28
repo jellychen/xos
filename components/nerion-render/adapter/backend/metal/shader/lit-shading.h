@@ -26,6 +26,10 @@ struct NxrGeometryFrame {
     float2 uv;
     float4 uvTangent;
     float3 restPosition;
+    /*
+     * Unit world directions of the two view-plane axes used by horizon integration.
+     */
+    float2x3 screenAxes;
 };
 
 float NxrReadGeometry(uint field, float requested, bool front, NxrGeometryFrame hit) {
@@ -374,15 +378,22 @@ float3 NxrEnvironmentRadiance(texture2d<float> map, sampler filterSampler, float
  * @brief Lighting evaluation shared by both fragment entry points.
  */
 inline constexpr auto kMetalLitShadingBody = R"shader(
-#ifdef NXR_RENDER_LAYERED
+    float holdout = 0.0f;
     /*
-     * Convert the top-down raster to bottom-up film coordinates. The first
-     * base-three Halton sample rotates all three closure ranks identically.
+     * Raster coverage and the guide fallback survive the layer loop. Resolve
+     * them even when its last entry contributes only background transmission.
      */
-    uint2 pixel = uint2(input.position.xy);
-    uint height = uint(round(2.0f / lighting.raster.clipping.viewport.y));
-    uint2 rankUv = uint2(pixel.x, height - 1u - pixel.y) & 63u;
-    float choice = fract(specularColorMap.read(rankUv).a + 1.0f / 3.0f);
+    float4 rasterCoverage = float4(float(alphaToCoverage), rasterMaterial.coverage.y,
+                                   clipCoverage, 0.0);
+    bool alphaHash = rasterMaterial.coverage.z > 0.0;
+    float4 base = float4(1);
+    float3 normal = float3(0);
+    float roughness = 1.0f;
+    float coverageAlpha = 1.0f;
+    float fogVisibility = 1.0f;
+    float portalTransmission = 0.0f;
+#ifdef NXR_RENDER_LAYERED
+    float choice = NxrFilmRank(specularColorMap, input.position.xy, lighting.raster.clipping.viewport.y);
     NxrDirectSample diffuseBin = {float3(0), float3(0), 0, choice, false};
     NxrDirectSample transmittedBin = diffuseBin;
     NxrDirectSample glossyA = diffuseBin;
@@ -394,9 +405,12 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     float guideWeight = 0.0f;
     float guideRoughness = 0.0f;
     float combinedAlpha = 0.0f;
+    bool hasPortal = false;
+    NxrClosureLanes closureLanes;
+    constant float4* material = root;
     for (uint index = 0; index < uint(root[0].x); ++index) {
         const float4 entry = root[1u + index];
-        constant float4* material = root + uint(entry.x);
+        material = root + uint(entry.x);
         const device NxrClosureImage* maps = images + index * 4u;
         const texture2d<float> baseMap = maps[0].image, propertyMap = maps[1].image;
         const texture2d<float> surfaceMap = maps[2].image, emissiveMap = maps[3].image;
@@ -406,7 +420,6 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
 #endif
     // A shadow receiver uses only its geometric normal. Skip gradients and material samples.
     int materialMaps = int(material[5].w);
-    float4 rasterCoverage = float4(float(alphaToCoverage), rasterMaterial.coverage.y, clipCoverage, 0.0);
     if (!nxrPbrMaterial && material[5].y < 0.0) {
         int outputMode = int(-material[5].y);
         float4 color;
@@ -514,7 +527,7 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     const float2 lane = 1.0 - 2.0 * float2(uint2(input.position.xy) & 1u);
 #endif
     // Missing maps evaluate to their exact white fallback.
-    float4 base = material[0];
+    base = material[0];
     if ((materialMaps & 1) != 0) {
 #if __METAL_VERSION__ >= 230
         if (baseMap.get_num_mip_levels() > 1) {
@@ -532,7 +545,6 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     if (nxrHasSubstrateEffects && material[52].z > 0.0) {
         base.a *= NXR_RENDER_SAMPLE_DATA(6, NXR_RENDER_ALPHA_UV).g;
     }
-    bool alphaHash = rasterMaterial.coverage.z > 0.0;
     if (alphaHash) {
         float threshold = NxrAlphaHashThreshold(input.hashPosition);
         if (!nxrPbrMaterial && (materialMaps & 1048576) != 0) {
@@ -569,7 +581,7 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     {
         geometricNormal = NxrNormal(flatNormal ? float3(0.0) : worldNormal, worldPosition, face);
     }
-    float3 normal = geometricNormal;
+    normal = geometricNormal;
     // These branches are uniform per draw and keep unmapped surfaces sampler-free here.
     if (material[1].w == 1.0 || material[1].w == 4.0) {
         float2 surfaceUv = NXR_RENDER_MAP_UV(2);
@@ -624,7 +636,7 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
         normal = NxrBumpedNormal(normal, NXR_RENDER_POSITION_GRADIENT, gradient * material[4].x, face);
     }
     // Screen-lighting entry points also write a roughness guide, even for unlit normals.
-    float roughness = 1.0;
+    roughness = 1.0;
     if (!nxrPbrMaterial && (materialMaps & 65536) != 0) {
         // MeshNormalMaterial encodes the fully mapped view-space normal without illumination.
         float3 encoded = NxrUnit((lighting.worldToView * float4(normal, 0.0)).xyz) * 0.5 + 0.5;
@@ -706,27 +718,74 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
                                         input.cornerWeights, float2x2(dfdx(input.cornerWeights),dfdy(input.cornerWeights)),
                                         float2x3(dfdx(worldPosition),dfdy(worldPosition)),
                                         input.generatedDirection, input.layerColor, material[22].w, uv01.xy,
-                                        float4(input.graphTangent, worldTangent.w), input.hashPosition};
+                                        float4(input.graphTangent, worldTangent.w), input.hashPosition,
+                                        float2x3(transpose(lighting.worldToView)[0].xyz,
+                                                 transpose(lighting.worldToView)[1].xyz)};
     const float3 cameraPosition = (lighting.worldToView * float4(worldPosition, 1)).xyz * float3(1, 1, -1);
-#ifdef NXR_RENDER_LAYERED
-    const float closureWeight = NxrClosureWeight(root, entry, images, uv01.xy,
-        abs(dot(geometricNormal, view)), front, distance(lighting.camera.xyz, worldPosition), cameraPosition, hitFields);
-#endif
     const bool standard = nxrPbrMaterial;
+    const bool hasResponse = standard && (materialMaps & 2097152) != 0;
     float3 lightTint = float3(1.0f);
-    if (standard && (materialMaps & 2097152) != 0) {
-        /*
-         * The forward camera pass measures distance from the eye even for
-         * orthographic projections. The viewing direction stays parallel.
-         */
-        const float travel = distance(lighting.camera.xyz, worldPosition);
-        base.rgb *= NxrMaterialChannel0(material + 64, normal, view, face > 0.0f, travel, cameraPosition, hitFields);
-        lightTint = NxrMaterialChannel1(material + 67, normal, view, face > 0.0f, travel, cameraPosition, hitFields);
-        channels.g *= NxrMaterialChannel2(material + 70, normal, view, face > 0.0f, travel, cameraPosition, hitFields).x;
-        channels.b *= NxrMaterialChannel3(material + 73, normal, view, face > 0.0f, travel, cameraPosition, hitFields).x;
+    /*
+     * Travel is measured from the eye even when projection is orthographic.
+     * The direction stays parallel in that case.
+     */
+    const float travel = distance(lighting.camera.xyz, worldPosition);
+#ifdef NXR_RENDER_LAYERED
+    float3 candidate = float3(0);
+    const float closureWeight = NxrApplyClosure(root, images, index, entry, uv01, uv23, hasResponse,
+        normal, geometricNormal, view, front, face > 0.0f, travel, cameraPosition, hitFields,
+        closureLanes, base, channels, lightTint, candidate);
+#else
+    if (hasResponse) {
+#define NXR_RENDER_GAIN(slot, offset) NxrMaterialChannel##slot(material + offset, normal, view, \
+    face > 0.0f, travel, cameraPosition, hitFields)
+        base.rgb *= NXR_RENDER_GAIN(0, 64);
+        lightTint = NXR_RENDER_GAIN(1, 67);
+        channels.g *= NXR_RENDER_GAIN(2, 70).x;
+        channels.b *= NXR_RENDER_GAIN(3, 73).x;
+#undef NXR_RENDER_GAIN
     }
-    float fogVisibility = NxrFogVisibility(input.position, lighting.raster.fog,
-                                          (materialMaps & 524288) != 0);
+#endif
+#if defined(NXR_RENDER_LAYERED) || defined(NXR_RENDER_MATERIAL_NORMAL)
+    if (hasResponse && material[66].w > 0.0f) {
+#ifndef NXR_RENDER_LAYERED
+        const float3 candidate = NxrMaterialSignal(material + 76, uint(material[66].w),
+            abs(dot(geometricNormal, view)), face > 0.0f, travel, cameraPosition, hitFields);
+#endif
+        const float squared = dot(candidate, candidate);
+        if (squared > 0.0f && as_type<uint>(squared) < 0x7f800000u &&
+            dot(candidate, faceNormal) > 0.0f && dot(candidate, view) > 0.0f) {
+            normal = candidate * rsqrt(squared);
+        }
+    }
+#endif
+    fogVisibility = NxrFogVisibility(input.position, lighting.raster.fog,
+                                     (materialMaps & 524288) != 0);
+
+    /*
+     * Resolve the dynamic graph model after the tint program. A raster portal
+     * transmits the channel mean without generating a light or guide lobe.
+     */
+    int closureCode = standard && (materialMaps & 32768) == 0 ? int(-material[2].w) - 1 : 0;
+    if (closureCode == 17) {
+        const float pass = dot(max(base.rgb, float3(0)), float3(1.0f / 3.0f));
+        if (alphaToCoverage) {
+            coverageAlpha = NxrAlphaCoverage(base.a * material[7].w * clipCoverage, material[3].z);
+        }
+        if (!alphaHash && (alphaToCoverage ? coverageAlpha == 0.0f
+                                            : NXR_RENDER_ALPHA_TEST && base.a < material[3].z)) {
+            NXR_RENDER_DISCARD();
+        }
+#ifdef NXR_RENDER_LAYERED
+        portalTransmission += closureWeight * pass;
+        hasPortal = true;
+        continue;
+#else
+        const float coverage = alphaToCoverage ? coverageAlpha : material[7].w * saturate(base.a);
+        const float alpha = coverage * saturate(1.0f - pass);
+        NXR_RENDER_OUTPUT(NxrFogged(float4(0, 0, 0, alpha), lighting.raster.fog, fogVisibility));
+#endif
+    }
     float transmission = 0.0;
     if (NXR_RENDER_MAY_TRANSMIT && standard) {
         transmission = material[6].x;
@@ -742,10 +801,16 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     float diffuseWeight = 1.0 - transmission;
     float opticalAlpha = 1.0;
     float nv = NxrSaturate(dot(normal, view));
-    // The graph model is draw data. Changing the GGX distribution never changes the PSO.
-    int closureCode = standard && (materialMaps & 32768) == 0 ? int(-material[2].w) - 1 : 0;
     /* The default spherical thickness integrates both hemispheres. */
     bool translucent = closureCode == 8;
+    if (closureCode == 13) {
+#ifdef NXR_RENDER_LAYERED
+        holdout += closureWeight;
+#else
+        holdout = 1.0f;
+#endif
+        closureCode = 4;
+    }
     if (translucent) closureCode = 4;
     bool graph = closureCode > 0;
     NxrGraphLight weights = NxrEmptyGraphLight();
@@ -753,10 +818,27 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     float depthLimit = lighting.refractionMax[1].w;
     bool throughSky = graphTransmission && depthLimit >= 0.0 &&
         -(lighting.worldToView * float4(worldPosition, 1.0)).z >= depthLimit;
-    float surfaceIor = closureCode == 9 ? max(1e-5f, material[6].z * channels.b) : material[6].z;
+    /*
+     * Read the medium once for both the direct exit lobe and the backdrop.
+     * Only standalone optical nodes interpret the blue gain as the IOR.
+     * Principled uses it for metalness, including at a transmitting hit.
+     */
+    float thickness = material[6].y;
+    if (NXR_RENDER_MAY_TRANSMIT && transmission > 0.0f && (materialMaps & 32) != 0) {
+#if __METAL_VERSION__ >= 230
+        const float4 gradient = NxrPrimitiveGradient(
+            input.volumeUv, volumeUv.zw, worldNormalAndClipW.w, edgeW, lane, true);
+#endif
+        thickness *= NXR_RENDER_SAMPLE_VOLUME(thicknessMap, volumeUv.zw, gradient).g;
+    }
+    const bool glass = closureCode == 3 || closureCode == 7;
+    const bool optical = glass || closureCode == 9;
+    const bool solid = graphTransmission && (closureCode == 2 || closureCode == 6) && thickness > 0;
+    const bool boundary = optical || solid;
+    float surfaceIor = optical ? max(1e-5f, material[6].z * channels.b) : material[6].z;
     float eta = graphTransmission ? 1.0 / max(1e-5f, surfaceIor) : 1.0;
     float transmittedIor = surfaceIor;
-    if (closureCode == 9) {
+    if (boundary) {
         /*
          * The deferred refraction lobe stores IOR and linear roughness in RGB10.
          */
@@ -770,7 +852,7 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
      * Preserve the apparent roughness used when sampling the EEVEE light fit.
      */
     float widthSquared = eta > 1.0f ? (1.0f - transmittedIor) * 0.64f : 1.0f - eta;
-    float transmissionWidth = closureCode == 9 ?
+    float transmissionWidth = boundary ?
         as_type<float>(0x1fbd1df5u + (as_type<uint>(widthSquared) >> 1)) : sqrt(widthSquared);
     bool lambert = !standard && material[2].w == 0.0;
     bool toon = !standard && (materialMaps & 4194304) != 0;
@@ -872,7 +954,7 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
         float variance = max(max(derivative.x, derivative.y), derivative.z);
         bool highQuality = lighting.diffuseGradient[0].w > 0.0;
         float authored = material[2].x * channels.g;
-        roughness = closureCode == 9 ? rint(saturate(authored) * 1023.0f) / 1023.0f :
+        roughness = glass ? saturate(authored) : closureCode == 9 ? rint(saturate(authored) * 1023.0f) / 1023.0f :
             NxrFilteredRoughness(authored, variance, highQuality);
 #ifdef NXR_RENDER_CLEARCOAT
         // Authoring flags are uniform across the draw, so map derivatives remain defined
@@ -1025,14 +1107,29 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
         }
         float sheenEnergy = 1.0 - sheenStrength * sheenViewAlbedo;
         float3 splitSum = float3(-1.0f);
-#ifdef NXR_RENDER_LAYERED
-        if (graph && closureCode != 4 && closureCode != 9) {
-            float2 grid = float2(roughness, sqrt(1.0f - nv));
-            splitSum = specularColorMap.sample(radianceSampler, (grid * 63.0f + 0.5f) / 64.0f, level(0)).rgb;
+        if (glass) {
+            splitSum.xy = NxrGlassWeights(specularColorMap, radianceSampler, surfaceIor,
+                                          roughness, nv, closureCode == 3);
         }
+#ifdef NXR_RENDER_LAYERED
+        else if (graph && closureCode != 4 && closureCode != 9) {
+#else
+        else if ((closureCode == 2 || closureCode == 6) && (materialMaps & 128) == 0) {
 #endif
-        weights = NxrGraphWeights(NXR_RENDER_AREA_ARGUMENTS closureCode, base.rgb, metal,
+            float2 grid = float2(roughness, sqrt(1.0f - nv));
+            splitSum = specularColorMap.sample(radianceSampler,
+                (grid * 63.0f + 0.5f) / float2(64, 1088), level(0)).rgb;
+        }
+        weights = NxrGraphWeights(NXR_RENDER_AREA_ARGUMENTS specularColorMap, radianceSampler,
+            closureCode, base.rgb, metal,
             roughness, nv, material[2].z, dielectricF90, specularTint, transmission, splitSum);
+        /*
+         * Only the transmitted lobe crosses the medium. Boundary models
+         * evaluate their tint twice, once for each optical interface.
+         */
+        if (graphTransmission && material[6].w < 0.0f) {
+            weights.transmission *= boundary ? sqrt(material[7].rgb) : material[7].rgb;
+        }
         if (graph) {
             diffuseEnergy = float3(weights.diffuse);
         }
@@ -1112,35 +1209,27 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
                 float blur = roughness * transmissionWidth;
                 float3 behind = uniformEnvironment ? irradiance : NxrEnvironmentRadiance(
                     environmentMap, radianceSampler, incoming, blur, envRotation, atlas);
-                skyResponse += weights.transmission * transmission * behind * (closureCode == 9 ? weights.transmission : float3(1));
+                skyResponse += weights.transmission * transmission * behind * (boundary ? weights.transmission : float3(1));
             }
             indirect += skyGain * skyResponse;
             ambientDiffuse += skyGain * ambientSky;
         }
         if (NXR_RENDER_MAY_TRANSMIT && transmission > 0.0 && !throughSky) {
-            // Follow the ray through the thickness map and project its exit into opaque scene color.
-            float thickness = material[6].y;
-            if ((materialMaps & 32) != 0) {
-#if __METAL_VERSION__ >= 230
-                const float4 gradient = NxrPrimitiveGradient(
-                    input.volumeUv, volumeUv.zw, worldNormalAndClipW.w, edgeW, lane, true);
-#endif
-                thickness *= NXR_RENDER_SAMPLE_VOLUME(thicknessMap, volumeUv.zw, gradient).g;
-            }
-            // Ordinary zero opacity leaves no premultiplied color or alpha. Keep the
-            // thickness lookup above this divergent branch so its implicit LOD is valid.
+            /*
+             * A fully transparent fragment has no premultiplied backdrop contribution.
+             */
             bool invisible = !alphaHash && !alphaToCoverage &&
                 (material[7].w == 0.0 || (material[5].x > 0.0 && base.a <= 0.0));
             if (!invisible) {
                 float spread = (materialMaps & 32768) != 0 ? -material[2].w : 0.0;
                 NxrTransmittedLight volume = NxrTransmitBackdrop(NXR_RENDER_BACKDROP_ARGUMENTS
                     worldPosition, view, normal, NXR_RENDER_GLASS_VIEW_ARGUMENT lighting.worldToClip, lighting.backdropUV,
-                    material[8].xyz, thickness, surfaceIor, roughness, spread, material[6].w,
+                    material[8].xyz, thickness, surfaceIor, roughness, spread, max(0.0f, material[6].w),
                     material[7].rgb, graph ? float3(1.0) : base.rgb * (1.0 - metal));
                 // The dielectric and metallic lobes share the energy removed from transmission.
                 float3 reflection = f0 * dfg.x + f90 * dfg.y;
                 float3 throughput = graph ? weights.transmission : 1.0 - reflection;
-                if (closureCode == 9) throughput *= weights.transmission;
+                if (boundary) throughput *= weights.transmission;
                 indirect += throughput * volume.attenuation * volume.incident.rgb * transmission;
                 opticalAlpha -= (1.0 - volume.incident.a) *
                     dot(volume.attenuation, float3(1.0 / 3.0)) * transmission;
@@ -1150,7 +1239,6 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
 
     // Toon still needs light derivatives at the edge of an alpha cutout.
     float cutoffAlpha = toon ? base.a * material[7].w : base.a;
-    float coverageAlpha = 1.0;
     if (alphaToCoverage) {
         coverageAlpha = NxrAlphaCoverage(base.a * material[7].w * clipCoverage, material[3].z);
     }
@@ -1172,6 +1260,14 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     }
     float3 glossyLight = float3(0.0);
     float3 throughLight = float3(0.0);
+    float3 exitNormal = -normal;
+    float3 exitAxis = float3(0);
+    float4 exitFit = float4(0);
+    if (graphTransmission && boundary && lighting.camera.w > 0.0f) {
+        const float width = rint(roughness * 1023.0f) / 1023.0f;
+        exitFit = NxrExitFit(areaWords, normal, view, transmittedIor,
+                            width * transmissionWidth, exitNormal, exitAxis);
+    }
     for (int index = 0; index < int(lighting.camera.w); ++index) {
         float4 light = lighting.lights[index];
         NxrPunctualSample directLight = NxrEvaluatePunctualLight(
@@ -1207,9 +1303,12 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
             float3 flux = lighting.energy[index].rgb * intensity;
             matteLight += flux * ((translucent ? nxrInvPi : nl) * nxrInvPi);
             if (closureCode != 4 && closureCode != 9) {
-                glossyLight += flux * NxrDiskResponse(weights.transform, x, alignment);
+                glossyLight += flux * NxrVisibleDisk(weights.transform, x, alignment);
             }
-            if (graphTransmission && alignment < 0.0) {
+            if (graphTransmission && boundary) {
+                throughLight += flux * NxrVisibleDisk(exitFit, dot(exitAxis, direction),
+                                                      dot(exitNormal, direction));
+            } else if (graphTransmission && alignment < 0.0) {
                 float inside = sqrt(max(0.0f, 1.0f - eta * eta * (1.0f - nv * nv)));
                 float4 back = NxrSampleAreaFit(NXR_RENDER_AREA_ARGUMENTS
                     roughness * transmissionWidth, inside).transform;
@@ -1272,6 +1371,14 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     }
     if (graph && (lighting.camera.w > 0.0 || translucent)) {
 #ifdef NXR_RENDER_LAYERED
+        /*
+         * Principled submits refraction before diffuse reflection to the
+         * shared base slot. The order fixes each candidate's rank interval.
+         */
+        if (graphTransmission) {
+            NxrConsider(diffuseBin, weights.transmission * transmission, throughLight,
+                        closureWeight, boundary);
+        }
         if ((closureCode & 1) == 0) {
             float3 albedo = diffuse * (weights.diffuse * diffuseWeight / nxrInvPi);
             if (translucent) {
@@ -1288,24 +1395,25 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
             }
             secondGloss = !secondGloss;
         }
-        if (graphTransmission) {
-            /*
-             * Diffuse and refraction compete for the same slot. Apply thickness
-             * to the selected tint only after restoring its total mass.
-             */
-            NxrConsider(diffuseBin, weights.transmission, throughLight,
-                        closureWeight * transmission, closureCode == 9);
-        }
 #else
-        if ((closureCode & 1) == 0) {
-            float3 color = diffuse * (weights.diffuse * diffuseWeight / nxrInvPi);
-            reflected += NxrResolveDirect(color, matteLight, translucent);
+        float3 albedo = diffuse * (weights.diffuse * diffuseWeight / nxrInvPi);
+        if (graphTransmission && (closureCode == 2 || closureCode == 6) &&
+            (materialMaps & 128) == 0) {
+            float rank = NxrFilmRank(specularColorMap, input.position.xy, lighting.raster.clipping.viewport.y);
+            NxrDirectSample substrate = {float3(0), float3(0), 0, rank, false};
+            NxrConsider(substrate, weights.transmission * transmission, throughLight, 1.0f, solid);
+            NxrConsider(substrate, albedo, matteLight, 1.0f);
+            reflected += NxrFinishSample(substrate);
+        } else {
+            if ((closureCode & 1) == 0) {
+                reflected += NxrResolveDirect(albedo, matteLight, translucent);
+            }
+            if (graphTransmission) {
+                reflected += NxrResolveDirect(weights.transmission * transmission, throughLight, boundary);
+            }
         }
         if (closureCode != 4 && closureCode != 9) {
             reflected += NxrResolveDirect(weights.reflection, glossyLight);
-        }
-        if (graphTransmission) {
-            reflected += NxrResolveDirect(weights.transmission * transmission, throughLight, closureCode == 9);
         }
 #endif
     }
@@ -1316,9 +1424,6 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     if ((materialMaps & 4) != 0) {
         emission *= NXR_RENDER_SAMPLE(emissiveMap, NXR_RENDER_MAP_UV(3)).rgb;
     }
-    // The compositor and both devices blend in premultiplied linear color.
-    // Apply the uniform fade after the cutout test so the coverage boundary stays fixed.
-    float opacity = material[7].w * (material[5].x > 0.0 ? NxrSaturate(base.a) : 1.0);
     // Preserve ten fractional bits at the linear emission boundary. Metal stores
     // normal half-float render-target values toward zero before adding illumination.
 #ifdef NXR_RENDER_LAYERED
@@ -1328,8 +1433,11 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     const uint3 glowWords = as_type<uint3>(emission);
     const float3 storedGlow = as_type<float3>(glowWords & uint3(0xffffe000u));
     float3 outgoing = reflected + storedGlow;
-    // A second write stores the combined closure light, after the additive blend.
-    if (graph && any(storedGlow != float3(0.0))) {
+    /*
+     * Unlayered diffuse and transmission cross the half-float
+     * lighting target before conversion to the destination transfer.
+     */
+    if (graph && (closureCode == 4 || graphTransmission || boundary || any(storedGlow != float3(0.0)))) {
         outgoing = as_type<float3>(as_type<uint3>(outgoing) & uint3(0xffffe000u));
     }
 #endif
@@ -1380,33 +1488,54 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     guide += closureWeight * normal;
     guideRoughness += closureWeight * roughness;
     guideWeight += closureWeight;
-    if (index + 1u < uint(root[0].x)) {
-        continue;
     }
     /*
      * Encode direct light only once, after energy selection. Emission has
      * independent additive coverage and never enters a scattering bin.
      */
-    outgoing = combined + NxrFinishSample(diffuseBin) +
-               NxrFinishSample(glossyA) + NxrFinishSample(glossyB);
+    float3 outgoing = combined + NxrFinishSample(diffuseBin) +
+                      NxrFinishSample(glossyA) + NxrFinishSample(glossyB);
     if (transmittedBin.mass > 0) {
         outgoing += NxrResolveDirect(transmittedBin.chroma * transmittedBin.mass, transmittedBin.incident, true);
     }
-    float3 glow = as_type<float3>(as_type<uint3>(totalEmission) & uint3(0xffffe000u));
+    float3 glow = as_type<float3>(as_type<uint3>(totalEmission * saturate(1.0f - holdout)) & uint3(0xffffe000u));
     outgoing = as_type<float3>(as_type<uint3>(outgoing + glow) & uint3(0xffffe000u));
-    if (guideWeight > 0) {
+    /*
+     * With portals, accumulate weighted losses against unit coverage. The
+     * other lobes retain their established normalized optical coverage.
+     */
+    float opticalAlpha = 1.0f;
+    if (hasPortal) {
+        opticalAlpha = saturate(1.0f - (guideWeight - combinedAlpha) - portalTransmission);
+    } else if (guideWeight > 0.0f) {
         opticalAlpha = combinedAlpha / guideWeight;
+    }
+    if (guideWeight > 0) {
         roughness = guideRoughness / guideWeight;
         if (dot(guide, guide) > 0) {
             normal = normalize(guide);
         }
     }
 #endif
+
+    /*
+     * The matte modulates emission before storage. Scattering already
+     * contains the branch weights, including for Add Shader.
+     */
+    const float opacity = material[7].w * (material[5].x > 0.0 ? NxrSaturate(base.a) : 1.0);
+    opticalAlpha *= saturate(1.0f - holdout);
     if (alphaHash) {
         bool blend = rasterCoverage.y > 0.0;
         float alpha = blend ? (alphaToCoverage ? coverageAlpha : base.a * material[7].w) : 1.0;
         NXR_RENDER_OUTPUT(NxrFogged(float4(outgoing * alpha, alpha * opticalAlpha),
                             lighting.raster.fog, fogVisibility));
+    } else if (alphaToCoverage && portalTransmission > 0.0f && rasterCoverage.y > 0.0f) {
+        /*
+         * Preserve additive radiance from sibling leaves. The transmitted
+         * fraction affects the destination blend factor only.
+         */
+        NXR_RENDER_OUTPUT(NxrFogged(float4(outgoing * coverageAlpha, coverageAlpha * opticalAlpha),
+                                    lighting.raster.fog, fogVisibility));
     } else if (alphaToCoverage) {
         NXR_RENDER_OUTPUT(NxrCoverageColor(float4(outgoing, coverageAlpha * opticalAlpha),
                                     lighting.raster.fog, fogVisibility, rasterCoverage.y > 0.0));
@@ -1427,13 +1556,6 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
         }
         NXR_RENDER_OUTPUT(surfaceColor);
     }
-#ifdef NXR_RENDER_LAYERED
-    }
-    /*
-     * The host validates nonempty closure sets before recording a draw.
-     */
-    return {};
-#endif
 )shader";
 
 }  // namespace XOS::Nerion::Detail

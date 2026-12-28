@@ -47,6 +47,14 @@ public:
     }
 
     /**
+     * @brief Reports the per-axis knot budget, counting all repetitions.
+     * @return Maximum number of stored knot values.
+     */
+    [[nodiscard]] static constexpr std::size_t MaxKnots() noexcept {
+        return 1u << 18;
+    }
+
+    /**
      * @brief Checks the active interval, multiplicities and knot budget before copying.
      * @param degree Polynomial degree from one to sixteen.
      * @param knots Full sequence including end knots.

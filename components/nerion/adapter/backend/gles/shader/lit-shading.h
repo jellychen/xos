@@ -220,7 +220,9 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
     if (alphaHash) {
         float threshold = NxrAlphaHashThreshold(hashPosition);
         if (!NXR_PBR_ONLY && (materialMaps & 1048576) != 0) {
-            // Matcap reads its alpha map in its own shading function.
+            /*
+             * View-space materials sample opacity inside their shared coverage path.
+             */
             rasterCoverage.w = threshold;
         } else {
             if (!NXR_PBR_ONLY && material[2].w >= 0.0 && (materialMaps & 8) != 0) {
@@ -285,7 +287,8 @@ inline constexpr auto kGlesLitShadingBody = R"shader(
         float roughness = 1.0;
         float coatTransmittance = 1.0;
 #endif
-        float4 color = NxrMatcapColor(NXR_MATCAP_ARGUMENTS base, worldPosition, normal,
+        float4 color = NxrViewColor(NXR_MATCAP_ARGUMENTS base, worldPosition, normal,
+            material[2], lighting.eyeDirection.w > 0.0,
             NXR_MAP_UV(4), gl_FragCoord, lighting.worldToView, lighting.raster.fog, materialMaps,
             material[7].w, material[3].z, material[5].x > 0.0, rasterCoverage);
         NXR_OUTPUT(color);

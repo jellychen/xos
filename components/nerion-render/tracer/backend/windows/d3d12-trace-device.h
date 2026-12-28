@@ -1,6 +1,6 @@
 /**
  * @file d3d12-trace-device.h
- * @brief Own the Direct3D 12 resources of a single offline trace.
+ * @brief Own Direct3D 12 trace resources across frames with matching world geometry.
  */
 
 #ifndef NXR_RENDER_NERION_TRACER_BACKEND_WINDOWS_D3D12_TRACE_DEVICE_H
@@ -34,6 +34,14 @@ public:
         const TraceOptions&             options,
         std::span<const TraceNode>      nodes,
         const TraceDeviceInfo&          device);
+
+    /**
+     * @brief Refresh frame inputs while preserving the software BVH or DXR structures.
+     * @param changes Next scene snapshot and its changed ranges.
+     * @throws TraceException On failed resource creation, transfer or device loss.
+     * @throws std::length_error If the packed scene exceeds the shader address range.
+     */
+    void Update(const TraceSceneUpdate& changes);
 
     /**
      * @brief Integrate one full slice before committing any contribution to the host frame.
@@ -117,9 +125,14 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState>       pipeline_;
 
     /**
-     * @brief Permanent shader inputs and the optional lower-level structure referenced by TLAS.
+     * @brief Current scene data, fixed triangles and traversal buffers including the DXR BLAS.
      */
     Buffer scene_, primitives_, hierarchy_, bottom_;
+
+    /**
+     * @brief One upload page reused for small edits after the previous copy fence retires.
+     */
+    Buffer edit_upload_;
 
     /**
      * @brief Device sums, CPU staging storage and allocated float4 record count.

@@ -34,10 +34,10 @@ Tests the three Cartesian coordinates without testing any padding.
 - **参数**　`p` Position or vector to inspect.
 - **返回**　True when all coordinates are finite.
 
-**内核调用**　[homogeneous.cc L40](../../../solid/nurbs/homogeneous.cc#L40)
+**内核调用**　[fillet-roll.cc L181](../../../solid/blend/fillet-roll.cc#L181)
 
 ```cpp
-Finite(p);
+Finite(x);
 ```
 
 <a id="h33"></a>
@@ -54,7 +54,7 @@ Checks the stored homogeneous coordinates including the signed weight.
 - **参数**　`controls` Complete control polygon or tensor net.
 - **返回**　True for finite entries with at least one nonzero weight.
 
-**内核调用**　[curve.cc L316](../../../solid/curve/curve.cc#L316)
+**内核调用**　[curve.cc L349](../../../solid/curve/curve.cc#L349)
 
 ```cpp
 Detail::ValidControls(head);
@@ -96,7 +96,7 @@ Compares two homogeneous endpoints within a control net.
 - **参数**　`extent` World-space diagonal length of the net.
 - **返回**　True for matching weights and positions at model-relative tolerance.
 
-**内核调用**　[curve.cc L179](../../../solid/curve/curve.cc#L179)
+**内核调用**　[curve.cc L212](../../../solid/curve/curve.cc#L212)
 
 ```cpp
 Detail::SameEnd(controls_.front(), controls_.back(), Detail::Extent(controls_));
@@ -116,7 +116,7 @@ Measures the diagonal length of the Cartesian control box.
 - **参数**　`controls` Curve or surface control points.
 - **返回**　Zero for a point, infinite projection or an invalid box.
 
-**内核调用**　[curve.cc L179](../../../solid/curve/curve.cc#L179)
+**内核调用**　[curve.cc L212](../../../solid/curve/curve.cc#L212)
 
 ```cpp
 Detail::Extent(controls_);

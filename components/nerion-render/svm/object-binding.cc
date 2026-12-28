@@ -18,6 +18,7 @@
 #include <glm/matrix.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace XOS::Nerion::Detail {
@@ -118,7 +119,7 @@ void BindTransforms(
         const auto reverse = glm::mat3{inverseModel};
         pack(ObjectField::UV_NORMAL, Matrix{glm::transpose(reverse) * reverse});
     }
-    if (radial && geometry && geometry->LocalBounds()) {
+    if ((radial || needs(ObjectField::GENERATED)) && geometry && geometry->LocalBounds()) {
         /*
          * Fold the generated-coordinate box, selected radial swizzle and
          * final direction transform into one affine map per requested axis.
@@ -131,11 +132,27 @@ void BindTransforms(
             reciprocal(box.maximum_.x_ - box.minimum_.x_),
             reciprocal(box.maximum_.y_ - box.minimum_.y_),
             reciprocal(box.maximum_.z_ - box.minimum_.z_)};
-        const auto basis = forward ? glm::mat3{model} : glm::transpose(glm::mat3{inverseModel});
-        const auto bind  = [&](ObjectField field, unsigned axis) {
+        if (needs(ObjectField::GENERATED)) {
+            /*
+             * Generated coordinates depend only on the rest mesh, so instances
+             * and later skinning poses can share the same six scalar operands.
+             */
+            const auto offset = ObjectOffset(ObjectField::GENERATED);
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                /*
+                 * Automatic texture space has a minimum nonzero half-extent
+                 * of 1e-5. A flat axis retains zero scale and maps to 0.5.
+                 */
+                const auto gain               = std::min(scale[axis], 50000.f);
+                values[offset + 2 * axis]     = gain;
+                values[offset + 2 * axis + 1] = 0.5f - gain * center[axis];
+            }
+        }
+        const auto bind = [&](ObjectField field, unsigned axis) {
             glm::mat3 rotation{0.f};
             rotation[2][axis] = -scale.z;
             rotation[axis][2] = scale[axis];
+            const auto basis = forward ? glm::mat3{model} : glm::transpose(glm::mat3{inverseModel});
             const auto linear = basis * rotation;
             Matrix     frame{linear};
             frame[3] = glm::vec4{linear * -center, 1.f};
@@ -189,6 +206,9 @@ void BindTransforms(
 unsigned ChannelFields(const MeshStandardParameters* surface) noexcept {
     unsigned fields = 0;
     if (surface && surface->view_response_) {
+        if (const auto& normal = surface->view_response_->normal_program_) {
+            fields |= normal->ObjectFields();
+        }
         for (const auto& program : surface->view_response_->programs_) {
             if (program) {
                 fields |= program->ObjectFields();
@@ -303,6 +323,9 @@ void BindChannels(
         return;
     }
     auto response = std::make_shared<ViewResponse>(*surface->view_response_);
+    if (auto& normal = response->normal_program_; normal && normal->ObjectFields()) {
+        normal = normal->BindObject(values, attributes);
+    }
     for (auto& program : response->programs_) {
         if (program && program->ObjectFields()) {
             program = program->BindObject(values, attributes);
@@ -362,6 +385,7 @@ unsigned ObjectDemand(const MeshMaterial& material, bool forward) noexcept {
  * @param view Right-handed world-to-view matrix before projection.
  * @param instance One-based placement index, zero for a single object.
  * @param forward Whether to build standalone raster program storage.
+ * @param occlusionDistance Inherited path radius captured from the current scene.
  */
 void BindObject(
     MeshMaterial&   material,
@@ -370,7 +394,8 @@ void BindObject(
     const Matrix&   model,
     const Matrix&   view,
     std::size_t     instance,
-    bool            forward) {
+    bool            forward,
+    float           occlusionDistance) {
     auto* surface = material.Standard();
     if (!surface) {
         return;
@@ -390,6 +415,8 @@ void BindObject(
         float(object.pass_index_),
         float(material.pass_index_),
         random};
+    values[ObjectOffset(ObjectField::OCCLUSION_DISTANCE)] =
+        std::isfinite(occlusionDistance) ? std::max(occlusionDistance, 0.f) : 0.f;
     /*
      * Native tangent streams include the placement mirror. Remove it
      * before computing the bitangent in the original object frame.
@@ -405,8 +432,8 @@ void BindObject(
             values[ObjectOffset(ObjectField::UV_LAYER)] = float(1 + (match - names.begin()));
         }
     }
-    if (fields &
-        (kModelFields | ObjectBit(ObjectField::VIEW) | ObjectBit(ObjectField::INVERSE_VIEW))) {
+    if (fields & (kModelFields | ObjectBit(ObjectField::VIEW) |
+                  ObjectBit(ObjectField::INVERSE_VIEW) | ObjectBit(ObjectField::GENERATED))) {
         BindTransforms(values, fields, geometry, model, view, forward);
     }
     /*
@@ -436,16 +463,30 @@ void BindObject(
      * The forward texture cache belongs to this placement. A new closure
      * set keeps its once flag independent while retaining shared mask images.
      */
-    auto bound           = std::make_shared<ClosureSet>();
-    bound->leaves_       = surface->closures_->leaves_;
-    bound->masks_        = surface->closures_->masks_;
-    bound->transmissive_ = surface->closures_->transmissive_;
+    auto bound                = std::make_shared<ClosureSet>();
+    bound->leaves_            = surface->closures_->leaves_;
+    bound->masks_             = surface->closures_->masks_;
+    bound->depth_slot_        = surface->closures_->depth_slot_;
+    bound->raycast_slot_      = surface->closures_->raycast_slot_;
+    bound->static_mask_count_ = surface->closures_->static_mask_count_;
+    bound->transmissive_      = surface->closures_->transmissive_;
+    bound->holdout_           = surface->closures_->holdout_;
+    bound->ray_portal_        = surface->closures_->ray_portal_;
     for (auto& leaf : bound->leaves_) {
         BindChannels(leaf.material_.Standard(), values, attributes, false);
         if (leaf.program_ && leaf.program_->ObjectFields()) {
             leaf.program_         = leaf.program_->BindObject(values, attributes);
             leaf.forward_program_ = leaf.program_;
         }
+    }
+    /*
+     * Placement literals vary without changing the program. Keep the
+     * authored register assignment even when two inputs happen to match.
+     */
+    if (forward) {
+        bound->BindFragmentSignals(*surface->closures_, values, attributes);
+    } else {
+        bound->BindPathSignals(*surface->closures_, values, attributes);
     }
     surface->closures_ = std::move(bound);
 }

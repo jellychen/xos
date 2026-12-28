@@ -15,6 +15,8 @@ class SkImage;
 
 namespace XOS::UI {
 
+class Command;
+
 /**
  * @brief A button that activates on a primary press released within its bounds.
  */
@@ -43,6 +45,10 @@ public:
      */
     void SetOnClick(std::function<void()> callback);
 
+    /** Share the title, enabled and checked states of one application command. */
+    bool SetCommand(std::shared_ptr<Command> command);
+    [[nodiscard]] std::shared_ptr<Command> GetCommand() const noexcept;
+
     /**
      * @brief Change whether this button accepts interaction.
      * @param enabled True to accept pointer activation.
@@ -54,6 +60,12 @@ public:
      * @param icon Shared Skia image, or null for a text-only button.
      */
     void SetIcon(sk_sp<SkImage> icon);
+
+    /** Set a fixed icon size in logical pixels, or restore automatic sizing with std::nullopt. */
+    bool SetIconSize(std::optional<float> size) noexcept;
+
+    /** Resolved size before clipping to the available content area. */
+    [[nodiscard]] float GetIconSize() const noexcept;
 
     /** @brief Paint a detached icon element inside the button without giving it input focus. */
     void SetIconView(std::unique_ptr<Element> icon);
@@ -133,6 +145,9 @@ protected:
     /**
      * @brief Perform a semantic button activation.
      */
+    /** Let compact controls retain an accessible title while drawing only an icon. */
+    virtual void UpdateCommandTitle(const Command& command);
+
     virtual void Activate();
 
     /**
@@ -167,11 +182,10 @@ protected:
 
     [[nodiscard]] std::optional<SkColor> ResolveTransitionFill(ElementStates state) const noexcept override;
 
-    /** Opt-in raised surface for compact desktop controls. */
-    [[nodiscard]] bool HasRelief() const noexcept { return relief_; }
-
 private:
-    bool relief_ = false;
+    struct CommandLink;
+    std::shared_ptr<CommandLink> command_;
+    void SyncCommand();
     bool explicit_focus_color_ = false;
     Detail::ControlGlyph glyph_ = Detail::ControlGlyph::None;
 
@@ -183,9 +197,9 @@ private:
     std::optional<SkColor> icon_color_;
 
     /**
-     * @brief Square icon edge length in logical pixels.
+     * @brief Negative means automatic. An explicit zero hides the icon.
      */
-    float icon_size_ = 18;
+    float icon_size_ = -1;
 
     /**
      * @brief Spacing between icon and nonempty caption.

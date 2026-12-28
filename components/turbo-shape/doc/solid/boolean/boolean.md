@@ -24,8 +24,8 @@ Material selection rule applied to two immutable operands.
 
 ## 函数索引
 
-- [`Boolean`](#h42) · [`RegionBoolean`](#h52) · [`Planar`](#cc30) · [`Supports`](#cc49) · [`Simplify`](#cc86) · [`Separated`](#cc127)
-- [`PrismBoolean`](#cc156) · [`PlanarBoolean`](#cc209)
+- [`Boolean`](#h42) · [`UnionAll`](#h49) · [`RegionBoolean`](#h59) · [`Planar`](#cc31) · [`Supports`](#cc50) · [`Simplify`](#cc87)
+- [`Separated`](#cc128) · [`PrismBoolean`](#cc157) · [`PlanarBoolean`](#cc210) · [`Combine`](#cc271)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -33,7 +33,7 @@ Material selection rule applied to two immutable operands.
 
 ### `XOS::TS::Solid::Boolean`
 
-头文件接口 · [boolean.cc L271](../../../solid/boolean/boolean.cc#L271) · [boolean.h L42](../../../solid/boolean/boolean.h#L42)
+头文件接口 · [boolean.cc L337](../../../solid/boolean/boolean.cc#L337) · [boolean.h L42](../../../solid/boolean/boolean.h#L42)
 
 ```cpp
 std::optional<std::vector<Body>> Boolean(const Body& a, const Body& b, BoolOp op);
@@ -44,19 +44,39 @@ Supports planar solids, coaxial linear walls and round tools crossing entire dis
 - **参数**　`a` First solid, borrowed for the call.
 - **参数**　`b` Second solid, borrowed for the call.
 - **参数**　`op` Set operation on the material interiors.
-- **返回**　Owned components, an empty vector for no material, or no value on failure.
+- **返回**　Checked components, an empty vector for no material, or no value on failure or stop.
 
-**测试调用**　[solid-patch-test.cc L4150](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4150)
+**测试调用**　[solid-patch-test.cc L4176](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4176)
 
 ```cpp
 Boolean(a, b, op);
 ```
 
-<a id="h52"></a>
+<a id="h49"></a>
+
+### `XOS::TS::Solid::UnionAll`
+
+头文件接口 · [boolean.h L49](../../../solid/boolean/boolean.h#L49) · [union-all.cc L389](../../../solid/boolean/union-all.cc#L389)
+
+```cpp
+std::optional<std::vector<Body>> UnionAll(std::span<const Body> bodies);
+```
+
+Reduces a nonempty family of closed solids in deterministic spatial order.
+- **参数**　`bodies` Immutable operands in source order.
+- **返回**　One checked body per component or no value on failure or cancellation.
+
+**内核调用**　[held-kernel.cc L628](../../../solid/held/held-kernel.cc#L628)
+
+```cpp
+Solid::UnionAll(inputs);
+```
+
+<a id="h59"></a>
 
 ### `XOS::TS::Solid::RegionBoolean`
 
-头文件接口 · [boolean.h L52](../../../solid/boolean/boolean.h#L52) · [region.cc L247](../../../solid/boolean/region.cc#L247)
+头文件接口 · [boolean.h L59](../../../solid/boolean/boolean.h#L59) · [region.cc L247](../../../solid/boolean/region.cc#L247)
 
 ```cpp
 std::optional<std::vector<Region>> RegionBoolean(const Region& a, const Region& b, BoolOp op);
@@ -68,17 +88,17 @@ Combines coplanar straight-edged regions, including holes and separate islands.
 - **参数**　`op` Set operation on the area interiors.
 - **返回**　Owned regions, an empty vector for no area or no value for unsafe boundaries.
 
-**测试调用**　[solid-patch-test.cc L4241](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4241)
+**测试调用**　[solid-patch-test.cc L4267](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4267)
 
 ```cpp
 RegionBoolean({}, ring, BoolOp::CUT);
 ```
 
-<a id="cc30"></a>
+<a id="cc31"></a>
 
 ### `XOS::TS::Solid::Planar`
 
-文件内部 · [boolean.cc L30](../../../solid/boolean/boolean.cc#L30)
+文件内部 · [boolean.cc L31](../../../solid/boolean/boolean.cc#L31)
 
 ```cpp
 bool Planar(const Body& body) noexcept;
@@ -94,11 +114,11 @@ Tests whether sectioning may use only planes and straight edges.
 Planar(a);
 ```
 
-<a id="cc49"></a>
+<a id="cc50"></a>
 
 ### `XOS::TS::Solid::Supports`
 
-文件内部 · [boolean.cc L49](../../../solid/boolean/boolean.cc#L49)
+文件内部 · [boolean.cc L50](../../../solid/boolean/boolean.cc#L50)
 
 ```cpp
 bool Supports(const Body& body, double epsilon, std::vector<PlaneForm>& planes);
@@ -110,17 +130,17 @@ Collects distinct support planes, including oppositely oriented coincident faces
 - **参数**　`planes` Shared working frames for both operands.
 - **返回**　False for an inconsistent support or excessive work.
 
-**内核调用**　[boolean.cc L236](../../../solid/boolean/boolean.cc#L236)
+**内核调用**　[boolean.cc L237](../../../solid/boolean/boolean.cc#L237)
 
 ```cpp
 Supports(a, epsilon, planes);
 ```
 
-<a id="cc86"></a>
+<a id="cc87"></a>
 
 ### `XOS::TS::Solid::Simplify`
 
-文件内部 · [boolean.cc L86](../../../solid/boolean/boolean.cc#L86)
+文件内部 · [boolean.cc L87](../../../solid/boolean/boolean.cc#L87)
 
 ```cpp
 bool Simplify(std::span<const Point> points, Faces& faces, double epsilon);
@@ -132,17 +152,17 @@ Removes subdivision points only when every incident face follows a straight line
 - **参数**　`epsilon` Maximum line residual.
 - **返回**　True for noncollapsed rings.
 
-**内核调用**　[boolean.cc L256](../../../solid/boolean/boolean.cc#L256)
+**内核调用**　[boolean.cc L257](../../../solid/boolean/boolean.cc#L257)
 
 ```cpp
 Simplify(points, faces, epsilon);
 ```
 
-<a id="cc127"></a>
+<a id="cc128"></a>
 
 ### `XOS::TS::Solid::Separated`
 
-文件内部 · [boolean.cc L127](../../../solid/boolean/boolean.cc#L127)
+文件内部 · [boolean.cc L128](../../../solid/boolean/boolean.cc#L128)
 
 ```cpp
 bool Separated(const Parts& parts, double epsilon);
@@ -153,17 +173,17 @@ Rejects geometric contacts that would be hidden by independently indexed compone
 - **参数**　`epsilon` Absolute contact threshold.
 - **返回**　True for separated components.
 
-**内核调用**　[boolean.cc L196](../../../solid/boolean/boolean.cc#L196)
+**内核调用**　[boolean.cc L197](../../../solid/boolean/boolean.cc#L197)
 
 ```cpp
 Separated(parts, epsilon);
 ```
 
-<a id="cc156"></a>
+<a id="cc157"></a>
 
 ### `XOS::TS::Solid::PrismBoolean`
 
-文件内部 · [boolean.cc L156](../../../solid/boolean/boolean.cc#L156)
+文件内部 · [boolean.cc L157](../../../solid/boolean/boolean.cc#L157)
 
 ```cpp
 std::optional<Parts> PrismBoolean(const Body& a, const Body& b, BoolOp op, double epsilon);
@@ -176,17 +196,17 @@ Resolves parallel extrusions with a constant material region over the result hei
 - **参数**　`epsilon` Absolute resolution for height and separation tests.
 - **返回**　Verified prismatic components or no value to request full support classification.
 
-**内核调用**　[boolean.cc L231](../../../solid/boolean/boolean.cc#L231)
+**内核调用**　[boolean.cc L232](../../../solid/boolean/boolean.cc#L232)
 
 ```cpp
 PrismBoolean(a, b, op, epsilon);
 ```
 
-<a id="cc209"></a>
+<a id="cc210"></a>
 
 ### `XOS::TS::Solid::PlanarBoolean`
 
-文件内部 · [boolean.cc L209](../../../solid/boolean/boolean.cc#L209)
+文件内部 · [boolean.cc L210](../../../solid/boolean/boolean.cc#L210)
 
 ```cpp
 std::optional<Parts> PlanarBoolean(const Body& a, const Body& b, BoolOp op);
@@ -202,4 +222,26 @@ Reconstructs regularized polygonal material directly on its original supports.
 
 ```cpp
 PlanarBoolean(a, b, op);
+```
+
+<a id="cc271"></a>
+
+### `XOS::TS::Solid::Combine`
+
+文件内部 · [boolean.cc L271](../../../solid/boolean/boolean.cc#L271)
+
+```cpp
+std::optional<Parts> Combine(const Body& a, const Body& b, BoolOp op);
+```
+
+Evaluates two immutable bodies, including the empty and disjoint shortcuts.
+- **参数**　`a` First body.
+- **参数**　`b` Second body.
+- **参数**　`op` Material selection rule.
+- **返回**　Independent closed components, a valid empty set or no value on failure.
+
+**内核调用**　[boolean.cc L341](../../../solid/boolean/boolean.cc#L341)
+
+```cpp
+Combine(a, b, op);
 ```

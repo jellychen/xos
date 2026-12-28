@@ -138,6 +138,14 @@ public:
      */
     Voxels Build(float voxelSize = 1.0, float band = 1.0);
 
+    /**
+     * @brief Build a solid from the outer shell, discarding sealed internal cavities.
+     * @param voxelSize World length of a lattice step.
+     * @param band Half width of the active band in lattice steps.
+     * @return An empty field when the exterior can reach every sample.
+     */
+    [[nodiscard]] Voxels BuildSolid(float voxelSize, float band = 2.0f);
+
 private:
 
     /**

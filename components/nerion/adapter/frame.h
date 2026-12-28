@@ -23,6 +23,7 @@
 #include "pass/clear-pass.h"
 #include "pass/composite-pass.h"
 #include "pass/copy-color.h"
+#include "pass/coordinate-pass.h"
 #include "pass/depth-preview-pass.h"
 #include "pass/draw-pass.h"
 #include "draw.h"
@@ -196,6 +197,7 @@ struct Frame {
         ClearPass,
         DrawPass,
         CanvasPass,
+        CoordinatePass,
         DepthPreviewPass,
         CompositePass,
         CopyColorPass,

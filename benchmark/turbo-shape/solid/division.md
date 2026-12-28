@@ -23,11 +23,11 @@
 
 [面交线求值](../../../components/turbo-shape/solid/split/section-points.cc)按原版平面参数域中点、三阶方程、扩展包围盒球半径、UV 矩形裁剪、线段求交及原边参数求值的顺序计算。矩阵分解与曲面局部求交共用。平面法向采用原版坐标轴的归一化顺序。
 
-## 三阶方程
+## 三元、四元和五元方程组
 
 [共享求解器](../../../components/turbo-shape/solid/nurbs/solve-three.h)按 NVIDIA 的行缩放和主元选择次序求解。替换绝对值小于 1e-12 的主元时保留警告。原版局部牛顿迭代会用警告返回的解继续计算，平面求交分支则要求正常成功。前代过程跳过置换后右端向量的前导零，以免改变零的符号。
 
-[独立矩阵回归](../solid-system-test.cc)包含换行、行缩放、相同行、零行、带符号的零、阈值两侧、接近线性相关的矩阵和相同主元分数。10 万组中正常求解 63,334 组，返回警告 20,000 组，拒绝 16,666 组。两种本地构建的状态与所有返回分量均和原版逐位一致。[原始摘要](results/release/three-equations.json)记录两端的输出摘要和分类数。正常解还按每行右端项与乘积绝对值之和检查相对残差，上限 1e-12。该残差检查不适用于替换主元得到的解。
+[独立矩阵回归](../solid-system-test.cc)包含换行、行缩放、相同行、零行、带符号的零、阈值两侧、接近线性相关的矩阵和相同主元分数。三元、四元和五元各测 10 万组，每组实验中正常求解 63,334 组，返回警告 20,000 组，拒绝 16,666 组。两种本地构建的状态与所有返回分量均和原版逐位一致。[三元摘要](results/release/three-equations.json)、[四元摘要](results/release/four-equations.json)和[五元摘要](results/release/five-equations.json)记录两端的输出摘要和分类数。正常解还按每行右端项与乘积绝对值之和检查相对残差，上限 1e-12。该残差检查不适用于替换主元得到的解。
 
 ## 性能范围
 
@@ -56,4 +56,8 @@ python3 -B "$SUITE/division.py" "$OUT/smlib-division" "$OUT/division-serial" \
     "$OUT/division-tbb" "$OUT/division.json" --timing "$OUT/division-timing.json" --runs 5
 python3 -B "$SUITE/three-equations.py" "$OUT/smlib-system" "$OUT/system-serial" \
     "$OUT/system-tbb" "$OUT/three-equations.json"
+python3 -B "$SUITE/three-equations.py" "$OUT/smlib-system" "$OUT/system-serial" \
+    "$OUT/system-tbb" "$OUT/four-equations.json" --order 4
+python3 -B "$SUITE/three-equations.py" "$OUT/smlib-system" "$OUT/system-serial" \
+    "$OUT/system-tbb" "$OUT/five-equations.json" --order 5
 ```

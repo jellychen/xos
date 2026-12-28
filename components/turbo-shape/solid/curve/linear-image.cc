@@ -4,9 +4,14 @@
  * @details C++20 adaptation of SolidCore geometry. See solid/NOTICE.
  */
 
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
 #include "linear-image.h"
 
-#include "solid/nurbs/bezier-span.h"
+#include "projection-net.h"
+#include "solid/sketch/arc.h"
 
 #include <algorithm>
 #include <cmath>
@@ -130,7 +135,7 @@ std::optional<LinearExtent> LinearImage(
     glm::dvec2 axis{};
     for (auto p : points) {
         const auto d    = p - origin;
-        const auto norm = std::hypot(d.x, d.y);
+        const auto norm = SketchDistance({}, d);
         if (!std::isfinite(norm)) {
             return {};
         }
@@ -144,55 +149,61 @@ std::optional<LinearExtent> LinearImage(
     }
     axis /= length;
 
-    // A positive-weight spline stays in its scalar control hull. Endpoints and
-    // knots of full degree attain their poles, including turns on a retraced line.
-    glm::dvec2  extent(0.), hull(0.);
-    std::size_t work = 4096;
-    for (std::size_t i = 0; i < points.size(); ++i) {
-        const auto   delta = points[i] - origin;
-        const double s     = glm::dot(delta, axis);
-        if (!std::isfinite(s)) {
-            return {};
-        }
+    /*
+     * Reject noncollinear nets before allocating a scalar control polygon.
+     * Scalar ranges are rounded outward on each separate Bezier span.
+     */
+    double scale = 1.;
+    for (auto p : points) {
+        const auto delta = p - origin;
         if (!(std::abs(axis.x * delta.y - axis.y * delta.x) <= roundoff)) {
             return std::monostate{};
         }
-        hull.x = std::min(hull.x, s);
-        hull.y = std::max(hull.y, s);
-        if (knots[i + 1] == knots[i + degree]) {
-            extent.x = std::min(extent.x, s);
-            extent.y = std::max(extent.y, s);
-        }
-        if (i >= degree && knots[i] < knots[i + 1]) {
-            work += 64;
-        }
+        scale = std::max(scale, std::abs(glm::dot(delta, axis)));
     }
-    const auto scale    = std::max({1., -hull.x, hull.y});
     const auto accuracy = std::max(1.e-10, scale * 8192. * std::numeric_limits<double>::epsilon());
-    if (extent != hull) {
-        const auto space = Basis::Create(degree, knots);
-        if (!space) {
+    const double            maximum = weights.empty() ? 1. : std::ranges::max(weights);
+    std::vector<glm::dvec4> values;
+    values.reserve(points.size());
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto   w      = weights.empty() ? 1. : weights[i] / maximum;
+        const double scalar = glm::dot(points[i] - origin, axis) * w;
+        if (!(std::isfinite(scalar) && w > 0.)) {
             return {};
         }
-        const auto weightScale = weights.empty() ? 1. : std::ranges::max(weights);
-        auto       inner       = extent;
-        for (std::size_t i = degree; i < points.size(); ++i) {
-            if (knots[i] == knots[i + 1]) {
-                continue;
-            }
-            Bounds row{};
-            bool   inside = true;
-            for (unsigned j = 0; j <= degree; ++j) {
-                const auto index = i - degree + j;
-                const auto s     = glm::dot(points[index] - origin, axis);
-                inside &= inner.x <= s && s <= inner.y;
-                const auto w = weights.empty() ? 1. : weights[index] / weightScale;
-                row[j]       = {s * w, s * w, w, w};
-            }
-            if (!inside && (!Detail::BezierSpan(*space, i, knots[i], knots[i + 1], row) ||
-                            !Enclose(row, degree, accuracy, inner, extent, work))) {
-                return {};
-            }
+        values.emplace_back(scalar, 0., 0., w);
+    }
+
+    std::vector<double> cuts;
+    for (std::size_t i = degree + 1; i < points.size(); ++i) {
+        if (knots[i] != knots[i - 1]) {
+            cuts.push_back(knots[i]);
+        }
+    }
+    std::span<const glm::dvec4> poles = values;
+    std::optional<CurveData>    refined;
+    if (!cuts.empty() && values.size() != 1 + (cuts.size() + 1) * degree) {
+        refined = Detail::RefineDrawing(degree, knots, poles, cuts);
+        if (!refined) {
+            return {};
+        }
+        poles = refined->controls_;
+    }
+    if (poles.size() != 1 + (cuts.size() + 1) * degree) {
+        return {};
+    }
+
+    glm::dvec2  extent(kInfinity, -kInfinity);
+    std::size_t work = 4096 + 64 * (cuts.size() + 1);
+    for (std::size_t i = 0; i + degree < poles.size(); i += degree) {
+        Bounds row{};
+        for (unsigned j = 0; j <= degree; ++j) {
+            const auto h = poles[i + j];
+            row[j]       = {h.x, h.x, h.w, h.w};
+        }
+        glm::dvec2 inner(kInfinity, -kInfinity);
+        if (!Enclose(row, degree, accuracy, inner, extent, work)) {
+            return {};
         }
     }
     const auto lo = origin + axis * (extent.x - accuracy),

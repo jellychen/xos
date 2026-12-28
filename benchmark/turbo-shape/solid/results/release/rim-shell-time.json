@@ -1,0 +1,67 @@
+{
+  "input_sha256": "bda6af0c277c4edf455fc2a260c830a209d888756af67d4ea9076d3c192f8eec",
+  "local_sha256": "10db73ca08b23d583d53f7159c737241d274c51f67cfc43681523458a104f71e",
+  "maxima": {
+    "bound": {
+      "case": 29,
+      "value": 8.850477566592746e-05
+    },
+    "edge": {
+      "case": 58,
+      "value": 1.834733489169948e-12
+    },
+    "lift": {
+      "case": 6,
+      "value": 1.0014482296805676e-11
+    },
+    "properties": {
+      "case": 89,
+      "value": 6.0858796650971426e-09
+    },
+    "uv": {
+      "case": 6,
+      "value": 1.110578295996505e-11
+    },
+    "vertex": {
+      "case": 29,
+      "value": 4.351167857633658e-15
+    },
+    "zone": {
+      "case": 24,
+      "value": 1.678322303182156e-11
+    }
+  },
+  "median_ns_per_body": {
+    "local": 29254077.93,
+    "smlib": 101878088.74
+  },
+  "ratio": 3.4825260595728507,
+  "smlib_sha256": "360a0df9205d16a4320f466992f3837f1850fa5f9036cd37cae8c7b7f3aec69e",
+  "total_ns": {
+    "local": [
+      2884705545,
+      2913601917,
+      2925407793,
+      3009416415,
+      2939657620
+    ],
+    "smlib": [
+      10207596829,
+      10124711086,
+      10187808874,
+      10179237919,
+      10235493378
+    ]
+  },
+  "totals": {
+    "cases": 100,
+    "edges": 552,
+    "faces": 426,
+    "mass_bit_equal": 0,
+    "raw_numbering_equal": 34,
+    "triangles": 46278,
+    "uses": 1104,
+    "zones_bit_equal": 427
+  },
+  "warmups": 1
+}

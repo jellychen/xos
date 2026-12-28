@@ -164,6 +164,14 @@ public:
         return Space() && rest_.empty();
     }
 
+    /**
+     * @brief Measures parse progress without rescanning the borrowed text.
+     * @return Number of unconsumed bytes.
+     */
+    [[nodiscard]] std::size_t Remaining() const noexcept {
+        return rest_.size();
+    }
+
 private:
 
     /**

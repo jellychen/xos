@@ -1,0 +1,15 @@
+{
+  "counts": {
+    "common5": 6960,
+    "common6": 14824,
+    "common7": 78216,
+    "initial4": 21315,
+    "initial5": 30143,
+    "initial6": 25529,
+    "initial7": 23013
+  },
+  "different": {},
+  "groups": 12500,
+  "max_error": 0.0,
+  "worst": null
+}

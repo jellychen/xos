@@ -34,6 +34,9 @@ namespace {
  * @return Three channels or a broadcast scalar, empty for other operand types.
  */
 std::optional<glm::vec3> Pattern(const Operand& value, std::string_view socket) noexcept {
+    if (const auto* world = std::get_if<WorldCoordinates>(&value)) {
+        return socket == "generated" ? world->direction_ : glm::vec3{world->uv_, 0.f};
+    }
     if (const auto* partial = std::get_if<PartialVector>(&value)) {
         return partial->value_;
     }
@@ -152,7 +155,8 @@ float Inputs::Scalar(std::string_view name, float fallback) const {
             if (socket == "color") {
                 return glm::dot(*signal, glm::vec3{0.2126f, 0.7152f, 0.0722f});
             }
-            if (socket == "position" || socket == "vector") {
+            if (socket == "position" || socket == "vector" || socket == "generated" ||
+                socket == "uv") {
                 return (signal->x + signal->y + signal->z) / 3.f;
             }
             return signal->x;
@@ -208,6 +212,24 @@ glm::vec3 Inputs::Vector(std::string_view name, glm::vec3 fallback, unsigned* mi
         return {color->r_, color->g_, color->b_};
     }
     return std::get<glm::vec3>(input->second);
+}
+
+/**
+ * @brief Check that the device's affine view is sufficient for a Mapping node.
+ * @return True when the source and transform leave the result in the UV plane.
+ * @throws std::domain_error For varying transform parameters.
+ */
+bool Inputs::PlanarMapping() const {
+    const auto source = node_.links_.find("vector");
+    if (source == node_.links_.end() || source->second.second != "uv" ||
+        Property<std::string>("transform", "POINT") != "POINT") {
+        return false;
+    }
+    /*
+     * Checker parity depends on Z even when an image sibling ignores it.
+     */
+    const auto rotation = Vector("rotation", glm::vec3{0});
+    return rotation.x == 0 && rotation.y == 0 && Vector("offset", glm::vec3{0}).z == 0;
 }
 
 /**

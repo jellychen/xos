@@ -1,6 +1,6 @@
 /**
  * @file rigid-body.cc
- * @brief Reads the simulated pose and forwards velocity and impulse requests to Bullet.
+ * @brief Reads the simulated pose and forwards velocity and impulse requests to Jolt.
  */
 
 #include "rigid-body.h"
@@ -13,11 +13,11 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Convert an NXR vector to Bullet after checking its coordinates.
+ * @brief Convert an NXR vector to Jolt after checking its coordinates.
  * @param value NXR vector whose components must be finite.
- * @return Bullet vector containing the validated coordinates.
+ * @return Jolt vector containing the validated coordinates.
  */
-btVector3 ToBullet(Vec3 value) {
+JPH::Vec3 ToJolt(Vec3 value) {
     if (!std::isfinite(value.x_) || !std::isfinite(value.y_) || !std::isfinite(value.z_)) {
         throw std::invalid_argument("Physics vector must have finite components");
     }
@@ -25,15 +25,15 @@ btVector3 ToBullet(Vec3 value) {
 }
 
 /**
- * @brief Copy a Bullet vector into an NXR public vector.
+ * @brief Copy a Jolt vector into an NXR public vector.
  * @param value Native vector to copy into the portable representation.
  * @return NXR vector containing the converted native coordinates.
  */
-Vec3 FromBullet(const btVector3& value) noexcept {
+Vec3 FromJolt(const JPH::Vec3& value) noexcept {
     return {
-        static_cast<float>(value.x()),
-        static_cast<float>(value.y()),
-        static_cast<float>(value.z())};
+        static_cast<float>(value.GetX()),
+        static_cast<float>(value.GetY()),
+        static_cast<float>(value.GetZ())};
 }
 
 }  // namespace XOS::Nerion::Detail
@@ -46,8 +46,7 @@ namespace {
  * @param state Current state used or updated while executing the operation.
  */
 void RequireDynamic(const Detail::RigidBodyState& state) {
-    if (!state.attached_ ||
-        state.properties_.options_.motion_ != RigidBodyOptions::Motion::DYNAMIC) {
+    if (!state.bodies_ || state.properties_.options_.motion_ != RigidBodyOptions::Motion::DYNAMIC) {
         throw std::logic_error("Physics impulses and velocities require an attached dynamic body");
     }
 }
@@ -62,7 +61,7 @@ RigidBody::RigidBody(std::unique_ptr<Detail::RigidBodyState> state) : state_(std
 }
 
 /**
- * @brief Destroy the type-erased collision shape and native body after it is detached.
+ * @brief Release the cached pose and node after the native body is detached.
  */
 RigidBody::~RigidBody() = default;
 
@@ -75,11 +74,12 @@ const std::shared_ptr<Object3D>& RigidBody::Node() const noexcept {
 }
 
 /**
- * @brief Query the simulated center position in world units.
+ * @brief Query the simulated node origin in world units.
  * @return Body position in world units.
  */
 Vec3 RigidBody::Position() const noexcept {
-    return Detail::FromBullet(state_->native_->getWorldTransform().getOrigin());
+    return state_->bodies_ ? Detail::FromJolt(state_->bodies_->GetPosition(state_->id_))
+                           : state_->position_;
 }
 
 /**
@@ -87,7 +87,8 @@ Vec3 RigidBody::Position() const noexcept {
  * @return Linear velocity in world units per second.
  */
 Vec3 RigidBody::LinearVelocity() const noexcept {
-    return Detail::FromBullet(state_->native_->getLinearVelocity());
+    return state_->bodies_ ? Detail::FromJolt(state_->bodies_->GetLinearVelocity(state_->id_))
+                           : state_->velocity_;
 }
 
 /**
@@ -96,8 +97,7 @@ Vec3 RigidBody::LinearVelocity() const noexcept {
  */
 void RigidBody::SetLinearVelocity(Vec3 velocity) {
     RequireDynamic(*state_);
-    state_->native_->setLinearVelocity(Detail::ToBullet(velocity));
-    state_->native_->activate();
+    state_->bodies_->SetLinearVelocity(state_->id_, Detail::ToJolt(velocity));
 }
 
 /**
@@ -106,8 +106,7 @@ void RigidBody::SetLinearVelocity(Vec3 velocity) {
  */
 void RigidBody::ApplyImpulse(Vec3 impulse) {
     RequireDynamic(*state_);
-    state_->native_->applyCentralImpulse(Detail::ToBullet(impulse));
-    state_->native_->activate();
+    state_->bodies_->AddImpulse(state_->id_, Detail::ToJolt(impulse));
 }
 
 }  // namespace XOS::Nerion

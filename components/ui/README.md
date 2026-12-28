@@ -4,7 +4,9 @@
 
 各组件可配置的属性、专属事件、C++ 操作及 XML 绑定示例见[组件开发接口对照表](component-api.md)。安装 SDK、使用检查器和执行性能门槛测试见[候选版本验收](commercial-checks.md)。
 
-第一次使用可从 [应用模板、组件扩展和 Studio](developer-tools.md) 开始。
+产品方向、六阶段开发顺序、跨平台验证范围及当前进度见[桌面 UI 商用目标](product-goals.md)。
+
+第一次使用可从 [应用模板、组件扩展和 Studio](developer-tools.md) 开始。查看[虚拟表格](component-api.md#虚拟表格)可直接运行百万行 C++ 示例和等价的 XML 声明。需要展示目录和多列数据时，参见[虚拟树表](component-api.md#虚拟树表)。
 
 - `backend` 提供窗口、输入和显示等跨平台接口。`backend/platform` 保存 AppKit、Win32、X11 和 Wayland 的系统实现。
 - `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器位于 `view/controller/container`。对话框、弹出层、菜单、消息框、文件选择器和颜色选择器位于 `view/x`。基础控件位于 `view/controller/basic`，富文本、编辑器和其他复合控件位于 `view/controller/ext`。
@@ -622,7 +624,7 @@ int main() {
 
 ### 标签省略与链接
 
-单行 `Label` 宽度不足时默认显示省略号，`text-overflow="clip"` 可改为裁剪。需要多行时设置 `wrap="true"`。省略只影响绘制，`GetText()` 仍返回完整文本。
+单行 `Label` 宽度不足时默认显示省略号，`text-overflow="clip"` 可改为裁剪。文件列表可用 `text-overflow="filename"` 或 `SetTextOverflow(Label::TextOverflow::FILENAME)` 在省略号后保留最多八位的字母数字扩展名。需要多行时设置 `wrap="true"`。省略只影响绘制，`GetText()` 仍返回完整文本。
 
 ```xml
 <Flex gap="8">
@@ -837,11 +839,13 @@ const auto result = chart.SetData({
 
 普通 `Button` 支持 `svg-icon-src`、内嵌 `svg-icon` 和位图 `icon-src`。使用 `icon-position="leading"` 或 `"trailing"` 选择图标位置，使用 `icon-size` 和 `icon-gap` 控制尺寸和间距。默认保留素材颜色，单色图标可用 `icon-color` 跟随主题，用 `original` 恢复原色。纯图标按钮可省略文字并设置 `accessibility-label`。
 
+省略 `icon-size` 时，带文字的按钮会随字号调整图标。13 个逻辑像素的文字默认配 12 个逻辑像素的图标。纯图标按钮独立计算大小。显式数值优先，0 隐藏图标。用 `icon-size="auto"`、`Builder::Button().AutoIconSize()` 或 `button.SetIconSize(std::nullopt)` 恢复自动尺寸。错误值会保留原来的尺寸。
+
 设置 `borderless="true"` 或调用 `button.SetBorderless()` 可隐藏常态背景、边框、浮雕和阴影，保留悬停、按下和键盘焦点反馈。调用 `button.SetBorderless(false)` 恢复原来的装饰。内置 `icon` 由 Skia 直接绘制，默认跟随文字颜色，可用 `back`、`forward`、`up`、`down`、`check`、`share`、`more`、`search`、`calendar`、`minimize`、`maximize`、`restore`、`close`，用 `none` 清除。只显示图标或只显示文字时不会预留图文间距。
 
 ```xml
 <Button borderless="true" icon="share" text="分享" font-size="13" transition="desktop"
-        icon-size="16" icon-gap="6" padding-horizontal="10" padding-vertical="5"/>
+        icon-gap="6" padding-horizontal="10" padding-vertical="5"/>
 <Button borderless="true" icon="more" accessibility-label="更多"
         width="30" height="30" icon-size="16" padding="5"/>
 <Button borderless="true" text="编辑" font-size="13" padding="6"/>
@@ -850,7 +854,7 @@ const auto result = chart.SetData({
 ```cpp
 namespace UI = XOS::UI::Builder;
 auto share = UI::Button("分享").Borderless().Icon("share").FontSize(13)
-    .IconSize(16).IconGap(6).PaddingHorizontal(10).PaddingVertical(5);
+    .IconGap(6).PaddingHorizontal(10).PaddingVertical(5);
 auto more = UI::Button().Borderless().Icon("more").IconSize(16)
     .Padding(5).Width(30).Height(30).Attr("accessibility-label", "更多");
 ```
@@ -863,7 +867,7 @@ auto more = UI::Button().Borderless().Icon("more").IconSize(16)
 
 ```xml
 <Button text="Search" svg-icon-src="search.svg" icon-color="@color/ink"
-        icon-size="14" icon-gap="6" raised="true" corner-radius="8"
+        icon-gap="6" raised="true" corner-radius="8"
         border-width="1px" border-color="@color/line"
         hover-border-color="@color/thumb" pressed-border-color="@color/focus"
         disabled-border-color="@color/line" />
@@ -1083,6 +1087,8 @@ options.factory_ = &factory;
 </StackedView>
 ```
 
+`Alert::Show(app, owner, "已保存")` 打开单按钮提示。需要二次确认时可传入 `AlertOptions`。设置 `kind_ = AlertKind::DANGER` 后，焦点默认在取消按钮上。只有收到 `Alert::Result::PRIMARY` 才执行不可撤销操作。提示文本随窗口宽度换行，长正文支持滚动。可通过语言资源 `ui.alert.ok` 和 `ui.alert.cancel` 提供默认按钮文字。
+
 `Dialog::Open()` 接收 XML 或 C++ 构建的任意视图树，用于定制表单和弹窗。`MessageBox::Show()` 默认显示单按钮 Alert，也可以指定多个操作、初始焦点、Esc 对应的操作和主题。关闭回调在原生窗口释放且所属窗口恢复输入后收到按钮索引，关闭按钮直接关窗时收到 `std::nullopt`。捕获阶段的 `key-command` 事件通过 `ViewEvent::GetValue()` 提供 `TextCommand`，自定义组件可以调用 `PreventDefault()` 接管按键。
 
 `ComboBox` 的下拉列表复用 `ListView`，只创建视口附近的选项。`items` 用 `|` 分隔，包含任意字符的选项可以通过 `SetItems()` 传入。`selected-index` 从零开始，`-1` 表示显示 `placeholder`。方向键、Home 和 End 移动高亮，Enter、空格或点击选项提交选择。Esc、Tab、窗口失焦、点击外部或锚点滚出视口都会关闭弹出层。`on-selection-changed` 携带索引字符串，也可以使用类型化的 `SetOnSelectionChanged()`。`SetOptionsSize()` 和 `SetOptionRowHeight()` 可调整已经展开的列表，保留键盘焦点及高亮。下拉宽度为 `0` 时跟随输入栏。
@@ -1097,7 +1103,9 @@ options.factory_ = &factory;
 
 `ComboBox` 通过 `Popup::OpenToolWindow()` 使用单独的原生下拉窗口。AppKit 使用无激活工具面板，Win32 使用无激活工具窗口，X11 使用 override-redirect 窗口，Wayland 使用 xdg-shell v3 的 `xdg_popup`。菜单仍由 Skia 绘制，键盘焦点保留在触发控件。旧版 xdg-shell 和无原生窗口的测试宿主使用同窗弹层。
 
-下拉框和菜单展开时，面板立即出现，内容在 110 ms 内淡入。选项的悬停高亮使用 75 ms 缓动。动画复用平台帧回调和原生重绘路径，选项从第一帧就能操作。macOS 和 Windows 会读取系统减少动态效果设置。也可以用 `popup-animation="false"`、`ComboBox::SetPopupAnimationEnabled(false)` 或 `MenuStyle::animate_ = false` 关闭。
+`MenuWindow::Open(anchor, items)` 继承宿主窗体的外观、对比度和减少动态效果偏好。传入第四个参数 `MenuStyle` 可覆盖样式。方向键上下移动高亮，并跳过分隔线和禁用项。Home 和 End 直达首尾。Enter 选中当前项，Escape 关闭当前层。向右进入子菜单，向左返回上一级，从右到左排版时方向相反。关闭菜单后继续在原控件输入。
+
+下拉框和菜单展开时，面板立即出现，内容在 144 ms 内淡入。选项的悬停高亮使用 75 ms 缓动。动画复用平台帧回调和原生重绘路径，选项从第一帧就能操作。macOS 和 Windows 会读取系统减少动态效果设置。也可以用 `popup-animation="false"`、`ComboBox::SetPopupAnimationEnabled(false)` 或 `MenuStyle::animate_ = false` 关闭。
 
 `ComboBox` 可用 `popup-gap` 指定触发器与弹出面板之间的距离，单位为逻辑像素。WorkBench 预设使用 3 px，面板在屏幕边缘翻转时沿用同一距离。多级菜单可通过 `MenuStyle::gap_` 设置首层间距。
 
@@ -1118,9 +1126,21 @@ auto picker = FilePickerWindow::OpenFiles(
 
 启动目录省略时使用当前工作目录。后缀支持 `png`、`.PNG` 和 `*.tar.gz` 等写法，也会约束用户手输的路径。确认、取消、Esc 和关窗都会在父窗口恢复输入后回调一次。确认返回绝对路径，取消或关窗返回 `std::nullopt`。
 
-`FilePickerWindow::Open()` 支持单文件、文件夹、保存路径和自定义筛选菜单。设置 `FilePickerOptions::locale_` 为 `zh-CN` 或 `en` 可以覆盖应用语言。窗口默认使用系统标题栏和窗体边缘，客户区跟随系统深浅色与强调色。目录和所选图片的缩略图在后台读取，文件列表用虚拟行。多个窗口可共用 `FilePickerOptions::places_` 保存书签和最近位置。
+`FilePickerWindow::Open()` 支持单文件、文件夹、保存路径和自定义筛选菜单。设置 `FilePickerOptions::locale_` 为 `zh-CN` 或 `en` 可以覆盖应用语言。窗口默认尺寸为 960 × 560，最小为 790 × 416。默认将标题栏与工具栏合并。macOS 保留 AppKit 窗框和原生窗口按钮，Windows 使用右上角关闭按钮和 Win32 圆角遮罩。X11 由客户端绘制标题栏，Wayland 根据合成器协商结果切换系统或客户端装饰。窗口默认跟随系统深浅色，设置 `options.dark_ = true` 可固定为中性黑，`false` 为纸白配蓝色主按钮。
 
-组件展台的 `FilePickerWindow` 可以预览。交互测试入口为 `xmake run ui_tests --file-picker`，原生测试入口为 `xmake run ui_tests --native-file-picker`，Linux 可追加 `x11` 或 `wayland`。
+点击当前目录可编辑路径。在搜索框按 ↓ 进入结果，在首项按 ↑ 返回搜索框。按 Esc 先清除搜索。列表中的 ← 和 → 分别返回上级和进入文件夹。工具栏可收起预览，排序时保留选择。原生窗口在后台读取目录和图片。虚拟列表仅为已挂载行请求小图，当前目录最多缓存 64 项。独立创建的同步预览使用本地读取。多个窗口可共用 `FilePickerOptions::places_` 保存书签和最近位置。
+
+使用 `xmake run ui_gallery --component FilePickerWindow --open --dark --locale zh-CN` 预览黑色文件选择器。将 `--dark` 换成 `--light` 可预览浅色。交互测试入口为 `xmake run ui_tests --file-picker`，原生测试入口为 `xmake run ui_tests --native-file-picker`，Linux 可追加 `x11` 或 `wayland`。
+
+### 颜色选择器
+
+`ColorPickerWindow::Open()` 使用所属窗口的模态生命周期。`CreateContent()` 可嵌入其他界面，建议使用 `GetContentSize()` 返回的尺寸。预览回调仅在有效颜色发生变化时触发。应用后完成回调收到 `SkColor`，取消后收到 `std::nullopt`。如果预览直接改动文档，调用方应在取消时恢复原色。
+
+输入框和复制操作使用 `#RRGGBB` 或 `#RRGGBBAA`。六位输入保留原有透明度，八位输入的最后两位指定透明度。框架属性仍用 `ColorPickerWindow::FormatHex()` 输出 `#RRGGBB` 或 `#AARRGGBB`。
+
+R、G、B、A 分别接受 0 到 255 的整数，按 ↑ 或 ↓ 微调一个单位。Tab 切换输入框。色相滑轨的方向键每次移动 1°，不透明度滑轨每次移动一个百分点。点击「还原」恢复打开时的颜色，输入错误期间保留最后一次有效预览。
+
+可用 `xmake run ui_gallery --component ColorPickerWindow --open --light --locale zh-CN` 预览，深色模式使用 `--dark`。交互测试入口为 `xmake run ui_tests --color-picker`。
 
 ### 虚拟树
 
@@ -1840,6 +1860,12 @@ X11 在同类焦点边界重置 XIM。Wayland 本地 XKB Compose 将未完成的
 三个桌面系统都先合并窗口的重绘请求，再进入平台绘制入口。macOS 通过 `common/thread/backend/apple/run-loop.h` 接入 AppKit 主循环，CPU 和 Metal 均在 `updateLayer` 中执行布局、Skia 绘制及提交。Win32 使客户区失效后在 `WM_PAINT` 中绘制。X11 将请求放入本地 Expose 队列，与原生暴露事件同批处理。Wayland 的合成器帧回调唤醒宿主事件循环，事件循环在该批协议事件处理完毕后处理申报的重绘。显示信号可以为动画和重绘调度提供节拍，尺寸变化可以直接请求原生绘制。 [Xlib 事件队列](https://www.x.org/docs/X11/xlib.pdf#page=227) · [Wayland 表面帧回调](https://wayland.freedesktop.org/docs/html/apa.html)
 
 获取绘制表面期间收到尺寸变化或关闭通知时，共用绘制流程会释放这次获取的帧资源。待绘制的最新尺寸由下一次原生绘制处理。`xmake run ui_tests` 模拟获取表面期间的 1× 到 1.5× 变化，检查旧帧跳过布局与绘制，以及下一帧使用一致的逻辑视口和物理尺寸。
+
+### 运行中调整显示缩放
+
+应用统一使用逻辑尺寸。普通控件、XML 布局、虚拟列表和 [GridView](component-api.md#虚拟网格) 由 UI 模块跟踪系统变化。调整显示缩放或把窗口拖到另一台显示器时，无需重建窗口、重载 XML、监听系统消息或手动乘以 DPI。用户的浏览器页面缩放由浏览器保留。
+
+自绘回调收到的画布已应用逻辑到物理像素的变换。自管位图时，可在绘制中用 `GetCanvasMetrics()` 取得目标密度和像素尺寸。窗口预绘制期间 `Window::GetMetrics()` 返回正在准备的几何，其他时候查询原生窗口。外部渲染器自行维护的纹理和交换链仍由接入方按本帧尺寸更新。可用 `WindowMetrics::MatchesFrame` 判断像素、逻辑尺寸与缩放是否匹配。详见[运行中显示缩放验收](commercial-checks.md#运行中显示缩放)。
 
 已打开的窗口会随系统缩放设置刷新。Win32 响应 `WM_DPICHANGED` 并应用系统建议的窗口尺寸，AppKit 响应 backing 属性变化，Wayland 跟随合成器给出的每表面分数比例，并保留 xdg-shell 规定的逻辑尺寸。合成器缺少分数缩放或 viewport 扩展时，继续使用整数输出比例。X11 订阅根窗口的 `RESOURCE_MANAGER`，在 `Xft.dpi` 变化后更新布局、输入坐标、屏幕信息和窗口最小及最大尺寸约束。X11 的物理窗口尺寸由窗口管理器控制。独立 Xvfb 上的 `xmake run ui_tests --native-x11-dpi` 可验证整窗重排和输入坐标。 [Win32 DPI 通知](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged) [GNOME 的 X11 DPI 发布逻辑](https://browse.dgit.debian.org/gnome-settings-daemon.git/tree/plugins/xsettings/gsd-xsettings-manager.c)
 

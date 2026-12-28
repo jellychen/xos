@@ -1,0 +1,89 @@
+{
+  "examples": [],
+  "groups": {
+    "alternating": {
+      "accepted": 8,
+      "exact": 18,
+      "poles": 68,
+      "rejected": 10,
+      "rows": 18
+    },
+    "bezier": {
+      "accepted": 2858,
+      "exact": 2858,
+      "poles": 66795,
+      "rows": 2858
+    },
+    "constant": {
+      "accepted": 2857,
+      "exact": 2857,
+      "poles": 96370,
+      "rows": 2857
+    },
+    "line": {
+      "accepted": 2857,
+      "exact": 2857,
+      "poles": 33110,
+      "rows": 2857
+    },
+    "polynomial": {
+      "accepted": 2857,
+      "exact": 2857,
+      "poles": 100149,
+      "rows": 2857
+    },
+    "prune": {
+      "accepted": 2857,
+      "exact": 2857,
+      "poles": 66675,
+      "rows": 2857
+    },
+    "rational": {
+      "accepted": 2857,
+      "exact": 2857,
+      "poles": 96983,
+      "rows": 2857
+    },
+    "repeat": {
+      "accepted": 3,
+      "exact": 18,
+      "poles": 12,
+      "rejected": 15,
+      "rows": 18
+    },
+    "short": {
+      "accepted": 3,
+      "exact": 18,
+      "poles": 12,
+      "rejected": 15,
+      "rows": 18
+    },
+    "stationary": {
+      "accepted": 2857,
+      "exact": 2857,
+      "poles": 66961,
+      "rows": 2857
+    },
+    "unequal": {
+      "accepted": 10,
+      "exact": 18,
+      "poles": 80,
+      "rejected": 8,
+      "rows": 18
+    },
+    "zero": {
+      "accepted": 3,
+      "exact": 18,
+      "poles": 12,
+      "rejected": 15,
+      "rows": 18
+    }
+  },
+  "rows": 20090,
+  "sha256": {
+    "input": "3fc405a11866e085515b0ad5ff109bcd99fa6c43282aa6e67ab1ce0e41ce9ff7",
+    "parallel": "f9f5b9a596d04ccda143e5d1ff0f109c875e5d5b9652b9a149259567c523bcea",
+    "serial": "f9f5b9a596d04ccda143e5d1ff0f109c875e5d5b9652b9a149259567c523bcea",
+    "smlib": "f9f5b9a596d04ccda143e5d1ff0f109c875e5d5b9652b9a149259567c523bcea"
+  }
+}

@@ -1,0 +1,5 @@
+target("system-fonts")
+    add_files("../apple/files.mm")
+    add_mxxflags("-fobjc-arc", {force = true})
+    add_frameworks("CoreText", "Foundation", {public = true})
+target_end()

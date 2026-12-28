@@ -28,7 +28,7 @@ Checks the conical semi-angle limits used by the STEP geometry reader.
 - **参数**　`angle` Signed angle in radians, positive for an increasing radius.
 - **返回**　False for a cylinder, plane or nonfinite value.
 
-**内核调用**　[step-shell-writer.cc L408](../../../solid/io/step-shell-writer.cc#L408)
+**内核调用**　[step-shell-writer.cc L414](../../../solid/io/step-shell-writer.cc#L414)
 
 ```cpp
 ValidConeAngle(angle);

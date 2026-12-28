@@ -20,11 +20,11 @@ MenuStyle MenuStyle::FromAppearance(WindowAppearance appearance) noexcept {
     style.accent_     = GetDesktopMarkColor(appearance);
     style.animate_    = !appearance.reduced_motion_;
     if (appearance.dark_) {
-        style.background_    = 0xFF303136;
-        style.border_        = appearance.increased_contrast_ ? 0xFFA5A8B2 : 0xFF555762;
-        style.hover_         = appearance.increased_contrast_ ? 0xFF375D91 : 0xFF385B87;
-        style.text_          = 0xFFF2F2F6;
-        style.disabled_text_ = 0xFFB5B7C2;
+        style.background_    = 0xFF202020;
+        style.border_        = appearance.increased_contrast_ ? 0xFFA5A8B2 : 0xFF484848;
+        style.hover_         = appearance.increased_contrast_ ? 0xFF375D91 : 0xFF323D54;
+        style.text_          = 0xFFF4F4F4;
+        style.disabled_text_ = 0xFF989898;
     } else {
         if (appearance.increased_contrast_) style.hover_ = 0xFF9CC9FF;
         style.border_ = appearance.increased_contrast_ ? 0xFF777B87 : 0xFFD4D7DF;

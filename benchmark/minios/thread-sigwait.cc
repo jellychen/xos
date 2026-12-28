@@ -112,11 +112,20 @@ void CrossProcess() noexcept {
     if (raise(SIGUSR2)) {
         _exit(72);
     }
+    /*
+     * Do not charge the child's startup and isolation check to the signal
+     * deadline. The sender still sleeps for one millisecond after publication.
+     */
+    int ready[2]{};
+    if (pipe(ready)) {
+        _exit(235);
+    }
     const auto child = fork();
     if (!child) {
         Pending(SIGUSR2, false);
         const timespec pause{0, 1000000};
-        if (nanosleep(&pause, nullptr) || sigqueue(getppid(), SIGRTMIN, {.sival_int = 42}) ||
+        if (close(ready[0]) || write(ready[1], "r", 1) != 1 || close(ready[1]) ||
+            nanosleep(&pause, nullptr) || sigqueue(getppid(), SIGRTMIN, {.sival_int = 42}) ||
             raise(SIGUSR1)) {
             _exit(73);
         }
@@ -127,10 +136,49 @@ void CrossProcess() noexcept {
     siginfo_t      info{};
     const timespec limit{0, 20000000};
     sigset_t       receive{};
-    if (child < 0 || sigemptyset(&receive) || sigaddset(&receive, SIGRTMIN) ||
-        sigtimedwait(&receive, &info, &limit) != SIGRTMIN || info.si_value.sival_int != 42 ||
-        info.si_pid != child || info.si_code != SI_QUEUE) {
+    char           token{};
+    if (child < 0 || close(ready[1]) || read(ready[0], &token, 1) != 1 || token != 'r' ||
+        close(ready[0]) || sigemptyset(&receive) || sigaddset(&receive, SIGRTMIN)) {
+        _exit(231);
+    }
+
+    /*
+     * Keep the original deadline and distinguish a missed wakeup from a
+     * wrong sender or payload, including when the host is under contention.
+     */
+    timespec start{}, finish{};
+    if (clock_gettime(CLOCK_MONOTONIC, &start)) {
+        _exit(236);
+    }
+    const int received = sigtimedwait(&receive, &info, &limit);
+    if (received == -1) {
+        if (errno != EAGAIN) {
+            _exit(232);
+        }
+        if (clock_gettime(CLOCK_MONOTONIC, &finish) ||
+            (finish.tv_sec - start.tv_sec) * 1000000000LL + finish.tv_nsec - start.tv_nsec <
+                limit.tv_nsec) {
+            _exit(237);
+        }
+
+        /*
+         * A late sender still fails. Distinguish a genuine expiration with a
+         * queued signal from loss or abnormal termination before the send.
+         */
+        int            status{};
+        const timespec immediate{};
+        if (waitpid(child, &status, 0) != child || !WIFSIGNALED(status) ||
+            WTERMSIG(status) != SIGUSR1 || sigtimedwait(&receive, &info, &immediate) != SIGRTMIN ||
+            info.si_pid != child || info.si_code != SI_QUEUE || info.si_value.sival_int != 42) {
+            _exit(238);
+        }
         _exit(75);
+    }
+    if (received != SIGRTMIN || info.si_code != SI_QUEUE) {
+        _exit(233);
+    }
+    if (info.si_value.sival_int != 42 || info.si_pid != child) {
+        _exit(234);
     }
     int status = 0;
     if (waitpid(child, &status, 0) != child || !WIFSIGNALED(status) ||

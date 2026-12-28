@@ -43,7 +43,7 @@ Indices refer to the exact input snapshot. Short but nonzero edges are warnings.
 
 ## 函数索引
 
-- [`operator bool`](#h92) · [`Agreement`](#cc26) · [`Recheck`](#cc98)
+- [`operator bool`](#h92) · [`Agreement`](#cc28) · [`RecheckFaces`](#cc124)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -66,11 +66,11 @@ Tests whether every requested check passed.
 auto converted = self.operator bool();
 ```
 
-<a id="cc26"></a>
+<a id="cc28"></a>
 
 ### `XOS::TS::Solid::Agreement`
 
-文件内部 · [inspection.cc L26](../../../solid/topo/inspection.cc#L26)
+文件内部 · [inspection.cc L28](../../../solid/topo/inspection.cc#L28)
 
 ```cpp
 bool Agreement(const Boundary& shell,
@@ -88,28 +88,28 @@ Evaluates edge-curve agreement at both ends and the midpoint as in SolidCore.
 - **参数**　`within` Set to false for a failed sample or insufficient rail tolerance.
 - **返回**　False when a sample cannot be evaluated.
 
-**内核调用**　[inspection.cc L182](../../../solid/topo/inspection.cc#L182)
+**内核调用**　[inspection.cc L259](../../../solid/topo/inspection.cc#L259)
 
 ```cpp
 Agreement(*this, i, report, limit, within);
 ```
 
-<a id="cc98"></a>
+<a id="cc124"></a>
 
-### `XOS::TS::Solid::Recheck`
+### `XOS::TS::Solid::RecheckFaces`
 
-文件内部 · [inspection.cc L98](../../../solid/topo/inspection.cc#L98)
+文件内部 · [inspection.cc L124](../../../solid/topo/inspection.cc#L124)
 
 ```cpp
-bool Recheck(const Boundary& shell);
+std::vector<PlanarFace> RecheckFaces(const Boundary& shell);
 ```
 
-Builds a new shell from the original oriented loops without using cached results.
+Recovers directed planar loops without using cached triangulation.
 - **参数**　`shell` Boundary after topology and geometry checks.
-- **返回**　True for a complete positive-volume, separated planar shell.
+- **返回**　Oriented face records in boundary order.
 
-**内核调用**　[inspection.cc L191](../../../solid/topo/inspection.cc#L191)
+**内核调用**　[inspection.cc L274](../../../solid/topo/inspection.cc#L274)
 
 ```cpp
-Recheck(*this);
+RecheckFaces(*this);
 ```

@@ -47,7 +47,7 @@ Joins either end of two spatial splines while preserving the first input directi
 - **参数**　`tolerance` Positive maximum distance between meeting endpoints.
 - **返回**　Merged spline or no value when neither orientation is compatible.
 
-**测试调用**　[solid-patch-test.cc L2452](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2452)
+**测试调用**　[solid-patch-test.cc L2472](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2472)
 
 ```cpp
 JoinCurves(first, near, 1.e-5);
@@ -68,7 +68,7 @@ Joins ordered planar Bezier pieces with knot widths proportional to endpoint spe
 - **参数**　`tolerance` Maximum displacement at corresponding parameters.
 - **返回**　Joined spline and displacement bound or no value on incompatible input.
 
-**测试调用**　[solid-patch-test.cc L2476](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2476)
+**测试调用**　[solid-patch-test.cc L2496](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2496)
 
 ```cpp
 JoinBezierPieces({}, 0.);
@@ -89,7 +89,7 @@ Orders loose pieces into smooth chains and joins each one independently.
 - **参数**　`tolerance` Endpoint matching and reconstruction tolerance.
 - **返回**　Every input exactly once with traversal senses and optional joined curves.
 
-**测试调用**　[solid-patch-test.cc L2469](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2469)
+**测试调用**　[solid-patch-test.cc L2489](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2489)
 
 ```cpp
 JoinBezierChains(loose, 1.e-9);

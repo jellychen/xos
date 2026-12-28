@@ -83,7 +83,12 @@ static_assert(sizeof(WideLineUniforms) == 128);
  * @return True when the quad shader preserves all coverage and depth inputs of this stroke.
  */
 [[nodiscard]] inline bool WideLineUsesIndependentQuad(const Draw& draw) noexcept {
-    return !draw.WideLineSettings().dashed_ && !draw.geometry_->WideLineHasJoins() &&
+    const auto& style = draw.WideLineSettings();
+    if (style.dashed_ || draw.geometry_->WideLineHasJoins()) {
+        return false;
+    }
+    // Compact strokes clip and project both endpoints, including varying Z and W.
+    return (style.compact_ && style.antialias_ && !style.world_units_ && !style.vertex_colors_) ||
            WideLineCanUseQuad(draw);
 }
 
@@ -114,7 +119,7 @@ static_assert(sizeof(WideLineUniforms) == 128);
                            (unsigned(!draw.Material().fog_) << 6) |
                            (unsigned(WideLineCanUseQuad(draw)) << 7) |
                            (unsigned(!draw.geometry_->WideLineHasJoins()) << 8) |
-                           (unsigned(singleSample) << 9);
+                           (unsigned(singleSample) << 9) | (unsigned(style.compact_) << 10);
     const float width = style.world_units_ ? style.width_ : style.width_ * pass.pixel_ratio_;
     return {
         ShiftClip(draw.transform_, pass.clip_shift_),

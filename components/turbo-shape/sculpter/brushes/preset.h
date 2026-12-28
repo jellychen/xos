@@ -355,6 +355,13 @@ struct Preset {
      * @brief Starting intensity as a fraction of full pressure.
      */
     double strength_;
+
+    /**
+     * @brief Default step in percent of brush radius, and tablet response switches.
+     */
+    int  spacing_           = 20;
+    bool pressure_strength_ = true;
+    bool pressure_radius_   = false;
 };
 
 /**
@@ -369,6 +376,20 @@ struct Preset {
  * @return Borrowed static descriptor or null if unknown.
  */
 [[nodiscard]] const Preset* FindPreset(std::string_view name) noexcept;
+
+/**
+ * @brief Identify brushes that need an established stroke tangent.
+ * @param tool Active brush.
+ * @return True if an isolated press must not change geometry.
+ */
+[[nodiscard]] bool RequiresMotion(Tool tool) noexcept;
+
+/**
+ * @brief Identify tools whose preview depends on the starting mesh and latest handle.
+ * @param tool Active brush.
+ * @return True for absolute drags.
+ */
+[[nodiscard]] bool IsAnchored(Tool tool) noexcept;
 
 }
 

@@ -97,6 +97,24 @@ void Switch::SetToggleAnimationEnabled(bool enabled) noexcept {
 void Switch::Activate() {
     const float from = GetThumbPosition();
     CheckBox::Activate();
+    AnimateThumb(from);
+}
+
+/**
+ * @brief Continue a rebuilt switch without firing its activation callback.
+ * @param previous Outgoing switch, borrowed only for its presentation sample.
+ */
+void Switch::TransitionFrom(const Switch& previous) {
+    if (previous.displayed_) {
+        AnimateThumb(*previous.displayed_);
+    }
+}
+
+/**
+ * @brief Start or reverse thumb and track interpolation at a displayed position.
+ * @param from Last visual position, independent of the new logical value.
+ */
+void Switch::AnimateThumb(float from) {
     if (const auto id = std::exchange(toggle_animation_, 0)) {
         CancelAnimation(id);
     }
@@ -105,6 +123,7 @@ void Switch::Activate() {
         GetWindowAppearance().reduced_motion_) {
         return;
     }
+    displayed_        = from;
     thumb_position_   = from;
     animation_target_ = IsChecked();
     const auto duration =
@@ -144,6 +163,7 @@ void Switch::DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const {
     SkPaint paint;
     paint.setAntiAlias(true);
     const auto position = GetThumbPosition();
+    displayed_          = position;
     const auto offColor = off_track_color_.value_or(GetIndicatorBorderColor());
     if (position > 0 && position < 1) {
         const auto off = SkColor4f::FromColor(offColor);

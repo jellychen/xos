@@ -1,5 +1,7 @@
 # 桌面 UI 候选版本验收
 
+[桌面 UI 商用目标](product-goals.md)列出各阶段的交付范围、体验要求与平台矩阵。以下命令用于收集验收证据。
+
 在仓库根目录执行以下命令。先按 [README](README.md) 配置 Xmake 和项目使用的 Skia、Abseil、Expat 等依赖。记录操作系统、桌面合成器、GPU、驱动、显示刷新率、缩放以及构建选项。每套发布配置都要独立验证。
 
 ## 安装与接口检查
@@ -109,6 +111,90 @@ Windows 额外检查私有提交量、内核句柄、GDI 对象和 USER 对象�
 
 高刷验收在对应显示器上分别追加 `--target-hz 120` 和 `--target-hz 144`，配合 `--native --verify-performance`。稳定性测试要求整个测量期间系统报告的刷新率与目标相差不超过 1 Hz，每秒由显示时钟驱动的提交数达到目标的 95%，并同时满足原有长帧和绘制耗时限制。额外的缩放重绘不计入提交速率。该指标仅测量应用提交，实际屏幕呈现仍需合成器或硬件采样。
 
+## 通知和导航回归
+
+构建并运行默认交互检查，再逐个验证指定预览先在原生窗口提交，随后工作台切回 Controls 执行菜单与尺寸测试。检查日志里的示例名和实际渲染器。Notification 示例仅展示入口，自动测试不发送系统通知。
+
+```sh
+xmake build ui_tests ui_gallery
+xmake run ui_tests
+xmake run ui_gallery --locale en --check
+xmake run ui_gallery --locale zh-CN --check
+for sample in Tooltip Toast Notification SegmentedControl Breadcrumb
+do
+  xmake run ui_gallery --smoke --component "$sample" --light --locale zh-CN
+  xmake run ui_gallery --smoke --component "$sample" --cpu --dark --locale zh-CN
+done
+```
+
+在已配置应用标识的桌面测试程序里分别验证前台、后台、未授权、拒绝和允许状态。逐项记录系统是否受理、用户是否看到提示、回退后能否操作。Linux 额外测试通知服务不可用和不带 GIO 的构建。通知自动消失时检查是否影响正在输入的内容。用 Tab 聚焦卡片按钮，按 Esc 验证原焦点恢复，悬停时检查倒计时暂停，随后移开验证剩余时间。
+
+## 共享模型与拖放
+
+```sh
+xmake run ui_update_tests --benchmark
+xmake run ui_gallery --smoke --component Models --locale zh-CN --light
+xmake run ui_gallery --smoke --component Models --locale zh-CN --cpu --dark
+```
+
+检查百万行首次读取次数、视口外刷新、排序与删除后的 ID、历史失效、编辑器快捷键、菜单动态禁用及异步响应乱序。`model-move-100k` 测打乱顺序的十万行里移动单行，`model-select-shuffled-100k` 测重复全选。保留输出、配置与机器信息。时间用于相同环境下的对照。
+
+示例在有桌面坐标的后端按无障碍行边界向窗口宿主回放拖放和快捷键，并等待更新帧。需要真实按下序列的合成器使用等价移动命令。跨窗口自动用例采用内存窗口和模拟合成器回调。人工验收时在两个真实窗口中绑定同一模型与拖放组，覆盖不同缩放、重叠窗口、移出后松手、Esc、关闭目标、滚动边缘和拖放中收到新数据。检查预览能清除，提交只发生一次，撤销、重做及读屏位置与 ID 一致。
+
+## 虚拟表格
+
+```sh
+xmake run ui_update_tests --benchmark
+xmake run ui_update_tests --parity
+xmake run ui_gallery --smoke --component TableView --locale zh-CN --light
+xmake run ui_gallery --smoke --component TableView --locale zh-CN --cpu --dark
+xmake run ui_gallery --smoke --component TableView --locale en --dark
+xmake run ui_gallery --smoke --component TableView --locale en --cpu --light
+```
+
+- 百万行、4096 列，列宽 100，行高 24，表头高 32，冻结首列。320 × 240 视口首帧取 36 格，重复绘制 0 次取数，向下滚 1 行新增 4 次，远距离跳转最多保留 40 格。检查部分行列裁切、最末行列、反向文字布局和缩窗时的冻结列降级。
+- 运行编辑、取消、输入错误、剪贴板延迟、带引号的批量粘贴、缩窗草稿保留和辅助行 ID 失效测试。真实桌面提交后，再经宿主触发排序、范围选择、编辑、筛选并检查更新帧。另用系统输入法、桌面剪贴板和读屏软件人工复核。
+- 单独记录 `table-redraw-1m`、`table-step-1m`、`table-jump-1m`。三项使用 320 × 180 离屏 CPU 表格和短数字，统计滚动加绘制及测试线程的普通 C++ 分配，不含系统合成或真实高刷节拍。渲染差异测试的 `table` 与 `table-scaled` 在单独测试表面主动读取像素，与原生正常绘制时的无回读检查分开记录。
+
+## 虚拟树表
+
+```sh
+xmake run ui_tests
+xmake run ui_update_tests --benchmark
+xmake run ui_update_tests --parity
+xmake run ui_gallery --smoke --component TreeTableView --locale zh-CN --light
+xmake run ui_gallery --smoke --component TreeTableView --locale zh-CN --cpu --dark
+xmake run ui_gallery --smoke --component TreeTableView --locale en --dark
+xmake run ui_gallery --smoke --component TreeTableView --locale en --cpu --light
+```
+
+- 检查[树表用例](../../benchmark/ui/tests/tree-table-tests.cc)的 100 万节点 × 4096 列视口、跳转、折叠和选区。固定种子逐步比较 1,200 次操作前后的行 ID、选中数量和旧行顺序。旧请求、无效层级、只读列与禁用行应拒绝操作，编辑校验失败时保留输入。
+- `tree-table-fold-1m` 切换含 999,999 个直接子项的根，`tree-table-gaps-1m` 切换 50 万个折叠目录中的一个。两者均不包含绘制，检查无文本读取。分别记录 `tree-table-redraw-1m` 和 `tree-table-jump-1m` 的 CPU 绘制和分配。短数字基准不代表复杂文本的成本。
+- 检查五档缩放与 BGRA、RGBA 两种格式下的树形引导线、图标、冻结列和选区。原生窗口需提交首帧以及折叠、键盘导航、重命名、排序后的更新帧。macOS 另跑 `xmake run ui_tests --native-appkit-accessibility`，检查原生层级、分支动作和旧行句柄。读屏软件的实际操作和每个平台的系统差异独立记录。
+
+## 运行中显示缩放
+
+组件调用方只设置逻辑值。以同一个窗口连续完成以下步骤，分别记录 CPU 和 GPU 结果。测试程序不得替用户修改系统缩放设置。
+
+1. 运行 `xmake run ui_tests`、`xmake run ui_motion_tests` 及 `xmake run ui_update_tests --benchmark`。离屏用例检查缩放通知与原生查询不同步、同物理尺寸换比例、相同逻辑尺寸换缓冲、分数缩放、表面申请中途变更、最小化后恢复、浏览器裁切、输入选区和无障碍通知。模拟通过只计入通用层。
+2. Windows 使用支持每显示器 DPI 的桌面。运行 `xmake run ui_tests --native-win32-window` 和 `xmake run ui_tests --native-win32-accessibility`，核对提交尺寸和实际窗口 DPI。用真实窗口在系统设置中依次调整 100%、125%、150%、175%、200% 并返回初始值。再跨不同 DPI 的显示器双向移动，覆盖贴靠、最大化、恢复、最小化、全屏、系统标题栏、自定义边框和玻璃窗。按 [WM_DPICHANGED 文档](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged) 检查建议矩形、消息内重入和实际客户区。
+3. macOS 运行 `ui_tests` 的 `--native-appkit-resize`、`--native-appkit-maximize`、`--native-appkit-ime-sessions`、`--native-appkit-popup`、`--native-appkit-web-view` 和 `--native-appkit-scroll-routing`。另在不同 backing scale 的显示器间移动。X11 在隔离显示服务器上更新 `Xft.dpi`。Wayland 分别覆盖合成器仅更新每表面的分数比例和整数比例回退。
+4. 比对每次提交的像素宽高、逻辑宽高、实际横纵比例、当前输出与原生客户区，结合桌面逐帧录像检查旧图放大、露底和闪白。输入中切换倍率，检查光标、候选框、选区、弹层、WebView 页面缩放、指针命中及辅助技术屏幕坐标。最后保持静止，确认没有持续重绘。
+
+## 虚拟网格
+
+```sh
+xmake run ui_update_tests --benchmark
+xmake run ui_update_tests --parity
+xmake run ui_gallery --component GridView --smoke --locale zh-CN --light
+xmake run ui_gallery --component GridView --smoke --locale zh-CN --cpu --dark
+xmake run ui_gallery --component GridView --smoke --locale en --dark
+xmake run ui_gallery --component GridView --smoke --locale en --cpu --light
+```
+
+- [网格回归](../../benchmark/ui/tests/grid-tests.cc)覆盖一百万项、首尾与空白、连续换列、缩放回切、半像素滚动、RTL、插删、拖放与撤销、选区、键盘和辅助功能。逐像素比较同一具名模板的 C++ 与 XML 输出。
+- `grid-redraw-1m` 验证重复绘制不取数，`grid-step-1m`、`grid-jump-1m` 和 `grid-resize-1m` 分别测单行滚动、跳转和换列。记录纯复用与带文字、圆角绘制两种工作量。像素对照用 1、1.125、1.25、1.5、2 倍和 BGRA、RGBA 两种格式，诊断读回仅用于测试。
+
 ## 组件像素回归
 
 先用待审核版本导出独立目录。固定语言为英语，保持相同的系统、字体和 Skia 配置，每个平台分别保存经人工审核的参考图。
@@ -118,7 +204,14 @@ ui_gallery --locale en --state-dir review/light
 ui_gallery --locale en --dark --state-dir review/dark
 ```
 
-每个主题包含 62 个示例的普通、悬停、按下、禁用、焦点预览，对应文件名尾部的 1 到 5。组合示例 Control states 的四列始终各自展示指定状态。静态内容可以在多种状态下保持相同。画布为 660 × 480 逻辑像素，导出倍率为 1.5。这里只检查 Skia 离屏预览，原生窗口、浏览器内容和真实输入仍需独立验收。
+73 个示例分别导出普通、悬停、按下、禁用和焦点预览，对应文件名尾部的 1 到 5。每套主题有 365 张图。Control states 的五列各自展示指定状态。分段控件、标签页、菜单栏和工具栏只突出一个操作项。静态内容可以在多种状态下保持相同。画布为 660 × 480 逻辑像素，导出倍率为 1.5。这里只检查 Skia 离屏预览，原生窗口、浏览器内容和真实输入仍需独立验收。
+
+实际交互复核覆盖以下场景。
+
+- 鼠标按住工具栏按钮并移出，再松开。按钮应恢复，命令不执行，布局不移动。
+- 用 Tab 进入分段控件和标签页，检查左右键、Home、End 以及从右向左布局。选中项被禁用后，Tab 应能进入其余可用项，进入时不改变当前值。
+- 用方向键切换同组单选按钮，其他组保持原值。用键盘打开折叠的路径菜单，回车应能直接选择首项。
+- 在表格选中多个单元格后切换窗口。失焦时保留选区并收起当前单元格轮廓，返回后恢复。虚拟列表获得焦点时不增加实例化行数。
 
 在 `release-check.py` 命令中追加 `--visual-reference approved --visual-output run-001`。参考目录需含 `light` 和 `dark` 两个子目录，输出使用新目录。若未提供参考，报告将标记跳过像素检查。也可单独执行下列命令复查一个主题。
 

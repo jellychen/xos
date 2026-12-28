@@ -30,6 +30,7 @@ Retains tensor evaluation scratch across local solves and interval reduction.
 | `Trace` | `UV bounds_` | Signed parameter limits and reconstructed first and last control points. |
 | `Trace` | `Point first_, last_` |  |
 | `LineSolver` | `const Surface& surface_` | 文件内部　 |
+| `LineSolver` | `const Detail::RollChart* chart_` | 文件内部　 |
 | `LineSolver` | `Detail::TensorEvaluator patch_` | 文件内部　 |
 | `LineSolver` | `Point origin_, direction_` | 文件内部　 |
 | `LineSolver` | `double scale_` | 文件内部　 |
@@ -45,10 +46,10 @@ Retains tensor evaluation scratch across local solves and interval reduction.
 ## 函数索引
 
 - [`IntersectSurfaceLine` 1](#h40) · [`IntersectSurfaceLine` 2](#h51) · [`IntersectSurfaceLine` 3](#h64) · [`IntersectSurfaceLine` 4](#h79) · [`Magnitude`](#cc42) · [`Same`](#cc52)
-- [`CurveMinimum`](#cc66) · [`Trace`](#cc89) · [`DropPoint`](#cc103) · [`Position`](#cc127) · [`Tangent`](#cc137) · [`LineSolver`](#cc155)
-- [`Solve`](#cc185) · [`Boundary`](#cc255) · [`Keep`](#cc273) · [`Endpoint`](#cc324) · [`ProjectEnd`](#cc363) · [`Edge`](#cc399)
-- [`Visit`](#cc474) · [`Reduce`](#cc518) · [`SnapToKnots`](#cc551) · [`DropIso`](#cc575) · [`SampleOverlap`](#cc636) · [`RefineExit`](#cc703)
-- [`DropBoundary`](#cc773) · [`StraightEdge`](#cc833) · [`Coincident`](#cc912) · [`Combine`](#cc942)
+- [`CurveMinimum`](#cc66) · [`Trace`](#cc89) · [`DropPoint`](#cc103) · [`Position`](#cc127) · [`Tangent`](#cc137) · [`LineSolver`](#cc156)
+- [`Solve`](#cc191) · [`Boundary`](#cc261) · [`Keep`](#cc279) · [`Endpoint`](#cc330) · [`ProjectEnd`](#cc369) · [`Edge`](#cc405)
+- [`Visit`](#cc480) · [`Reduce`](#cc524) · [`SnapToKnots`](#cc557) · [`DropIso`](#cc581) · [`SampleOverlap`](#cc642) · [`RefineExit`](#cc709)
+- [`DropBoundary`](#cc779) · [`StraightEdge`](#cc839) · [`Coincident`](#cc918) · [`Combine`](#cc948)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -56,7 +57,7 @@ Retains tensor evaluation scratch across local solves and interval reduction.
 
 ### `XOS::TS::Solid::IntersectSurfaceLine`
 
-头文件接口 · [surface-line.cc L1045](../../../solid/query/surface-line.cc#L1045) · [surface-line.h L40](../../../solid/query/surface-line.h#L40)
+头文件接口 · [surface-line.cc L1052](../../../solid/query/surface-line.cc#L1052) · [surface-line.h L40](../../../solid/query/surface-line.h#L40)
 
 ```cpp
 std::optional<LineIntersections> IntersectSurfaceLine(const Surface& surface,
@@ -68,7 +69,7 @@ Intersects a tensor over a UV rectangle, optionally bounding the line or firing 
 - **参数**　`query` Domain and line constraints, applied during the solve.
 - **返回**　Ordered hits, empty on a miss or absent on an invalid query.
 
-**测试调用**　[solid-patch-test.cc L6012](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6012)
+**测试调用**　[solid-patch-test.cc L6038](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6038)
 
 ```cpp
 IntersectSurfaceLine(s, request);
@@ -78,7 +79,7 @@ IntersectSurfaceLine(s, request);
 
 ### `XOS::TS::Solid::IntersectSurfaceLine`
 
-头文件接口 · [surface-line.cc L1062](../../../solid/query/surface-line.cc#L1062) · [surface-line.h L51](../../../solid/query/surface-line.h#L51)
+头文件接口 · [surface-line.cc L1069](../../../solid/query/surface-line.cc#L1069) · [surface-line.h L51](../../../solid/query/surface-line.h#L51)
 
 ```cpp
 bool IntersectSurfaceLine(const Surface& surface,
@@ -92,7 +93,7 @@ Reuses storage across constrained line queries.
 - **参数**　`result` Cleared before validating the request.
 - **返回**　True for a resolved query, including a miss.
 
-**测试调用**　[solid-patch-test.cc L6017](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6017)
+**测试调用**　[solid-patch-test.cc L6043](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6043)
 
 ```cpp
 IntersectSurfaceLine(s, request, result);
@@ -102,7 +103,7 @@ IntersectSurfaceLine(s, request, result);
 
 ### `XOS::TS::Solid::IntersectSurfaceLine`
 
-头文件接口 · [surface-line.cc L1012](../../../solid/query/surface-line.cc#L1012) · [surface-line.h L64](../../../solid/query/surface-line.h#L64)
+头文件接口 · [surface-line.cc L1019](../../../solid/query/surface-line.cc#L1019) · [surface-line.h L64](../../../solid/query/surface-line.h#L64)
 
 ```cpp
 std::optional<LineIntersections> IntersectSurfaceLine(const Surface& surface,
@@ -118,7 +119,7 @@ Intersects a positive-weight tensor surface over its full natural domain.
 - **参数**　`tolerance` Positive model tolerance for near tangencies and coincident intervals.
 - **返回**　Ordered points and intervals, empty on a miss, absent on ambiguity or invalid input.
 
-**测试调用**　[solid-patch-test.cc L5092](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5092)
+**测试调用**　[solid-patch-test.cc L5118](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5118)
 
 ```cpp
 IntersectSurfaceLine({}, o, x);
@@ -128,7 +129,7 @@ IntersectSurfaceLine({}, o, x);
 
 ### `XOS::TS::Solid::IntersectSurfaceLine`
 
-头文件接口 · [surface-line.cc L1029](../../../solid/query/surface-line.cc#L1029) · [surface-line.h L79](../../../solid/query/surface-line.h#L79)
+头文件接口 · [surface-line.cc L1036](../../../solid/query/surface-line.cc#L1036) · [surface-line.h L79](../../../solid/query/surface-line.h#L79)
 
 ```cpp
 bool IntersectSurfaceLine(const Surface& surface,
@@ -146,7 +147,7 @@ Reuses both result buffers across repeated intersections with tensor surfaces.
 - **参数**　`tolerance` Positive model tolerance for near tangencies and coincident intervals.
 - **返回**　True for a resolved query, including a miss.
 
-**测试调用**　[solid-patch-test.cc L4970](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4970)
+**测试调用**　[solid-patch-test.cc L4996](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4996)
 
 ```cpp
 IntersectSurfaceLine(flat, {3., 5., 0.}, z, buffer);
@@ -166,7 +167,7 @@ Measures the maximum absolute coordinate for scaled zero tests.
 - **参数**　`p` Cartesian position.
 - **返回**　Coordinate magnitude.
 
-**内核调用**　[surface-line.cc L282](../../../solid/query/surface-line.cc#L282)
+**内核调用**　[surface-line.cc L288](../../../solid/query/surface-line.cc#L288)
 
 ```cpp
 Magnitude(p);
@@ -187,7 +188,7 @@ Tests equality of parameters in the local numerical scale.
 - **参数**　`b` Second parameter.
 - **返回**　True within scaled zero.
 
-**内核调用**　[surface-line.cc L209](../../../solid/query/surface-line.cc#L209)
+**内核调用**　[surface-line.cc L215](../../../solid/query/surface-line.cc#L215)
 
 ```cpp
 Same(a.x, b.x);
@@ -213,7 +214,7 @@ Projects onto a line or quadratic section with the shared bounded solver.
 - **参数**　`fraction` Initial relative position within the interval.
 - **返回**　Parameter of the bounded minimum or no value for a singular tangent.
 
-**内核调用**　[surface-line.cc L746](../../../solid/query/surface-line.cc#L746)
+**内核调用**　[surface-line.cc L752](../../../solid/query/surface-line.cc#L752)
 
 ```cpp
 CurveMinimum({0., 1.}, trace.first_, curve);
@@ -255,7 +256,7 @@ Preserve both normalizations and the STEP to NURBS interval conversion.
 - **参数**　`point` Boundary endpoint in model coordinates.
 - **返回**　Clamped spline parameter, absent for a degenerate segment.
 
-**内核调用**　[surface-line.cc L885](../../../solid/query/surface-line.cc#L885)
+**内核调用**　[surface-line.cc L891](../../../solid/query/surface-line.cc#L891)
 
 ```cpp
 trace.DropPoint(b[1 - axis] == high_[1 - axis] ? q : p);
@@ -275,7 +276,7 @@ Evaluates the degree-one row in the original knot parameterization.
 - **参数**　`t` Signed line parameter.
 - **返回**　Point on the reparameterized spline segment.
 
-**内核调用**　[surface-line.cc L607](../../../solid/query/surface-line.cc#L607)
+**内核调用**　[surface-line.cc L613](../../../solid/query/surface-line.cc#L613)
 
 ```cpp
 trace.Position(t);
@@ -295,38 +296,42 @@ Evaluates the first derivative row without constructing a spline.
 - **参数**　`t` Signed line parameter.
 - **返回**　Tangent in units of the edited interval.
 
-**内核调用**　[surface-line.cc L339](../../../solid/query/surface-line.cc#L339)
+**内核调用**　[surface-line.cc L345](../../../solid/query/surface-line.cc#L345)
 
 ```cpp
 segment->Tangent(t);
 ```
 
-<a id="cc155"></a>
+<a id="cc156"></a>
 
 ### `XOS::TS::Solid::LineSolver::LineSolver`
 
-文件内部 · [surface-line.cc L155](../../../solid/query/surface-line.cc#L155)
+文件内部 · [surface-line.cc L156](../../../solid/query/surface-line.cc#L156)
 
 ```cpp
-LineSolver(const Surface& surface, const SurfaceLineQuery& query, Point direction) noexcept;
+LineSolver(const Surface& surface,
+    const SurfaceLineQuery& query,
+    Point direction,
+    const Detail::RollChart* chart = nullptr) noexcept;
 ```
 
 Normalizes the global line parameter for subdivision.
 - **参数**　`surface` Immutable tensor surface.
 - **参数**　`query` Validated line, rectangle and ray controls.
-- **参数**　`direction` Unit line direction.
+- **参数**　`direction` Original segment derivative or unit line direction.
+- **参数**　`chart` Optional analytic roll frame used during the local Newton solve.
 
-**内核调用**　[surface-line.cc L1084](../../../solid/query/surface-line.cc#L1084)
+**内核调用**　[surface-line.cc L1091](../../../solid/query/surface-line.cc#L1091)
 
 ```cpp
 auto instance = LineSolver(surface, query, *d);
 ```
 
-<a id="cc185"></a>
+<a id="cc191"></a>
 
 ### `XOS::TS::Solid::LineSolver::Solve`
 
-文件内部 · [surface-line.cc L185](../../../solid/query/surface-line.cc#L185)
+文件内部 · [surface-line.cc L191](../../../solid/query/surface-line.cc#L191)
 
 ```cpp
 bool Solve(LineIntersections& result);
@@ -336,17 +341,17 @@ Visits leaves in cache order, then removes repeated solutions and joins ranges.
 - **参数**　`result` Isolated solutions and continuous intervals in signed distance order.
 - **返回**　False when the tensor cannot be subdivided.
 
-**内核调用**　[surface-line.cc L1084](../../../solid/query/surface-line.cc#L1084)
+**内核调用**　[surface-line.cc L1091](../../../solid/query/surface-line.cc#L1091)
 
 ```cpp
 LineSolver(surface, query, *d).Solve(result);
 ```
 
-<a id="cc255"></a>
+<a id="cc261"></a>
 
 ### `XOS::TS::Solid::LineSolver::Boundary`
 
-文件内部 · [surface-line.cc L255](../../../solid/query/surface-line.cc#L255)
+文件内部 · [surface-line.cc L261](../../../solid/query/surface-line.cc#L261)
 
 ```cpp
 bool Boundary(int axis, double value) const noexcept;
@@ -357,17 +362,17 @@ Checks a patch limit for an open end or a full degree knot.
 - **参数**　`value` Boundary parameter.
 - **返回**　True for C0 or lower continuity.
 
-**内核调用**　[surface-line.cc L308](../../../solid/query/surface-line.cc#L308)
+**内核调用**　[surface-line.cc L314](../../../solid/query/surface-line.cc#L314)
 
 ```cpp
 Boundary(i, low[i]);
 ```
 
-<a id="cc273"></a>
+<a id="cc279"></a>
 
 ### `XOS::TS::Solid::LineSolver::Keep`
 
-文件内部 · [surface-line.cc L273](../../../solid/query/surface-line.cc#L273)
+文件内部 · [surface-line.cc L279](../../../solid/query/surface-line.cc#L279)
 
 ```cpp
 bool Keep(const LineHit& hit, UV range, UV low, UV high) noexcept;
@@ -380,17 +385,17 @@ Applies the line and surface normality and endpoint tests of sm_FilterSolution.
 - **参数**　`high` Second corner of the active rectangle.
 - **返回**　True for an accepted solution.
 
-**内核调用**　[surface-line.cc L482](../../../solid/query/surface-line.cc#L482)
+**内核调用**　[surface-line.cc L488](../../../solid/query/surface-line.cc#L488)
 
 ```cpp
 Keep(*hit, range, a, b);
 ```
 
-<a id="cc324"></a>
+<a id="cc330"></a>
 
 ### `XOS::TS::Solid::LineSolver::Endpoint`
 
-文件内部 · [surface-line.cc L324](../../../solid/query/surface-line.cc#L324)
+文件内部 · [surface-line.cc L330](../../../solid/query/surface-line.cc#L330)
 
 ```cpp
 std::optional<LineHit> Endpoint(UV uv,
@@ -406,17 +411,17 @@ Solves the line component of the curve endpoint distance test.
 - **参数**　`sample` Optional fraction for a CurveMaxDistanceBetween sample.
 - **返回**　Closest line parameter within tolerance.
 
-**内核调用**　[surface-line.cc L413](../../../solid/query/surface-line.cc#L413)
+**内核调用**　[surface-line.cc L419](../../../solid/query/surface-line.cc#L419)
 
 ```cpp
 Endpoint(a, range);
 ```
 
-<a id="cc363"></a>
+<a id="cc369"></a>
 
 ### `XOS::TS::Solid::LineSolver::ProjectEnd`
 
-文件内部 · [surface-line.cc L363](../../../solid/query/surface-line.cc#L363)
+文件内部 · [surface-line.cc L369](../../../solid/query/surface-line.cc#L369)
 
 ```cpp
 std::optional<LineHit> ProjectEnd(int axis, UV uv, UV span, double t) noexcept;
@@ -429,17 +434,17 @@ Projects one line endpoint onto a constrained isoparametric curve.
 - **参数**　`t` Signed line endpoint.
 - **返回**　Accepted boundary point in line and surface coordinates.
 
-**内核调用**　[surface-line.cc L418](../../../solid/query/surface-line.cc#L418)
+**内核调用**　[surface-line.cc L424](../../../solid/query/surface-line.cc#L424)
 
 ```cpp
 ProjectEnd(axis, a, span, range.x);
 ```
 
-<a id="cc399"></a>
+<a id="cc405"></a>
 
 ### `XOS::TS::Solid::LineSolver::Edge`
 
-文件内部 · [surface-line.cc L399](../../../solid/query/surface-line.cc#L399)
+文件内部 · [surface-line.cc L405](../../../solid/query/surface-line.cc#L405)
 
 ```cpp
 bool Edge(UV low,
@@ -461,17 +466,17 @@ Checks both pairs of endpoints in SmCurve::SimpleCoincidenceChecker order.
 - **参数**　`hits` Sorted local solutions.
 - **返回**　True if the extremal projections bound a coincident interval.
 
-**内核调用**　[surface-line.cc L507](../../../solid/query/surface-line.cc#L507)
+**内核调用**　[surface-line.cc L513](../../../solid/query/surface-line.cc#L513)
 
 ```cpp
 Edge(a, b, range, 0, limit.x, inside, hits);
 ```
 
-<a id="cc474"></a>
+<a id="cc480"></a>
 
 ### `XOS::TS::Solid::LineSolver::Visit`
 
-文件内部 · [surface-line.cc L474](../../../solid/query/surface-line.cc#L474)
+文件内部 · [surface-line.cc L480](../../../solid/query/surface-line.cc#L480)
 
 ```cpp
 void Visit(const Cell& cell, UV a, UV b, UV range, std::vector<Range>& hits);
@@ -484,17 +489,17 @@ Processes local intersections and constrained projections of interval ends.
 - **参数**　`range` Intersection of the two expanded box intervals.
 - **参数**　`hits` Candidate buffer.
 
-**内核调用**　[surface-line.cc L225](../../../solid/query/surface-line.cc#L225)
+**内核调用**　[surface-line.cc L231](../../../solid/query/surface-line.cc#L231)
 
 ```cpp
 Visit(cell, a, b, *range, hits);
 ```
 
-<a id="cc518"></a>
+<a id="cc524"></a>
 
 ### `XOS::TS::Solid::LineSolver::Reduce`
 
-文件内部 · [surface-line.cc L518](../../../solid/query/surface-line.cc#L518)
+文件内部 · [surface-line.cc L524](../../../solid/query/surface-line.cc#L524)
 
 ```cpp
 void Reduce(std::vector<Range>& hits) const;
@@ -503,17 +508,17 @@ void Reduce(std::vector<Range>& hits) const;
 Keeps the lower deviation when all three parameters agree.
 - **参数**　`hits` Sorted candidates.
 
-**内核调用**　[surface-line.cc L240](../../../solid/query/surface-line.cc#L240)
+**内核调用**　[surface-line.cc L246](../../../solid/query/surface-line.cc#L246)
 
 ```cpp
 Reduce(hits);
 ```
 
-<a id="cc551"></a>
+<a id="cc557"></a>
 
 ### `XOS::TS::Solid::LineSolver::SnapToKnots`
 
-文件内部 · [surface-line.cc L551](../../../solid/query/surface-line.cc#L551)
+文件内部 · [surface-line.cc L557](../../../solid/query/surface-line.cc#L557)
 
 ```cpp
 UV SnapToKnots(UV uv) const noexcept;
@@ -523,17 +528,17 @@ Snaps a drop seed to the closest knot independently in each direction.
 - **参数**　`uv` Initial surface parameters.
 - **返回**　Snapped parameters in the surface domain.
 
-**内核调用**　[surface-line.cc L808](../../../solid/query/surface-line.cc#L808)
+**内核调用**　[surface-line.cc L814](../../../solid/query/surface-line.cc#L814)
 
 ```cpp
 SnapToKnots(seed->uv_);
 ```
 
-<a id="cc575"></a>
+<a id="cc581"></a>
 
 ### `XOS::TS::Solid::LineSolver::DropIso`
 
-文件内部 · [surface-line.cc L575](../../../solid/query/surface-line.cc#L575)
+文件内部 · [surface-line.cc L581](../../../solid/query/surface-line.cc#L581)
 
 ```cpp
 std::optional<LineHit> DropIso(const Trace& trace, const LineHit& start, double end, int axis) noexcept;
@@ -546,17 +551,17 @@ Follows the regular single-span branch of SmSurface::DropIsoCurve.
 - **参数**　`axis` Fixed parameter of the boundary.
 - **返回**　Final hit if the midpoint and end pass both drop tests.
 
-**内核调用**　[surface-line.cc L809](../../../solid/query/surface-line.cc#L809)
+**内核调用**　[surface-line.cc L815](../../../solid/query/surface-line.cc#L815)
 
 ```cpp
 DropIso(trace, left, hi, axis);
 ```
 
-<a id="cc636"></a>
+<a id="cc642"></a>
 
 ### `XOS::TS::Solid::LineSolver::SampleOverlap`
 
-文件内部 · [surface-line.cc L636](../../../solid/query/surface-line.cc#L636)
+文件内部 · [surface-line.cc L642](../../../solid/query/surface-line.cc#L642)
 
 ```cpp
 bool SampleOverlap(const Trace& trace) noexcept;
@@ -566,17 +571,17 @@ Samples the degree-one segment from its midpoint as in SimpleCoincidenceChecker.
 - **参数**　`trace` Reparameterized segment.
 - **返回**　True for a nonzero span with at least one interior sample.
 
-**内核调用**　[surface-line.cc L866](../../../solid/query/surface-line.cc#L866)
+**内核调用**　[surface-line.cc L872](../../../solid/query/surface-line.cc#L872)
 
 ```cpp
 SampleOverlap(trace);
 ```
 
-<a id="cc703"></a>
+<a id="cc709"></a>
 
 ### `XOS::TS::Solid::LineSolver::RefineExit`
 
-文件内部 · [surface-line.cc L703](../../../solid/query/surface-line.cc#L703)
+文件内部 · [surface-line.cc L709](../../../solid/query/surface-line.cc#L709)
 
 ```cpp
 double RefineExit(const Trace& trace, int axis, UV end, Point first, Point last, double stop) noexcept;
@@ -591,17 +596,17 @@ Compares global and local coincident solutions ending at a quadratic boundary ma
 - **参数**　`stop` Segment exit from the global projection.
 - **返回**　Exit of the matching solution with the smaller start deviation.
 
-**内核调用**　[surface-line.cc L891](../../../solid/query/surface-line.cc#L891)
+**内核调用**　[surface-line.cc L897](../../../solid/query/surface-line.cc#L897)
 
 ```cpp
 RefineExit(trace, axis, b, p, q, hi);
 ```
 
-<a id="cc773"></a>
+<a id="cc779"></a>
 
 ### `XOS::TS::Solid::LineSolver::DropBoundary`
 
-文件内部 · [surface-line.cc L773](../../../solid/query/surface-line.cc#L773)
+文件内部 · [surface-line.cc L779](../../../solid/query/surface-line.cc#L779)
 
 ```cpp
 std::optional<Range> DropBoundary(const Trace& trace, int axis, double entry, double exit) noexcept;
@@ -614,17 +619,17 @@ Follows FindBoundaryStartPoints over the breaks of a straight boundary.
 - **参数**　`exit` Last contact with the unextended edge.
 - **返回**　First successful drop extended over consecutive accepted intervals.
 
-**内核调用**　[surface-line.cc L897](../../../solid/query/surface-line.cc#L897)
+**内核调用**　[surface-line.cc L903](../../../solid/query/surface-line.cc#L903)
 
 ```cpp
 DropBoundary(trace, axis, lo, hi);
 ```
 
-<a id="cc833"></a>
+<a id="cc839"></a>
 
 ### `XOS::TS::Solid::LineSolver::StraightEdge`
 
-文件内部 · [surface-line.cc L833](../../../solid/query/surface-line.cc#L833)
+文件内部 · [surface-line.cc L839](../../../solid/query/surface-line.cc#L839)
 
 ```cpp
 bool StraightEdge(LineIntersections& result);
@@ -634,17 +639,17 @@ Checks the reference line segment for a complete straight edge overlap.
 - **参数**　`result` Candidate endpoints and output ranges.
 - **返回**　True when the line segment establishes a coincident interval.
 
-**内核调用**　[surface-line.cc L241](../../../solid/query/surface-line.cc#L241)
+**内核调用**　[surface-line.cc L247](../../../solid/query/surface-line.cc#L247)
 
 ```cpp
 StraightEdge(result);
 ```
 
-<a id="cc912"></a>
+<a id="cc918"></a>
 
 ### `XOS::TS::Solid::LineSolver::Coincident`
 
-文件内部 · [surface-line.cc L912](../../../solid/query/surface-line.cc#L912)
+文件内部 · [surface-line.cc L918](../../../solid/query/surface-line.cc#L918)
 
 ```cpp
 bool Coincident(const LineHit& a, const LineHit& b) noexcept;
@@ -655,17 +660,17 @@ Projects the intervening line midpoint into the expanded UV rectangle.
 - **参数**　`b` Next solution start.
 - **返回**　True when the two hits can be joined.
 
-**内核调用**　[surface-line.cc L970](../../../solid/query/surface-line.cc#L970)
+**内核调用**　[surface-line.cc L976](../../../solid/query/surface-line.cc#L976)
 
 ```cpp
 Coincident(active.second, current.first);
 ```
 
-<a id="cc942"></a>
+<a id="cc948"></a>
 
 ### `XOS::TS::Solid::LineSolver::Combine`
 
-文件内部 · [surface-line.cc L942](../../../solid/query/surface-line.cc#L942)
+文件内部 · [surface-line.cc L948](../../../solid/query/surface-line.cc#L948)
 
 ```cpp
 void Combine(LineIntersections& result);
@@ -674,7 +679,7 @@ void Combine(LineIntersections& result);
 Joins contiguous coincident solutions and compacts isolated points in place.
 - **参数**　`result` Candidate points and reusable interval storage.
 
-**内核调用**　[surface-line.cc L242](../../../solid/query/surface-line.cc#L242)
+**内核调用**　[surface-line.cc L248](../../../solid/query/surface-line.cc#L248)
 
 ```cpp
 Combine(result);

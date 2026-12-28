@@ -25,6 +25,44 @@ WideLineQuadVarying WideLineQuadVertex(uint id : SV_VertexID, uint instance : SV
     float4 a = mul(lineTransform, float4(asfloat(lineStream.Load3(segment)), 1.0));
     WideLineQuadVarying result = (WideLineQuadVarying)0;
     result.position = float4(2, 2, 2, 1);
+    // Editor cages use two triangles per edge. Preserve the projected depth slope
+    // across the expanded end caps so a sloping edge still sits on its surface.
+    if ((int(lineRaster.w) & 1024) != 0) {
+        float4 b = mul(lineTransform, float4(asfloat(lineStream.Load3(segment + 12u)), 1.0));
+        if (a.z < 0.0 && b.z < 0.0) {
+            return result;
+        }
+        if (a.z < 0.0 || b.z < 0.0) {
+            float4 cut = a + (b - a) * (a.z / (a.z - b.z));
+            cut.z = 0.0;
+            if (a.z < 0.0) a = cut;
+            else b = cut;
+        }
+        if (min(a.w, b.w) <= 0.0) {
+            return result;
+        }
+        float3 first = a.xyz / a.w;
+        float3 last = b.xyz / b.w;
+        float2 delta = (last.xy - first.xy) * 0.5 / lineRaster.xy;
+        float squared = dot(delta, delta);
+        if (squared < 1e-10) {
+            return result;
+        }
+        float inverse = rsqrt(squared);
+        float2 axis = delta * inverse;
+        float extent = lineRaster.z + 1.0;
+        float side = (id & 1) == 0 ? -1.0 : 1.0;
+        float cap = id < 2 ? -1.0 : 1.0;
+        float4 clip = id < 2 ? a : b;
+        clip.xy += (axis * cap + float2(axis.y, -axis.x) * side) * extent * lineRaster.xy * clip.w;
+        float slope = (last.z - first.z) * inverse;
+        clip.z = clamp(clip.z + cap * 0.5 * extent * slope * clip.w, 0.0, clip.w);
+        result.position = clip;
+        result.strokeAxis = float3(axis, squared * inverse);
+        result.strokeStart = float3((first.xy * 0.5 + 0.5) / lineRaster.xy, 0.0);
+        result.strokeEnd = float3(0.0, 0.0, 0.0);
+        return result;
+    }
     /*
      * Constant projected Z and W mean both endpoints lie on the same side of the near plane.
      */
@@ -88,10 +126,19 @@ NXR_COLOR_RESULT WideLineQuadFragment(WideLineQuadVarying input) NXR_COLOR_SEMAN
      * prepared by the vertex stage before integrating the projected capsule.
      */
     float2 pixel = float2(input.position.x, 1.0 / lineRaster.y - input.position.y);
-    if (input.strokeAxis.z < 0.0) pixel = pixel.yx;
-    const float edgeCoverage = NxrQuadLineCoverage(
-        input.strokeStart.xy - pixel, input.strokeEnd.xy - pixel, 0.5 * lineRaster.z,
-        input.strokeAxis.xy, abs(input.strokeAxis.z), float2(input.strokeStart.z, input.strokeEnd.z));
+    float edgeCoverage;
+    if ((int(lineRaster.w) & 1024) != 0) {
+        float2 relative = pixel - input.strokeStart.xy;
+        float along = clamp(dot(relative, input.strokeAxis.xy), 0.0, input.strokeAxis.z);
+        float radius = 0.5 * lineRaster.z;
+        float distanceToEdge = length(relative - along * input.strokeAxis.xy);
+        edgeCoverage = clamp(radius + 0.5 - distanceToEdge, 0.0, min(1.0, 2.0 * radius));
+    } else {
+        if (input.strokeAxis.z < 0.0) pixel = pixel.yx;
+        edgeCoverage = NxrQuadLineCoverage(
+            input.strokeStart.xy - pixel, input.strokeEnd.xy - pixel, 0.5 * lineRaster.z,
+            input.strokeAxis.xy, abs(input.strokeAxis.z), float2(input.strokeStart.z, input.strokeEnd.z));
+    }
     clip(edgeCoverage > 0.0 ? 1.0 : -1.0);
     return NXR_COLOR_OUT(WideLineColor(input.position, lineTint, edgeCoverage, clipCoverage));
 }

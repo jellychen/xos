@@ -11,6 +11,14 @@
 #include <utility>
 
 namespace XOS::Nerion {
+
+/**
+ * @brief Disabled builds never allocate acceleration storage.
+ */
+std::shared_ptr<TraceCache> Tracer::CreateCache() {
+    return {};
+}
+
 namespace {
 
 /**

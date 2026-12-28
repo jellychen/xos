@@ -35,6 +35,22 @@ public:
     /** Refresh the compositor role after a registry or capability change. */
     bool UpdateBackdrop();
 
+    /**
+     * @brief Check the seat and compositor for toplevel drag support.
+     * @return True if a local drag can carry a native window.
+     */
+    [[nodiscard]] bool SupportsSurfaceDrag() const noexcept override;
+
+    /**
+     * @brief Start same-application drag routing with the captured pointer serial.
+     * @param moving Window to carry or null for data-device routing only.
+     * @param grip Position of the pointer within the moving window.
+     * @param handler Local drop receiver on the display thread.
+     * @return True if the press was handed to the compositor.
+     */
+    [[nodiscard]] bool BeginSurfaceDrag(
+        Window* moving, SkPoint grip, SurfaceDragHandler handler) override;
+
 
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     /**
@@ -654,6 +670,11 @@ private:
      * @brief Serial of the pointer-button press currently being dispatched.
      */
     std::uint32_t move_serial_ = 0;
+
+    /**
+     * @brief Primary press retained until release for a drag starting after the motion threshold.
+     */
+    std::uint32_t drag_serial_ = 0;
 
     /**
      * @brief True once the initial configure has been acknowledged.

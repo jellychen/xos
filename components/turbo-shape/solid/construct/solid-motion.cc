@@ -23,7 +23,7 @@ Body SweptVolume(const Body& body, const SolidMotion& motion) {
     if (!body) {
         return {};
     }
-    const auto round = Detail::ReadRoundProfile(body);
+    const auto round = Detail::ReadCompleteRoundProfile(body);
     if (motion.slide_) {
         const auto length = glm::length(motion.by_);
         if (!(length > 0. && std::isfinite(length))) {

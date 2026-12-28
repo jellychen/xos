@@ -1,0 +1,27 @@
+{
+  "analytic": {
+    "median_ns_per_body": 257520.85,
+    "output_sha256": "b29ba3341515ac40dc6bac7ae65977464005359c9ee8255e78ce64ae87c98da1",
+    "total_ns": [
+      25717951,
+      25641084,
+      25814459,
+      25898664,
+      25752085
+    ]
+  },
+  "cases": 100,
+  "input_sha256": "bda6af0c277c4edf455fc2a260c830a209d888756af67d4ea9076d3c192f8eec",
+  "public": {
+    "median_ns_per_body": 30988517.1,
+    "output_sha256": "d5074e76f001a7ff5533bcb3e9be968645d4bbe6501dd7f137d1fa9bd2b3a7e1",
+    "total_ns": [
+      3094586296,
+      3150470166,
+      3095820085,
+      3105712667,
+      3098851710
+    ]
+  },
+  "warmups": 1
+}

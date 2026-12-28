@@ -50,6 +50,8 @@ struct PathMaterial {
     coverageFlagsModel: vec4<f32>,
     transmissionIorThin: vec4<f32>,
     absorption: vec4<f32>,
+    lobes: vec4<f32>,
+    finish: vec4<f32>,
 }
 
 struct PathLight {
@@ -75,6 +77,12 @@ struct PathSurface {
     front: bool,
     glossScale: vec3<f32>,
     emission: vec4<f32>,
+    tangent: vec3<f32>,
+    anisotropy: f32,
+    diffuseRoughness: f32,
+    coat: vec2<f32>,
+    coatNormal: vec3<f32>,
+    occlusion: f32,
 }
 
 struct PathScatter {
@@ -123,79 +131,12 @@ var<private> gl_GlobalInvocationID_1: vec3<u32>;
 @group(0) @binding(1)
 var<storage, read_write> unnamed_3: TileOutput;
 
-fn PathVisibleMicrofacetstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3vf3vf2_(surface: ptr<function, PathSurface>, view: ptr<function, vec3<f32>>, tangent: ptr<function, vec3<f32>>, bitangent: ptr<function, vec3<f32>>, disk: ptr<function, vec2<f32>>) -> vec3<f32> {
-    var n: vec3<f32>;
-    var alpha: f32;
-    var stretched: vec3<f32>;
-    var radial2_: f32;
-    var first: vec3<f32>;
-    var local: vec3<f32>;
-    var second: vec3<f32>;
-    var projected: vec3<f32>;
-    var microfacet: vec3<f32>;
-
-    let _e146 = (*surface).normal;
-    n = _e146;
-    let _e148 = (*surface).roughness;
-    let _e150 = (*surface).roughness;
-    alpha = (_e148 * _e150);
-    let _e152 = alpha;
-    let _e153 = (*view);
-    let _e154 = (*tangent);
-    let _e157 = alpha;
-    let _e158 = (*view);
-    let _e159 = (*bitangent);
-    let _e162 = (*view);
-    let _e163 = n;
-    stretched = normalize(vec3<f32>((_e152 * dot(_e153, _e154)), (_e157 * dot(_e158, _e159)), dot(_e162, _e163)));
-    let _e167 = stretched;
-    let _e169 = stretched;
-    radial2_ = dot(_e167.xy, _e169.xy);
-    let _e172 = radial2_;
-    if (_e172 > 0f) {
-        let _e175 = stretched[1u];
-        let _e178 = stretched[0u];
-        let _e180 = radial2_;
-        local = (vec3<f32>(-(_e175), _e178, 0f) * inverseSqrt(_e180));
-    } else {
-        local = vec3<f32>(1f, 0f, 0f);
-    }
-    let _e183 = local;
-    first = _e183;
-    let _e184 = stretched;
-    let _e185 = first;
-    second = cross(_e184, _e185);
-    let _e188 = (*disk)[0u];
-    let _e190 = (*disk)[0u];
-    let _e196 = (*disk)[1u];
-    let _e198 = stretched[2u];
-    (*disk)[1u] = mix(sqrt(max(0f, (1f - (_e188 * _e190)))), _e196, (0.5f * (1f + _e198)));
-    let _e204 = (*disk)[0u];
-    let _e205 = first;
-    let _e208 = (*disk)[1u];
-    let _e209 = second;
-    let _e212 = (*disk);
-    let _e213 = (*disk);
-    let _e218 = stretched;
-    projected = (((_e205 * _e204) + (_e209 * _e208)) + (_e218 * sqrt(max(0f, (1f - dot(_e212, _e213))))));
-    let _e221 = alpha;
-    let _e222 = projected;
-    let _e224 = (_e222.xy * _e221);
-    let _e226 = projected[2u];
-    microfacet = normalize(vec3<f32>(_e224.x, _e224.y, max(0f, _e226)));
-    let _e232 = (*tangent);
-    let _e234 = microfacet[0u];
-    let _e236 = (*bitangent);
-    let _e238 = microfacet[1u];
-    let _e241 = n;
-    let _e243 = microfacet[2u];
-    return (((_e232 * _e234) + (_e236 * _e238)) + (_e241 * _e243));
-}
-
 /*
- * Opaque records have no volume. Use their two free components for the coating
- * and keep its selection probability in the same distribution as the base.
+ * Sampling and evaluation use the same mixture of diffuse, GGX and coating
+ * lobes. The coating is isotropic and has its own normal and slope width.
  */
+const pathBsdfPi: f32 = 3.14159265f;
+
 fn PathLobeWeights(surface: PathSurface) -> vec3<f32> {
     if (surface.model != 2u) {
         return vec3(1f, 0f, 0f);
@@ -203,328 +144,154 @@ fn PathLobeWeights(surface: PathSurface) -> vec3<f32> {
     let luminance = vec3(0.2126f, 0.7152f, 0.0722f);
     let diffuse = dot(surface.color * (1f - surface.metalness), luminance);
     let gloss = 2f * dot(mix(surface.specular, surface.color, surface.metalness), luminance);
-    let coat = select(0f, 0.15f * surface.absorption.x, surface.transmission == 0f);
-    let total = diffuse + gloss + coat;
+    let weights = vec3(diffuse, gloss, 0.15f * surface.coat.x);
+    let total = weights.x + weights.y + weights.z;
     if (total > 0f) {
-        return vec3(diffuse, gloss, coat) / total;
+        return weights / total;
     }
     return vec3(1f, 0f, 0f);
 }
 
-fn PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3_(surface_2: ptr<function, PathSurface>, view_1: ptr<function, vec3<f32>>, variates: ptr<function, vec3<f32>>) -> vec3<f32> {
-    var selector: f32;
-    var azimuth: f32;
-    var elevation: f32;
-    var disk_1: vec2<f32>;
-    var n_1: vec3<f32>;
-    var axis: vec3<f32>;
-    var tangent_1: vec3<f32>;
-    var bitangent_1: vec3<f32>;
-    var param_1: PathSurface;
-    var param_2: vec3<f32>;
-    var param_3: vec3<f32>;
-    var param_4: vec3<f32>;
-    var param_5: vec2<f32>;
-
-    let _e149 = (*variates)[0u];
-    selector = _e149;
-    let _e151 = (*variates)[1u];
-    azimuth = (6.2831855f * _e151);
-    let _e154 = (*variates)[2u];
-    elevation = _e154;
-    let _e155 = azimuth;
-    let _e157 = azimuth;
-    let _e160 = elevation;
-    disk_1 = (vec2<f32>(cos(_e155), sin(_e157)) * sqrt(_e160));
-    let _e164 = (*surface_2).normal;
-    n_1 = _e164;
-    let _e166 = n_1[2u];
-    axis = select(vec3<f32>(1f, 0f, 0f), vec3<f32>(0f, 0f, 1f), vec3((abs(_e166) < 0.99f)));
-    let _e171 = axis;
-    let _e172 = n_1;
-    tangent_1 = normalize(cross(_e171, _e172));
-    let _e175 = n_1;
-    let _e176 = tangent_1;
-    bitangent_1 = cross(_e175, _e176);
-    let weights = PathLobeWeights(*surface_2);
-    if (selector < weights.x) {
-        let _e182 = tangent_1;
-        let _e184 = disk_1[0u];
-        let _e186 = bitangent_1;
-        let _e188 = disk_1[1u];
-        let _e191 = n_1;
-        let _e192 = elevation;
-        return (((_e182 * _e184) + (_e186 * _e188)) + (_e191 * sqrt((1f - _e192))));
+fn PathBsdfFrame(normal: vec3<f32>, tangent: vec3<f32>, anisotropy: f32) -> mat3x3<f32> {
+    var axis = tangent;
+    if (anisotropy <= 0f) {
+        let pole = select(vec3(1f, 0f, 0f), vec3(0f, 0f, 1f), abs(normal.z) < 0.99f);
+        axis = normalize(cross(pole, normal));
     }
-    let _e197 = (*view_1);
-    let _e199 = (*surface_2);
-    param_1 = _e199;
-    if (weights.z > 0f && selector >= weights.x + weights.y) {
-        param_1.roughness = (*surface_2).absorption.y;
-    }
-    let _e200 = (*view_1);
-    param_2 = _e200;
-    let _e201 = tangent_1;
-    param_3 = _e201;
-    let _e202 = bitangent_1;
-    param_4 = _e202;
-    let _e203 = disk_1;
-    param_5 = _e203;
-    let _e204 = PathVisibleMicrofacetstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3vf3vf2_((&param_1), (&param_2), (&param_3), (&param_4), (&param_5));
-    return reflect(-(_e197), _e204);
+    return mat3x3<f32>(axis, cross(normal, axis), normal);
 }
 
-fn PathFresnelf1f1b1_(cosine: ptr<function, f32>, eta: ptr<function, f32>, thinWalled: ptr<function, bool>) -> f32 {
-    var sin2_: f32;
-    var transmitted: f32;
-    var s: f32;
-    var p: f32;
-    var value: f32;
-    var local_2: f32;
+fn PathSlopeScale(roughness: f32, anisotropy: f32) -> vec3<f32> {
+    let alpha = roughness * roughness;
+    return vec3(mix(alpha, 1f, anisotropy * anisotropy), alpha, 1f);
+}
 
-    let _e140 = (*cosine);
-    (*cosine) = clamp(_e140, 0f, 1f);
-    let _e142 = (*cosine);
-    let _e143 = (*cosine);
-    let _e146 = (*eta);
-    let _e147 = (*eta);
-    sin2_ = ((1f - (_e142 * _e143)) / (_e146 * _e147));
-    let _e150 = sin2_;
-    if (_e150 >= 1f) {
+fn PathProjectedDisk(random: vec2<f32>) -> vec2<f32> {
+    let azimuth = (2f * pathBsdfPi) * random.x;
+    return sqrt(random.y) * vec2(cos(azimuth), sin(azimuth));
+}
+
+/*
+ * Stretch the incident direction in the selected lobe's local frame. Project
+ * a uniform disk onto its visible hemisphere and undo the change of frame.
+ */
+fn PathSampleVisibleNormal(
+    frame: mat3x3<f32>, scale: vec3<f32>, view: vec3<f32>, disk: vec2<f32>
+) -> vec3<f32> {
+    let stretched = normalize(scale * (view * frame));
+    let radial = dot(stretched.xy, stretched.xy);
+    var xAxis = vec3(1f, 0f, 0f);
+    if (radial > 0f) {
+        xAxis = vec3(-stretched.y, stretched.x, 0f) / sqrt(radial);
+    }
+    let horizon = sqrt(max(0f, 1f - disk.x * disk.x));
+    let y = mix(horizon, disk.y, 0.5f * (1f + stretched.z));
+    let z = sqrt(max(0f, 1f - dot(vec2(disk.x, y), vec2(disk.x, y))));
+    let projected = disk.x * xAxis + y * cross(stretched, xAxis) + z * stretched;
+    return frame * normalize(scale * vec3(projected.xy, max(0f, projected.z)));
+}
+
+fn PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3_(
+    material: ptr<function, PathSurface>,
+    view: ptr<function, vec3<f32>>,
+    variates: ptr<function, vec3<f32>>
+) -> vec3<f32> {
+    let surface = *material;
+    let random = *variates;
+    let weights = PathLobeWeights(surface);
+    let disk = PathProjectedDisk(random.yz);
+    if (random.x < weights.x) {
+        let basis = PathBsdfFrame(surface.normal, surface.tangent, 0f);
+        return basis * vec3(disk, sqrt(1f - random.z));
+    }
+
+    let coated = weights.z > 0f && random.x >= weights.x + weights.y;
+    let normal = select(surface.normal, surface.coatNormal, coated);
+    let width = select(surface.roughness, surface.coat.y, coated);
+    let amount = select(surface.anisotropy, 0f, coated);
+    let frame = PathBsdfFrame(normal, surface.tangent, amount);
+    let microfacet = PathSampleVisibleNormal(frame, PathSlopeScale(width, amount), *view, disk);
+    return reflect(-(*view), microfacet);
+}
+
+fn PathBoundaryIor(surface: PathSurface) -> f32 {
+    return select(1f / surface.ior, surface.ior, surface.front || surface.thinWalled);
+}
+
+fn PathContinuousGlass(surface: PathSurface) -> bool {
+    return surface.ior > 1f && (surface.roughness > 0.015f || surface.anisotropy > 0f);
+}
+
+fn PathGlassTint(surface: PathSurface) -> vec3<f32> {
+    return select(sqrt(surface.color), surface.color, surface.thinWalled);
+}
+
+/*
+ * Polarization-averaged reflectance. A thin sheet traverses two boundaries.
+ */
+fn PathBoundaryFresnel(cosine: f32, eta: f32, thin: bool) -> f32 {
+    let c = clamp(cosine, 0f, 1f);
+    let sineSquared = (1f - c * c) / (eta * eta);
+    if (sineSquared >= 1f) {
         return 1f;
     }
-    let _e152 = sin2_;
-    transmitted = sqrt((1f - _e152));
-    let _e155 = (*cosine);
-    let _e156 = (*eta);
-    let _e157 = transmitted;
-    let _e160 = (*cosine);
-    let _e161 = (*eta);
-    let _e162 = transmitted;
-    s = ((_e155 - (_e156 * _e157)) / (_e160 + (_e161 * _e162)));
-    let _e166 = (*eta);
-    let _e167 = (*cosine);
-    let _e169 = transmitted;
-    let _e171 = (*eta);
-    let _e172 = (*cosine);
-    let _e174 = transmitted;
-    p = (((_e166 * _e167) - _e169) / ((_e171 * _e172) + _e174));
-    let _e177 = s;
-    let _e178 = s;
-    let _e180 = p;
-    let _e181 = p;
-    value = (0.5f * ((_e177 * _e178) + (_e180 * _e181)));
-    let _e185 = (*thinWalled);
-    if _e185 {
-        let _e186 = value;
-        let _e188 = value;
-        local_2 = ((2f * _e186) / (1f + _e188));
-    } else {
-        let _e191 = value;
-        local_2 = _e191;
-    }
-    let _e192 = local_2;
-    return _e192;
+    let t = sqrt(1f - sineSquared);
+    let s = (c - eta * t) / (c + eta * t);
+    let p = (eta * c - t) / (eta * c + t);
+    let fraction = 0.5f * (s * s + p * p);
+    return select(fraction, 2f * fraction / (1f + fraction), thin);
 }
 
-fn PathRoughDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_(surface_3: ptr<function, PathSurface>) -> bool {
-    var phi_2880_: bool;
-
-    let _e133 = (*surface_3).ior;
-    let _e134 = (_e133 > 1f);
-    phi_2880_ = _e134;
-    if _e134 {
-        let _e136 = (*surface_3).roughness;
-        phi_2880_ = (_e136 > 0.015f);
+fn PathSampleDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3_(
+    material: ptr<function, PathSurface>,
+    direction: ptr<function, vec3<f32>>,
+    variates: ptr<function, vec3<f32>>
+) -> PathScatter {
+    let surface = *material;
+    let view = *direction;
+    let random = *variates;
+    let eta = PathBoundaryIor(surface);
+    if (eta == 1f) {
+        return PathScatter(-view, PathGlassTint(surface), true);
     }
-    let _e139 = phi_2880_;
-    return _e139;
-}
 
-fn PathDielectricTintstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_(surface_4: ptr<function, PathSurface>) -> vec3<f32> {
-    var local_3: vec3<f32>;
-
-    let _e134 = (*surface_4).thinWalled;
-    if _e134 {
-        let _e136 = (*surface_4).color;
-        local_3 = _e136;
-    } else {
-        let _e138 = (*surface_4).color;
-        local_3 = sqrt(_e138);
+    var facet = surface.normal;
+    let rough = PathContinuousGlass(surface);
+    if (rough) {
+        let frame = PathBsdfFrame(surface.normal, surface.tangent, surface.anisotropy);
+        let scale = PathSlopeScale(surface.roughness, surface.anisotropy);
+        facet = PathSampleVisibleNormal(frame, scale, view, PathProjectedDisk(random.yz));
     }
-    let _e140 = local_3;
-    return _e140;
-}
-
-fn PathRelativeIorstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_(surface_5: ptr<function, PathSurface>) -> f32 {
-    var local_4: f32;
-
-    let _e134 = (*surface_5).front;
-    let _e136 = (*surface_5).thinWalled;
-    if (_e134 || _e136) {
-        let _e139 = (*surface_5).ior;
-        local_4 = _e139;
-    } else {
-        let _e141 = (*surface_5).ior;
-        local_4 = (1f / _e141);
+    let cosine = dot(view, facet);
+    if (!(cosine > 0f)) {
+        return PathScatter();
     }
-    let _e143 = local_4;
-    return _e143;
-}
 
-fn PathSampleDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3_(surface_6: ptr<function, PathSurface>, view_2: ptr<function, vec3<f32>>, variates_1: ptr<function, vec3<f32>>) -> PathScatter {
-    var selector_1: f32;
-    var azimuth_1: f32;
-    var elevation_1: f32;
-    var eta_1: f32;
-    var param_6: PathSurface;
-    var param_7: PathSurface;
-    var rough: bool;
-    var param_8: PathSurface;
-    var normal: vec3<f32>;
-    var halfVector: vec3<f32>;
-    var axis_1: vec3<f32>;
-    var tangent_2: vec3<f32>;
-    var param_9: PathSurface;
-    var param_10: vec3<f32>;
-    var param_11: vec3<f32>;
-    var param_12: vec3<f32>;
-    var param_13: vec2<f32>;
-    var cosine_1: f32;
-    var reflected: bool;
-    var param_14: f32;
-    var param_15: f32;
-    var param_16: bool;
-    var outgoing: vec3<f32>;
-    var local_5: vec3<f32>;
-    var sign: f32;
-    var ratio: f32;
-    var weight: vec3<f32>;
-    var local_6: vec3<f32>;
-    var param_17: PathSurface;
-    var phi_3401_: bool;
-
-    let _e164 = (*variates_1)[0u];
-    selector_1 = _e164;
-    let _e166 = (*variates_1)[1u];
-    azimuth_1 = (6.2831855f * _e166);
-    let _e169 = (*variates_1)[2u];
-    elevation_1 = _e169;
-    let _e170 = (*surface_6);
-    param_6 = _e170;
-    let _e171 = PathRelativeIorstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_((&param_6));
-    eta_1 = _e171;
-    let _e172 = eta_1;
-    if (_e172 == 1f) {
-        let _e174 = (*view_2);
-        let _e176 = (*surface_6);
-        param_7 = _e176;
-        let _e177 = PathDielectricTintstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_((&param_7));
-        return PathScatter(-(_e174), _e177, true);
-    }
-    let _e179 = (*surface_6);
-    param_8 = _e179;
-    let _e180 = PathRoughDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_((&param_8));
-    rough = _e180;
-    let _e182 = (*surface_6).normal;
-    normal = _e182;
-    let _e183 = normal;
-    halfVector = _e183;
-    let _e184 = rough;
-    if _e184 {
-        let _e186 = normal[2u];
-        axis_1 = select(vec3<f32>(1f, 0f, 0f), vec3<f32>(0f, 0f, 1f), vec3((abs(_e186) < 0.99f)));
-        let _e191 = axis_1;
-        let _e192 = normal;
-        tangent_2 = normalize(cross(_e191, _e192));
-        let _e195 = normal;
-        let _e196 = tangent_2;
-        let _e198 = azimuth_1;
-        let _e200 = azimuth_1;
-        let _e203 = elevation_1;
-        let _e206 = (*surface_6);
-        param_9 = _e206;
-        let _e207 = (*view_2);
-        param_10 = _e207;
-        let _e208 = tangent_2;
-        param_11 = _e208;
-        param_12 = cross(_e195, _e196);
-        param_13 = (vec2<f32>(cos(_e198), sin(_e200)) * sqrt(_e203));
-        let _e209 = PathVisibleMicrofacetstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3vf3vf2_((&param_9), (&param_10), (&param_11), (&param_12), (&param_13));
-        halfVector = _e209;
-    }
-    let _e210 = (*view_2);
-    let _e211 = halfVector;
-    cosine_1 = dot(_e210, _e211);
-    let _e213 = cosine_1;
-    if !((_e213 > 0f)) {
-        return PathScatter(vec3<f32>(0f, 0f, 0f), vec3<f32>(0f, 0f, 0f), false);
-    }
-    let _e216 = selector_1;
-    let _e217 = cosine_1;
-    param_14 = _e217;
-    let _e218 = eta_1;
-    param_15 = _e218;
-    let _e220 = (*surface_6).thinWalled;
-    param_16 = _e220;
-    let _e221 = PathFresnelf1f1b1_((&param_14), (&param_15), (&param_16));
-    reflected = (_e216 < _e221);
-    let _e223 = (*view_2);
-    let _e225 = halfVector;
-    outgoing = reflect(-(_e223), _e225);
-    let _e227 = reflected;
-    if !(_e227) {
-        let _e230 = (*surface_6).thinWalled;
-        if _e230 {
-            let _e231 = outgoing;
-            let _e232 = normal;
-            local_5 = reflect(_e231, _e232);
+    let reflected = random.x < PathBoundaryFresnel(cosine, eta, surface.thinWalled);
+    var outgoing = reflect(-view, facet);
+    if (!reflected) {
+        if (surface.thinWalled) {
+            outgoing = reflect(outgoing, surface.normal);
         } else {
-            let _e234 = (*view_2);
-            let _e236 = halfVector;
-            let _e237 = eta_1;
-            local_5 = refract(-(_e234), _e236, (1f / _e237));
+            outgoing = refract(-view, facet, 1f / eta);
         }
-        let _e240 = local_5;
-        outgoing = _e240;
     }
-    let _e241 = reflected;
-    sign = select(-1f, 1f, _e241);
-    let _e243 = sign;
-    let _e244 = normal;
-    let _e245 = outgoing;
-    let _e248 = ((_e243 * dot(_e244, _e245)) > 0f);
-    phi_3401_ = _e248;
-    if _e248 {
-        let _e249 = sign;
-        let _e251 = (*surface_6).geometric;
-        let _e252 = outgoing;
-        phi_3401_ = ((_e249 * dot(_e251, _e252)) > 0f);
+    let side = select(-1f, 1f, reflected);
+    if (!(side * dot(surface.normal, outgoing) > 0f &&
+          side * dot(surface.geometric, outgoing) > 0f)) {
+        return PathScatter();
     }
-    let _e257 = phi_3401_;
-    if !(_e257) {
-        return PathScatter(vec3<f32>(0f, 0f, 0f), vec3<f32>(0f, 0f, 0f), false);
+
+    /*
+     * Rough paths are reweighted by the full mixture at the sampled direction.
+     * Only delta transmission needs its tint and radiance factor here.
+     */
+    var weight = vec3(1f);
+    if (!rough && !reflected) {
+        let ratio = select(eta, 1f, surface.thinWalled);
+        weight = PathGlassTint(surface) / (ratio * ratio);
     }
-    let _e260 = (*surface_6).thinWalled;
-    let _e261 = eta_1;
-    ratio = select(_e261, 1f, _e260);
-    let _e263 = reflected;
-    if _e263 {
-        local_6 = vec3<f32>(1f, 1f, 1f);
-    } else {
-        let _e264 = (*surface_6);
-        param_17 = _e264;
-        let _e265 = PathDielectricTintstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_((&param_17));
-        let _e266 = ratio;
-        let _e267 = ratio;
-        local_6 = (_e265 / vec3((_e266 * _e267)));
-    }
-    let _e271 = local_6;
-    weight = _e271;
-    let _e272 = outgoing;
-    let _e273 = weight;
-    let _e274 = rough;
-    return PathScatter(_e272, _e273, !(_e274));
+    return PathScatter(outgoing, weight, !rough);
 }
 
 fn PathLoadCdfu1_(index: ptr<function, u32>) -> f32 {
@@ -723,469 +490,207 @@ fn PathCrossesVolumestructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3_
     return _e154;
 }
 
-fn PathGgxf1f1f1vf3vf3_(roughness: ptr<function, f32>, nv: ptr<function, f32>, nl: ptr<function, f32>, normal_1: ptr<function, vec3<f32>>, halfVector_1: ptr<function, vec3<f32>>) -> vec3<f32> {
-    var alpha_1: f32;
-    var alpha2_: f32;
-    var tangent_3: vec3<f32>;
-    var denominator: f32;
-    var distribution: f32;
-    var viewMask: f32;
-    var lightMask: f32;
-    var visibility: f32;
-
-    let _e144 = (*roughness);
-    let _e145 = (*roughness);
-    alpha_1 = (_e144 * _e145);
-    let _e147 = alpha_1;
-    let _e148 = alpha_1;
-    alpha2_ = (_e147 * _e148);
-    let _e150 = (*normal_1);
-    let _e151 = (*halfVector_1);
-    tangent_3 = cross(_e150, _e151);
-    let _e153 = alpha2_;
-    let _e154 = alpha2_;
-    let _e156 = tangent_3;
-    let _e157 = tangent_3;
-    denominator = (_e153 + ((1f - _e154) * dot(_e156, _e157)));
-    let _e161 = alpha2_;
-    let _e162 = denominator;
-    let _e164 = denominator;
-    distribution = (_e161 / ((3.1415927f * _e162) * _e164));
-    let _e167 = (*nv);
-    let _e168 = (*nv);
-    let _e170 = alpha2_;
-    let _e173 = alpha2_;
-    viewMask = sqrt((((_e167 * _e168) * (1f - _e170)) + _e173));
-    let _e176 = (*nl);
-    let _e177 = (*nl);
-    let _e179 = alpha2_;
-    let _e182 = alpha2_;
-    lightMask = sqrt((((_e176 * _e177) * (1f - _e179)) + _e182));
-    let _e185 = (*nl);
-    let _e186 = viewMask;
-    let _e188 = (*nv);
-    let _e189 = lightMask;
-    visibility = (0.5f / ((_e185 * _e186) + (_e188 * _e189)));
-    let _e193 = distribution;
-    let _e194 = visibility;
-    let _e195 = distribution;
-    let _e196 = (*nv);
-    let _e197 = viewMask;
-    return vec3<f32>(_e193, _e194, (_e195 / (2f * (_e196 + _e197))));
+/*
+ * Return the GGX distribution, correlated visibility and reflected-direction
+ * density together so direct lighting and the continuation use the same PDF.
+ */
+struct PathFacetTerms {
+    distribution: f32,
+    visibility: f32,
+    density: f32,
 }
 
-fn PathEvaluateDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3f1_(surface_9: ptr<function, PathSurface>, view_3: ptr<function, vec3<f32>>, outgoing_1: ptr<function, vec3<f32>>, pdf: ptr<function, f32>) -> vec3<f32> {
-    var normal_2: vec3<f32>;
-    var nv_1: f32;
-    var nl_1: f32;
-    var eta_2: f32;
-    var param_27: PathSurface;
-    var reflected_1: bool;
-    var visible: vec3<f32>;
-    var local_7: vec3<f32>;
-    var refracted: bool;
-    var sum: vec3<f32>;
-    var local_8: vec3<f32>;
-    var norm2_: f32;
-    var halfVector_2: vec3<f32>;
-    var local_9: vec3<f32>;
-    var vh: f32;
-    var lh: f32;
-    var local_10: bool;
-    var cosine_2: f32;
-    var terms: vec3<f32>;
-    var param_28: f32;
-    var param_29: f32;
-    var param_30: f32;
-    var param_31: vec3<f32>;
-    var param_32: vec3<f32>;
-    var fresnel: f32;
-    var param_33: f32;
-    var param_34: f32;
-    var param_35: bool;
-    var response: f32;
-    var conversion: f32;
-    var radianceScale: f32;
-    var denominator_1: f32;
-    var param_36: PathSurface;
-    var phi_2987_: bool;
-    var phi_3017_: bool;
-    var phi_3087_: bool;
+fn PathSmithTerms(d: f32, nv: f32, nl: f32, sv: f32, sl: f32) -> PathFacetTerms {
+    return PathFacetTerms(d, 0.5f / (nl * sv + nv * sl), d / (2f * (nv + sv)));
+}
 
-    (*pdf) = 0f;
-    let _e169 = (*surface_9).normal;
-    normal_2 = _e169;
-    let _e170 = normal_2;
-    let _e171 = (*view_3);
-    nv_1 = dot(_e170, _e171);
-    let _e173 = normal_2;
-    let _e174 = (*outgoing_1);
-    nl_1 = dot(_e173, _e174);
-    let _e176 = nv_1;
-    let _e177 = (_e176 <= 0f);
-    phi_2987_ = _e177;
-    if !(_e177) {
-        let _e179 = nl_1;
-        let _e181 = (*surface_9).geometric;
-        let _e182 = (*outgoing_1);
-        phi_2987_ = ((_e179 * dot(_e181, _e182)) <= 0f);
+fn PathRoundFacet(
+    roughness: f32, normal: vec3<f32>, facet: vec3<f32>, nv: f32, nl: f32
+) -> PathFacetTerms {
+    let slope = roughness * roughness;
+    let squared = slope * slope;
+
+    /*
+     * The sine remains accurate for smooth highlights even when the cosine
+     * rounds to one in single precision.
+     */
+    let perpendicular = cross(normal, facet);
+    let divisor = squared + (1f - squared) * dot(perpendicular, perpendicular);
+    let d = squared / (pathBsdfPi * divisor * divisor);
+    let cosines = vec2(nv, nl);
+    let projected = sqrt(cosines * cosines * (1f - squared) + vec2(squared));
+    return PathSmithTerms(d, nv, nl, projected.x, projected.y);
+}
+
+fn PathSubstrateFacet(
+    surface: PathSurface, view: vec3<f32>, light: vec3<f32>, facet: vec3<f32>,
+    nv: f32, nl: f32
+) -> PathFacetTerms {
+    if (surface.anisotropy <= 0f) {
+        return PathRoundFacet(surface.roughness, surface.normal, facet, nv, nl);
     }
-    let _e187 = phi_2987_;
-    if _e187 {
-        return vec3<f32>(0f, 0f, 0f);
+    let frame = PathBsdfFrame(surface.normal, surface.tangent, surface.anisotropy);
+    let scale = PathSlopeScale(surface.roughness, surface.anisotropy);
+    let slopes = (facet * frame) / scale;
+    let squared = dot(slopes, slopes);
+    let d = 1f / (pathBsdfPi * scale.x * scale.y * squared * squared);
+    let sv = length((view * frame) * scale);
+    let sl = length((light * frame) * scale);
+    return PathSmithTerms(d, nv, nl, sv, sl);
+}
+
+/*
+ * The directional albedo fit controls multiple scattering between diffuse
+ * microfacets. Evaluate it for the incident and outgoing cosines separately.
+ */
+fn PathDiffuseLoss(cosine: f32, roughness: f32, normalization: f32) -> f32 {
+    let m = 1f - cosine;
+    let fit = m * (0.05710853f + m * (0.49188187f + m * (-0.33218144f + m * 0.071442995f)));
+    return max(1e-7f, 1f - normalization * (1f + roughness * fit));
+}
+
+fn PathDiffuseResponse(
+    surface: PathSurface, nv: f32, nl: f32, alignment: f32
+) -> vec3<f32> {
+    let r = surface.diffuseRoughness;
+    if (r <= 1e-7f) {
+        return surface.color / pathBsdfPi;
     }
-    let _e188 = (*surface_9);
-    param_27 = _e188;
-    let _e189 = PathRelativeIorstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_((&param_27));
-    eta_2 = _e189;
-    let _e190 = nl_1;
-    reflected_1 = (_e190 > 0f);
-    let _e192 = reflected_1;
-    if _e192 {
-        let _e193 = (*outgoing_1);
-        local_7 = _e193;
-    } else {
-        let _e194 = (*outgoing_1);
-        let _e195 = normal_2;
-        local_7 = reflect(_e194, _e195);
+    let normalization = 1f / (1f + (0.5f - 2f / (3f * pathBsdfPi)) * r);
+    let average = normalization * (1f + (2f / 3f - 28f / (15f * pathBsdfPi)) * r);
+    let color = clamp(surface.color, vec3(0f), vec3(1f));
+    var slopeDot = alignment - nv * nl;
+    if (slopeDot > 0f) {
+        slopeDot /= max(1e-7f, max(nv, nl));
     }
-    let _e197 = local_7;
-    visible = _e197;
-    let _e198 = reflected_1;
-    let _e199 = !(_e198);
-    phi_3017_ = _e199;
-    if _e199 {
-        let _e201 = (*surface_9).thinWalled;
-        phi_3017_ = !(_e201);
+    let single = color * normalization * (1f + r * slopeDot);
+    let trapped = color * color * average / max(vec3(1e-7f), vec3(1f) - color * (1f - average));
+    let incomingLoss = PathDiffuseLoss(nl, r, normalization);
+    let outgoingLoss = PathDiffuseLoss(nv, r, normalization);
+    let multiple = trapped * incomingLoss * (outgoingLoss / max(1e-7f, 1f - average));
+    return (single + multiple) / pathBsdfPi;
+}
+
+fn PathFifthPower(x: f32) -> f32 {
+    let squared = x * x;
+    return squared * squared * x;
+}
+
+/*
+ * RGB stores cosine-weighted response. W stores its directional density.
+ * A bump on the substrate can turn it away from an illuminated outer coat.
+ */
+fn PathReflectedResponse(
+    surface: PathSurface, view: vec3<f32>, light: vec3<f32>
+) -> vec4<f32> {
+    let nv = dot(surface.normal, view);
+    let nl = dot(surface.normal, light);
+    if (nv <= 0f || (nl <= 0f && surface.coat.x == 0f) || dot(surface.geometric, light) <= 0f) {
+        return vec4(0f);
     }
-    let _e204 = phi_3017_;
-    refracted = _e204;
-    let _e205 = refracted;
-    if _e205 {
-        let _e206 = (*view_3);
-        let _e207 = eta_2;
-        let _e208 = (*outgoing_1);
-        local_8 = (_e206 + (_e208 * _e207));
-    } else {
-        let _e211 = (*view_3);
-        let _e212 = visible;
-        local_8 = (_e211 + _e212);
+    if (surface.model != 2u) {
+        let density = nl / pathBsdfPi;
+        return vec4(surface.color * density, density);
     }
-    let _e214 = local_8;
-    sum = _e214;
-    let _e215 = sum;
-    let _e216 = sum;
-    norm2_ = dot(_e215, _e216);
-    let _e218 = norm2_;
-    if !((_e218 > 0f)) {
-        return vec3<f32>(0f, 0f, 0f);
+
+    let weights = PathLobeWeights(surface);
+    let facet = normalize(view + light);
+    let grazing = PathFifthPower(1f - clamp(dot(view, facet), 0f, 1f));
+    let coatReflectance = surface.coat.x * (0.04f + 0.96f * grazing);
+    var result = vec4(0f);
+    if (nl > 0f) {
+        let base = PathSubstrateFacet(surface, view, light, facet, nv, nl);
+        let f0 = mix(surface.specular, surface.color, surface.metalness);
+        let fresnel = f0 + (vec3(1f) - f0) * grazing;
+        let gloss = surface.glossScale * fresnel * base.distribution * base.visibility;
+        let grazingView = (1f - min(nv, 1f)) * (1f - surface.roughness * surface.roughness);
+        let layer = (vec3(1f) - surface.specular) * (1f - PathFifthPower(grazingView));
+        let diffuse = (1f - surface.metalness) * layer *
+                      PathDiffuseResponse(surface, nv, nl, dot(view, light));
+        let density = weights.x * nl / pathBsdfPi + weights.y * base.density;
+        result = vec4((diffuse + gloss) * ((1f - coatReflectance) * nl), density);
     }
-    let _e221 = sum;
-    let _e222 = normal_2;
-    if (dot(_e221, _e222) < 0f) {
-        let _e225 = sum;
-        local_9 = -(_e225);
-    } else {
-        let _e227 = sum;
-        local_9 = _e227;
-    }
-    let _e228 = local_9;
-    let _e229 = norm2_;
-    halfVector_2 = (_e228 / vec3(sqrt(_e229)));
-    let _e233 = (*view_3);
-    let _e234 = halfVector_2;
-    vh = dot(_e233, _e234);
-    let _e236 = refracted;
-    let _e237 = (*outgoing_1);
-    let _e238 = visible;
-    let _e241 = halfVector_2;
-    lh = dot(select(_e238, _e237, vec3(_e236)), _e241);
-    let _e243 = vh;
-    let _e244 = (_e243 <= 0f);
-    phi_3087_ = _e244;
-    if !(_e244) {
-        let _e246 = refracted;
-        if _e246 {
-            let _e247 = lh;
-            local_10 = (_e247 >= 0f);
-        } else {
-            let _e249 = lh;
-            local_10 = (_e249 <= 0f);
+
+    if (surface.coat.x > 0f) {
+        let outerView = dot(surface.coatNormal, view);
+        let outerLight = dot(surface.coatNormal, light);
+        if (outerView > 0f && outerLight > 0f) {
+            let top = PathRoundFacet(surface.coat.y, surface.coatNormal, facet, outerView, outerLight);
+            let response = coatReflectance * top.distribution * top.visibility * outerLight;
+            result += vec4(vec3(response), weights.z * top.density);
         }
-        let _e251 = local_10;
-        phi_3087_ = _e251;
     }
-    let _e253 = phi_3087_;
-    if _e253 {
-        return vec3<f32>(0f, 0f, 0f);
-    }
-    let _e254 = nl_1;
-    cosine_2 = abs(_e254);
-    let _e257 = (*surface_9).roughness;
-    param_28 = _e257;
-    let _e258 = nv_1;
-    param_29 = _e258;
-    let _e259 = cosine_2;
-    param_30 = _e259;
-    let _e260 = normal_2;
-    param_31 = _e260;
-    let _e261 = halfVector_2;
-    param_32 = _e261;
-    let _e262 = PathGgxf1f1f1vf3vf3_((&param_28), (&param_29), (&param_30), (&param_31), (&param_32));
-    terms = _e262;
-    let _e263 = vh;
-    param_33 = _e263;
-    let _e264 = eta_2;
-    param_34 = _e264;
-    let _e266 = (*surface_9).thinWalled;
-    param_35 = _e266;
-    let _e267 = PathFresnelf1f1b1_((&param_33), (&param_34), (&param_35));
-    fresnel = _e267;
-    let _e269 = terms[0u];
-    let _e271 = terms[1u];
-    let _e273 = cosine_2;
-    response = ((_e269 * _e271) * _e273);
-    let _e275 = reflected_1;
-    if _e275 {
-        let _e276 = fresnel;
-        let _e278 = terms[2u];
-        (*pdf) = (_e276 * _e278);
-        let _e280 = fresnel;
-        let _e281 = response;
-        return vec3((_e280 * _e281));
-    }
-    let _e284 = fresnel;
-    if (_e284 == 1f) {
-        return vec3<f32>(0f, 0f, 0f);
-    }
-    conversion = 1f;
-    radianceScale = 1f;
-    let _e286 = refracted;
-    if _e286 {
-        let _e287 = lh;
-        let _e288 = vh;
-        let _e289 = eta_2;
-        denominator_1 = (_e287 + (_e288 / _e289));
-        let _e292 = vh;
-        let _e294 = lh;
-        let _e296 = denominator_1;
-        let _e297 = denominator_1;
-        conversion = ((4f * _e292) * (-(_e294) / max((_e296 * _e297), 0.00000000000000000001f)));
-        let _e302 = eta_2;
-        let _e303 = eta_2;
-        radianceScale = (1f / (_e302 * _e303));
-    }
-    let _e306 = fresnel;
-    let _e309 = terms[2u];
-    let _e311 = conversion;
-    (*pdf) = (((1f - _e306) * _e309) * _e311);
-    let _e313 = fresnel;
-    let _e315 = (*surface_9);
-    param_36 = _e315;
-    let _e316 = PathDielectricTintstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_((&param_36));
-    let _e318 = response;
-    let _e319 = conversion;
-    let _e321 = radianceScale;
-    return ((_e316 * (1f - _e313)) * ((_e318 * _e319) * _e321));
+    return result;
 }
 
-fn PathEvaluateReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3f1_(surface_10: ptr<function, PathSurface>, view_4: ptr<function, vec3<f32>>, light: ptr<function, vec3<f32>>, pdf_1: ptr<function, f32>) -> vec3<f32> {
-    var nv_2: f32;
-    var nl_2: f32;
-    var diffusePdf: f32;
-    var halfVector_3: vec3<f32>;
-    var vh_1: f32;
-    var grazing: f32;
-    var grazing2_: f32;
-    var f0_: vec3<f32>;
-    var fresnel_1: vec3<f32>;
-    var terms_1: vec3<f32>;
-    var param_37: f32;
-    var param_38: f32;
-    var param_39: f32;
-    var param_40: vec3<f32>;
-    var param_41: vec3<f32>;
-    var grazingView: f32;
-    var grazingView2_: f32;
-    var diffuse_1: vec3<f32>;
-    var phi_2520_: bool;
+/*
+ * A thin sheet mirrors the reflected sample into the opposite hemisphere.
+ * A thick medium uses the refractive half vector and its change of measure.
+ */
+fn PathGlassResponse(
+    surface: PathSurface, view: vec3<f32>, outgoing: vec3<f32>
+) -> vec4<f32> {
+    let n = surface.normal;
+    let nv = dot(n, view);
+    let nl = dot(n, outgoing);
+    if (nv <= 0f || nl * dot(surface.geometric, outgoing) <= 0f) {
+        return vec4(0f);
+    }
+    let eta = PathBoundaryIor(surface);
+    let reflected = nl > 0f;
+    let refracted = !reflected && !surface.thinWalled;
+    let visible = select(reflect(outgoing, n), outgoing, reflected);
+    let sum = view + select(visible, eta * outgoing, refracted);
+    let squared = dot(sum, sum);
+    if (!(squared > 0f)) {
+        return vec4(0f);
+    }
 
-    (*pdf_1) = 0f;
-    let _e156 = (*surface_10).normal;
-    let _e157 = (*view_4);
-    nv_2 = dot(_e156, _e157);
-    let _e160 = (*surface_10).normal;
-    let _e161 = (*light);
-    nl_2 = dot(_e160, _e161);
-    let _e163 = nv_2;
-    let _e165 = nl_2;
-    let _e167 = ((_e163 <= 0f) || (_e165 <= 0f));
-    phi_2520_ = _e167;
-    if !(_e167) {
-        let _e170 = (*surface_10).geometric;
-        let _e171 = (*light);
-        phi_2520_ = (dot(_e170, _e171) <= 0f);
+    let facet = select(sum, -sum, dot(sum, n) < 0f) / sqrt(squared);
+    let vh = dot(view, facet);
+    let lh = dot(select(visible, outgoing, refracted), facet);
+    if (vh <= 0f || select(lh <= 0f, lh >= 0f, refracted)) {
+        return vec4(0f);
     }
-    let _e175 = phi_2520_;
-    if _e175 {
-        return vec3<f32>(0f, 0f, 0f);
+    let terms = PathSubstrateFacet(surface, view, visible, facet, nv, abs(nl));
+    let fraction = PathBoundaryFresnel(vh, eta, surface.thinWalled);
+    let response = terms.distribution * terms.visibility * abs(nl);
+    if (reflected) {
+        return vec4(vec3(fraction * response), fraction * terms.density);
     }
-    let _e176 = nl_2;
-    diffusePdf = (_e176 / 3.1415927f);
-    let _e179 = (*surface_10).model;
-    if (_e179 != 2u) {
-        let _e181 = diffusePdf;
-        (*pdf_1) = _e181;
-        let _e183 = (*surface_10).color;
-        let _e184 = diffusePdf;
-        return (_e183 * _e184);
+    if (fraction == 1f) {
+        return vec4(0f);
     }
-    let _e186 = (*view_4);
-    let _e187 = (*light);
-    halfVector_3 = normalize((_e186 + _e187));
-    let _e190 = (*view_4);
-    let _e191 = halfVector_3;
-    vh_1 = clamp(dot(_e190, _e191), 0f, 1f);
-    let _e194 = vh_1;
-    grazing = (1f - _e194);
-    let _e196 = grazing;
-    let _e197 = grazing;
-    grazing2_ = (_e196 * _e197);
-    let _e200 = (*surface_10).specular;
-    let _e202 = (*surface_10).color;
-    let _e204 = (*surface_10).metalness;
-    f0_ = mix(_e200, _e202, vec3(_e204));
-    let _e207 = f0_;
-    let _e208 = f0_;
-    let _e211 = grazing2_;
-    let _e212 = grazing2_;
-    let _e214 = grazing;
-    fresnel_1 = (_e207 + ((vec3(1f) - _e208) * ((_e211 * _e212) * _e214)));
-    let _e219 = (*surface_10).roughness;
-    param_37 = _e219;
-    let _e220 = nv_2;
-    param_38 = _e220;
-    let _e221 = nl_2;
-    param_39 = _e221;
-    let _e223 = (*surface_10).normal;
-    param_40 = _e223;
-    let _e224 = halfVector_3;
-    param_41 = _e224;
-    let _e225 = PathGgxf1f1f1vf3vf3_((&param_37), (&param_38), (&param_39), (&param_40), (&param_41));
-    terms_1 = _e225;
-    let weights = PathLobeWeights(*surface_10);
-    (*pdf_1) = weights.x * diffusePdf + weights.y * terms_1.z;
-    let _e237 = nv_2;
-    let _e241 = (*surface_10).roughness;
-    let _e243 = (*surface_10).roughness;
-    grazingView = ((1f - min(_e237, 1f)) * (1f - (_e241 * _e243)));
-    let _e247 = grazingView;
-    let _e248 = grazingView;
-    grazingView2_ = (_e247 * _e248);
-    let _e251 = (*surface_10).metalness;
-    let _e254 = (*surface_10).specular;
-    let _e259 = (*surface_10).color;
-    let _e261 = grazingView2_;
-    let _e262 = grazingView2_;
-    let _e264 = grazingView;
-    diffuse_1 = ((((vec3(1f) - _e254) * (1f - _e251)) * _e259) * ((1f - ((_e261 * _e262) * _e264)) / 3.1415927f));
-    let _e269 = diffuse_1;
-    let _e271 = (*surface_10).glossScale;
-    let _e272 = fresnel_1;
-    let _e275 = terms_1[0u];
-    let _e278 = terms_1[1u];
-    let _e281 = nl_2;
-    var response = (_e269 + _e271 * _e272 * _e275 * _e278) * _e281;
-    if (weights.z > 0f) {
-        param_37 = (*surface_10).absorption.y;
-        let coat = PathGgxf1f1f1vf3vf3_(&param_37, &param_38, &param_39, &param_40, &param_41);
-        let strength = (*surface_10).absorption.x * (0.04f + 0.96f * grazing2_ * grazing2_ * grazing);
-        (*pdf_1) += weights.z * coat.z;
-        response = response * (1f - strength) + vec3(strength * coat.x * coat.y * nl_2);
+
+    var density = (1f - fraction) * terms.density;
+    var weight = response;
+    if (refracted) {
+        let denominator = lh + vh / eta;
+        let jacobian = -lh / max(denominator * denominator, 1e-20f);
+        let conversion = (4f * vh) * jacobian;
+        density *= conversion;
+        weight *= conversion / (eta * eta);
     }
-    return response;
+    return vec4((1f - fraction) * PathGlassTint(surface) * weight, density);
 }
 
-fn PathEvaluatestructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3f1_(surface_11: ptr<function, PathSurface>, view_5: ptr<function, vec3<f32>>, outgoing_2: ptr<function, vec3<f32>>, pdf_2: ptr<function, f32>) -> vec3<f32> {
-    var param_43: PathSurface;
-    var param_44: vec3<f32>;
-    var param_45: vec3<f32>;
-    var param_46: f32;
-    var response_1: vec3<f32>;
-    var param_47: PathSurface;
-    var param_48: vec3<f32>;
-    var param_49: vec3<f32>;
-    var param_50: f32;
-    var param_51: PathSurface;
-    var dielectricPdf: f32;
-    var param_52: PathSurface;
-    var param_53: vec3<f32>;
-    var param_54: vec3<f32>;
-    var param_55: f32;
-    var phi_3200_: bool;
-
-    let _e152 = dispatch.sampling[3u];
-    let _e155 = !(((_e152 & 2u) != 0u));
-    phi_3200_ = _e155;
-    if !(_e155) {
-        let _e158 = (*surface_11).transmission;
-        phi_3200_ = (_e158 == 0f);
+fn PathEvaluatestructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3f1_(
+    material: ptr<function, PathSurface>,
+    view: ptr<function, vec3<f32>>,
+    outgoing: ptr<function, vec3<f32>>,
+    pdf: ptr<function, f32>
+) -> vec3<f32> {
+    let surface = *material;
+    let amount = select(0f, surface.transmission, (dispatch.sampling.w & 2u) != 0u);
+    var response = vec4(0f);
+    if (amount < 1f) {
+        response = (1f - amount) * PathReflectedResponse(surface, *view, *outgoing);
     }
-    let _e161 = phi_3200_;
-    if _e161 {
-        let _e162 = (*surface_11);
-        param_43 = _e162;
-        let _e163 = (*view_5);
-        param_44 = _e163;
-        let _e164 = (*outgoing_2);
-        param_45 = _e164;
-        let _e165 = PathEvaluateReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3f1_((&param_43), (&param_44), (&param_45), (&param_46));
-        let _e166 = param_46;
-        (*pdf_2) = _e166;
-        return _e165;
+    if (amount > 0f && PathContinuousGlass(surface)) {
+        response += amount * PathGlassResponse(surface, *view, *outgoing);
     }
-    (*pdf_2) = 0f;
-    response_1 = vec3<f32>(0f, 0f, 0f);
-    let _e168 = (*surface_11).transmission;
-    if (_e168 < 1f) {
-        let _e170 = (*surface_11);
-        param_47 = _e170;
-        let _e171 = (*view_5);
-        param_48 = _e171;
-        let _e172 = (*outgoing_2);
-        param_49 = _e172;
-        let _e173 = PathEvaluateReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3f1_((&param_47), (&param_48), (&param_49), (&param_50));
-        let _e174 = param_50;
-        (*pdf_2) = _e174;
-        let _e176 = (*surface_11).transmission;
-        response_1 = (_e173 * (1f - _e176));
-        let _e180 = (*surface_11).transmission;
-        let _e182 = (*pdf_2);
-        (*pdf_2) = (_e182 * (1f - _e180));
-    }
-    let _e184 = (*surface_11);
-    param_51 = _e184;
-    let _e185 = PathRoughDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_((&param_51));
-    if _e185 {
-        let _e186 = (*surface_11);
-        param_52 = _e186;
-        let _e187 = (*view_5);
-        param_53 = _e187;
-        let _e188 = (*outgoing_2);
-        param_54 = _e188;
-        let _e189 = PathEvaluateDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3f1_((&param_52), (&param_53), (&param_54), (&param_55));
-        let _e190 = param_55;
-        dielectricPdf = _e190;
-        let _e192 = (*surface_11).transmission;
-        let _e194 = response_1;
-        response_1 = (_e194 + (_e189 * _e192));
-        let _e196 = dielectricPdf;
-        let _e198 = (*surface_11).transmission;
-        let _e200 = (*pdf_2);
-        (*pdf_2) = (_e200 + (_e196 * _e198));
-    }
-    let _e202 = response_1;
-    return _e202;
+    *pdf = response.w;
+    return response.xyz;
 }
 
 fn PathTexeli1i1u1_(index_1: ptr<function, i32>, size: ptr<function, i32>, wrap: ptr<function, u32>) -> i32 {
@@ -1344,7 +849,18 @@ fn PathLoadAttributeu1_(index_5: ptr<function, u32>) -> vec4<f32> {
     return _e139;
 }
 
-fn PathBaseMapu1vu3vf3_(block: ptr<function, u32>, indices: ptr<function, vec3<u32>>, weights: ptr<function, vec3<f32>>) -> vec4<f32> {
+fn PathBaseMapu1vu3vf3_(block: ptr<function, u32>, indices: ptr<function, vec3u>, weights: ptr<function, vec3f>) -> vec4f {
+    return SampleOffset(*block, *indices, *weights, vec2f(0));
+}
+
+// Height differences are evaluated before applying the map's authored UV transform.
+fn SampleOffset(source: u32, ids: vec3u, bary: vec3f, offset: vec2f) -> vec4f {
+    var imageIndex = source;
+    var idValues = ids;
+    var baryValues = bary;
+    let block = &imageIndex;
+    let indices = &idValues;
+    let weights = &baryValues;
     var header: vec4<f32>;
     var param_65: u32;
     var size_2: vec2<i32>;
@@ -1421,12 +937,12 @@ fn PathBaseMapu1vu3vf3_(block: ptr<function, u32>, indices: ptr<function, vec3<u
     let _e220 = (*block);
     param_69 = (_e220 + 1u);
     let _e222 = PathLoadAttributeu1_((&param_69));
-    let _e224 = uv;
+    let _e224 = uv + offset;
     u = dot(_e222.xyz, vec3<f32>(_e224.x, _e224.y, 1f));
     let _e229 = (*block);
     param_70 = (_e229 + 2u);
     let _e231 = PathLoadAttributeu1_((&param_70));
-    let _e233 = uv;
+    let _e233 = uv + offset;
     v = dot(_e231.xyz, vec3<f32>(_e233.x, _e233.y, 1f));
     let _e238 = flags_1;
     let _e240 = u;
@@ -1442,8 +958,7 @@ fn PathBaseMapu1vu3vf3_(block: ptr<function, u32>, indices: ptr<function, vec3<u
     let _e249 = st;
     let _e250 = size_2;
     point = ((_e249 * vec2<f32>(_e250)) - vec2(0.5f));
-    let _e255 = (*block);
-    base_1 = (_e255 + 3u);
+    base_1 = bitcast<u32>(_e222.w);
     let _e257 = flags_1;
     if ((_e257 & 16u) == 0u) {
         let _e260 = point;
@@ -1601,7 +1116,8 @@ fn PathLoadMaterialu1_(index_6: ptr<function, u32>) -> PathMaterial {
 
     let _e140 = unnamed_2.sceneWords[3i];
     let _e141 = (*index_6);
-    start = (_e140 + (20u * _e141));
+    let widened = (dispatch.sampling.w & 0xf00u) != 0u;
+    start = _e140 + select(20u, 28u, widened) * _e141;
     let _e144 = start;
     param_106 = _e144;
     let _e145 = PathReadVectoru1_((&param_106));
@@ -1617,7 +1133,17 @@ fn PathLoadMaterialu1_(index_6: ptr<function, u32>) -> PathMaterial {
     let _e155 = start;
     param_110 = (_e155 + 16u);
     let _e157 = PathReadVectoru1_((&param_110));
-    return PathMaterial(_e145, _e148, _e151, _e154, _e157);
+    var lobes = vec4f(0);
+    var finish = vec4f(0);
+    if (widened) {
+        var offset = start + 20u;
+        lobes = PathReadVectoru1_(&offset);
+        offset += 4u;
+        finish = PathReadVectoru1_(&offset);
+    } else if (_e154.x == 0f) {
+        finish = vec4f(_e157.xy, 0f, 1f);
+    }
+    return PathMaterial(_e145, _e148, _e151, _e154, _e157, lobes, finish);
 }
 
 fn PathLoadFaceu1_(index_7: ptr<function, u32>) -> PathFace {
@@ -2154,7 +1680,15 @@ fn PathMappedNormalu1vu3vf3vf3b1_(extra_1: ptr<function, u32>, ids_1: ptr<functi
     let _e187 = PathBaseMapu1vu3vf3_((&param_139), (&param_140), (&param_141));
     mapped = ((_e187.xyz * 2f) - vec3(1f));
     let _e193 = frame[2u];
-    if (_e193 != 0f) {
+    if (_e193 < 0f) {
+        let stepUV = 1f / max(PathAttribute(image).xy, vec2f(1));
+        let dx = SampleOffset(image, *ids_1, *weights_3, vec2f(stepUV.x, 0f)).r;
+        let dy = SampleOffset(image, *ids_1, *weights_3, vec2f(0f, stepUV.y)).r;
+        mapped = vec3f((vec2f(_e187.r) - vec2f(dx, dy)) * maps.z, 1f);
+        maps.z = 1f;
+        maps.w = 1f;
+    }
+    if (_e193 > 0f) {
         let _e195 = (*extra_1);
         param_142 = (_e195 + 3u);
         let _e197 = PathLoadAttributeu1_((&param_142));
@@ -2466,6 +2000,7 @@ fn PathReadSurfacestructTraceRayvf4vf41structTraceHitf1f1f1u11_(ray: ptr<functio
         }
     }
     emission = vec4<f32>(0f, 0f, 0f, 0f);
+    let coatNormal = normal_5;
     let _e260 = material.absorption[3u];
     extra_2 = u32(_e260);
     let _e264 = dispatch.sampling[3u];
@@ -2552,7 +2087,73 @@ fn PathReadSurfacestructTraceRayvf4vf41structTraceHitf1f1f1u11_(ray: ptr<functio
     let _e373 = material.transmissionIorThin[2u];
     let _e375 = front_1;
     let _e376 = emission;
-    return PathSurface((_e321.xyz + (_e326.xyz * _e324)), _e330, _e331, max((_e333.xyz * _e344.xyz), vec3(0f)), _e350.xyz, _e354, _e357, u32(_e360), _e363.xyz, _e367, _e370, (_e373 != 0f), _e375, vec3<f32>(1f, 1f, 1f), _e376);
+    var surface = PathSurface(_e321.xyz + _e326.xyz * _e324, _e330, _e331,
+        max(_e333.xyz * _e344.xyz, vec3f(0)), _e350.xyz, _e354, _e357, u32(_e360),
+        _e363.xyz, _e367, _e370, _e373 != 0f, _e375, vec3f(1), _e376,
+        vec3f(0), 0f, 0f, material.finish.xy, coatNormal, 1f);
+    var masks = vec4u(0);
+    var layers = vec4u(0);
+    if ((dispatch.sampling.w & 0x800u) != 0u && extra_2 != 0u) {
+        masks = vec4u(PathAttribute(extra_2 + 6u));
+        layers = vec4u(PathAttribute(extra_2 + 7u));
+        let mr = SurfaceMap(masks.x, indices_2, weights_4);
+        surface.roughness = clamp(_e354 * mr.g, 0.015f, 1f);
+        surface.metalness = clamp(_e357 * mr.b, 0f, 1f);
+        let ao = SurfaceMap(masks.y, indices_2, weights_4).r;
+        surface.occlusion = clamp(mix(1f, ao, material.finish.w), 0f, 1f);
+        surface.coat.x = clamp(surface.coat.x * SurfaceMap(layers.x, indices_2, weights_4).r, 0f, 1f);
+        surface.coat.y = clamp(surface.coat.y * SurfaceMap(layers.y, indices_2, weights_4).g, 0.015f, 1f);
+        if (masks.x != 0u || layers.z != 0u) {
+            let transmission = _e367 * SurfaceMap(layers.z, indices_2, weights_4).r;
+            surface.transmission = (1f - surface.metalness) * clamp(transmission, 0f, 1f);
+        }
+        if (layers.w != 0u && SurfaceMap(layers.w, indices_2, weights_4).g == 0f) {
+            surface.thinWalled = true;
+        }
+    }
+    if (surface.transmission == 0f || surface.thinWalled) {
+        surface.absorption = vec3f(0);
+    }
+    surface.diffuseRoughness = clamp(material.lobes.x * SurfaceMap(masks.w, indices_2, weights_4).r, 0f, 1f);
+    if (material.lobes.y > 0f) {
+        let normal = surface.normal;
+        let base = bitcast<u32>(material.finish.z);
+        var tangent = vec3f(0);
+        if (base != 0u) {
+            let authored = PathAttribute(base + indices_2.x).xyz * weights_4.x +
+                           PathAttribute(base + indices_2.y).xyz * weights_4.y +
+                           PathAttribute(base + indices_2.z).xyz * weights_4.z;
+            tangent = authored - dot(authored, normal) * normal;
+        }
+        if (dot(tangent, tangent) <= 0f) {
+            let axis = select(vec3f(1,0,0), vec3f(0,0,1), abs(normal.z) < 0.99f);
+            tangent = cross(axis, normal);
+        }
+        tangent = normalize(tangent);
+        var rotation = material.lobes.zw;
+        var amount = material.lobes.y;
+        if (masks.z != 0u) {
+            let direction = SurfaceMap(masks.z, indices_2, weights_4);
+            let angle = rotation.x + atan2(2f * direction.g - 1f, 2f * direction.r - 1f);
+            rotation = vec2f(cos(angle), sin(angle));
+            amount *= direction.b;
+        }
+        surface.tangent = rotation.x * tangent + rotation.y * cross(normal, tangent);
+        surface.anisotropy = clamp(amount, 0f, 1f);
+    }
+    return surface;
+}
+
+fn PathAttribute(index: u32) -> vec4f {
+    var location = index;
+    return PathLoadAttributeu1_(&location);
+}
+
+fn SurfaceMap(address: u32, ids: vec3u, weights: vec3f) -> vec4f {
+    if (address == 0u) {
+        return vec4f(1);
+    }
+    return SampleOffset(address, ids, weights, vec2f(0));
 }
 
 fn PathMisWeightf1f1_(sampled: ptr<function, f32>, alternative: ptr<function, f32>) -> f32 {
@@ -3761,8 +3362,8 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                 let _e551 = surface_14.roughness;
                 let _e552 = roughnessFloor;
                 surface_14.roughness = max(_e551, _e552);
-                if (surface_14.transmission == 0f && surface_14.absorption.x > 0f) {
-                    surface_14.absorption.y = max(surface_14.absorption.y, _e552);
+                if (surface_14.coat.x > 0f) {
+                    surface_14.coat.y = max(surface_14.coat.y, _e552);
                 }
             }
             let _e555 = hasEnvironment;
@@ -3797,7 +3398,7 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
             let _e590 = surface_14.metalness;
             let _e593 = surface_14.transmission;
             let _e598 = radiance;
-            radiance = (_e598 + (((_e580 * _e582) * _e587) * (((1f - _e590) * (1f - _e593)) / 3.1415927f)));
+            radiance = (_e598 + (((_e580 * _e582) * _e587 * surface_14.occlusion) * (((1f - _e590) * (1f - _e593)) / 3.1415927f)));
             direct = vec3<f32>(0f, 0f, 0f);
             let _e600 = lightChoices;
             if (_e600 > 0u) {

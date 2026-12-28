@@ -5,8 +5,11 @@
 
 #include "material.h"
 #include "object-binding.h"
+#include "closure-set.h"
 #include "conductor.h"
+#include "ray-portal.h"
 #include "nodes/inputs.h"
+#include "nodes/checker.h"
 #include "nodes/expression.h"
 #include "nodes/bake.h"
 #include "view-compiler.h"
@@ -16,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <ranges>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -39,17 +43,12 @@ Color Scale(Color tint, float scale) noexcept {
  * @brief Keep a point mapping in the UV plane for device texture sampling.
  * @param inputs UV source with uniform translation, rotation and scale.
  * @return Scale, then rotation about Z, then translation in UV units.
- * @throws std::domain_error For a different source space, chained transforms or 3D rotation.
+ * @throws std::domain_error For unsupported sockets or a missing source.
  */
 TextureCoordinates Mapping(const Inputs& inputs) {
     inputs.Require({"vector", "offset", "rotation", "scale"}, {"transform"});
     const auto source   = inputs.Coordinates();
     const auto rotation = inputs.Vector("rotation", glm::vec3{0});
-    if (inputs.Property<std::string>("transform", "POINT") != "POINT" ||
-        inputs.node_.links_.at("vector").second != "uv" || rotation.x != 0 || rotation.y != 0) {
-        throw std::domain_error("only a planar UV point mapping is supported");
-    }
-
     /*
      * A flat image discards Z. The device stores the same two-dimensional affine
      * transform on a lightweight view, so several maps can share one image allocation.
@@ -70,7 +69,8 @@ TextureCoordinates Mapping(const Inputs& inputs) {
  */
 bool UsesSurfaceNormal(std::string_view type) noexcept {
     return type == "principled" || type == "glass" || type == "refraction" || type == "glossy" ||
-           type == "diffuse" || type == "toon" || type == "translucent" || type == "metallic";
+           type == "diffuse" || type == "toon" || type == "sheen" || type == "translucent" ||
+           type == "metallic";
 }
 
 /**
@@ -202,6 +202,15 @@ MeshStandardMaterial Closure(const Inputs& inputs) {
         surface.microfacet_         = MicrofacetModel::DIFFUSE;
         surface.diffuse_roughness_  = inputs.Scalar("roughness", 0);
         surface.specular_intensity_ = 0;
+    } else if (type == "sheen") {
+        inputs.Require({"color", "roughness", "normal"}, {"distribution"});
+        surface.color_ = inputs.Tint("color", surface.map_, kDiffuse);
+        surface.microfacet_ =
+            inputs.Property<std::string>("distribution", "MICROFIBER") == "ASHIKHMIN"
+                ? MicrofacetModel::ASHIKHMIN
+                : MicrofacetModel::MICROFIBER;
+        surface.roughness_          = inputs.Scalar("roughness", 0.5f);
+        surface.specular_intensity_ = 0;
     } else if (type == "toon") {
         inputs.Require({"color", "size", "smooth", "normal"}, {"component"});
         surface.color_      = inputs.Tint("color", surface.map_, kDiffuse);
@@ -239,16 +248,17 @@ MeshStandardMaterial Closure(const Inputs& inputs) {
         surface.multiple_scattering_ = false;
     } else if (type == "glass") {
         inputs.Require({"color", "roughness", "ior", "normal"}, {"distribution"});
-        surface.microfacet_ = MicrofacetModel::GLASS;
-        surface.multiple_scattering_ =
-            inputs.Property<std::string>("distribution", "MULTI_GGX") == "MULTI_GGX";
-        surface.color_          = inputs.Tint("color", surface.map_);
-        surface.ior_            = inputs.Scalar("ior", 1.5f);
-        surface.roughness_      = inputs.Scalar("roughness", 0);
-        surface.transmission_   = 1;
-        surface.tint_interface_ = true;
-        surface.specular_color_ = surface.color_;
-        surface.thickness_      = 1;
+        const auto distribution = inputs.Property<std::string>("distribution", "MULTI_GGX");
+        surface.microfacet_ =
+            distribution == "BECKMANN" ? MicrofacetModel::GLASS_BECKMANN : MicrofacetModel::GLASS;
+        surface.multiple_scattering_ = distribution == "MULTI_GGX";
+        surface.color_               = inputs.Tint("color", surface.map_);
+        surface.ior_                 = std::max(1.e-5f, inputs.Scalar("ior", 1.5f));
+        surface.roughness_           = inputs.Scalar("roughness", 0);
+        surface.transmission_        = 1;
+        surface.tint_interface_      = true;
+        surface.specular_color_      = surface.color_;
+        surface.thickness_           = 1;
     } else if (type == "metallic") {
         inputs.Require(
             {"baseColor",
@@ -294,6 +304,31 @@ MeshStandardMaterial Closure(const Inputs& inputs) {
         surface.anisotropy_          = inputs.Scalar("stretch", 0);
         surface.anisotropy_rotation_ = inputs.Scalar("rotation", 0) * 2 * std::numbers::pi_v<float>;
         surface.metalness_           = 1;
+    } else if (type == "rayPortal") {
+        inputs.Require({"color", "position", "direction"});
+
+        /*
+         * A disconnected position tracks the hit. An explicit zero vector
+         * means the world origin. Retain this distinction on every snapshot.
+         */
+        auto portal = std::make_shared<RayPortal>();
+        if (inputs.node_.inputs_.contains("position") || inputs.node_.links_.contains("position")) {
+            portal->position_ = inputs.Vector("position", {});
+        }
+        portal->direction_          = inputs.Vector("direction", {});
+        surface.ray_portal_         = std::move(portal);
+        surface.microfacet_         = MicrofacetModel::RAY_PORTAL;
+        surface.color_              = inputs.Tint("color", surface.map_, Color{1, 1, 1});
+        surface.specular_intensity_ = 0.f;
+    } else if (type == "holdout") {
+        /*
+         * Coverage is evaluated after the nearest hit, never during visibility.
+         * Zero opacity here would incorrectly reveal objects behind the matte.
+         */
+        inputs.Require({});
+        surface.microfacet_         = MicrofacetModel::HOLDOUT;
+        surface.color_              = {0, 0, 0, 1};
+        surface.specular_intensity_ = 0;
     } else if (type == "transparent") {
         inputs.Require({});
         surface.opacity_     = 0;
@@ -313,7 +348,7 @@ MeshStandardMaterial Closure(const Inputs& inputs) {
  */
 float CheckerGain(float first, float second) noexcept {
     const float peak = std::max(first, second);
-    if (peak == 0 || peak == 1) {
+    if (peak == 0 || peak >= 1 || first < 0 || second < 0) {
         return 1;
     }
     /*
@@ -345,7 +380,7 @@ float CheckerGain(float first, float second) noexcept {
  * @brief Tile one two-by-two pattern using the hardware texture address unit.
  * @param inputs Uniform colors and a planar UV transform.
  * @return Byte-exact samples or a normalized color texture with per-channel gains.
- * @throws std::domain_error For nested textures or colors outside the unit interval.
+ * @throws std::domain_error For nested textures or channels outside the finite half range.
  */
 Operand Checker(const Inputs& inputs) {
     inputs.Require({"vector", "colorA", "colorB", "scale"});
@@ -363,8 +398,16 @@ Operand Checker(const Inputs& inputs) {
     bool precise = false;
     for (const auto color : {b, a, a, b}) {
         for (const float channel : {color.r_, color.g_, color.b_, color.a_}) {
-            if (channel < 0 || channel > 1) {
+            if (!std::isfinite(channel) || std::abs(channel) > 65504.f) {
                 throw std::domain_error("checker channel out of range");
+            }
+            /*
+             * A downstream scalar socket can use signed or HDR RGB values.
+             * The entire tile switches to half storage if any lane needs it.
+             */
+            if (channel < 0.f || channel > 1.f) {
+                precise = true;
+                continue;
             }
             const auto encoded = static_cast<std::uint8_t>(std::lround(channel * 255));
             precise |= channel != float(encoded) / 255.f;
@@ -376,13 +419,13 @@ Operand Checker(const Inputs& inputs) {
      * One repeat contains two cells. Scale both the origin and the axes so an
      * upstream translation is expressed in the original UV space.
      */
-    const auto scale = inputs.Scalar("scale", 5.f) * 0.5f;
+    const auto scale = inputs.Scalar("scale", 5.f);
     auto       coordinates =
         inputs.node_.links_.contains("vector") ? inputs.Coordinates() : TextureCoordinates{};
-    coordinates.scale_.x_ *= scale;
-    coordinates.scale_.y_ *= scale;
-    coordinates.offset_.x_ *= scale;
-    coordinates.offset_.y_ *= scale;
+    coordinates.scale_.x_ *= scale * (0.5f * kCheckerShrink);
+    coordinates.scale_.y_ *= scale * (0.5f * kCheckerShrink);
+    coordinates.offset_.x_ = CheckerOrigin(coordinates.offset_.x_ * scale);
+    coordinates.offset_.y_ = CheckerOrigin(coordinates.offset_.y_ * scale);
     const TextureSampling sampler{
         TextureSampling::Filter::NEAREST,
         TextureSampling::Filter::NEAREST,
@@ -459,8 +502,55 @@ Operand Evaluate(const Inputs& inputs) {
         return std::make_shared<MeshStandardMaterial>(std::move(normal));
     }
     if (node.type_ == "output") {
-        inputs.Require({"surface"});
-        return inputs.values_[node.links_.at("surface").first];
+        inputs.Require({"surface", "volume"});
+        std::shared_ptr<MeshStandardMaterial> material;
+        if (const auto it = node.links_.find("surface"); it != node.links_.end()) {
+            const auto* surface = std::get_if<std::shared_ptr<MeshStandardMaterial>>(
+                &inputs.values_[it->second.first]);
+            if (!surface || !*surface) {
+                throw std::domain_error("Surface requires a surface shader");
+            }
+            material = *surface;
+        } else {
+            /*
+             * A medium without a BSDF has a null interface. Tracers skip this
+             * boundary before sampling a lobe or consuming any bounce budget.
+             */
+            material               = std::make_shared<MeshStandardMaterial>();
+            material->volume_only_ = true;
+            material->thickness_   = 1.f;
+        }
+        if (const auto it = node.links_.find("volume"); it != node.links_.end()) {
+            const auto* medium = std::get_if<VolumeCoefficients>(&inputs.values_[it->second.first]);
+            if (!medium) {
+                throw std::domain_error("Volume requires a volume shader");
+            }
+            const auto extinction = medium->absorption_ + medium->scattering_;
+            if (!std::isfinite(extinction.x) || !std::isfinite(extinction.y) ||
+                !std::isfinite(extinction.z)) {
+                throw std::domain_error("Volume extinction overflow");
+            }
+            if (!material->volume_only_ &&
+                (medium->has_scatter_ || medium->scattering_ != glm::vec3{} ||
+                 medium->emission_ != glm::vec3{})) {
+                throw std::domain_error("Scattering and emitting volumes require a null boundary");
+            }
+            material->has_volume_          = true;
+            material->volume_absorption_   = medium->absorption_;
+            material->volume_scattering_   = medium->scattering_;
+            material->volume_emission_     = medium->emission_;
+            material->volume_anisotropy_   = medium->anisotropy_;
+            material->volume_distribution_ = medium->distribution_;
+            material->forward_volume_anisotropy_ =
+                std::clamp(medium->forward_anisotropy_, -0.999f, 0.999f);
+            /*
+             * Keep the two-pass forward path and the transport kernel across
+             * coefficient edits, including transitions through zero emission.
+             */
+            material->has_volume_scatter_ =
+                medium->has_scatter_ || (medium->explicit_coefficients_ && material->volume_only_);
+        }
+        return material;
     }
     return std::make_shared<MeshStandardMaterial>(Closure(inputs));
 }
@@ -485,7 +575,8 @@ public:
         const BakeCache&     previous,
         BakeCache&           next,
         bool                 forward)
-        : graph_(graph),
+        : views_(forward),
+          graph_(graph),
           size_(size),
           previous_(previous),
           next_(next),
@@ -495,13 +586,16 @@ public:
 
     /**
      * @brief Evaluate each uniform once and materialize UV branches at closure boundaries.
-     * @return Complete native material with shared texture storage.
+     * @return Compiled surface with any required image bindings.
      * @throws std::domain_error For unsupported lobes or invalid value expressions.
      */
     MeshMaterial Compile() {
-        const auto weights = WeightExpressions();
-        const auto liveUv  = LiveCoordinates();
+        const auto uses = PlanUses();
+        const auto plan = views_.PlanSignals(graph_, uses);
         for (std::size_t i = 0; i < graph_.nodes_.size(); ++i) {
+            if (!uses[i].reachable_) {
+                continue;
+            }
             const auto& node = graph_.nodes_[i];
             try {
                 /*
@@ -511,25 +605,82 @@ public:
                  */
                 if (UsesSurfaceNormal(node.type_)) {
                     const auto link = node.links_.find("normal");
-                    if (link != node.links_.end() && link->second.second == "normal" &&
-                        graph_.nodes_[link->second.first].type_ == "geometry") {
-                        auto closure = node;
-                        closure.links_.erase("normal");
-                        values_[i] = Resolve(closure);
-                        continue;
+                    if (link != node.links_.end() && link->second.second == "normal") {
+                        const auto& producer    = graph_.nodes_[link->second.first];
+                        const bool  passthrough = forward_ && producer.type_ == "bevel" &&
+                                                 !producer.inputs_.contains("normal") &&
+                                                 !producer.links_.contains("normal");
+                        if (producer.type_ == "geometry" || passthrough) {
+                            auto closure = node;
+                            closure.links_.erase("normal");
+                            values_[i] = Resolve(closure);
+                            continue;
+                        }
                     }
                 }
-                if (!liveUv.empty() && liveUv[i] && node.type_ == "uvMap") {
-                    views_.PrimaryUv(i);
-                    values_[i] = std::monostate{};
+                if (!plan.empty() && plan[i].live_ && node.type_ == "image") {
+                    /*
+                     * The sampler takes both components from the same program
+                     * as its consumers. A dependent read must never inherit
+                     * a transform or a previously baked value from this view.
+                     */
+                    if (plan[i].explicit_uv_) {
+                        const auto& source = node.links_.at("vector");
+                        if (!node.image_ || !views_.Deferred(source)) {
+                            throw std::domain_error("unavailable image or shader coordinates");
+                        }
+                        views_.Image(i, node.image_, &source);
+                        values_[i] = std::monostate{};
+                        continue;
+                    }
+                    /*
+                     * Preserve the native view for sibling consumers. Arithmetic
+                     * reads its filtered channels from the SVM texture table.
+                     */
+                    values_[i]       = Resolve(node);
+                    const auto* view = std::get_if<std::shared_ptr<const Texture>>(&values_[i]);
+                    if (view && *view) {
+                        views_.Image(i, *view);
+                    } else {
+                        /*
+                         * Explicit coordinates may need the full UV evaluator.
+                         * Pack the filtered color and independent alpha together.
+                         * Bake rejects coordinates that require a path or hit.
+                         */
+                        ShaderNode sample;
+                        sample.links_.emplace("color", ShaderLink{i, "color"});
+                        sample.links_.emplace("opacity", ShaderLink{i, "alpha"});
+                        views_.Image(i, Materialize(sample).texture_);
+                    }
                     continue;
                 }
-                if ((weights[i] && LowerWeight(i, node)) ||
-                    views_.Lower(i, {node, values_}, forward_, graph_)) {
-                    values_[i] = std::monostate{};
-                } else {
-                    values_[i] = Resolve(node);
+                if (!plan.empty() && plan[i].live_ &&
+                    (node.type_ == "uvMap" || node.type_ == "coordinates")) {
+                    /*
+                     * A sampler can consume the coordinate descriptor while an
+                     * optical expression reads the same UV from hit registers.
+                     */
+                    views_.PrimaryUv(i);
+                    values_[i] = TextureCoordinates{};
+                    continue;
                 }
+                /*
+                 * A pure texture consumer can share arbitrary ancestors with a
+                 * register program. Resolve the original graph on its behalf
+                 * instead of promoting every user of a live producer.
+                 */
+                const bool sampled =
+                    node.spatial_ && !plan.empty() && !plan[i].live_ && !plan[i].hit_;
+                const bool emitted = (uses[i].weight_ && LowerWeight(i, node)) ||
+                                     (!sampled && views_.Lower(i, {node, values_}, graph_));
+                /*
+                 * Mapped coordinates and checkers can serve a sampler
+                 * and hit arithmetic together. Preserve the UV transform
+                 * and nearest filtering for the sampled branch.
+                 */
+                const bool dual = !plan.empty() && !plan[i].hit_ &&
+                                  (node.type_ == "checker" || node.type_ == "mapping");
+                values_[i] = emitted && !dual ? Operand{std::monostate{}} : Resolve(node);
             } catch (const std::domain_error& error) {
                 throw std::domain_error(node.type_ + " cannot evaluate " + error.what());
             }
@@ -539,97 +690,55 @@ public:
         views_.Publish(*surface);
         surface->side_ = MaterialSide::DOUBLE;
         MeshMaterial result{std::move(*surface)};
+        /*
+         * Keep unit coverage on the portal leaves until the forward
+         * pass combines their transmission with the remaining lobes.
+         */
+        result.transparent_ |= forward_ && result.HasRayPortal();
         return result;
     }
 
 private:
 
     /**
-     * @brief Select UV inputs that can be evaluated directly at shading points.
-     * @return Empty for a bake or a bit per node in the analytic coordinate subgraph.
+     * @brief Identify reachable expressions and scalar chains used only by Mix Shader.
+     * @return One entry per dense node, without copying or renumbering the source graph.
      */
-    [[nodiscard]] std::vector<bool> LiveCoordinates() const {
-        /*
-         * Walk from displacement and wire widths to the UV leaves. Avoid allocating the
-         * mask on ordinary materials. Image and procedural texture nodes
-         * continue to use the existing filtered map scheduler.
-         */
-        const auto& nodes = graph_.nodes_;
-        if (nodes.empty() || !nodes.back().spatial_) {
-            return {};
-        }
-        std::vector<bool> live;
-        for (auto i = nodes.size(); i-- > 0;) {
-            const auto& node = nodes[i];
-            if (!node.spatial_) {
+    [[nodiscard]] std::vector<SignalUse> PlanUses() const {
+        std::vector<SignalUse> uses(graph_.nodes_.size());
+        uses.back().reachable_ = true;
+        for (std::size_t i = uses.size(); i-- > 0;) {
+            auto& use = uses[i];
+            if (!use.reachable_) {
                 continue;
             }
-            if (node.type_ == "displacement" || node.type_ == "vectorDisplacement" ||
-                node.type_ == "wireframe") {
-                if (live.empty()) {
-                    live.resize(nodes.size());
-                }
-            } else {
-                if (live.empty() || !live[i]) {
-                    continue;
-                }
-                const auto& type = node.type_;
-                if (type != "uvMap" && type != "separate" && type != "combine" && type != "math" &&
-                    type != "vectorMath" && type != "mapRange" && type != "clamp") {
-                    return {};
-                }
-            }
-            for (const auto& [name, link] : node.links_) {
-                if (nodes[link.first].spatial_) {
-                    live[link.first] = true;
-                }
-            }
-        }
-
-        /*
-         * Consumers outside this chain can require a texture coordinate
-         * descriptor, for example a shared Image Texture input. Leave the
-         * whole chain on the UV scheduler when those requirements differ.
-         */
-        if (!live.empty()) {
-            for (std::size_t i = 0; i < nodes.size(); ++i) {
-                if (live[i] || nodes[i].type_ == "displacement" ||
-                    nodes[i].type_ == "vectorDisplacement" || nodes[i].type_ == "wireframe") {
-                    continue;
-                }
-                for (const auto& [name, link] : nodes[i].links_) {
-                    if (live[link.first]) {
-                        return {};
-                    }
-                }
-            }
-        }
-        return live;
-    }
-
-    /**
-     * @brief Find scalar chains used only by Mix Shader factors.
-     * @return Eligibility per dense node. Any use outside a weight chain retains ordinary binding.
-     */
-    std::vector<bool> WeightExpressions() const {
-        std::vector<bool> weights(graph_.nodes_.size(), true);
-        for (std::size_t i = weights.size(); i-- > 0;) {
             const auto& node = graph_.nodes_[i];
             const auto& type = node.type_;
             const bool  scalar =
                 type == "math" || type == "clamp" || type == "mapRange" || type == "squeeze" ||
                 (type == "mix" &&
                  Inputs{node, values_}.Property<std::string>("dataType", "FLOAT") == "FLOAT");
-            weights[i] = weights[i] && scalar && node.spatial_;
-            if (!weights[i]) {
-                for (const auto& [port, source] : node.links_) {
-                    if (type != "mixSurface" || port != "factor") {
-                        weights[source.first] = false;
-                    }
+            use.weight_ &= scalar && node.spatial_;
+            use.preview_ = forward_ && (type == "rayPortal" || type == "toon" || type == "sheen" ||
+                                        type == "diffuse");
+            use.omit_diffuse_width_ = forward_ && type == "principled";
+            /*
+             * Cut unused edges before texture allocation. In particular
+             * a position or direction must not force its shared UV source
+             * into the preview's fragment program.
+             */
+            for (const auto& [port, source] : node.links_) {
+                if (!use.Reads(port)) {
+                    continue;
+                }
+                auto& input      = uses[source.first];
+                input.reachable_ = true;
+                if (!use.weight_ && (type != "mixSurface" || port != "factor")) {
+                    input.weight_ = false;
                 }
             }
         }
-        return weights;
+        return uses;
     }
 
     /**
@@ -640,8 +749,18 @@ private:
      * @throws std::domain_error If a spatial field cannot be evaluated in UV space.
      */
     bool LowerWeight(std::size_t index, const ShaderNode& node) {
-        if (!std::ranges::any_of(
-                node.links_, [&](const auto& entry) { return views_.Deferred(entry.second); })) {
+        /*
+         * Preserve the discontinuity of Checker Fac through arithmetic. A
+         * filtered RGBA8 bake of the final expression would blur its edges
+         * and quantize every new animation weight. Share the binary mask and
+         * evaluate the remaining operations with the live SVM operands.
+         */
+        const auto binary = [&](const ShaderLink& link) {
+            return link.second == "value" && graph_.nodes_[link.first].type_ == "checker";
+        };
+        if (!std::ranges::any_of(node.links_, [&](const auto& entry) {
+                return views_.Deferred(entry.second) || binary(entry.second);
+            })) {
             return false;
         }
         std::map<ShaderLink, std::shared_ptr<const Texture>> fields;
@@ -653,8 +772,8 @@ private:
                  * clamps only the final factor after all arithmetic.
                  */
                 ShaderNode sink;
-                sink.links_.emplace("strength", source);
-                fields.emplace(link, Materialize(sink).texture_);
+                sink.links_.emplace(binary(source) ? "factor" : "strength", source);
+                fields.emplace(link, Materialize(sink, true).texture_);
             }
         }
         views_.LowerWeight(index, {node, values_}, fields);
@@ -698,55 +817,187 @@ private:
     }
 
     /**
-     * @brief Bind a binary checker directly in the packed surface parameter channels.
-     * @param sink Requested outputs in the material's roughness and metalness map.
-     * @return Two-cell nearest-filtered view, or null for a general bake.
+     * @brief Reduce scalar expressions driven by one checker to two parameter samples.
+     * @param sink Diffuse width, packed roughness and metalness, fade width or refraction index.
+     * @return A two-cell repeating texture, or null for a general spatial bake.
+     * @throws std::domain_error If either parameter is nonfinite.
      */
     std::shared_ptr<const Texture> CheckerParameters(const ShaderNode& sink) const {
-        if (sink.links_.empty()) {
-            return {};
-        }
-        const auto& link = sink.links_.begin()->second;
-        if (link.second != "value" || graph_.nodes_[link.first].type_ != "checker" ||
-            !std::ranges::all_of(sink.links_, [&](const auto& item) {
-                return (item.first == "roughness" || item.first == "metalness") &&
-                       item.second == link;
+        if (sink.links_.empty() || !std::ranges::all_of(sink.links_, [](const auto& input) {
+                return input.first == "diffuseRoughness" || input.first == "roughness" ||
+                       input.first == "metalness" || input.first == "opticalRoughness" ||
+                       input.first == "ior";
             })) {
             return {};
         }
 
         /*
-         * Native checker bindings already include UV scale, translation and
-         * repeat. A nonlinear coordinate expression still needs a spatial bake.
+         * Follow varying dependencies only. A second checker, a separate UV
+         * read or a nonlinear input mapping invalidates the two-value model.
+         * The original texture already owns scale, translation and wrapping.
          */
-        const auto& value = values_[link.first];
-        const auto* tile  = std::get_if<CheckerBinding>(&value);
-        const auto* view =
-            tile ? &tile->data_ : std::get_if<std::shared_ptr<const Texture>>(&value);
-        if (!view || !*view) {
+        const auto& nodes  = graph_.nodes_;
+        const auto  native = [&](std::size_t i) -> const Texture* {
+            if (const auto* tile = std::get_if<CheckerBinding>(&values_[i])) {
+                return tile->data_.get();
+            }
+            const auto* texture = std::get_if<std::shared_ptr<const Texture>>(&values_[i]);
+            return texture ? texture->get() : nullptr;
+        };
+        const bool diffuse = sink.links_.contains("diffuseRoughness");
+        const bool optical =
+            sink.links_.contains("opticalRoughness") || sink.links_.contains("ior");
+        const auto& first = sink.links_.begin()->second;
+        if (first.second == "value" && nodes[first.first].type_ == "checker" &&
+            !sink.links_.contains("ior") &&
+            std::ranges::all_of(
+                sink.links_, [&](const auto& entry) { return entry.second == first; })) {
+            /*
+             * A direct factor needs no graph walk, arithmetic or float storage.
+             */
+            const auto* view = native(first.first);
+            if (!view) {
+                return {};
+            }
+            const std::uint8_t red   = diffuse ? 0 : 255;
+            const std::uint8_t green = optical || sink.links_.contains("roughness") ? 0 : 255;
+            const std::uint8_t blue  = sink.links_.contains("metalness") ? 0 : 255;
+            Image              data{
+                             {2, 2},
+                             {red,
+                              green, blue,
+                              255, 255,
+                              255, 255,
+                              255, 255,
+                              255, 255,
+                              255, red,
+                              green, blue,
+                              255}
+            };
+            auto map = std::make_shared<Texture>(
+                std::move(data), TextureColorSpace::LINEAR, view->Sampling());
+            return Texture::WithCoordinates(std::move(map), view->Coordinates());
+        }
+
+        std::vector<bool> live(nodes.size());
+        for (const auto& [name, link] : sink.links_) {
+            live[link.first] = true;
+        }
+        const Texture*           view   = nullptr;
+        std::size_t              source = 0;
+        std::vector<std::size_t> schedule;
+        for (auto i = nodes.size(); i-- > 0;) {
+            if (!live[i]) {
+                continue;
+            }
+            const auto& node = nodes[i];
+            if (node.type_ == "checker") {
+                if (view) {
+                    return {};
+                }
+                view = native(i);
+                if (!view) {
+                    return {};
+                }
+                source = i;
+                continue;
+            }
+            if (ReadsCoordinates(node) || node.type_ == "displacement") {
+                return {};
+            }
+            schedule.push_back(i);
+            for (const auto& [name, link] : node.links_) {
+                if (Varies(link)) {
+                    live[link.first] = true;
+                }
+            }
+        }
+        if (!view) {
             return {};
         }
-        const std::uint8_t green = sink.links_.contains("roughness") ? 0 : 255;
-        const std::uint8_t blue  = sink.links_.contains("metalness") ? 0 : 255;
-        Image              data{
-                         {2, 2},
-                         {255, green, blue, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, green, blue, 255}
+
+        /*
+         * Evaluate in dependency order, including any shared split or
+         * arithmetic nodes just once per cell. Read authored values before
+         * any color normalization or conversion to half precision.
+         */
+        auto         values = values_;
+        const Inputs checker{nodes[source], values};
+        const Inputs outputs{sink, values};
+        const auto   sample = [&](bool odd) {
+            const auto rgb = odd ? checker.Vector("colorA", glm::vec3{0.8f})
+                                   : checker.Vector("colorB", glm::vec3{0.2f});
+            values[source] = glm::vec4{rgb, odd ? 1.f : 0.f};
+            for (auto i : std::views::reverse(schedule)) {
+                values[i] = EvaluateExpression({nodes[i], values}, {0, 0}, forward_);
+            }
+            const float matte  = diffuse ? outputs.Scalar("diffuseRoughness", 1.f) : 1.f;
+            const float width  = outputs.Scalar(optical ? "opticalRoughness" : "roughness", 1.f);
+            const float second = outputs.Scalar(optical ? "ior" : "metalness", 1.f);
+            if (!std::isfinite(matte) || !std::isfinite(width) || !std::isfinite(second)) {
+                throw std::domain_error("Nonfinite checker parameters");
+            }
+            return glm::vec3{matte, width, second};
         };
-        auto map = std::make_shared<Texture>(
-            std::move(data), TextureColorSpace::LINEAR, (*view)->Sampling());
-        return Texture::WithCoordinates(std::move(map), (*view)->Coordinates());
+        const auto                 even = sample(false);
+        const auto                 odd  = sample(true);
+        std::vector<std::uint16_t> words;
+        words.reserve(16);
+        for (auto cell : {even, odd, odd, even}) {
+            for (float channel : {cell.x, cell.y, cell.z, 1.f}) {
+                words.push_back(glm::packHalf1x16(std::clamp(channel, -65504.f, 65504.f)));
+            }
+        }
+        auto map = Texture::FromRgba16f({2, 2}, std::move(words), view->Sampling());
+        return Texture::WithCoordinates(std::move(map), view->Coordinates());
+    }
+
+    /**
+     * @brief Find the smallest aligned grid for a nearest-sampled checker weight.
+     * @param sink Binding for a single scalar field in primary UV space.
+     * @return One texel per cell or the original bake size for general signals.
+     */
+    [[nodiscard]] PixelSize MaskExtent(const ShaderNode& sink) const {
+        const auto factor = sink.links_.find("factor");
+        if (factor == sink.links_.end() || factor->second.second != "value") {
+            return size_;
+        }
+        const auto& tile   = graph_.nodes_[factor->second.first];
+        const auto  vector = tile.links_.find("vector");
+        if (tile.type_ != "checker" || tile.links_.size() != 1 || vector == tile.links_.end() ||
+            graph_.nodes_[vector->second.first].type_ != "uvMap") {
+            return size_;
+        }
+
+        /*
+         * Mask samplers address the unit square without a UV transform. Both
+         * axes must partition exactly or shrinking moves a sampled boundary.
+         * Linked scales and transformed coordinates keep the general bake.
+         */
+        const auto scale = Inputs{tile, values_}.Scalar("scale", 5.f);
+        if (!(scale >= 1.f && scale <= std::min(size_.width_, size_.height_)) ||
+            std::floor(scale) != scale) {
+            return size_;
+        }
+        const auto cells = static_cast<int>(scale);
+        if (size_.width_ % cells != 0 || size_.height_ % cells != 0) {
+            return size_;
+        }
+        return {cells, cells};
     }
 
     /**
      * @brief Reuse only maps whose input programs, dimensions and channel packing match.
      * @param sink Synthetic texture binding with links into the frozen graph.
+     * @param standaloneMask Allow a compact grid when no color field inherits its size.
      * @return Shared immutable texture for the current publication.
      * @throws std::domain_error For inputs that cannot be baked.
      */
-    BakedMap Materialize(const ShaderNode& sink) {
-        BakeKey key;
-        key.width_  = size_.width_;
-        key.height_ = size_.height_;
+    BakedMap Materialize(const ShaderNode& sink, bool standaloneMask = false) {
+        const auto extent = standaloneMask ? MaskExtent(sink) : size_;
+        BakeKey    key;
+        key.width_  = extent.width_;
+        key.height_ = extent.height_;
         key.sources_.reserve(sink.links_.size());
         for (const auto& [name, link] : sink.links_) {
             const auto& source = graph_.nodes_.at(link.first);
@@ -778,7 +1029,7 @@ private:
             } else if (auto parameters = CheckerParameters(sink)) {
                 entry->second.texture_ = std::move(parameters);
             } else {
-                entry->second = Bake(graph_, sink, size_, forward_);
+                entry->second = Bake(graph_, sink, extent, forward_);
             }
         }
         return entry->second;
@@ -801,7 +1052,32 @@ private:
      */
     Operand Resolve(const ShaderNode& node) {
         const auto& type = node.type_;
-        if (forward_ && type == "toon") {
+        if (forward_ && type == "rayPortal" &&
+            (node.links_.contains("position") || node.links_.contains("direction"))) {
+            /*
+             * Uniform and spatial portals share the same preview inputs.
+             * Detach ignored operands before either evaluator reads them.
+             */
+            auto portal = node;
+            portal.links_.erase("position");
+            portal.links_.erase("direction");
+            return Resolve(portal);
+        }
+        if (forward_ && type == "principled" &&
+            (node.links_.contains("diffuseRoughness") ||
+             node.inputs_.contains("diffuseRoughness"))) {
+            /*
+             * The viewport keeps the independent specular socket. Remove
+             * only the ignored input from this variant's closure copy.
+             */
+            auto preview = node;
+            preview.links_.erase("diffuseRoughness");
+            preview.inputs_.erase("diffuseRoughness");
+            return Resolve(preview);
+        }
+        if (forward_ && (type == "toon" || type == "sheen" ||
+                         (type == "diffuse" && (node.links_.contains("roughness") ||
+                                                node.inputs_.contains("roughness"))))) {
             /*
              * EEVEE retains only tint and normal. Drop the disconnected
              * scalar bindings before allocating any parameter maps.
@@ -809,7 +1085,7 @@ private:
             auto diffuse  = node;
             diffuse.type_ = "diffuse";
             diffuse.properties_.clear();
-            for (const auto* port : {"size", "smooth"}) {
+            for (const auto* port : {"size", "smooth", "roughness"}) {
                 diffuse.links_.erase(port);
                 diffuse.inputs_.erase(port);
             }
@@ -838,10 +1114,7 @@ private:
             });
             if (direct && !parameters && !node.inputs_.contains("vector")) {
                 if (type == "mapping") {
-                    const auto rotation = inputs.Vector("rotation", glm::vec3{0});
-                    if (source != node.links_.end() && source->second.second == "uv" &&
-                        rotation.x == 0 && rotation.y == 0 &&
-                        inputs.Property<std::string>("transform", "POINT") == "POINT") {
+                    if (inputs.PlanarMapping()) {
                         return Mapping(inputs);
                     }
                 } else {
@@ -882,9 +1155,60 @@ private:
             return normal;
         }
         const bool closure = UsesSurfaceNormal(type) || type == "transparent" ||
-                             type == "emission" || type == "normalMap" || type == "output";
+                             type == "rayPortal" || type == "holdout" || type == "emission" ||
+                             type == "normalMap" || type == "output";
         const bool dynamic = ReadsCoordinates(node) || std::ranges::any_of(node.links_, varying);
+        if (type == "volumeCoefficients" || type == "principledVolume") {
+            if (dynamic) {
+                throw std::domain_error("Volume coefficients require uniform inputs");
+            }
+            return type == "principledVolume" ? VolumeCoefficients::Principled(inputs, forward_)
+                                              : VolumeCoefficients::FromInputs(inputs);
+        }
+        if (type == "volumeAbsorption" || type == "volumeScatter") {
+            const bool scatter = type == "volumeScatter";
+            if (scatter) {
+                inputs.Require(
+                    {"color", "density", "anisotropy", "ior", "alpha", "backscatter", "diameter"},
+                    {"phase"});
+            } else {
+                inputs.Require({"color", "density"});
+            }
+            if (dynamic) {
+                throw std::domain_error("Volume coefficients require uniform inputs");
+            }
+            std::shared_ptr<const Texture> map;
+            const auto                     color   = inputs.Tint("color", map, kDiffuse);
+            const auto                     density = std::max(inputs.Scalar("density", 1.f), 0.f);
+            const glm::vec3                tint{color.r_, color.g_, color.b_};
+            if (scatter) {
+                return VolumeCoefficients::Scatter(inputs, glm::max(tint, glm::vec3{0}) * density);
+            }
+            return VolumeCoefficients{glm::max(1.f - tint, glm::vec3{0}) * density};
+        }
         if (type == "mixSurface" || type == "addSurface") {
+            /*
+             * Each branch contributes extinction, before exponentiation. The
+             * same compiled coefficient can feed multiple independent branches.
+             */
+            const auto medium = [&](const char* name) -> const VolumeCoefficients* {
+                const auto it = node.links_.find(name);
+                return it == node.links_.end()
+                           ? nullptr
+                           : std::get_if<VolumeCoefficients>(&values_[it->second.first]);
+            };
+            const auto* first  = medium("first");
+            const auto* second = medium("second");
+            if (first || second) {
+                if (!first || !second || dynamic) {
+                    throw std::domain_error(
+                        "expected two homogeneous volumes and a uniform weight");
+                }
+                const bool  add = type == "addSurface";
+                const float b   = add ? 1.f : std::clamp(inputs.Scalar("factor", 0.5f), 0.f, 1.f);
+                const float a   = add ? 1.f : 1.f - b;
+                return VolumeCoefficients::Combine(*first, *second, a, b);
+            }
             if (auto layered = views_.Layer(inputs, dynamic)) {
                 return layered;
             }
@@ -961,12 +1285,35 @@ private:
              * Keep signed and over-range products until the final mix clamp.
              */
             factor.links_.emplace(spatial == original ? "factor" : "strength", spatial);
-            const auto mask = Materialize(factor).texture_;
-            return views_.SpatialLayer({source, values_}, mask);
+            /*
+             * Diffuse fusion can resample both layers onto the mask grid.
+             * A textured color or emission must retain its original detail.
+             */
+            const Inputs inputs{source, values_};
+            const auto&  left  = inputs.Surface("first");
+            const auto&  right = inputs.Surface("second");
+            const bool   independent =
+                !left.map_ && !right.map_ && !left.emissive_map_ && !right.emissive_map_;
+            const auto mask = Materialize(factor, independent).texture_;
+            return views_.SpatialLayer(inputs, mask);
         }
         ShaderNode node     = source;
         const auto response = views_.Bind(node);
         const auto radiance = BindRadiance(node);
+        /*
+         * Spatial fields that cannot run at the hit retain their own
+         * red-channel texture. The specular width and metalness can have
+         * unrelated coordinates and independent publication lifetimes.
+         */
+        std::shared_ptr<const Texture> diffuseMap;
+        if (const auto field = node.links_.find("diffuseRoughness");
+            node.type_ == "principled" && field != node.links_.end() && Varies(field->second)) {
+            ShaderNode sink;
+            sink.links_.emplace(field->first, field->second);
+            diffuseMap = Materialize(sink).texture_;
+            node.inputs_.insert_or_assign(field->first, 1.f);
+            node.links_.erase(field);
+        }
         ShaderNode packed;
         ShaderNode coverage;
         if (const auto alpha = source.links_.find("opacity");
@@ -993,12 +1340,22 @@ private:
             const auto& link = active->second;
             const bool  cone = node.type_ == "toon" && (name == "size" || name == "smooth");
             const bool  boundary =
-                node.type_ == "refraction" && (name == "roughness" || name == "ior");
-            if (boundary || cone ||
+                (node.type_ == "refraction" || node.type_ == "glass" || node.type_ == "glossy") &&
+                (name == "roughness" || name == "ior");
+            const bool diffuse = node.type_ == "diffuse" && name == "roughness";
+            if (boundary || diffuse || cone || (node.type_ == "sheen" && name == "roughness") ||
                 ((node.type_ == "principled" || node.type_ == "metallic") &&
                  (name == "roughness" || name == "metalness"))) {
-                packed.links_.emplace(
-                    cone ? (name == "size" ? "roughness" : "metalness") : name, link);
+                /*
+                 * A spatial roughness can exceed one before multiplication
+                 * by a live signal. Keep its half-float packing distinct in
+                 * the bake key even when IOR is entirely register-driven.
+                 */
+                const auto packedName = diffuse || (boundary && name == "roughness")
+                                            ? "opticalRoughness"
+                                        : cone ? (name == "size" ? "roughness" : "metalness")
+                                               : name;
+                packed.links_.emplace(packedName, link);
                 node.links_.erase(name);
                 node.inputs_.insert_or_assign(name, 1.f);
                 continue;
@@ -1020,9 +1377,10 @@ private:
             }
             node.links_.at(name) = {entry->second, "color"};
         }
-        auto  result           = Evaluate({node, values_});
-        auto& surface          = *std::get<std::shared_ptr<MeshStandardMaterial>>(result);
-        surface.view_response_ = response;
+        auto  result                   = Evaluate({node, values_});
+        auto& surface                  = *std::get<std::shared_ptr<MeshStandardMaterial>>(result);
+        surface.view_response_         = response;
+        surface.diffuse_roughness_map_ = std::move(diffuseMap);
         if (radiance) {
             surface.emissive_map_ = radiance;
         }

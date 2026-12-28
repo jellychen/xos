@@ -11,6 +11,10 @@
 
 namespace XOS::TS::Solid {
 
+namespace Detail {
+struct SeamLine;
+}
+
 class Body;
 
 /**
@@ -76,6 +80,11 @@ private:
      * @brief Aliasing handle to a stored native curve, absent for implicit segments.
      */
     std::shared_ptr<const Curve> spline_;
+
+    /**
+     * @brief Aliasing handle to the parameter intervals of a retained straight segment.
+     */
+    std::shared_ptr<const Detail::SeamLine> span_;
 };
 
 }

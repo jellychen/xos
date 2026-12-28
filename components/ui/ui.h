@@ -6,6 +6,7 @@
 #define NXR_UI_UI_H
 
 #include "builder/layout-builder.h"
+#include "view/model/bindings.h"
 #include "backend/application.h"
 #include "backend/window-options.h"
 #include "backend/window.h"
@@ -67,6 +68,29 @@ inline constexpr auto GPU = RenderMode::GPU;
 [[nodiscard]] inline LayoutNode Slider(float value) { return View("Slider").Value(value); }
 [[nodiscard]] inline LayoutNode ProgressBar(float value) { return View("ProgressBar").Value(value); }
 [[nodiscard]] inline LayoutNode ComboBox(std::string_view items) { return View("ComboBox").Attr("items", items); }
+[[nodiscard]] inline LayoutNode SegmentedControl(std::string_view items) {
+    return View("SegmentedControl").Attr("items", items);
+}
+[[nodiscard]] inline LayoutNode Breadcrumb(std::string_view items) {
+    return View("Breadcrumb").Attr("items", items);
+}
+[[nodiscard]] inline LayoutNode Toast(std::string_view title, std::string_view message = {}) {
+    return View("Toast").Attr("title", title).Attr("message", message);
+}
+[[nodiscard]] inline LayoutNode TableView(std::string_view model, std::string_view columns) {
+    return View("TableView").Model(model).Attr("columns", columns);
+}
+[[nodiscard]] inline LayoutNode TreeTableView(std::string_view model, std::string_view columns) {
+    return View("TreeTableView").Model(model).Attr("columns", columns);
+}
+[[nodiscard]] inline LayoutNode ToolBar(std::string_view commands) {
+    return View("ToolBar").Attr("bind-commands", commands);
+}
+[[nodiscard]] inline LayoutNode MenuBar(std::string_view menus) {
+    return View("MenuBar").Attr("bind-menus", menus);
+}
+[[nodiscard]] inline LayoutNode GridView(std::string_view model) { return View("GridView").Model(model); }
+[[nodiscard]] inline LayoutNode ListView(std::string_view model) { return View("ListView").Model(model); }
 [[nodiscard]] inline LayoutNode ScrollView() { return View("ScrollView"); }
 
 /** Build an optional child only when requested. No placeholder occupies a layout slot. */
@@ -194,6 +218,10 @@ public:
         return *this;
     }
     Window& Options(LayoutOptions options);
+    Window& Bind(std::shared_ptr<Bindings> bindings) {
+        options_.bindings_ = std::move(bindings);
+        return *this;
+    }
     /** Local reusable layout, available to Content, Xml and File on this window. */
     Window& Component(std::string_view name, LayoutNode layout) {
         components_.insert_or_assign(std::string(name), std::move(layout));

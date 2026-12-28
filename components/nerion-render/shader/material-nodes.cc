@@ -106,6 +106,77 @@ ShaderLink ShaderGraph::Wireframe(ShaderInput size, bool usePixelSize) {
 }
 
 /**
+ * @brief Bind radius, sample count and optional normal in a single node transaction.
+ * @param radius World-space search extent or scalar socket.
+ * @param samples Probe count in the inclusive range 2 to 128.
+ * @param normal Optional world-space direction. An omitted socket uses the shading frame.
+ * @return The new node's signed normal output.
+ * @throws std::invalid_argument If the sample count or socket value is invalid.
+ * @throws std::out_of_range If a connection references a stale node.
+ */
+ShaderLink
+ShaderGraph::Bevel(ShaderInput radius, unsigned samples, std::optional<ShaderInput> normal) {
+    if (samples < 2 || samples > 128) {
+        throw std::invalid_argument("Bevel requires 2 to 128 samples");
+    }
+    const ShaderBinding extent{"radius", radius.value_};
+    const ShaderBinding count{"samples", int(samples)};
+    const auto          node = normal ? Add(NodeKind::BEVEL,
+                                            {
+                                       extent, count, {"normal", normal->Vector()}
+    })
+                                      : Add(NodeKind::BEVEL, {extent, count});
+    return {node, "normal"};
+}
+
+/**
+ * @brief Declare one ray query and retain the optional normal socket's connection state.
+ * @param distance World-space query radius or scalar link.
+ * @param color Scene-linear modulation or link.
+ * @param normal Optional direction in world space.
+ * @param samples Directions per hit in the inclusive range 1 to 128.
+ * @param inside Reverse the query direction.
+ * @param onlyLocal Restrict occluders to this object instance.
+ * @return A pair of sockets into the same pooled node.
+ * @throws std::invalid_argument For invalid samples or incompatible declarations.
+ * @throws std::out_of_range For a stale producer handle.
+ */
+AmbientOcclusionOutputs ShaderGraph::AmbientOcclusion(
+    ShaderInput                distance,
+    ShaderInput                color,
+    std::optional<ShaderInput> normal,
+    unsigned                   samples,
+    bool                       inside,
+    bool                       onlyLocal) {
+    if (samples < 1 || samples > 128) {
+        throw std::invalid_argument("Ambient occlusion requires 1 to 128 samples");
+    }
+    /*
+     * Bind all inputs in one transaction so a stale link cannot leave a
+     * partially configured node in the pool.
+     */
+    const auto node = normal ? Add(NodeKind::AMBIENT_OCCLUSION,
+                                   {
+                                       { "distance",  distance.value_},
+                                       {    "color",     color.Tint()},
+                                       {   "normal", normal->Vector()},
+                                       {  "samples",     int(samples)},
+                                       {   "inside",           inside},
+                                       {"onlyLocal",        onlyLocal}
+    })
+                             : Add(NodeKind::AMBIENT_OCCLUSION,
+                                   {{"distance", distance.value_},
+                                    {"color", color.Tint()},
+                                    {"samples", int(samples)},
+                                    {"inside", inside},
+                                    {"onlyLocal", onlyLocal}});
+    return {
+        {node, "color"},
+        {node,    "ao"}
+    };
+}
+
+/**
  * @brief Declare one named input with independent color and alpha.
  * @param name Requested property or mesh stream.
  * @param source Attribute domain.
@@ -443,6 +514,14 @@ ShaderLink ShaderGraph::Uv() {
 }
 
 /**
+ * @brief Read normalized rest coordinates on a mesh or the Z-up direction in a world.
+ * @return A reusable vector output. Collapsed mesh axes use the midpoint.
+ */
+ShaderLink ShaderGraph::Generated() {
+    return {Add(NodeKind::COORDINATES), "generated"};
+}
+
+/**
  * @brief Compose a local pinhole projection using ordinary UV and vector nodes.
  * @param fov Horizontal and vertical field of view in degrees.
  * @return Reusable unnormalized direction, centered on negative Z.
@@ -707,6 +786,62 @@ ShaderLink ShaderGraph::Noise4D(
 }
 
 /**
+ * @brief Project the primary UVs or a connected position onto a gradient.
+ * @param shape LINEAR, QUADRATIC, EASING, DIAGONAL, RADIAL, SPHERICAL or QUADRATIC_SPHERE.
+ * @param vector Optional position. Empty selects the primary UVs.
+ * @return Reusable scalar factor in the unit interval.
+ * @throws std::invalid_argument For an unknown shape or incompatible input.
+ * @throws std::out_of_range For a removed or foreign node.
+ */
+ShaderLink ShaderGraph::Gradient(std::string_view shape, const ShaderLink& vector) {
+    const auto source = vector.first ? vector : Uv();
+    const auto node =
+        Add(NodeKind::GRADIENT,
+            {
+                { "shape", std::string{shape}},
+                {"vector",             source}
+    });
+    return {node, "value"};
+}
+
+/**
+ * @brief Convert a scene-linear color to a luminance signal.
+ * @param color Linear color, vector or connected signal.
+ * @return Scalar output of the RGB to BW node.
+ * @throws std::invalid_argument For an incompatible input.
+ * @throws std::out_of_range For a removed or foreign node.
+ */
+ShaderLink ShaderGraph::Luminance(ShaderInput color) {
+    return {
+        Add(NodeKind::LUMINANCE, {{"color", color.Tint()}}
+         ), "value"
+    };
+}
+
+/**
+ * @brief Alternate colors at a connected position shared with other textures.
+ * @param a First linear color.
+ * @param b Second linear color.
+ * @param scale Cells per coordinate unit.
+ * @param vector Source coordinates for the pattern.
+ * @return Color output. Use Output on the same link to access the value socket.
+ * @throws std::invalid_argument For an incompatible input.
+ * @throws std::out_of_range For a removed or foreign node.
+ */
+ShaderLink
+ShaderGraph::Checker(ShaderInput a, ShaderInput b, ShaderInput scale, const ShaderLink& vector) {
+    const auto node =
+        Add(NodeKind::CHECKER,
+            {
+                {"colorA",     a.Tint()},
+                {"colorB",     b.Tint()},
+                { "scale", scale.value_},
+                {"vector",       vector}
+    });
+    return {node, "color"};
+}
+
+/**
  * @brief Alternate two colors across the first UV set.
  * @param a First linear color.
  * @param b Second linear color.
@@ -740,6 +875,35 @@ ShaderLink ShaderGraph::Mix(ShaderInput a, ShaderInput b, ShaderInput factor) {
             ),
         "color"
     };
+}
+
+/**
+ * @brief Blend two linear colors using a Mix Color mode such as SCREEN.
+ * @param a Base color or connected signal.
+ * @param b Blend color or connected signal.
+ * @param factor Contribution of the blend, clamped to the unit interval.
+ * @param mode Catalog mode, editable later with Set on the returned expression.
+ * @param saturate Clamp the blended RGB channels to the unit interval.
+ * @return Reusable color output in this graph.
+ * @throws std::invalid_argument For an unknown mode or invalid socket value.
+ * @throws std::out_of_range For a removed or foreign node.
+ */
+ShaderLink ShaderGraph::Mix(
+    ShaderInput      a,
+    ShaderInput      b,
+    ShaderInput      factor,
+    std::string_view mode,
+    bool             saturate) {
+    const auto node =
+        Add(NodeKind::MIX_COLOR,
+            {
+                {  "colorA",          a.Tint()},
+                {  "colorB",          b.Tint()},
+                {  "factor",     factor.value_},
+                {    "mode", std::string{mode}},
+                {"saturate",          saturate}
+    });
+    return {node, "color"};
 }
 
 /**
@@ -781,6 +945,27 @@ ShaderLink ShaderGraph::ImageTexture(std::shared_ptr<const Texture> texture) {
         throw;
     }
     return {node, "color"};
+}
+
+/**
+ * @brief Sample a texture at coordinates produced by another node.
+ * @param texture Retained image and sampler. Explicit UVs replace the view transform.
+ * @param coordinates Vector output in the current graph. X and Y select the texel.
+ * @return Reusable color output. Use Output(image, "alpha") for the separate alpha.
+ * @throws std::invalid_argument For an incompatible coordinate output.
+ * @throws std::out_of_range For a removed or foreign node.
+ */
+ShaderLink ShaderGraph::ImageTexture(
+    std::shared_ptr<const Texture> texture,
+    const ShaderLink&              coordinates) {
+    const auto image = ImageTexture(std::move(texture));
+    try {
+        Connect(coordinates, image, "vector");
+    } catch (...) {
+        Remove(image.first);
+        throw;
+    }
+    return image;
 }
 
 /**
@@ -870,6 +1055,265 @@ ShaderNodeId ShaderGraph::ToonNode(
                 {"component", std::string{component}}
     });
     return AttachNormal(node, normal);
+}
+
+/**
+ * @brief Declare a reusable Sheen BSDF for cloth or dust.
+ * @param color Linear fiber tint or a color link.
+ * @param roughness Fiber spread or a scalar link.
+ * @param distribution MICROFIBER uses a transformed cosine, ASHIKHMIN a velvet lobe.
+ * @param normal Optional normal map, bump or Geometry Normal.
+ * @return A closure for MixShader, AddShader or Compile.
+ * @throws std::invalid_argument For an unknown distribution or incompatible socket.
+ * @throws std::out_of_range For a removed or foreign link.
+ */
+ShaderNodeId ShaderGraph::SheenNode(
+    ShaderInput       color,
+    ShaderInput       roughness,
+    std::string_view  distribution,
+    const ShaderLink& normal) {
+    const auto node =
+        Add(NodeKind::SHEEN,
+            {
+                {       "color",              color.Tint()},
+                {   "roughness",          roughness.value_},
+                {"distribution", std::string{distribution}}
+    });
+    return AttachNormal(node, normal);
+}
+
+/**
+ * @brief Declare uniform absorption in the interior of a closed mesh.
+ * @param color Linear RGB tint. White transmits the corresponding wavelengths.
+ * @param density Optical density per world unit. Negative densities contribute zero.
+ * @return Graph-local volume for SetVolume, MixShader or AddShader.
+ * @throws std::invalid_argument For incompatible sockets.
+ * @throws std::out_of_range For removed or foreign links.
+ */
+ShaderNodeId ShaderGraph::VolumeAbsorptionNode(ShaderInput color, ShaderInput density) {
+    return Add(
+        NodeKind::VOLUME_ABSORPTION,
+        {
+            {  "color",   color.Tint()},
+            {"density", density.value_}
+    });
+}
+
+/**
+ * @brief Declare a reusable homogeneous scattering volume.
+ * @param color Linear RGB scattering strength per channel.
+ * @param density Nonnegative density per world unit.
+ * @param anisotropy Mean scattering cosine. Positive values favor forward scattering.
+ * @return Graph-local volume for SetVolume, MixShader or AddShader.
+ * @throws std::invalid_argument For incompatible sockets.
+ * @throws std::out_of_range For removed or foreign links.
+ */
+ShaderNodeId
+ShaderGraph::VolumeScatterNode(ShaderInput color, ShaderInput density, ShaderInput anisotropy) {
+    return Add(
+        NodeKind::VOLUME_SCATTER,
+        {
+            {     "color",      color.Tint()},
+            {   "density",    density.value_},
+            {"anisotropy", anisotropy.value_}
+    });
+}
+
+/**
+ * @brief Declare a reusable volume with a named phase function.
+ * @param color Linear RGB scattering strength.
+ * @param density Nonnegative density per world unit.
+ * @param phase Angular distribution and its active inputs.
+ * @return Graph-local volume for Add Shader, Mix Shader or a material output.
+ * @throws std::invalid_argument For incompatible sockets.
+ * @throws std::out_of_range For removed or foreign links.
+ */
+ShaderNodeId
+ShaderGraph::VolumeScatterNode(ShaderInput color, ShaderInput density, ScatterPhase phase) {
+    return AddVolumeNode(
+        NodeKind::VOLUME_SCATTER,
+        {
+            {  "color",              color.Tint()},
+            {"density", std::move(density.value_)}
+    },
+        std::move(phase));
+}
+
+/**
+ * @brief Bind only the selected angular sockets on a new volume closure.
+ * @param kind Scattering or explicit coefficient node.
+ * @param common Coefficients independent of the phase.
+ * @param phase Distribution with up to two active scalar operands.
+ * @return New node handle after successful validation.
+ * @throws std::invalid_argument For incompatible sockets.
+ * @throws std::out_of_range For removed or foreign links.
+ */
+ShaderNodeId ShaderGraph::AddVolumeNode(
+    NodeKind                             kind,
+    std::initializer_list<ShaderBinding> common,
+    ScatterPhase                         phase) {
+    const auto id = Add(kind, common);
+    try {
+        /*
+         * The phase selector must be bound before validating dependent ports.
+         * Keep the common inputs and optional links in one atomic publication.
+         */
+        Set(id, "phase", std::string{phase.type_});
+        const auto bind = [&](std::string_view name, ShaderInput& input) {
+            if (name.empty()) {
+                return;
+            }
+            if (const auto* link = std::get_if<ShaderLink>(&input.value_)) {
+                Connect(link->first, link->second, id, name);
+            } else {
+                Set(id, name, std::get<ShaderValue>(input.value_));
+            }
+        };
+        bind(phase.first_, phase.a_);
+        bind(phase.second_, phase.b_);
+        return id;
+    } catch (...) {
+        Remove(id);
+        throw;
+    }
+}
+
+/**
+ * @brief Declare a volume closure with independent transport coefficients.
+ * @param absorption Nonnegative RGB absorption per world unit.
+ * @param scatter Nonnegative RGB scattering per world unit.
+ * @param emission Signed linear RGB radiance emitted per world unit.
+ * @param phase Angular distribution and its active scalar inputs.
+ * @return Editable volume node in the current graph.
+ * @throws std::invalid_argument For incompatible sockets.
+ * @throws std::out_of_range For removed or foreign links.
+ */
+ShaderNodeId ShaderGraph::VolumeCoefficientsNode(
+    ShaderInput  absorption,
+    ShaderInput  scatter,
+    ShaderInput  emission,
+    ScatterPhase phase) {
+    return AddVolumeNode(
+        NodeKind::VOLUME_COEFFICIENTS,
+        {
+            {"absorption", absorption.Vector()},
+            {   "scatter",    scatter.Vector()},
+            {  "emission",   emission.Vector()}
+    },
+        std::move(phase));
+}
+
+/**
+ * @brief Define a medium with independent optical and emission parameters.
+ * @param inputs Named values and links in this graph.
+ * @return Editable volume node for composition or a direct material output.
+ * @throws std::invalid_argument For an incompatible socket or invalid field name.
+ * @throws std::out_of_range For removed or foreign links.
+ */
+ShaderNodeId ShaderGraph::PrincipledVolumeNode(PrincipledVolumeInputs inputs) {
+    return Add(
+        NodeKind::PRINCIPLED_VOLUME,
+        {
+            {               "color",                                  inputs.color_.Tint()},
+            {             "density",                     std::move(inputs.density_.value_)},
+            {          "anisotropy",                  std::move(inputs.anisotropy_.value_)},
+            {     "absorptionColor",                       inputs.absorption_color_.Tint()},
+            {    "emissionStrength",           std::move(inputs.emission_strength_.value_)},
+            {       "emissionColor",                         inputs.emission_color_.Tint()},
+            {  "blackbodyIntensity",         std::move(inputs.blackbody_intensity_.value_)},
+            {       "blackbodyTint",                         inputs.blackbody_tint_.Tint()},
+            {         "temperature",                 std::move(inputs.temperature_.value_)},
+            {      "colorAttribute",       ShaderValue{std::move(inputs.color_attribute_)}},
+            {    "densityAttribute",     ShaderValue{std::move(inputs.density_attribute_)}},
+            {"temperatureAttribute", ShaderValue{std::move(inputs.temperature_attribute_)}}
+    });
+}
+
+/**
+ * @brief Declare an opaque occluder that cuts a matte in the camera image.
+ * @return Graph-local closure for MixShader, AddShader or Compile.
+ */
+ShaderNodeId ShaderGraph::HoldoutNode() {
+    return Add(NodeKind::HOLDOUT);
+}
+
+/**
+ * @brief Declare an untinted transparent surface in this node pool.
+ * @return Handle for an editable pass-through branch.
+ */
+ShaderNodeId ShaderGraph::TransparentNode() {
+    return Add(NodeKind::TRANSPARENT);
+}
+
+/**
+ * @brief Preserve the difference between no destination and the world origin.
+ * @param color Linear RGB path multiplier.
+ * @param position Optional world position or upstream expression.
+ * @param direction World direction, zero for unchanged.
+ * @return Reusable portal closure in the current pool.
+ * @throws std::invalid_argument For incompatible input sockets.
+ * @throws std::out_of_range For removed or foreign links.
+ */
+ShaderNodeId ShaderGraph::RayPortalNode(
+    ShaderInput                color,
+    std::optional<ShaderInput> position,
+    ShaderInput                direction) {
+    if (!position) {
+        return Add(
+            NodeKind::RAY_PORTAL,
+            {
+                {    "color",       color.Tint()},
+                {"direction", direction.Vector()}
+        });
+    }
+    return Add(
+        NodeKind::RAY_PORTAL,
+        {
+            {    "color",       color.Tint()},
+            { "position", position->Vector()},
+            {"direction", direction.Vector()}
+    });
+}
+
+/**
+ * @brief Add one query while preserving the distinction between omitted and zero vectors.
+ * @param length Maximum ray parameter or a linked scalar.
+ * @param direction Optional world direction, defaulting to the current normal.
+ * @param position Optional world origin, defaulting to the current hit.
+ * @param onlyLocal Search only the current instance.
+ * @return Graph-local sockets of the new node.
+ * @throws std::invalid_argument For an incompatible input.
+ * @throws std::out_of_range For a stale or foreign producer.
+ */
+RaycastOutputs ShaderGraph::Raycast(
+    ShaderInput                length,
+    std::optional<ShaderInput> direction,
+    std::optional<ShaderInput> position,
+    bool                       onlyLocal) {
+    /*
+     * Submit only authored sockets in a single transaction. An exception
+     * while connecting either vector must leave the node pool unchanged.
+     */
+    const ShaderBinding limit{"length", length.value_};
+    const ShaderBinding local{"onlyLocal", onlyLocal};
+    const auto          kind = NodeKind::RAYCAST;
+    const auto          node = direction && position ? Add(kind,
+                                                           {
+                                                      limit,
+                                                      local,
+                                                      { "position",  position->Vector()},
+                                                      {"direction", direction->Vector()}
+    })
+                               : direction ? Add(kind, {limit, local, {"direction", direction->Vector()}})
+                               : position ? Add(kind, {limit, local, {"position", position->Vector()}})
+                                          : Add(kind, {limit, local});
+    return {
+        {node,       "isHit"},
+        {node,     "selfHit"},
+        {node, "hitDistance"},
+        {node, "hitPosition"},
+        {node,   "hitNormal"}
+    };
 }
 
 /**
@@ -1010,6 +1454,8 @@ ShaderNodeId ShaderGraph::PrincipledNode(
 
 /**
  * @brief Declare a tinted glass boundary for reuse in shader layers.
+ * @details Set distribution to BECKMANN, GGX or MULTI_GGX (default) with SetProperty.
+ * Both optical parameters accept live connections, including independent UV signals.
  * @param color Scene-linear RGB or a connected signal.
  * @param roughness Surface roughness.
  * @param ior Relative index of refraction.
@@ -1127,6 +1573,57 @@ MeshMaterial ShaderGraph::Toon(
     const ShaderLink& normal) {
     return Compile(
         ToonNode(std::move(color), std::move(size), std::move(smooth), component, normal));
+}
+
+/**
+ * @brief Publish a Sheen BSDF with a diffuse realtime variant.
+ * @param color Linear fiber tint or a color link.
+ * @param roughness Fiber spread or a scalar link.
+ * @param distribution MICROFIBER uses a transformed cosine, ASHIKHMIN a velvet lobe.
+ * @param normal Optional normal map, bump or Geometry Normal.
+ * @return An immutable surface material.
+ * @throws std::invalid_argument For an unknown distribution or incompatible socket.
+ * @throws std::out_of_range For a removed or foreign link.
+ */
+MeshMaterial ShaderGraph::Sheen(
+    ShaderInput       color,
+    ShaderInput       roughness,
+    std::string_view  distribution,
+    const ShaderLink& normal) {
+    return Compile(SheenNode(std::move(color), std::move(roughness), distribution, normal));
+}
+
+/**
+ * @brief Create a camera matte that still writes depth and casts shadows.
+ * @return An immutable holdout material.
+ */
+MeshMaterial ShaderGraph::Holdout() {
+    return Compile(HoldoutNode());
+}
+
+/**
+ * @brief Publish a surface with no optical or geometric coverage.
+ * @return Immutable snapshot of an untinted transparent branch.
+ */
+MeshMaterial ShaderGraph::Transparent() {
+    return Compile(TransparentNode());
+}
+
+/**
+ * @brief Compile a standalone portal while retaining the editable graph.
+ * @param color Transmission tint or linked output.
+ * @param position Optional world-space destination.
+ * @param direction Outgoing world vector. Zero preserves the incoming ray.
+ * @return Immutable material snapshot for either renderer.
+ * @throws std::invalid_argument For incompatible input sockets.
+ * @throws std::out_of_range For removed or foreign links.
+ * @throws std::domain_error For unsupported expressions.
+ */
+MeshMaterial ShaderGraph::RayPortal(
+    ShaderInput                color,
+    std::optional<ShaderInput> position,
+    ShaderInput                direction) {
+    return Compile(RayPortalNode(std::move(color), std::move(position), std::move(direction)));
 }
 
 /**
@@ -1249,6 +1746,79 @@ MeshMaterial ShaderGraph::Refraction(
     ShaderInput       ior,
     const ShaderLink& normal) {
     return Compile(RefractionNode(std::move(color), std::move(roughness), std::move(ior), normal));
+}
+
+/**
+ * @brief Attach a homogeneous medium and publish the material.
+ * @param color Linear RGB tint or a uniform color expression.
+ * @param density Absorption density in inverse world units.
+ * @return Immutable medium with the current surface, or an invisible boundary without one.
+ * @throws std::logic_error For invalid links or varying coefficients.
+ */
+MeshMaterial ShaderGraph::VolumeAbsorption(ShaderInput color, ShaderInput density) {
+    return Compile(VolumeAbsorptionNode(std::move(color), std::move(density)));
+}
+
+/**
+ * @brief Create a closed fog boundary with a Henyey-Greenstein phase.
+ * @param color Linear RGB scattering strength per channel.
+ * @param density Nonnegative density per world unit.
+ * @param anisotropy Mean scattering cosine. Positive values favor forward scattering.
+ * @return Material retaining the compiled volume graph.
+ * @throws std::invalid_argument For incompatible sockets.
+ * @throws std::out_of_range For removed or foreign links.
+ * @throws std::domain_error For unsupported volume expressions.
+ */
+MeshMaterial
+ShaderGraph::VolumeScatter(ShaderInput color, ShaderInput density, ShaderInput anisotropy) {
+    return Compile(VolumeScatterNode(std::move(color), std::move(density), std::move(anisotropy)));
+}
+
+/**
+ * @brief Create a scattering medium with a named phase function.
+ * @param color Linear RGB scattering strength.
+ * @param density Nonnegative density per world unit.
+ * @param phase Angular distribution and its active inputs.
+ * @return Frozen volume-only material ready for a closed mesh.
+ * @throws std::invalid_argument For incompatible sockets.
+ * @throws std::out_of_range For removed or foreign links.
+ * @throws std::domain_error For unsupported volume expressions.
+ */
+MeshMaterial
+ShaderGraph::VolumeScatter(ShaderInput color, ShaderInput density, ScatterPhase phase) {
+    return Compile(VolumeScatterNode(std::move(color), std::move(density), std::move(phase)));
+}
+
+/**
+ * @brief Publish an absorbing, scattering and emitting medium for a closed mesh.
+ * @param absorption Nonnegative RGB absorption per world unit.
+ * @param scatter Nonnegative RGB scattering per world unit.
+ * @param emission Signed linear RGB radiance emitted per world unit.
+ * @param phase Angular distribution and its active scalar inputs.
+ * @return Immutable volume-only material.
+ * @throws std::invalid_argument For incompatible sockets.
+ * @throws std::out_of_range For removed or foreign links.
+ * @throws std::domain_error For invalid or spatially varying coefficients.
+ */
+MeshMaterial ShaderGraph::VolumeCoefficients(
+    ShaderInput  absorption,
+    ShaderInput  scatter,
+    ShaderInput  emission,
+    ScatterPhase phase) {
+    return Compile(VolumeCoefficientsNode(
+        std::move(absorption), std::move(scatter), std::move(emission), std::move(phase)));
+}
+
+/**
+ * @brief Publish an absorbing, scattering and thermally emitting volume.
+ * @param inputs Named values and links in this graph.
+ * @return Immutable material for a closed mesh.
+ * @throws std::invalid_argument For an incompatible socket or invalid field name.
+ * @throws std::out_of_range For removed or foreign links.
+ * @throws std::domain_error For unrepresentable or spatially varying coefficients.
+ */
+MeshMaterial ShaderGraph::PrincipledVolume(PrincipledVolumeInputs inputs) {
+    return Compile(PrincipledVolumeNode(std::move(inputs)));
 }
 
 /**

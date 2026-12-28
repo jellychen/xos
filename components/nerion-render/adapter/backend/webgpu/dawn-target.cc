@@ -15,18 +15,12 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Compile the forward pipeline once and retain immutable light tables.
- * @param source WebGPU shader source.
- * @param samples Fixed coverage sample count.
- * @throws std::invalid_argument For an unsupported sample count.
- * @throws std::runtime_error On device or pipeline validation failure.
+ * @brief Build a fixed layout from the shared shader module.
+ * @param pass Color blending or shadow depth operation.
+ * @return Pipeline validated on the selected device.
+ * @throws std::runtime_error On WebGPU validation failure.
  */
-DawnTarget::DawnTarget(std::string_view source, unsigned samples)
-    : gpu_(RasterDawnDevice()), samples_(samples) {
-    if (samples != 1 && samples != 4) {
-        throw std::invalid_argument("WebGPU supports one or four raster samples");
-    }
-    const auto                           shader = gpu_.Shader(source);
+wgpu::RenderPipeline DawnTarget::CreatePipeline(Pass pass) const {
     std::array<wgpu::VertexAttribute, 7> attributes;
     for (unsigned i = 0; i < attributes.size(); ++i) {
         attributes[i].shaderLocation = i;
@@ -38,49 +32,77 @@ DawnTarget::DawnTarget(std::string_view source, unsigned samples)
     stream.attributes     = attributes.data();
     stream.arrayStride    = attributes.size() * sizeof(glm::vec4);
     wgpu::BlendState blend;
-    blend.color.srcFactor = wgpu::BlendFactor::SrcAlpha;
+    blend.color.srcFactor = blend.alpha.srcFactor = wgpu::BlendFactor::One;
     blend.color.dstFactor = blend.alpha.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
     wgpu::ColorTargetState target;
     target.format = wgpu::TextureFormat::RGBA8Unorm;
-    target.blend  = &blend;
+    target.blend  = pass == Pass::MATTE ? nullptr : &blend;
     wgpu::FragmentState fragment;
-    fragment.module      = shader;
-    fragment.entryPoint  = "shade";
+    fragment.module      = shader_;
+    fragment.entryPoint  = pass == Pass::MATTE ? "shadeMatte" : "shade";
     fragment.targetCount = 1;
     fragment.targets     = &target;
     wgpu::DepthStencilState depth;
     depth.format            = wgpu::TextureFormat::Depth24Plus;
-    depth.depthWriteEnabled = true;
+    depth.depthWriteEnabled = pass != Pass::READ_ONLY;
     depth.depthCompare      = wgpu::CompareFunction::LessEqual;
     wgpu::RenderPipelineDescriptor descriptor;
-    descriptor.vertex.module      = shader;
+    descriptor.vertex.module      = shader_;
     descriptor.vertex.entryPoint  = "project";
     descriptor.vertex.bufferCount = 1;
     descriptor.vertex.buffers     = &stream;
     descriptor.fragment           = &fragment;
     descriptor.depthStencil       = &depth;
     descriptor.multisample.count  = samples_;
-    gpu_.device_.PushErrorScope(wgpu::ErrorFilter::Validation);
-    pipeline_ = gpu_.device_.CreateRenderPipeline(&descriptor);
-    gpu_.Check();
-    ++builds_;
 
     /*
-     * Retain one single-sample depth pipeline for all atlas sizes, sides,
-     * material graphs and camera sample counts. Only position is fetched.
+     * Source RGB contains transmittance. Filtering must leave coverage
+     * and the original opaque depth available for subsequent volumes.
      */
-    stream.attributeCount        = 1;
-    descriptor.vertex.entryPoint = "projectCaster";
-    descriptor.multisample.count = 1;
-    fragment.entryPoint          = "cover";
-    fragment.targetCount         = 0;
-    fragment.targets             = nullptr;
-    depth.format                 = wgpu::TextureFormat::Depth32Float;
-    depth.depthCompare           = wgpu::CompareFunction::Less;
+    if (pass == Pass::ABSORPTION) {
+        blend.color.srcFactor   = wgpu::BlendFactor::Zero;
+        blend.color.dstFactor   = wgpu::BlendFactor::Src;
+        blend.alpha.srcFactor   = wgpu::BlendFactor::Zero;
+        blend.alpha.dstFactor   = wgpu::BlendFactor::One;
+        depth.depthWriteEnabled = false;
+    }
+    /*
+     * Depth reads position only. Material opacity is evaluated from
+     * caster records and does not need the other six vertex attributes.
+     */
+    if (pass == Pass::SHADOW) {
+        stream.attributeCount        = 1;
+        descriptor.vertex.entryPoint = "projectCaster";
+        descriptor.multisample.count = 1;
+        fragment.entryPoint          = "cover";
+        fragment.targetCount         = 0;
+        fragment.targets             = nullptr;
+        depth.format                 = wgpu::TextureFormat::Depth32Float;
+        depth.depthCompare           = wgpu::CompareFunction::Less;
+    }
     gpu_.device_.PushErrorScope(wgpu::ErrorFilter::Validation);
-    shadow_pipeline_ = gpu_.device_.CreateRenderPipeline(&descriptor);
+    auto pipeline = gpu_.device_.CreateRenderPipeline(&descriptor);
     gpu_.Check();
-    shadow_uniform_ = gpu_.Buffer(
+    return pipeline;
+}
+
+/**
+ * @brief Compile the forward pipeline once and retain immutable light tables.
+ * @param source WebGPU shader source.
+ * @param samples Fixed coverage sample count.
+ * @throws std::invalid_argument For an unsupported sample count.
+ * @throws std::runtime_error On device or pipeline validation failure.
+ */
+DawnTarget::DawnTarget(std::string_view source, unsigned samples)
+    : gpu_(RasterDawnDevice()), samples_(samples) {
+    if (samples != 1 && samples != 4) {
+        throw std::invalid_argument("WebGPU supports one or four raster samples");
+    }
+    shader_               = gpu_.Shader(source);
+    forward_[0].pipeline_ = CreatePipeline(Pass::BLEND);
+    ++builds_;
+    shadow_pipeline_ = CreatePipeline(Pass::SHADOW);
+    shadow_uniform_  = gpu_.Buffer(
         wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, sizeof(ShadowUniforms));
 
     /*
@@ -99,7 +121,7 @@ DawnTarget::DawnTarget(std::string_view source, unsigned samples)
     const auto              texels = ClosureLookup()->PixelBytes();
     wgpu::TextureDescriptor lookup;
     lookup.format = wgpu::TextureFormat::RGBA16Float;
-    lookup.size   = {64, 64, 1};
+    lookup.size   = {kClosureLookupSize.width_, kClosureLookupSize.height_, 1};
     lookup.usage  = wgpu::TextureUsage::CopyDst | wgpu::TextureUsage::TextureBinding;
     wgpu::TexelCopyTextureInfo destination;
     destination.texture = gpu_.device_.CreateTexture(&lookup);
@@ -231,11 +253,30 @@ wgpu::BindGroup ImageGroup(
  * @param first Starting vertex in the uploaded stream.
  * @param count Number of triangle vertices.
  * @param ids Pinned texture identities in shader slot order.
+ * @param mode Cached camera blend state.
  * @throws std::out_of_range If a required texture was not registered.
  * @throws std::runtime_error For invalid resource bindings.
  */
-void DawnTarget::Draw(unsigned first, unsigned count, std::array<std::uintptr_t, 4> ids) {
-    draws_.emplace_back(first, count, ImageGroup(gpu_, pipeline_, images_, groups_, ids, epoch_));
+void DawnTarget::Draw(
+    unsigned                      first,
+    unsigned                      count,
+    std::array<std::uintptr_t, 4> ids,
+    ForwardPass                   mode) {
+    /*
+     * Allocate a blend layout once, independent of node parameters and graph topology.
+     */
+    const auto slot    = static_cast<unsigned>(mode);
+    auto&      forward = forward_[slot];
+    if (!forward.pipeline_) {
+        constexpr std::array kPasses{Pass::BLEND, Pass::MATTE, Pass::ABSORPTION, Pass::READ_ONLY};
+        forward.pipeline_ = CreatePipeline(kPasses[slot]);
+        ++builds_;
+    }
+    draws_.emplace_back(
+        first,
+        count,
+        slot,
+        ImageGroup(gpu_, forward.pipeline_, images_, forward.groups_, ids, epoch_));
 }
 
 /**
@@ -322,7 +363,9 @@ void DawnTarget::PrepareShadows(const ShadowPlan* plan, bool redraw) {
         texture.usage  = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
         shadow_atlas_  = gpu_.device_.CreateTexture(&texture);
         shadow_view_   = shadow_atlas_.CreateView();
-        frame_         = nullptr;
+        for (auto& forward : forward_) {
+            forward.frame_ = nullptr;
+        }
     }
     if (plan) {
         /*
@@ -410,7 +453,10 @@ void DawnTarget::Submit(
     const ShadowPlan*          plan,
     bool                       redraw) {
     Resize(size);
-    std::erase_if(groups_, [&](const auto& item) { return item.second.second != epoch_; });
+    for (auto& forward : forward_) {
+        std::erase_if(
+            forward.groups_, [&](const auto& item) { return item.second.second != epoch_; });
+    }
     std::erase_if(masks_, [&](const auto& item) { return item.second.second != epoch_; });
     std::erase_if(images_, [&](const auto& item) { return item.second.epoch_ != epoch_; });
     if (!uniform_) {
@@ -426,7 +472,9 @@ void DawnTarget::Submit(
         angular_ = gpu_.Buffer(
             wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst,
             std::max<std::size_t>(4096, angular.size_bytes()));
-        frame_        = nullptr;
+        for (auto& forward : forward_) {
+            forward.frame_ = nullptr;
+        }
         shadow_frame_ = nullptr;
     }
     PrepareShadows(plan, redraw);
@@ -443,7 +491,11 @@ void DawnTarget::Submit(
      */
     const auto& lightView = images_.at(environment).view_;
     const auto& skyView   = images_.at(sky).view_;
-    if (!frame_ || environment_.Get() != lightView.Get() || sky_.Get() != skyView.Get()) {
+    const bool  changed   = environment_.Get() != lightView.Get() || sky_.Get() != skyView.Get();
+    for (auto& forward : forward_) {
+        if (!forward.pipeline_ || (!changed && forward.frame_)) {
+            continue;
+        }
         std::array<wgpu::BindGroupEntry, 9> entries;
         for (unsigned i = 0; i < entries.size(); ++i) {
             entries[i].binding = i;
@@ -458,16 +510,16 @@ void DawnTarget::Submit(
         entries[7].buffer      = shadow_uniform_;
         entries[8].textureView = shadow_view_;
         wgpu::BindGroupDescriptor bindings;
-        bindings.layout     = pipeline_.GetBindGroupLayout(0);
+        bindings.layout     = forward.pipeline_.GetBindGroupLayout(0);
         bindings.entryCount = entries.size();
         bindings.entries    = entries.data();
         gpu_.device_.PushErrorScope(wgpu::ErrorFilter::Validation);
         auto created = gpu_.device_.CreateBindGroup(&bindings);
         gpu_.Check();
-        frame_       = std::move(created);
-        environment_ = lightView;
-        sky_         = skyView;
+        forward.frame_ = std::move(created);
     }
+    environment_ = lightView;
+    sky_         = skyView;
 
     wgpu::RenderPassColorAttachment color;
     color.view = samples_ > 1 ? color_view_ : output_view_;
@@ -496,10 +548,19 @@ void DawnTarget::Submit(
         DrawShadows(encoder);
     }
     auto pass = encoder.BeginRenderPass(&descriptor);
-    pass.SetPipeline(pipeline_);
-    pass.SetBindGroup(0, frame_);
     pass.SetVertexBuffer(0, vertices_);
-    for (const auto& [first, count, group] : draws_) {
+
+    /*
+     * Preserve draw order and rebind the frame only when changing automatic layouts.
+     */
+    const Forward* bound = nullptr;
+    for (const auto& [first, count, slot, group] : draws_) {
+        const auto& forward = forward_[slot];
+        if (bound != &forward) {
+            pass.SetPipeline(forward.pipeline_);
+            pass.SetBindGroup(0, forward.frame_);
+            bound = &forward;
+        }
         pass.SetBindGroup(1, group);
         pass.Draw(count, 1, first);
     }

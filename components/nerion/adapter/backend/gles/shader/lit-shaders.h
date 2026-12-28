@@ -13,6 +13,7 @@
 #include "environment-radiance-kernel.h"
 #include "environment-shadow-shading.h"
 #include "fog-shading.h"
+#include "inspect-shading.h"
 #include "matcap-shading.h"
 #include "neutral-shading.h"
 #include "pbr-shading.h"
@@ -295,6 +296,7 @@ layout(location=2) out uvec4 guideResponse;
         .append(kGlesLitDfgSampling)
         .append(kGlesPbrEnvironmentAlbedo)
         .append(kGlesTransmissionShadingFunctions)
+        .append(kGlesInspectShading)
         .append(kGlesMatcapShading)
         .append(kGlesToonShading)
         .append(kGlesPunctualLightShading)

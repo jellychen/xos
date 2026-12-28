@@ -7,11 +7,13 @@
 #include "../../trace-device-scene.h"
 #include "../../trace-exception.h"
 #include "../../trace-gpu-work.h"
+#include "../../trace-scene-update.h"
 #include "../../../platform/webgpu/dawn-context.h"
 #include <webassembly/shader/trace-sources.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <stdexcept>
 
 namespace XOS::Nerion::Detail {
@@ -47,7 +49,7 @@ wgpu::ComputePipeline PathPipeline(const DawnContext& gpu) {
 }
 
 /**
- * @brief Retain one immutable scene and reusable per-tile staging allocations.
+ * @brief Retain a traversal tree, its current shading records and reusable tile storage.
  * @details Each job owns a separate parameter buffer so submissions can interleave.
  */
 class DawnPath final {
@@ -58,20 +60,20 @@ public:
      * @param primitives World triangles in traversal order.
      * @param packed Immutable scene and light records.
      * @param nodes Threaded BVH nodes.
+     * @param options Initial frame controls.
      * @throws std::length_error If scene buffers exceed device limits.
      * @throws std::runtime_error If native WebGPU setup fails.
      */
     DawnPath(
         std::span<const TracePrimitive> primitives,
         const TraceDeviceScene&         packed,
-        std::span<const TraceNode>      nodes)
+        std::span<const TraceNode>      nodes,
+        const TraceOptions&             options)
         : gpu_(PathDawnDevice()),
           pipeline_(PathPipeline(gpu_)),
           node_count_(static_cast<unsigned>(nodes.size())) {
-        std::vector<std::byte> scene(PackTraceDeviceStorage(packed));
-        PackTraceDeviceStorage(packed, scene);
+        UploadScene(packed, options);
         constexpr auto kStorage = wgpu::BufferUsage::Storage;
-        bindings_[0]            = gpu_.Buffer(kStorage, scene.size(), scene.data());
         bindings_[2]            = gpu_.Buffer(
             kStorage,
             std::max(nodes.size_bytes(), sizeof(TraceNode)),
@@ -85,15 +87,46 @@ public:
     }
 
     /**
+     * @brief Replace packed scene data or write only changed words in queue order.
+     * @param packed Next shading records in traversal order.
+     * @param options Frame and sampling controls for the next dispatch.
+     * @param changes Borrowed edits for an idle device, null at first upload.
+     * @throws std::length_error If a new binding exceeds device limits.
+     * @throws std::runtime_error If the device rejects an updated binding.
+     */
+    void UploadScene(
+        const TraceDeviceScene& packed,
+        const TraceOptions&     options,
+        const TraceSceneUpdate* changes = nullptr) {
+        if (!changes || changes->repack_) {
+            std::vector<std::byte> scene(PackTraceDeviceStorage(packed));
+            PackTraceDeviceStorage(packed, scene);
+            bindings_[0] = gpu_.Buffer(
+                wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst,
+                scene.size(),
+                scene.data());
+            if (!tile_.empty()) {
+                BindScene();
+            }
+        } else if (changes->HasUploads()) {
+            for (const auto& [offset, data] : changes->PackedWrites()) {
+                if (!data.empty()) {
+                    gpu_.queue_.WriteBuffer(bindings_[0], offset, data.data(), data.size());
+                }
+            }
+        }
+        frame_ = {options.size_.width_, options.size_.height_, options.seed_, options.max_bounces_};
+        lights_   = packed.light_count_;
+        features_ = packed.shader_features_;
+    }
+
+    /**
      * @brief Dispatch an ordered sample range, mapping only the final batch.
      * @param firstPixel Global linear pixel origin.
      * @param extent Positive tile dimensions.
      * @param first First sample in this accumulation.
      * @param end One past the last sample.
      * @param pixels Linear frame sums owned by the integrator.
-     * @param frame Full resolution, random seed and bounce limit.
-     * @param lights Packed emitter count.
-     * @param features Material and light feature flags.
      * @param work Adaptive batch sizing state.
      * @param stop Cooperative cancellation between dispatches.
      * @throws std::length_error If the tile exceeds device limits.
@@ -105,9 +138,6 @@ public:
         unsigned         first,
         unsigned         end,
         std::span<Color> pixels,
-        glm::uvec4       frame,
-        unsigned         lights,
-        unsigned         features,
         TraceGpuWork&    work,
         TraceStopToken   stop) {
         const auto count  = static_cast<unsigned>(extent.width_) * extent.height_;
@@ -116,11 +146,20 @@ public:
             throw std::length_error("Dawn path dispatch exceeds device limits");
         }
         Reserve(count);
-        RunTraceGpuBatches(work, count, first, end, stop, [&](unsigned sample, unsigned batch) {
+        /*
+         * A submit only queues work. The final map waits for the entire sample
+         * interval, including every earlier batch in this tile. Keep the budget
+         * stable until this readback and account for all completed paths.
+         */
+        using Clock      = std::chrono::steady_clock;
+        const auto start = Clock::now();
+        const auto limit = work.Samples(count, end - first);
+        for (auto sample = first; sample < end && !stop.stop_requested();) {
+            const auto                      batch = std::min(limit, end - sample);
             const std::array<glm::uvec4, 3> params{
-                frame,
-                glm::uvec4{static_cast<unsigned>(firstPixel), extent.width_,  count,                                  node_count_},
-                glm::uvec4{                           sample,         batch, lights, (features << 1u) | unsigned(sample == first)}
+                frame_,
+                glm::uvec4{static_cast<unsigned>(firstPixel), extent.width_,   count,                                   node_count_},
+                glm::uvec4{                           sample,         batch, lights_, (features_ << 1u) | unsigned(sample == first)}
             };
             gpu_.queue_.WriteBuffer(bindings_[4], 0, params.data(), sizeof(params));
             auto encoder = gpu_.device_.CreateCommandEncoder();
@@ -143,9 +182,11 @@ public:
             gpu_.queue_.Submit(1, &commands);
             if (last && !stop.stop_requested()) {
                 gpu_.Read(read_, target);
-                AccumulateTraceDeviceTile(firstPixel, extent, frame.x, tile_.data(), pixels);
+                work.ObserveQueued(count, limit, end - first, Clock::now() - start);
+                AccumulateTraceDeviceTile(firstPixel, extent, frame_.x, tile_.data(), pixels);
             }
-        });
+            sample += batch;
+        }
     }
 
 private:
@@ -163,6 +204,15 @@ private:
         const auto bytes = count * sizeof(glm::vec4);
         bindings_[1] = gpu_.Buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, bytes);
         read_        = gpu_.Buffer(wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst, bytes);
+        BindScene();
+        tile_.resize(count);
+    }
+
+    /**
+     * @brief Refresh the binding group after a scene or tile allocation changes.
+     * @throws std::runtime_error If the new bindings fail device validation.
+     */
+    void BindScene() {
         std::array<wgpu::BindGroupEntry, 5> entries;
         for (unsigned i = 0; i < entries.size(); ++i) {
             entries[i].binding = i;
@@ -176,7 +226,6 @@ private:
         gpu_.device_.PushErrorScope(wgpu::ErrorFilter::Validation);
         group_ = gpu_.device_.CreateBindGroup(&descriptor);
         gpu_.Check();
-        tile_.resize(count);
     }
 
     /**
@@ -188,6 +237,9 @@ private:
     /**
      * @brief Threaded tree size and scene, sums, nodes, triangles and dispatch bindings.
      */
+    glm::uvec4                  frame_{};
+    unsigned                    lights_{};
+    unsigned                    features_{};
     unsigned                    node_count_;
     std::array<wgpu::Buffer, 5> bindings_;
     wgpu::BindGroup             group_;
@@ -207,8 +259,19 @@ private:
  */
 std::vector<TraceDeviceInfo> ListWebGpuTraceDevices() {
     try {
+        /*
+         * Preserve the physical class for device matching. In particular
+         * the native Apple adapter can share the SoC's Metal denoiser.
+         */
+        const auto& gpu  = PathDawnDevice();
+        auto        type = TraceDeviceType::UNKNOWN;
+        if (gpu.adapter_type_ == wgpu::AdapterType::IntegratedGPU) {
+            type = TraceDeviceType::INTEGRATED_GPU;
+        } else if (gpu.adapter_type_ == wgpu::AdapterType::DiscreteGPU) {
+            type = TraceDeviceType::DISCRETE_GPU;
+        }
         return {
-            {TraceBackend::WEBGPU_COMPUTE, 0, PathDawnDevice().name_, TraceDeviceType::UNKNOWN}
+            {TraceBackend::WEBGPU_COMPUTE, 0, gpu.name_, type}
         };
     } catch (const std::runtime_error&) {
         return {};
@@ -241,22 +304,24 @@ TraceTileRenderer MakeWebGpuPathTracer(
     if (index != 0) {
         throw TraceException{TraceError::DEVICE_UNAVAILABLE, "Unknown native Dawn adapter"};
     }
-    auto             path = std::make_shared<DawnPath>(primitives, packed, nodes);
-    const glm::uvec4 frame{
-        options.size_.width_, options.size_.height_, options.seed_, options.max_bounces_};
-    return [path = std::move(path),
-            frame,
-            lights   = packed.light_count_,
-            features = packed.shader_features_](
-               std::size_t      pixel,
-               PixelSize        extent,
-               unsigned         first,
-               unsigned         end,
-               std::span<Color> sums,
-               TraceGpuWork&    work,
-               TraceStopToken   token) {
-        path->Render(pixel, extent, first, end, sums, frame, lights, features, work, token);
-    };
+    auto path = std::make_shared<DawnPath>(primitives, packed, nodes, options);
+    return {
+        .dispatch_ =
+            [path](
+                std::size_t      pixel,
+                PixelSize        extent,
+                unsigned         first,
+                unsigned         end,
+                std::span<Color> sums,
+                TraceGpuWork&    work,
+                TraceStopToken   token) {
+                path->Render(pixel, extent, first, end, sums, work, token);
+            },
+        .update_ =
+            [path](const TraceSceneUpdate& changes) {
+                path->UploadScene(changes.scene_, changes.options_, &changes);
+                return true;
+            }};
 }
 
 }

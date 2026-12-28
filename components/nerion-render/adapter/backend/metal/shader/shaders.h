@@ -49,6 +49,7 @@
 #include "postprocess/screen-space-ambient-occlusion.h"
 
 #include <string>
+#include <optional>
 
 namespace XOS::Nerion::Detail {
 
@@ -326,12 +327,14 @@ fragment float4 CompositeFragment(Varying in [[stage_in]], constant float4& filt
  * @param response Optional material layout to specialize for the lit fragment.
  * @param interpret Share a register interpreter across heterogeneous programs.
  * @param layered Evaluate independent SVM closures in a single forward draw.
+ * @param screenOutputs Material attachment mask, empty for the complete device library.
  * @return Complete source for one Metal library.
  */
 inline std::string MetalShaderSource(
-    const ViewResponse* response  = nullptr,
-    bool                interpret = false,
-    bool                layered   = false) {
+    const ViewResponse*     response      = nullptr,
+    bool                    interpret     = false,
+    bool                    layered       = false,
+    std::optional<unsigned> screenOutputs = std::nullopt) {
     std::string source = "#include <metal_stdlib>\nusing namespace metal;\n";
     source.append(metalVertexType)
         .append(metalVaryingType)
@@ -345,8 +348,16 @@ inline std::string MetalShaderSource(
         .append(kMetalAcesShading)
         .append(kMetalFogShading)
         .append(kMetalSceneRasterShading)
-        .append(metalShaderFunctions)
-        .append(metalPoints)
+        .append(metalShaderFunctions);
+    /*
+     * A generated material library supplies one lit fragment entry. The device library
+     * already owns the scene primitives, fullscreen effects and screen lighting passes.
+     */
+    if (screenOutputs) {
+        source.append(MetalLitShaderSource(response, interpret, layered, screenOutputs));
+        return source;
+    }
+    source.append(metalPoints)
         .append(metalVolume)
         .append(metalGaussian)
         .append(kMetalWideLineCapShading)

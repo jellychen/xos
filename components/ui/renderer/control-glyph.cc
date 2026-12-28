@@ -18,7 +18,9 @@ std::optional<ControlGlyph> ParseControlGlyph(std::string_view name) noexcept {
         {"none", G::None}, {"back", G::Back}, {"forward", G::Forward}, {"up", G::Up},
         {"down", G::Down}, {"check", G::Check}, {"share", G::Share}, {"more", G::More},
         {"search", G::Search}, {"minimize", G::Minimize}, {"maximize", G::Maximize},
-        {"restore", G::Restore}, {"close", G::Close}, {"calendar", G::Calendar}};
+        {"restore", G::Restore}, {"close", G::Close}, {"calendar", G::Calendar},
+        {"undo", G::Undo}, {"redo", G::Redo}, {"save", G::Save}, {"open", G::Open},
+        {"plus", G::Plus}, {"preview", G::Preview}, {"grid", G::Grid}, {"export", G::Export}};
     for (const auto& [key, glyph] : icons) if (name == key) return glyph;
     return std::nullopt;
 }
@@ -55,6 +57,49 @@ void DrawControlGlyph(SkCanvas& canvas, ControlGlyph glyph, SkPoint center, floa
     case G::Check:
         canvas.scale(1.25f, 1.25f);
         DrawControlCheck(canvas, {0, 0}, color);
+        break;
+    case G::Undo:
+    case G::Redo:
+        if (glyph == G::Redo) canvas.scale(-1,1);
+        canvas.drawLine(-6,-2,-2,-6,pen);
+        canvas.drawLine(-6,-2,-2,2,pen);
+        canvas.drawLine(-6,-2,2,-2,pen);
+        canvas.drawArc(SkRect::MakeLTRB(-2,-2,6,6),-90,180,false,pen);
+        canvas.drawLine(2,6,-1,6,pen);
+        break;
+    case G::Save:
+        canvas.drawRoundRect(SkRect::MakeLTRB(-6,-6,6,6),1.5f,1.5f,pen);
+        canvas.drawRect(SkRect::MakeLTRB(-3,1,3,6),pen);
+        canvas.drawLine(-2,-3,2,-3,pen);
+        break;
+    case G::Open:
+        canvas.drawLine(-6,-5,-1.5f,-5,pen);
+        canvas.drawLine(-1.5f,-5,.5f,-3,pen);
+        canvas.drawLine(.5f,-3,6,-3,pen);
+        canvas.drawLine(6,-3,6,5,pen);
+        canvas.drawLine(6,5,-6,5,pen);
+        canvas.drawLine(-6,5,-6,-5,pen);
+        canvas.drawLine(-6,-.5f,6,-.5f,pen);
+        break;
+    case G::Plus:
+        canvas.drawLine(-5,0,5,0,pen);
+        canvas.drawLine(0,-5,0,5,pen);
+        break;
+    case G::Preview:
+        canvas.drawOval(SkRect::MakeLTRB(-7,-4.5f,7,4.5f),pen);
+        canvas.drawCircle(0,0,2,pen);
+        break;
+    case G::Grid:
+        for (float x : {-6.f, 1.f}) for (float y : {-6.f, 1.f})
+            canvas.drawRoundRect(SkRect::MakeXYWH(x,y,5,5),.75f,.75f,pen);
+        break;
+    case G::Export:
+        canvas.drawLine(-6,2,-6,6,pen);
+        canvas.drawLine(-6,6,6,6,pen);
+        canvas.drawLine(6,6,6,2,pen);
+        canvas.drawLine(0,-6,0,2,pen);
+        canvas.drawLine(-3.5f,-2.5f,0,-6,pen);
+        canvas.drawLine(3.5f,-2.5f,0,-6,pen);
         break;
     case G::More:
         pen.setStyle(SkPaint::kFill_Style);

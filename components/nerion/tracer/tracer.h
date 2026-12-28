@@ -28,6 +28,12 @@ class Tracer final {
 public:
 
     /**
+     * @brief Allocate a document-local cache for repeated native render submissions.
+     * @return Shared cache handle, or null when path tracing is disabled.
+     */
+    [[nodiscard]] static std::shared_ptr<TraceCache> CreateCache();
+
+    /**
      * @brief Probe runtime adapter availability without requiring a scene.
      * @param backend Explicit adapter to check. AUTO reports whether automatic tracing can select
      * an adapter and a scheduler is only required on event-loop builds without a native one.

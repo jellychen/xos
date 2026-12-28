@@ -23,6 +23,16 @@ bool MeshMaterial::Transmissive() const noexcept {
 }
 
 /**
+ * @brief Check the portal flag computed when publishing the reachable leaves.
+ * @return Whether the surface can redirect a ray.
+ */
+bool MeshMaterial::HasRayPortal() const noexcept {
+    const auto* surface = Standard();
+    return surface && (surface->closures_ ? surface->closures_->ray_portal_
+                                          : surface->microfacet_ == MicrofacetModel::RAY_PORTAL);
+}
+
+/**
  * @brief Inspect the filtered parameter set created during graph publication.
  * @return Borrowed variant valid while the compiled graph is retained, otherwise null.
  */
@@ -35,6 +45,11 @@ const MeshMaterial* MeshMaterial::ForwardGraph() const noexcept {
  * @param graph Filtered parameter set borrowed from this material's published graph.
  */
 void MeshMaterial::ApplyForwardGraph(const MeshMaterial& graph) {
+    /*
+     * A path portal blocks shadow rays, but its raster counterpart needs
+     * a blended backdrop. Keep any explicit application blend request too.
+     */
+    transparent_ |= graph.HasRayPortal();
     color_   = graph.color_;
     map_     = graph.map_;
     shading_ = graph.shading_;

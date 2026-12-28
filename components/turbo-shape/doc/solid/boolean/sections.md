@@ -57,7 +57,7 @@ Intersects both operands with one oriented plane and classifies the output bound
 - **参数**　`faces` Accumulated output, discarded on failure.
 - **返回**　True on a regular section, including a support with no surviving material.
 
-**内核调用**　[boolean.cc L245](../../../solid/boolean/boolean.cc#L245)
+**内核调用**　[boolean.cc L246](../../../solid/boolean/boolean.cc#L246)
 
 ```cpp
 decltype(auto) result = sections.Evaluate(a, b, op, plane, epsilon, points, faces);

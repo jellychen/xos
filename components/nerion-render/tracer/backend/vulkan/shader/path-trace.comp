@@ -1,5 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifdef GL_EXT_control_flow_attributes
+#extension GL_EXT_control_flow_attributes : enable
+#endif
 #if NXR_TRACE_NATIVE
 #extension GL_EXT_ray_query : require
 #endif
@@ -37,6 +40,8 @@ layout(constant_id = 2) const bool kPathSky = true;
 layout(constant_id = 3) const bool kPathRectLight = true;
 layout(constant_id = 4) const bool kPathColorMap = true;
 layout(constant_id = 5) const bool kPathLayers = true;
+layout(constant_id = 6) const bool kPathVolumeScatter = true;
+layout(constant_id = 7) const bool kPathOcclusion = true;
 
 #if NXR_TRACE_NATIVE
 layout(set = 0, binding = 2) uniform accelerationStructureEXT scene;

@@ -1,0 +1,73 @@
+{
+  "changed": 69,
+  "example": {
+    "data": "10 10 55 -5 28 3 5 2 51 -5 28 3 5 2 59 -5 28 3 5 2 57 -5 28 3 5 2 63 -5 28 3 5 2 61 -5 28 3 5 2 53 -5 28 3 5 2 45 -5 28 3 5 2 47 -5 28 3 5 2 49 -5 28 3 5 2",
+    "id": 1501,
+    "original": [
+      "8",
+      "12",
+      "6",
+      "314.00000000000011",
+      "210.00000000000273",
+      "55.500000000000114",
+      "-2.4999999999999933",
+      "28.999999999999762"
+    ],
+    "replay": [
+      "8",
+      "12",
+      "6",
+      "313.99999999999994",
+      "209.99999999999864",
+      "55.500000000000085",
+      "-2.5000000000000031",
+      "29.000000000000121"
+    ]
+  },
+  "max_scaled_difference": 1.948917218084821e-14,
+  "native_sha256": "14802be1c223ea1d80a3afee72b75f5671e1649cdca6d0f7c13f43fab32a09a4",
+  "rows": 250,
+  "runs": [
+    {
+      "changes_from_first": {},
+      "matching_native_bits": 100,
+      "sha256": "fea6e6ceb33f3a9415e0602a329b946b3440bf1e1acfe95f555d04510f355db4"
+    },
+    {
+      "changes_from_first": {
+        "bridge": 37,
+        "hub": 9,
+        "islands": 1
+      },
+      "matching_native_bits": 104,
+      "sha256": "715fc048eaadbc536b49f3fe9beadeeb2d3a3d23e97ac3c625b6642e10dfdefa"
+    },
+    {
+      "changes_from_first": {
+        "bridge": 34,
+        "hub": 10
+      },
+      "matching_native_bits": 100,
+      "sha256": "8862c25c017dabd04877463ef94bf8950e7381f1637f2dee00d2043ab5b25043"
+    },
+    {
+      "changes_from_first": {
+        "bridge": 41,
+        "face_contact": 1,
+        "hub": 9,
+        "islands": 2
+      },
+      "matching_native_bits": 100,
+      "sha256": "ed2b9f1ca6c7d424c8e213bbd61dbcf1837b0a626bd7b3253977f17368b2350b"
+    },
+    {
+      "changes_from_first": {
+        "bridge": 35,
+        "hub": 6,
+        "islands": 1
+      },
+      "matching_native_bits": 101,
+      "sha256": "621e8b69aa431819eb75f03e8f0e377e865ac55c18b40ec3a36ada367bf86413"
+    }
+  ]
+}

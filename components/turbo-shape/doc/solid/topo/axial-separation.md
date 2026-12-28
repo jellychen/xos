@@ -33,7 +33,7 @@ Proves disjoint interiors by comparing radial sections rather than their boxes.
 - **参数**　`work` Remaining geometric checks.
 - **返回**　True only when radial separation is established.
 
-**内核调用**　[patch-audit.cc L687](../../../solid/topo/patch-audit.cc#L687)
+**内核调用**　[patch-audit.cc L729](../../../solid/topo/patch-audit.cc#L729)
 
 ```cpp
 AxialSeparation(shell, i, j, epsilon, work);

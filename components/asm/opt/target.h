@@ -25,14 +25,17 @@ enum class Backend {
      * @brief Paired-word, helper-based or unavailable native target.
      */
     PORTABLE,
+
     /**
      * @brief Three-operand integer ALU, shifts and division.
      */
     ARM64,
+
     /**
      * @brief Destructive two-operand integer ALU.
      */
     X86_64,
+
     /**
      * @brief Full-width add and bitwise instructions without assuming extension M.
      */
@@ -60,20 +63,13 @@ inline constexpr Backend kBackend = Backend::PORTABLE;
  */
 inline void SelectInteger(Instruction& ins, Word known, const Word* values) noexcept {
     using enum Opcode;
-    if constexpr (kBackend == Backend::PORTABLE) {
-        return;
-    }
     const auto op     = ins.opcode_;
     const auto a      = ins.left_;
     const auto b      = ins.right_;
     const bool narrow = op == MUL32 || op == SHL32;
-    if constexpr (kBackend == Backend::RISCV64) {
-        if (narrow) {
-            return;
-        }
-    } else if (op == ZEXT32) {
+    if (op == ZEXT32) {
         /*
-         * Both emitters zero the high half of a 32-bit logical result.
+         * All integer emitters clear the high half of a 32-bit logical result.
          */
         ins = {AND32, ins.destination_, a, a};
         return;
@@ -98,13 +94,11 @@ inline void SelectInteger(Instruction& ins, Word known, const Word* values) noex
  */
 inline void ReduceDivision(Instruction& literal, Instruction& ins, Word live) noexcept {
     using enum Opcode;
-    if constexpr (kBackend == Backend::PORTABLE) {
-        return;
-    }
     const auto divisor = ins.right_;
+    const bool narrow  = ins.opcode_ == UDIV32 || ins.opcode_ == UREM32;
+    const Word value   = narrow ? static_cast<std::uint32_t>(literal.value_) : literal.value_;
     if (literal.opcode_ != CONSTANT || literal.destination_ != divisor || ins.left_ == divisor ||
-        (ins.destination_ != divisor && (live & Bit(divisor))) ||
-        !std::has_single_bit(literal.value_)) {
+        (ins.destination_ != divisor && (live & Bit(divisor))) || !std::has_single_bit(value)) {
         return;
     }
 
@@ -112,12 +106,12 @@ inline void ReduceDivision(Instruction& literal, Instruction& ins, Word live) no
      * The RV64 and AMD64 emitters implement variable shifts through helpers. Only
      * AArch64 benefits from the division rewrite. Unsigned remainder needs just AND.
      */
-    if (ins.opcode_ == UREM) {
-        ins.opcode_ = AND;
-        --literal.value_;
-    } else if (kBackend == Backend::ARM64 && ins.opcode_ == UDIV) {
-        ins.opcode_    = LSHR;
-        literal.value_ = std::countr_zero(literal.value_);
+    if (ins.opcode_ == UREM || ins.opcode_ == UREM32) {
+        ins.opcode_    = narrow ? AND32 : AND;
+        literal.value_ = value - 1;
+    } else if (kBackend == Backend::ARM64 && (ins.opcode_ == UDIV || ins.opcode_ == UDIV32)) {
+        ins.opcode_    = narrow ? LSHR32 : LSHR;
+        literal.value_ = std::countr_zero(value);
     }
 }
 

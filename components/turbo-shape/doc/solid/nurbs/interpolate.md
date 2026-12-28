@@ -59,7 +59,7 @@ Assigns unit-domain parameters to an ordered spatial sequence.
 - **参数**　`method` Distribution of interior parameters.
 - **返回**　Sample parameters or no value when spacing cannot be determined.
 
-**测试调用**　[solid-patch-test.cc L1736](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1736)
+**测试调用**　[solid-patch-test.cc L1756](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1756)
 
 ```cpp
 CurveParameters(line, mode);
@@ -85,7 +85,7 @@ Averages the normalized cumulative lengths of noncollapsed grid lines.
 - **参数**　`method` Spacing rule in both directions.
 - **返回**　U and V parameter sequences or no value on invalid or unresolved data.
 
-**测试调用**　[solid-patch-test.cc L1737](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1737)
+**测试调用**　[solid-patch-test.cc L1757](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1757)
 
 ```cpp
 SurfaceParameters(samples, 5, 4, mode);
@@ -107,7 +107,7 @@ Computes spacing from homogeneous distances without projecting the samples.
 - **参数**　`method` Distribution rule.
 - **返回**　Unit-domain parameters or no value for an unresolved sequence.
 
-**测试调用**　[solid-patch-test.cc L1638](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1638)
+**测试调用**　[solid-patch-test.cc L1658](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1658)
 
 ```cpp
 CurveParameters(row);
@@ -133,7 +133,7 @@ Averages normalized cumulative distances in homogeneous coordinates.
 - **参数**　`method` Distribution rule.
 - **返回**　Unit-domain parameters on both axes or no value on failure.
 
-**测试调用**　[solid-patch-test.cc L1638](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1638)
+**测试调用**　[solid-patch-test.cc L1658](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1658)
 
 ```cpp
 SurfaceParameters(homogeneous, 3, 2);
@@ -157,7 +157,7 @@ Builds a clamped space with one extra control per constrained endpoint.
 - **参数**　`ends` Endpoint equations to include.
 - **返回**　Knot space or no value if unsupported.
 
-**测试调用**　[solid-patch-test.cc L1707](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1707)
+**测试调用**　[solid-patch-test.cc L1727](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1727)
 
 ```cpp
 EndInterpolationBasis(t, 6);
@@ -179,7 +179,7 @@ Preserves linear knots and unit-weight controls before checking multiplicity.
 - **参数**　`method` Automatic parameter generation.
 - **返回**　Raw output, possibly with repeated endpoints, or no value on spacing failure.
 
-**测试调用**　[solid-patch-test.cc L1702](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1702)
+**测试调用**　[solid-patch-test.cc L1722](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1722)
 
 ```cpp
 InterpolateLinear(repeated);
@@ -207,7 +207,7 @@ Interpolates points with two end derivatives on the unit parameter interval.
 - **参数**　`method` Automatic parameter generation.
 - **返回**　Native candidate or no value for an invalid or singular system.
 
-**测试调用**　[solid-patch-test.cc L1705](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1705)
+**测试调用**　[solid-patch-test.cc L1725](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1725)
 
 ```cpp
 InterpolateWithDerivatives(repeated, {}, b);
@@ -235,7 +235,7 @@ Interpolates points with two end directions scaled by the polygon length.
 - **参数**　`method` Automatic parameter generation.
 - **返回**　Native candidate or no value for an invalid or singular system.
 
-**测试调用**　[solid-patch-test.cc L1651](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1651)
+**测试调用**　[solid-patch-test.cc L1671](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1671)
 
 ```cpp
 InterpolateWithTangents(points, a, b, 3, mode);
@@ -261,7 +261,7 @@ Fits both end derivatives with prescribed parameters and knots.
 - **参数**　`end` Final Cartesian derivative in native parameter units.
 - **返回**　Native candidate or no value for an invalid or singular system.
 
-**测试调用**　[solid-patch-test.cc L1672](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1672)
+**测试调用**　[solid-patch-test.cc L1692](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1692)
 
 ```cpp
 InterpolateWithDerivativesAt(points, axis, a, b);
@@ -287,7 +287,7 @@ Fits one end derivative with prescribed parameters and knots.
 - **参数**　`derivative` Prescribed Cartesian derivative in native parameter units.
 - **返回**　Native candidate or no value for an invalid or singular system.
 
-**测试调用**　[solid-patch-test.cc L1673](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1673)
+**测试调用**　[solid-patch-test.cc L1693](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1693)
 
 ```cpp
 InterpolateWithDerivativeAt(points, axis, side, single);
@@ -365,7 +365,7 @@ Checks Cartesian position only at the supplied interpolation stations.
 - **参数**　`tolerance` Maximum station displacement in model units.
 - **返回**　False for invalid weights, mismatched end support or an inconclusive bound.
 
-**测试调用**　[solid-patch-test.cc L1692](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1692)
+**测试调用**　[solid-patch-test.cc L1712](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1712)
 
 ```cpp
 IsInterpolationWithin(*fit, t, points, 1.e-11);
@@ -391,7 +391,7 @@ Checks Cartesian position only at the supplied interpolation stations.
 - **参数**　`tolerance` Maximum station displacement in model units.
 - **返回**　False for invalid weights, mismatched end support or an inconclusive bound.
 
-**测试调用**　[solid-patch-test.cc L1696](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1696)
+**测试调用**　[solid-patch-test.cc L1716](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1716)
 
 ```cpp
 IsInterpolationWithin(*fit, t, weighted, 1.e-5);
@@ -415,7 +415,7 @@ Builds a global interpolating spline using averaged interior knots.
 - **参数**　`method` Distribution of sample parameters.
 - **返回**　Interpolant or no value on invalid data or numerical failure.
 
-**测试调用**　[solid-patch-test.cc L1768](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1768)
+**测试调用**　[solid-patch-test.cc L1788](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1788)
 
 ```cpp
 InterpolateCurve(flat);
@@ -445,7 +445,7 @@ Interpolates a rectangular grid by solving first along U and then V.
 - **参数**　`method` Spacing rule in both directions.
 - **返回**　Tensor patch or an empty handle on invalid data or numerical failure.
 
-**测试调用**　[solid-patch-test.cc L1770](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1770)
+**测试调用**　[solid-patch-test.cc L1790](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1790)
 
 ```cpp
 InterpolateSurface(samples, 4, 4);
@@ -466,7 +466,7 @@ Interpolates Cartesian samples in a specified curve space.
 - **参数**　`axis` Prescribed basis and sample positions.
 - **返回**　Interpolating curve or no value on inconsistent or singular input.
 
-**测试调用**　[solid-patch-test.cc L1770](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1770)
+**测试调用**　[solid-patch-test.cc L1790](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1790)
 
 ```cpp
 InterpolateCurveAt(line, axis);
@@ -490,7 +490,7 @@ Interpolates a Cartesian grid in a specified tensor space.
 - **参数**　`v` Prescribed V basis and positions.
 - **返回**　Interpolating patch or an empty handle on inconsistent or singular input.
 
-**测试调用**　[solid-patch-test.cc L1771](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1771)
+**测试调用**　[solid-patch-test.cc L1791](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1791)
 
 ```cpp
 InterpolateSurfaceAt(samples, axis, axis);
@@ -535,7 +535,7 @@ Interpolates a homogeneous grid in a specified tensor space.
 - **参数**　`v` Prescribed V basis and positions.
 - **返回**　Interpolating patch or an empty handle on inconsistent or singular input.
 
-**测试调用**　[solid-patch-test.cc L1759](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1759)
+**测试调用**　[solid-patch-test.cc L1779](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1779)
 
 ```cpp
 InterpolateSurfaceAt(weighted, axis, axis);

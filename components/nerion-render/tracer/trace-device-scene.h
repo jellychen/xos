@@ -46,8 +46,17 @@ struct TraceDeviceScene {
     /**
      * @brief Immutable radiance atlases and the incident sphere's equal-area CDF.
      */
-    std::shared_ptr<const Texture> environment_, sky_;
-    std::vector<float>             environment_cdf_;
+    std::shared_ptr<const Texture>            environment_, sky_;
+    std::shared_ptr<const std::vector<float>> environment_cdf_;
+
+    /**
+     * @brief Borrow a contiguous shader view without copying the shared importance table.
+     * @return Empty for a disabled or uniform environment.
+     */
+    [[nodiscard]] std::span<const float> EnvironmentCdf() const noexcept {
+        return environment_cdf_ ? std::span<const float>{*environment_cdf_}
+                                : std::span<const float>{};
+    }
 
     /**
      * @brief Number of punctual and rectangular lights available to next-event estimation.
@@ -70,7 +79,21 @@ struct TraceDeviceScene {
      * @brief Enable weighted closure lists without specializing for the graph topology.
      */
     static constexpr unsigned closures_feature_ = 1u << 11;
-    unsigned                  shader_features_{};
+
+    /**
+     * @brief Include volume sampling when the graph contains a scattering closure.
+     */
+    static constexpr unsigned volume_scatter_feature_ = 1u << 12;
+
+    /**
+     * @brief Include AO and Raycast traversal with a shared per-draw object lookup.
+     */
+    static constexpr unsigned occlusion_feature_ = 1u << 13;
+
+    /**
+     * @brief Union of the required features for this dispatch.
+     */
+    unsigned shader_features_{};
 };
 
 /**

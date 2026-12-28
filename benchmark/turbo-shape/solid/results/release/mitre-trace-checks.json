@@ -1,0 +1,291 @@
+{
+  "asan_ubsan": "mitre ok 10000",
+  "batch_repeat": {
+    "median_seconds": {
+      "1": 5.718033124983776,
+      "3": 4.158031833998393
+    },
+    "method": "serial --mitres via replay_batches, same host after stress and compilation finished, includes process startup and output",
+    "order": [
+      1,
+      3,
+      3,
+      1,
+      1,
+      3
+    ],
+    "output": "87149c5683a750420cc16345e1a01ab6b1c02fd306541549e762bbb72ac9909d",
+    "samples": 2000,
+    "wall_seconds": {
+      "1": [
+        5.658988333016168,
+        10.426268041017465,
+        5.718033124983776
+      ],
+      "3": [
+        4.158031833998393,
+        5.041580458986573,
+        2.029335125000216
+      ]
+    }
+  },
+  "changes": {
+    "charts": {
+      "regressed": [
+        "10420/4",
+        "10420/5",
+        "11248/4",
+        "11248/5",
+        "11440/4",
+        "11440/5",
+        "1414/4",
+        "1414/5",
+        "1510/5",
+        "154/4",
+        "154/5",
+        "1948/4",
+        "1948/5",
+        "2578/4",
+        "2578/5",
+        "3406/4",
+        "3406/5",
+        "3682/4",
+        "3682/5",
+        "3706/4",
+        "3706/5",
+        "3916/4",
+        "3916/5",
+        "4402/4",
+        "4402/5",
+        "4462/4",
+        "4462/5",
+        "5398/4",
+        "5398/5",
+        "5518/4",
+        "6208/4",
+        "6208/5",
+        "6766/4",
+        "7522/4",
+        "7522/5",
+        "8194/4",
+        "8194/5",
+        "8740/4",
+        "9064/4",
+        "9064/5",
+        "9790/4",
+        "9790/5"
+      ],
+      "remaining": 494,
+      "resolved": 371
+    },
+    "combined": {
+      "regressed": [
+        154,
+        1414,
+        1948,
+        2578,
+        3406,
+        3682,
+        3706,
+        3916,
+        4402,
+        4462,
+        5398,
+        6208,
+        7522,
+        8194,
+        9064,
+        9790,
+        10420,
+        11248,
+        11440
+      ],
+      "remaining": 451,
+      "resolved": 166
+    },
+    "curve": {
+      "regressed": [
+        154,
+        1414,
+        1510,
+        1948,
+        2578,
+        3406,
+        3682,
+        3706,
+        3916,
+        4402,
+        4462,
+        5398,
+        5518,
+        6208,
+        6766,
+        7522,
+        8194,
+        8740,
+        9064,
+        9790,
+        10420,
+        11248,
+        11440
+      ],
+      "remaining": 52,
+      "resolved": 201
+    },
+    "integrals": {
+      "regressed": [
+        "11440/4",
+        "11440/5",
+        "1510/5",
+        "154/4",
+        "1948/4",
+        "3682/4",
+        "3706/4",
+        "3706/5",
+        "6208/4"
+      ],
+      "remaining": 430,
+      "resolved": 154
+    },
+    "mass": {
+      "regressed": [],
+      "remaining": 0,
+      "resolved": 23
+    },
+    "uv": {
+      "regressed": [
+        "10420/4",
+        "10420/5",
+        "11248/4",
+        "11248/5",
+        "11440/4",
+        "11440/5",
+        "1414/4",
+        "1414/5",
+        "1510/4",
+        "1510/5",
+        "154/4",
+        "154/5",
+        "1948/4",
+        "1948/5",
+        "2578/4",
+        "2578/5",
+        "3406/4",
+        "3406/5",
+        "3682/4",
+        "3682/5",
+        "3706/4",
+        "3706/5",
+        "3916/4",
+        "3916/5",
+        "4402/4",
+        "4402/5",
+        "4462/4",
+        "4462/5",
+        "5398/4",
+        "5398/5",
+        "5518/4",
+        "5518/5",
+        "6208/4",
+        "6208/5",
+        "6766/4",
+        "6766/5",
+        "7522/4",
+        "7522/5",
+        "8194/4",
+        "8194/5",
+        "8740/4",
+        "8740/5",
+        "9064/4",
+        "9064/5",
+        "9790/4",
+        "9790/5"
+      ],
+      "remaining": 94,
+      "resolved": 406
+    }
+  },
+  "compilation_units": 382,
+  "fixtures": [
+    388,
+    442,
+    514,
+    1162,
+    1816,
+    3526,
+    9802,
+    11848
+  ],
+  "input_sha256": "5502301b5878cae022a4316e69ad569e8d60b3cd9eb2d4bc4796778b6b693b61",
+  "previous_output": "9395753e3809ac09b31b5eed67c7ff929ca1d0cbc927f2a959d465fc76ebd28e",
+  "release": {
+    "serial": {
+      "charts_sha256": "aa928df1f1cdef06bf1f76b97026eb4d93a2d498ae37b1edb909dacb8b3e0928",
+      "control_suites": [
+        "body-test",
+        "merge-test",
+        "step-test",
+        "sew-test",
+        "loft-test",
+        "sheet-test",
+        "split-test",
+        "planar-edit-test",
+        "division-test",
+        "face-edit-test",
+        "edit-test",
+        "path-sheet-test",
+        "swept-sheet-test",
+        "revolved-sheet-test",
+        "edge-patch-test",
+        "patch-test"
+      ],
+      "leaks": "0 leaks for 0 total leaked bytes.",
+      "mitres_sha256": "87149c5683a750420cc16345e1a01ab6b1c02fd306541549e762bbb72ac9909d",
+      "run": "mitre ok 10000"
+    },
+    "tbb": {
+      "charts_sha256": "aa928df1f1cdef06bf1f76b97026eb4d93a2d498ae37b1edb909dacb8b3e0928",
+      "control_suites": [
+        "body-test",
+        "merge-test",
+        "step-test",
+        "sew-test",
+        "loft-test",
+        "sheet-test",
+        "split-test",
+        "planar-edit-test",
+        "division-test",
+        "face-edit-test",
+        "edit-test",
+        "path-sheet-test",
+        "swept-sheet-test",
+        "revolved-sheet-test",
+        "edge-patch-test",
+        "patch-test"
+      ],
+      "leaks": "0 leaks for 0 total leaked bytes.",
+      "mitres_sha256": "87149c5683a750420cc16345e1a01ab6b1c02fd306541549e762bbb72ac9909d",
+      "run": "mitre ok 10000"
+    }
+  },
+  "sanitized_output": "87149c5683a750420cc16345e1a01ab6b1c02fd306541549e762bbb72ac9909d",
+  "verification_wall_seconds": {
+    "mode": "serial --mitres, 2000 cases, including process startup and output. Other suites running concurrently.",
+    "order": [
+      1,
+      3,
+      3,
+      1
+    ],
+    "workers": {
+      "1": [
+        54.5402337909909,
+        18.177489708003122
+      ],
+      "3": [
+        13.383074334007688,
+        7.603741333994549
+      ]
+    }
+  }
+}

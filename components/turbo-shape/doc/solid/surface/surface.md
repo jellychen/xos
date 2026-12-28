@@ -34,27 +34,31 @@ Owns immutable geometry and a lazily published sequence of spatial bounds.
 | `Surface` | `std::shared_ptr<const AxialForm> linear_` | 私有　Available only on factory-built straight-sided round charts. General edits drop this tag. |
 | `Solid` | `constexpr double kTurn = 2. * std::numbers::pi` | Complete angular parameter interval in radians. |
 | `Data` | `SurfaceForm form_` | 文件内部　 |
+| `Data` | `std::unique_ptr<const Detail::RollChart> roll_` | 文件内部　 |
+| `Data` | `std::unique_ptr<const Detail::ProofDefinition> proof_` | 文件内部　 |
+| `Data` | `std::unique_ptr<const Detail::VariableChart> variable_` | 文件内部　 |
 | `Data` | `mutable std::once_flag once_` | 文件内部　 |
 | `Data` | `mutable std::vector<Detail::SurfaceCell> cells_` | 文件内部　 |
 
 ## 函数索引
 
-- [`Surface` 1](#h60) · [`Plane`](#h67) · [`Nurbs` 1](#h77) · [`Nurbs` 2](#h84) · [`Revolve`](#h91) · [`Axial`](#h98)
-- [`ToNurbs`](#h107) · [`CylinderPatch`](#h118) · [`FrustumPatch`](#h129) · [`LinearSupport`](#h140) · [`CylinderSupport`](#h151) · [`operator bool`](#h160)
-- [`Form`](#h168) · [`ControlNet` 1](#h174) · [`ControlNet` 2](#h182) · [`Domain`](#h188) · [`Point`](#h198) · [`Jet`](#h207)
-- [`Partials`](#h216) · [`ReversedData`](#h223) · [`Reversed`](#h230) · [`ReversedChecked`](#h237) · [`Insert`](#h245) · [`KnotRemovalError`](#h253)
-- [`RemoveKnot`](#h265) · [`RemoveKnots`](#h278) · [`IsKnotRemovalWithin`](#h286) · [`ElevateDegree`](#h296) · [`ElevateDegreeChecked`](#h305) · [`ReduceDegreeOnce`](#h316)
-- [`ReduceDegree`](#h324) · [`ReduceDegreeOnceChecked`](#h332) · [`ReduceDegreeChecked`](#h339) · [`Segment`](#h348) · [`Split`](#h356) · [`IsoCurve`](#h366)
-- [`IsoCurveChecked`](#h374) · [`SampleGrid` 1](#h384) · [`SampleGrid` 2](#h394) · [`Triangulate` 1](#h405) · [`Triangulate` 2](#h412) · [`ReverseTensor`](#h425)
-- [`Surface` 2](#h432) · [`IsAffine`](#cc29) · [`Data`](#cc52)
+- [`Surface` 1](#h65) · [`Plane`](#h72) · [`Nurbs` 1](#h82) · [`Nurbs` 2](#h89) · [`Revolve`](#h96) · [`SkinNurbs`](#h106)
+- [`TranslateNurbs`](#h115) · [`RevolveNurbs`](#h127) · [`Axial`](#h139) · [`ToNurbs`](#h148) · [`CylinderPatch`](#h159) · [`FrustumPatch`](#h170)
+- [`LinearSupport`](#h181) · [`CylinderSupport`](#h192) · [`operator bool`](#h201) · [`Form`](#h209) · [`ControlNet` 1](#h215) · [`ControlNet` 2](#h223)
+- [`Domain`](#h229) · [`Point`](#h239) · [`Jet`](#h248) · [`Partials`](#h257) · [`ReversedData`](#h264) · [`Reversed`](#h271)
+- [`ReversedChecked`](#h278) · [`Insert`](#h286) · [`KnotRemovalError`](#h294) · [`RemoveKnot`](#h306) · [`RemoveKnots`](#h319) · [`RemoveKnotsConstrained`](#h329)
+- [`IsKnotRemovalWithin`](#h341) · [`ElevateDegree`](#h351) · [`ElevateDegreeChecked`](#h360) · [`ReduceDegreeOnce`](#h371) · [`ReduceDegree`](#h379) · [`ReduceDegreeOnceChecked`](#h387)
+- [`ReduceDegreeChecked`](#h394) · [`Segment`](#h403) · [`Split`](#h411) · [`IsoCurve`](#h421) · [`IsoCurveChecked`](#h429) · [`SampleGrid` 1](#h439)
+- [`SampleGrid` 2](#h449) · [`Triangulate` 1](#h460) · [`Triangulate` 2](#h467) · [`CreateAxial`](#h485) · [`ReverseTensor`](#h493) · [`Surface` 2](#h500)
+- [`IsAffine`](#cc32) · [`Data`](#cc59)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h60"></a>
+<a id="h65"></a>
 
 ### `XOS::TS::Solid::Surface::Surface`
 
-头文件接口 · [surface.h L60](../../../solid/surface/surface.h#L60)
+头文件接口 · [surface.h L65](../../../solid/surface/surface.h#L65)
 
 ```cpp
 Surface() noexcept = default;
@@ -68,11 +72,11 @@ Creates an empty handle for failed or deferred construction.
 auto instance = Surface();
 ```
 
-<a id="h67"></a>
+<a id="h72"></a>
 
 ### `XOS::TS::Solid::Surface::Plane`
 
-头文件接口 · [surface.cc L96](../../../solid/surface/surface.cc#L96) · [surface.h L67](../../../solid/surface/surface.h#L67)
+头文件接口 · [surface.cc L147](../../../solid/surface/surface.cc#L147) · [surface.h L72](../../../solid/surface/surface.h#L72)
 
 ```cpp
 [[nodiscard]] static Surface Plane(const PlaneForm& plane = {});
@@ -82,17 +86,17 @@ Constructs an unbounded parameter plane.
 - **参数**　`plane` Origin and two linearly independent directions.
 - **返回**　Valid plane or empty handle.
 
-**测试调用**　[solid-patch-test.cc L5556](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5556)
+**测试调用**　[solid-pair-compare.cc L285](../../../../../benchmark/turbo-shape/solid-pair-compare.cc#L285)
 
 ```cpp
 decltype(auto) result = Surface::Plane();
 ```
 
-<a id="h77"></a>
+<a id="h82"></a>
 
 ### `XOS::TS::Solid::Surface::Nurbs`
 
-头文件接口 · [surface.cc L111](../../../solid/surface/surface.cc#L111) · [surface.h L77](../../../solid/surface/surface.h#L77)
+头文件接口 · [surface.cc L162](../../../solid/surface/surface.cc#L162) · [surface.h L82](../../../solid/surface/surface.h#L82)
 
 ```cpp
 [[nodiscard]] static Surface Nurbs(const Basis& u, const Basis& v, std::span<const glm::dvec4> controls);
@@ -110,11 +114,11 @@ Creates an owned tensor patch with U varying fastest.
 decltype(auto) result = Surface::Nurbs(u, u, net);
 ```
 
-<a id="h84"></a>
+<a id="h89"></a>
 
 ### `XOS::TS::Solid::Surface::Nurbs`
 
-头文件接口 · [surface.cc L126](../../../solid/surface/surface.cc#L126) · [surface.h L84](../../../solid/surface/surface.h#L84)
+头文件接口 · [surface.cc L177](../../../solid/surface/surface.cc#L177) · [surface.h L89](../../../solid/surface/surface.h#L89)
 
 ```cpp
 [[nodiscard]] static Surface Nurbs(Tensor&& net);
@@ -130,11 +134,11 @@ Adopts an owned tensor without another control-net copy.
 decltype(auto) result = Surface::Nurbs(Tensor(net));
 ```
 
-<a id="h91"></a>
+<a id="h96"></a>
 
 ### `XOS::TS::Solid::Surface::Revolve`
 
-头文件接口 · [surface.cc L169](../../../solid/surface/surface.cc#L169) · [surface.h L91](../../../solid/surface/surface.h#L91)
+头文件接口 · [surface.cc L220](../../../solid/surface/surface.cc#L220) · [surface.h L96](../../../solid/surface/surface.h#L96)
 
 ```cpp
 [[nodiscard]] static Surface Revolve(Revolution&& revolution);
@@ -150,11 +154,86 @@ Rotates a profile through a full turn, preserving its native parameter.
 decltype(auto) result = Surface::Revolve(Revolution{profile});
 ```
 
-<a id="h98"></a>
+<a id="h106"></a>
+
+### `XOS::TS::Solid::Surface::SkinNurbs`
+
+头文件接口 · [skin-net.cc L217](../../../solid/construct/skin-net.cc#L217) · [surface.h L106](../../../solid/surface/surface.h#L106)
+
+```cpp
+[[nodiscard]] static Surface SkinNurbs(std::span<const Curve> sections,
+    unsigned degree = 3,
+    bool acrossU = true);
+```
+
+Interpolates clamped profiles after degree elevation and knot refinement.
+- **参数**　`sections` Ordered positive-weight curves, with corresponding endpoints.
+- **参数**　`degree` Degree across the profiles, one through three, limited by their count.
+- **参数**　`acrossU` True for sections at constant U, false for constant V.
+- **返回**　Tensor support or an empty handle for incompatible or singular data.
+
+**测试调用**　[solid-loft-test.cc L97](../../../../../benchmark/turbo-shape/solid-loft-test.cc#L97)
+
+```cpp
+decltype(auto) result = Surface::SkinNurbs({});
+```
+
+<a id="h115"></a>
+
+### `XOS::TS::Solid::Surface::TranslateNurbs`
+
+头文件接口 · [surface.h L115](../../../solid/surface/surface.h#L115) · [translation-net.cc L82](../../../solid/surface/translation-net.cc#L82)
+
+```cpp
+[[nodiscard]] static Surface TranslateNurbs(const Curve& profile, const Curve& trajectory);
+```
+
+Creates the exact translational sweep S(u) + T(v) in the supplied domains.
+The first trajectory point is added too. SweepSurface anchors it at zero.
+- **参数**　`profile` Positive-weight section defining the U parameter.
+- **参数**　`trajectory` Positive-weight displacement curve defining V.
+- **返回**　Independent surface or an empty handle if the control budget is exceeded.
+
+**测试调用**　[solid-path-sheet-test.cc L114](../../../../../benchmark/turbo-shape/solid-path-sheet-test.cc#L114)
+
+```cpp
+decltype(auto) result = Surface::TranslateNurbs(curve, rail);
+```
+
+<a id="h127"></a>
+
+### `XOS::TS::Solid::Surface::RevolveNurbs`
+
+头文件接口 · [rotation-net.cc L108](../../../solid/surface/rotation-net.cc#L108) · [surface.h L127](../../../solid/surface/surface.h#L127)
+
+```cpp
+[[nodiscard]] static Surface RevolveNurbs(const Curve& profile,
+    glm::dvec3 origin,
+    glm::dvec3 axis,
+    double degrees,
+    bool swap = false);
+```
+
+Builds the rational control net of a right-handed sweep about an axis.
+A support surface alone does not certify a manifold. Use RevolveSheet for bodies.
+- **参数**　`profile` Borrowed generator, retaining its knots and positive weights.
+- **参数**　`origin` Any finite point on the rotation axis.
+- **参数**　`axis` Nonzero direction, normalized before constructing the circular rows.
+- **参数**　`degrees` Angular extent in (0, 360] degrees, in the SMLib conic convention.
+- **参数**　`swap` True to put the profile in U instead of V.
+- **返回**　Independent tensor patch or an empty handle for invalid or axial-only input.
+
+**测试调用**　[solid-revolved-sheet-test.cc L87](../../../../../benchmark/turbo-shape/solid-revolved-sheet-test.cc#L87)
+
+```cpp
+decltype(auto) result = Surface::RevolveNurbs(curve, {}, {}, 90.);
+```
+
+<a id="h139"></a>
 
 ### `XOS::TS::Solid::Surface::Axial`
 
-头文件接口 · [surface.cc L193](../../../solid/surface/surface.cc#L193) · [surface.h L98](../../../solid/surface/surface.h#L98)
+头文件接口 · [surface.cc L244](../../../solid/surface/surface.cc#L244) · [surface.h L139](../../../solid/surface/surface.h#L139)
 
 ```cpp
 [[nodiscard]] static Surface Axial(const AxialForm& form);
@@ -164,17 +243,17 @@ Creates an analytic sphere, ring torus, cylinder or conical sheet.
 - **参数**　`form` Local frame and dimensions in model units.
 - **返回**　Validated surface or empty handle.
 
-**测试调用**　[solid-patch-test.cc L5615](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5615)
+**测试调用**　[solid-mitre-test.cc L423](../../../../../benchmark/turbo-shape/solid-mitre-test.cc#L423)
 
 ```cpp
-decltype(auto) result = Surface::Axial(form);
+decltype(auto) result = Surface::Axial(*b);
 ```
 
-<a id="h107"></a>
+<a id="h148"></a>
 
 ### `XOS::TS::Solid::Surface::ToNurbs`
 
-头文件接口 · [round-form.cc L89](../../../solid/surface/round-form.cc#L89) · [surface.h L107](../../../solid/surface/surface.h#L107)
+头文件接口 · [round-form.cc L89](../../../solid/surface/round-form.cc#L89) · [surface.h L148](../../../solid/surface/surface.h#L148)
 
 ```cpp
 [[nodiscard]] Surface ToNurbs() const;
@@ -190,11 +269,11 @@ Angular coordinates become quadratic quarter turns, from zero to four for a full
 decltype(auto) result = disc.ToNurbs();
 ```
 
-<a id="h118"></a>
+<a id="h159"></a>
 
 ### `XOS::TS::Solid::Surface::CylinderPatch`
 
-头文件接口 · [cylinder.cc L115](../../../solid/surface/cylinder.cc#L115) · [surface.h L118](../../../solid/surface/surface.h#L118)
+头文件接口 · [cylinder.cc L115](../../../solid/surface/cylinder.cc#L115) · [surface.h L159](../../../solid/surface/surface.h#L159)
 
 ```cpp
 [[nodiscard]] static Surface CylinderPatch(const PlaneForm& frame,
@@ -210,17 +289,17 @@ Makes an exact cylindrical wall with a rational chart and analytic provenance.
 - **参数**　`v` Increasing axial distances in model units.
 - **返回**　A bounded chart of at most half a turn, or an invalid surface.
 
-**测试调用**　[solid-patch-test.cc L1420](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1420)
+**测试调用**　[solid-patch-test.cc L1440](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1440)
 
 ```cpp
 decltype(auto) result = Surface::CylinderPatch({}, 2., {0., 2.}, {0., 3.});
 ```
 
-<a id="h129"></a>
+<a id="h170"></a>
 
 ### `XOS::TS::Solid::Surface::FrustumPatch`
 
-头文件接口 · [cylinder.cc L154](../../../solid/surface/cylinder.cc#L154) · [surface.h L129](../../../solid/surface/surface.h#L129)
+头文件接口 · [cylinder.cc L154](../../../solid/surface/cylinder.cc#L154) · [surface.h L170](../../../solid/surface/surface.h#L170)
 
 ```cpp
 [[nodiscard]] static Surface FrustumPatch(const PlaneForm& frame,
@@ -238,17 +317,17 @@ Makes a circular frustum chart with axial domain [0, height].
 - **参数**　`u` Increasing rational longitude over at most two quadrants.
 - **返回**　Verified chart with its analytic support, or failure.
 
-**测试调用**　[solid-patch-test.cc L2907](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2907)
+**测试调用**　[solid-patch-test.cc L2927](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2927)
 
 ```cpp
 decltype(auto) result = Surface::FrustumPatch({}, 2., 1., 4., {0., 2.});
 ```
 
-<a id="h140"></a>
+<a id="h181"></a>
 
 ### `XOS::TS::Solid::Surface::LinearSupport`
 
-头文件接口 · [surface.h L140](../../../solid/surface/surface.h#L140)
+头文件接口 · [surface.h L181](../../../solid/surface/surface.h#L181)
 
 ```cpp
 [[nodiscard]] const AxialForm* LinearSupport() const noexcept;
@@ -257,17 +336,17 @@ decltype(auto) result = Surface::FrustumPatch({}, 2., 1., 4., {0., 2.});
 Borrows the analytic support of a cylindrical or tapered chart.
 - **返回**　Frame, radii and height, or null for a general surface.
 
-**测试调用**　[solid-patch-test.cc L4700](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4700)
+**测试调用**　[solid-patch-test.cc L4726](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4726)
 
 ```cpp
 decltype(auto) result = wall.LinearSupport();
 ```
 
-<a id="h151"></a>
+<a id="h192"></a>
 
 ### `XOS::TS::Solid::Surface::CylinderSupport`
 
-头文件接口 · [surface.h L151](../../../solid/surface/surface.h#L151)
+头文件接口 · [surface.h L192](../../../solid/surface/surface.h#L192)
 
 ```cpp
 [[nodiscard]] const AxialForm* CylinderSupport() const noexcept;
@@ -276,17 +355,17 @@ decltype(auto) result = wall.LinearSupport();
 Borrows the analytic support of a cylinder chart.
 - **返回**　Frame at axial coordinate zero and radius, or null for an untagged surface.
 
-**测试调用**　[solid-patch-test.cc L4703](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4703)
+**测试调用**　[solid-patch-test.cc L4729](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4729)
 
 ```cpp
 decltype(auto) result = wall.CylinderSupport();
 ```
 
-<a id="h160"></a>
+<a id="h201"></a>
 
 ### `XOS::TS::Solid::Surface::operator bool`
 
-头文件接口 · [surface.h L160](../../../solid/surface/surface.h#L160)
+头文件接口 · [surface.h L201](../../../solid/surface/surface.h#L201)
 
 ```cpp
 [[nodiscard]] explicit operator bool() const noexcept;
@@ -301,11 +380,11 @@ Tests whether construction succeeded.
 auto converted = self.operator bool();
 ```
 
-<a id="h168"></a>
+<a id="h209"></a>
 
 ### `XOS::TS::Solid::Surface::Form`
 
-头文件接口 · [surface.cc L60](../../../solid/surface/surface.cc#L60) · [surface.h L168](../../../solid/surface/surface.h#L168)
+头文件接口 · [surface.cc L69](../../../solid/surface/surface.cc#L69) · [surface.h L209](../../../solid/surface/surface.h#L209)
 
 ```cpp
 [[nodiscard]] const SurfaceForm* Form() const noexcept;
@@ -314,17 +393,17 @@ auto converted = self.operator bool();
 Borrows the form for specialized operations.
 - **返回**　Pointer valid while any copy keeps the form alive, or null for an empty handle.
 
-**测试调用**　[solid-io-test.cc L125](../../../../../benchmark/turbo-shape/solid-io-test.cc#L125)
+**测试调用**　[solid-display-compare.cc L140](../../../../../benchmark/turbo-shape/solid-display-compare.cc#L140)
 
 ```cpp
-decltype(auto) result = a.Form();
+decltype(auto) result = s.Form();
 ```
 
-<a id="h174"></a>
+<a id="h215"></a>
 
 ### `XOS::TS::Solid::Surface::ControlNet`
 
-头文件接口 · [surface.h L174](../../../solid/surface/surface.h#L174)
+头文件接口 · [surface.h L215](../../../solid/surface/surface.h#L215)
 
 ```cpp
 [[nodiscard]] const Tensor* ControlNet() const& noexcept;
@@ -333,17 +412,17 @@ decltype(auto) result = a.Form();
 Borrows the evaluated U-fast homogeneous control net without materializing a patch.
 - **返回**　Native tensor while this surface is alive, or null for a nontensor or empty form.
 
-**测试调用**　[solid-patch-test.cc L634](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L634)
+**测试调用**　[solid-curvature-compare.cc L60](../../../../../benchmark/turbo-shape/solid-curvature-compare.cc#L60)
 
 ```cpp
-decltype(auto) result = at.ControlNet();
+decltype(auto) result = s.ControlNet();
 ```
 
-<a id="h182"></a>
+<a id="h223"></a>
 
 ### `XOS::TS::Solid::Surface::ControlNet`
 
-头文件接口 · [surface.h L182](../../../solid/surface/surface.h#L182)
+头文件接口 · [surface.h L223](../../../solid/surface/surface.h#L223)
 
 ```cpp
 const Tensor* ControlNet() const&& = delete;
@@ -355,14 +434,16 @@ Prevents borrowing a tensor from a temporary surface handle.
 **编译期约束**
 
 ```cpp
-static_assert(!std::is_move_constructible_v<Surface>);
+static_assert(![]<class T>() {
+    return requires { std::declval<const T&&>().ControlNet(); };
+}.operator()<Surface>());
 ```
 
-<a id="h188"></a>
+<a id="h229"></a>
 
 ### `XOS::TS::Solid::Surface::Domain`
 
-头文件接口 · [surface.h L188](../../../solid/surface/surface.h#L188)
+头文件接口 · [surface.h L229](../../../solid/surface/surface.h#L229)
 
 ```cpp
 [[nodiscard]] const ParameterDomain& Domain() const noexcept;
@@ -371,17 +452,17 @@ static_assert(!std::is_move_constructible_v<Surface>);
 Reads the native parameter bounds.
 - **返回**　Parameter intervals and periods.
 
-**测试调用**　[solid-test.cc L576](../../../../../benchmark/turbo-shape/solid-test.cc#L576)
+**测试调用**　[solid-display-compare.cc L159](../../../../../benchmark/turbo-shape/solid-display-compare.cc#L159)
 
 ```cpp
-decltype(auto) result = a.Domain();
+decltype(auto) result = s.Domain();
 ```
 
-<a id="h198"></a>
+<a id="h239"></a>
 
 ### `XOS::TS::Solid::Surface::Point`
 
-头文件接口 · [evaluation.cc L195](../../../solid/surface/evaluation.cc#L195) · [surface.h L198](../../../solid/surface/surface.h#L198)
+头文件接口 · [evaluation.cc L195](../../../solid/surface/evaluation.cc#L195) · [surface.h L239](../../../solid/surface/surface.h#L239)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> Point(double u, double v) const noexcept;
@@ -398,11 +479,11 @@ Evaluates only the surface point.
 decltype(auto) result = a.Point(x, y);
 ```
 
-<a id="h207"></a>
+<a id="h248"></a>
 
 ### `XOS::TS::Solid::Surface::Jet`
 
-头文件接口 · [evaluation.cc L210](../../../solid/surface/evaluation.cc#L210) · [surface.h L207](../../../solid/surface/surface.h#L207)
+头文件接口 · [evaluation.cc L210](../../../solid/surface/evaluation.cc#L210) · [surface.h L248](../../../solid/surface/surface.h#L248)
 
 ```cpp
 [[nodiscard]] std::optional<SurfaceJet> Jet(double u, double v, unsigned order = 2) const noexcept;
@@ -414,17 +495,17 @@ Evaluates the local differential geometry in one pass.
 - **参数**　`order` Last derivative to compute, zero through two.
 - **返回**　Finite partials, with unrequested derivatives zeroed, or no value on failure.
 
-**测试调用**　[solid-test.cc L651](../../../../../benchmark/turbo-shape/solid-test.cc#L651)
+**测试调用**　[solid-curvature-compare.cc L67](../../../../../benchmark/turbo-shape/solid-curvature-compare.cc#L67)
 
 ```cpp
-decltype(auto) result = patch.Jet(t, .4);
+decltype(auto) result = s.Jet(u, v);
 ```
 
-<a id="h216"></a>
+<a id="h257"></a>
 
 ### `XOS::TS::Solid::Surface::Partials`
 
-头文件接口 · [evaluation.cc L229](../../../solid/surface/evaluation.cc#L229) · [surface.h L216](../../../solid/surface/surface.h#L216)
+头文件接口 · [evaluation.cc L229](../../../solid/surface/evaluation.cc#L229) · [surface.h L257](../../../solid/surface/surface.h#L257)
 
 ```cpp
 [[nodiscard]] std::optional<SurfacePartials> Partials(double u, double v) const noexcept;
@@ -441,11 +522,11 @@ Evaluates all mixed partials through total order four.
 decltype(auto) result = patch.Partials(t, .4);
 ```
 
-<a id="h223"></a>
+<a id="h264"></a>
 
 ### `XOS::TS::Solid::Surface::ReversedData`
 
-头文件接口 · [reversal.cc L77](../../../solid/surface/reversal.cc#L77) · [surface.h L223](../../../solid/surface/surface.h#L223)
+头文件接口 · [reversal.cc L78](../../../solid/surface/reversal.cc#L78) · [surface.h L264](../../../solid/surface/surface.h#L264)
 
 ```cpp
 [[nodiscard]] std::optional<TensorData> ReversedData(unsigned axis) const;
@@ -461,11 +542,11 @@ Reflects a tensor direction and preserves even unrepresentable output knots.
 decltype(auto) result = cylinder.ReversedData(2);
 ```
 
-<a id="h230"></a>
+<a id="h271"></a>
 
 ### `XOS::TS::Solid::Surface::Reversed`
 
-头文件接口 · [reversal.cc L133](../../../solid/surface/reversal.cc#L133) · [surface.h L230](../../../solid/surface/surface.h#L230)
+头文件接口 · [reversal.cc L143](../../../solid/surface/reversal.cc#L143) · [surface.h L271](../../../solid/surface/surface.h#L271)
 
 ```cpp
 [[nodiscard]] Surface Reversed(unsigned axis) const;
@@ -475,17 +556,17 @@ Reverses one NURBS direction, changing the orientation of regular normals.
 - **参数**　`axis` Zero for U, one for V.
 - **返回**　Independent surface or empty for unsupported input or an invalid basis.
 
-**测试调用**　[solid-test.cc L866](../../../../../benchmark/turbo-shape/solid-test.cc#L866)
+**测试调用**　[solid-partition-test.cc L101](../../../../../benchmark/turbo-shape/solid-partition-test.cc#L101)
 
 ```cpp
-decltype(auto) result = torus.Reversed(2);
+decltype(auto) result = wall.Reversed(0);
 ```
 
-<a id="h237"></a>
+<a id="h278"></a>
 
 ### `XOS::TS::Solid::Surface::ReversedChecked`
 
-头文件接口 · [reversal.cc L142](../../../solid/surface/reversal.cc#L142) · [surface.h L237](../../../solid/surface/surface.h#L237)
+头文件接口 · [reversal.cc L152](../../../solid/surface/reversal.cc#L152) · [surface.h L278](../../../solid/surface/surface.h#L278)
 
 ```cpp
 [[nodiscard]] Surface ReversedChecked(unsigned axis) const;
@@ -495,17 +576,17 @@ Rejects lost spans and inconsistent endpoint supports during reversal.
 - **参数**　`axis` Zero for U, one for V.
 - **返回**　Reversed tensor patch or an empty handle without changing the source.
 
-**测试调用**　[solid-test.cc L866](../../../../../benchmark/turbo-shape/solid-test.cc#L866)
+**测试调用**　[solid-proof-face-compare.cc L179](../../../../../benchmark/turbo-shape/solid-proof-face-compare.cc#L179)
 
 ```cpp
-decltype(auto) result = sphere.ReversedChecked(2);
+decltype(auto) result = sheet.ReversedChecked(1);
 ```
 
-<a id="h245"></a>
+<a id="h286"></a>
 
 ### `XOS::TS::Solid::Surface::Insert`
 
-头文件接口 · [refinement.cc L57](../../../solid/surface/refinement.cc#L57) · [surface.h L245](../../../solid/surface/surface.h#L245)
+头文件接口 · [refinement.cc L58](../../../solid/surface/refinement.cc#L58) · [surface.h L286](../../../solid/surface/surface.h#L286)
 
 ```cpp
 [[nodiscard]] Surface Insert(unsigned axis, double t) const;
@@ -522,11 +603,11 @@ Refines a tensor direction without changing the shape.
 decltype(auto) result = base.Insert(0, .5);
 ```
 
-<a id="h253"></a>
+<a id="h294"></a>
 
 ### `XOS::TS::Solid::Surface::KnotRemovalError`
 
-头文件接口 · [tensor-removal.cc L441](../../../solid/nurbs/tensor-removal.cc#L441) · [surface.h L253](../../../solid/surface/surface.h#L253)
+头文件接口 · [tensor-removal.cc L476](../../../solid/nurbs/tensor-removal.cc#L476) · [surface.h L294](../../../solid/surface/surface.h#L294)
 
 ```cpp
 [[nodiscard]] std::optional<double> KnotRemovalError(unsigned axis, double t) const noexcept;
@@ -537,17 +618,17 @@ Measures the largest one-copy homogeneous residual across the tensor.
 - **参数**　`t` Existing interior knot in the native parameter range.
 - **返回**　Residual or no value for unsupported input.
 
-**测试调用**　[solid-patch-test.cc L714](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L714)
+**测试调用**　[solid-patch-test.cc L734](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L734)
 
 ```cpp
 decltype(auto) result = full.KnotRemovalError(2, .5);
 ```
 
-<a id="h265"></a>
+<a id="h306"></a>
 
 ### `XOS::TS::Solid::Surface::RemoveKnot`
 
-头文件接口 · [tensor-removal.cc L477](../../../solid/nurbs/tensor-removal.cc#L477) · [surface.h L265](../../../solid/surface/surface.h#L265)
+头文件接口 · [tensor-removal.cc L512](../../../solid/nurbs/tensor-removal.cc#L512) · [surface.h L306](../../../solid/surface/surface.h#L306)
 
 ```cpp
 [[nodiscard]] Surface RemoveKnot(unsigned axis,
@@ -566,17 +647,17 @@ An aborted pass can change earlier lines even with zero removals.
 - **参数**　`removed` Optional output for the number of completed passes.
 - **返回**　Raw SMLib candidate or empty on failure. Verify before editing.
 
-**测试调用**　[solid-patch-test.cc L713](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L713)
+**测试调用**　[solid-patch-test.cc L733](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L733)
 
 ```cpp
 decltype(auto) result = full.RemoveKnot(2, .5, 1, 1.);
 ```
 
-<a id="h278"></a>
+<a id="h319"></a>
 
 ### `XOS::TS::Solid::Surface::RemoveKnots`
 
-头文件接口 · [tensor-removal.cc L582](../../../solid/nurbs/tensor-removal.cc#L582) · [surface.h L278](../../../solid/surface/surface.h#L278)
+头文件接口 · [tensor-removal.cc L617](../../../solid/nurbs/tensor-removal.cc#L617) · [surface.h L319](../../../solid/surface/surface.h#L319)
 
 ```cpp
 [[nodiscard]] Surface RemoveKnots(double tolerance, unsigned axis = 2) const;
@@ -587,17 +668,43 @@ Removes tensor knots in native minimum-residual order.
 - **参数**　`axis` Zero for U, one for V, two for the joint U and V sweep.
 - **返回**　Raw SMLib candidate or empty on failure. Verify before editing.
 
-**测试调用**　[solid-patch-test.cc L712](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L712)
+**测试调用**　[solid-patch-test.cc L732](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L732)
 
 ```cpp
 decltype(auto) result = full.RemoveKnots(-1.);
 ```
 
-<a id="h286"></a>
+<a id="h329"></a>
+
+### `XOS::TS::Solid::Surface::RemoveKnotsConstrained`
+
+头文件接口 · [tensor-removal.cc L629](../../../solid/nurbs/tensor-removal.cc#L629) · [surface.h L329](../../../solid/surface/surface.h#L329)
+
+```cpp
+[[nodiscard]] Surface RemoveKnotsConstrained(double tolerance,
+    std::span<const double> keepU,
+    std::span<const double> keepV,
+    unsigned axis = 2) const;
+```
+
+Sweeps removable tensor knots while preserving the full multiplicity of rail knots.
+- **参数**　`tolerance` Finite nonnegative native tolerance.
+- **参数**　`keepU` Sorted subset of U knot values, optionally including repeats and endpoints.
+- **参数**　`keepV` Sorted subset of V knot values, optionally including repeats and endpoints.
+- **参数**　`axis` Zero for U, one for V, two for the joint U and V sweep.
+- **返回**　Raw candidate or an empty handle for invalid input or native failure.
+
+**测试调用**　[solid-patch-test.cc L704](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L704)
+
+```cpp
+decltype(auto) result = full.RemoveKnotsConstrained(1.e-8, keep, {});
+```
+
+<a id="h341"></a>
 
 ### `XOS::TS::Solid::Surface::IsKnotRemovalWithin`
 
-头文件接口 · [elevation-check.cc L526](../../../solid/nurbs/elevation-check.cc#L526) · [surface.h L286](../../../solid/surface/surface.h#L286)
+头文件接口 · [elevation-check.cc L526](../../../solid/nurbs/elevation-check.cc#L526) · [surface.h L341](../../../solid/surface/surface.h#L341)
 
 ```cpp
 [[nodiscard]] bool IsKnotRemovalWithin(const Surface& candidate, double tolerance) const noexcept;
@@ -614,11 +721,11 @@ Checks a tensor removal against the original without changing either handle.
 decltype(auto) result = base.IsKnotRemovalWithin(full, 100.);
 ```
 
-<a id="h296"></a>
+<a id="h351"></a>
 
 ### `XOS::TS::Solid::Surface::ElevateDegree`
 
-头文件接口 · [elevation.cc L224](../../../solid/nurbs/elevation.cc#L224) · [surface.h L296](../../../solid/surface/surface.h#L296)
+头文件接口 · [elevation.cc L224](../../../solid/nurbs/elevation.cc#L224) · [surface.h L351](../../../solid/surface/surface.h#L351)
 
 ```cpp
 [[nodiscard]] Surface ElevateDegree(unsigned axis, unsigned degree) const;
@@ -636,11 +743,11 @@ Very short spans may amplify roundoff. Check the result before editing a body.
 decltype(auto) result = base.ElevateDegree(0, 2);
 ```
 
-<a id="h305"></a>
+<a id="h360"></a>
 
 ### `XOS::TS::Solid::Surface::ElevateDegreeChecked`
 
-头文件接口 · [elevation-check.cc L665](../../../solid/nurbs/elevation-check.cc#L665) · [surface.h L305](../../../solid/surface/surface.h#L305)
+头文件接口 · [elevation-check.cc L665](../../../solid/nurbs/elevation-check.cc#L665) · [surface.h L360](../../../solid/surface/surface.h#L360)
 
 ```cpp
 [[nodiscard]] Surface ElevateDegreeChecked(unsigned axis, unsigned degree, double tolerance) const;
@@ -652,17 +759,17 @@ Verifies the elevation over the full tensor domain before returning it.
 - **参数**　`tolerance` Positive maximum displacement in model units.
 - **返回**　Unmodified elevated tensor or an empty handle on failure to certify it.
 
-**测试调用**　[solid-patch-test.cc L2350](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2350)
+**测试调用**　[solid-patch-test.cc L2370](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2370)
 
 ```cpp
 decltype(auto) result = original.ElevateDegreeChecked(0, 4, 0.);
 ```
 
-<a id="h316"></a>
+<a id="h371"></a>
 
 ### `XOS::TS::Solid::Surface::ReduceDegreeOnce`
 
-头文件接口 · [tensor-reduction.cc L355](../../../solid/nurbs/tensor-reduction.cc#L355) · [surface.h L316](../../../solid/surface/surface.h#L316)
+头文件接口 · [tensor-reduction.cc L355](../../../solid/nurbs/tensor-reduction.cc#L355) · [surface.h L371](../../../solid/surface/surface.h#L371)
 
 ```cpp
 [[nodiscard]] Surface ReduceDegreeOnce(unsigned axis, double tolerance, double* error = nullptr) const;
@@ -681,11 +788,11 @@ The homogeneous residual alone cannot certify Cartesian displacement.
 decltype(auto) result = many.ReduceDegreeOnce(0, 0.);
 ```
 
-<a id="h324"></a>
+<a id="h379"></a>
 
 ### `XOS::TS::Solid::Surface::ReduceDegree`
 
-头文件接口 · [tensor-reduction.cc L377](../../../solid/nurbs/tensor-reduction.cc#L377) · [surface.h L324](../../../solid/surface/surface.h#L324)
+头文件接口 · [tensor-reduction.cc L377](../../../solid/nurbs/tensor-reduction.cc#L377) · [surface.h L379](../../../solid/surface/surface.h#L379)
 
 ```cpp
 [[nodiscard]] Surface ReduceDegree(double tolerance) const;
@@ -701,11 +808,11 @@ Alternates U and V reductions until the native budget or both axes are exhausted
 decltype(auto) result = base.ReduceDegree(1.);
 ```
 
-<a id="h332"></a>
+<a id="h387"></a>
 
 ### `XOS::TS::Solid::Surface::ReduceDegreeOnceChecked`
 
-头文件接口 · [elevation-check.cc L536](../../../solid/nurbs/elevation-check.cc#L536) · [surface.h L332](../../../solid/surface/surface.h#L332)
+头文件接口 · [elevation-check.cc L536](../../../solid/nurbs/elevation-check.cc#L536) · [surface.h L387](../../../solid/surface/surface.h#L387)
 
 ```cpp
 [[nodiscard]] Surface ReduceDegreeOnceChecked(unsigned axis, double tolerance) const;
@@ -722,11 +829,11 @@ Verifies one degree reduction over the original tensor domain.
 decltype(auto) result = cubic.ReduceDegreeOnceChecked(0, 1000.);
 ```
 
-<a id="h339"></a>
+<a id="h394"></a>
 
 ### `XOS::TS::Solid::Surface::ReduceDegreeChecked`
 
-头文件接口 · [elevation-check.cc L549](../../../solid/nurbs/elevation-check.cc#L549) · [surface.h L339](../../../solid/surface/surface.h#L339)
+头文件接口 · [elevation-check.cc L549](../../../solid/nurbs/elevation-check.cc#L549) · [surface.h L394](../../../solid/surface/surface.h#L394)
 
 ```cpp
 [[nodiscard]] Surface ReduceDegreeChecked(double tolerance) const;
@@ -742,11 +849,11 @@ Verifies the final result of alternating reductions against the input tensor.
 decltype(auto) result = raised.ReduceDegreeChecked(1.e-9);
 ```
 
-<a id="h348"></a>
+<a id="h403"></a>
 
 ### `XOS::TS::Solid::Surface::Segment`
 
-头文件接口 · [refinement.cc L77](../../../solid/surface/refinement.cc#L77) · [surface.h L348](../../../solid/surface/surface.h#L348)
+头文件接口 · [refinement.cc L82](../../../solid/surface/refinement.cc#L82) · [surface.h L403](../../../solid/surface/surface.h#L403)
 
 ```cpp
 [[nodiscard]] Surface Segment(unsigned axis, double start, double end) const;
@@ -758,17 +865,17 @@ Restricts a tensor patch in one direction, preserving native parameters.
 - **参数**　`end` Last parameter to keep.
 - **返回**　Clamped NURBS patch or empty on failure.
 
-**测试调用**　[solid-test.cc L566](../../../../../benchmark/turbo-shape/solid-test.cc#L566)
+**测试调用**　[solid-proof-face-compare.cc L180](../../../../../benchmark/turbo-shape/solid-proof-face-compare.cc#L180)
 
 ```cpp
-decltype(auto) result = source.Segment(1, .7, .2);
+decltype(auto) result = sheet.Segment(0, 0., 1.5);
 ```
 
-<a id="h356"></a>
+<a id="h411"></a>
 
 ### `XOS::TS::Solid::Surface::Split`
 
-头文件接口 · [refinement.cc L96](../../../solid/surface/refinement.cc#L96) · [surface.h L356](../../../solid/surface/surface.h#L356)
+头文件接口 · [refinement.cc L105](../../../solid/surface/refinement.cc#L105) · [surface.h L411](../../../solid/surface/surface.h#L411)
 
 ```cpp
 [[nodiscard]] std::pair<Surface, Surface> Split(unsigned axis, double t) const;
@@ -785,11 +892,11 @@ Cuts a tensor patch into two independently editable tensor patches.
 decltype(auto) result = strip.Split(0, .5);
 ```
 
-<a id="h366"></a>
+<a id="h421"></a>
 
 ### `XOS::TS::Solid::Surface::IsoCurve`
 
-头文件接口 · [surface.cc L241](../../../solid/surface/surface.cc#L241) · [surface.h L366](../../../solid/surface/surface.h#L366)
+头文件接口 · [surface.cc L323](../../../solid/surface/surface.cc#L323) · [surface.h L421](../../../solid/surface/surface.h#L421)
 
 ```cpp
 [[nodiscard]] std::optional<Curve> IsoCurve(unsigned fixed, double t) const;
@@ -807,11 +914,11 @@ As in SMLib, exact domain ends select the first or last control line. This repre
 decltype(auto) result = patch.IsoCurve(1, .4);
 ```
 
-<a id="h374"></a>
+<a id="h429"></a>
 
 ### `XOS::TS::Solid::Surface::IsoCurveChecked`
 
-头文件接口 · [surface.cc L323](../../../solid/surface/surface.cc#L323) · [surface.h L374](../../../solid/surface/surface.h#L374)
+头文件接口 · [surface.cc L405](../../../solid/surface/surface.cc#L405) · [surface.h L429](../../../solid/surface/surface.h#L429)
 
 ```cpp
 [[nodiscard]] std::optional<Curve> IsoCurveChecked(unsigned fixed, double t) const;
@@ -822,17 +929,17 @@ Extracts a section for modeling after checking the fixed axis and output weights
 - **参数**　`t` Native coordinate, wrapped only on a periodic axis.
 - **返回**　Section with positive weights, or no value for an unsupported boundary or input.
 
-**测试调用**　[solid-compare.cc L531](../../../../../benchmark/turbo-shape/solid-compare.cc#L531)
+**测试调用**　[solid-partition-test.cc L66](../../../../../benchmark/turbo-shape/solid-partition-test.cc#L66)
 
 ```cpp
-decltype(auto) result = surface.IsoCurveChecked(fixed, t);
+decltype(auto) result = wall.IsoCurveChecked(1, 0.);
 ```
 
-<a id="h384"></a>
+<a id="h439"></a>
 
 ### `XOS::TS::Solid::Surface::SampleGrid`
 
-头文件接口 · [evaluation.cc L245](../../../solid/surface/evaluation.cc#L245) · [surface.h L384](../../../solid/surface/surface.h#L384)
+头文件接口 · [evaluation.cc L245](../../../solid/surface/evaluation.cc#L245) · [surface.h L439](../../../solid/surface/surface.h#L439)
 
 ```cpp
 [[nodiscard]] std::vector<SurfaceJet> SampleGrid(std::span<const double> u,
@@ -852,11 +959,11 @@ Samples a Cartesian product of parameters into owned row-major jets.
 decltype(auto) result = surface.SampleGrid(xs, ys);
 ```
 
-<a id="h394"></a>
+<a id="h449"></a>
 
 ### `XOS::TS::Solid::Surface::SampleGrid`
 
-头文件接口 · [evaluation.cc L261](../../../solid/surface/evaluation.cc#L261) · [surface.h L394](../../../solid/surface/surface.h#L394)
+头文件接口 · [evaluation.cc L261](../../../solid/surface/evaluation.cc#L261) · [surface.h L449](../../../solid/surface/surface.h#L449)
 
 ```cpp
 [[nodiscard]] bool SampleGrid(std::span<const double> u,
@@ -878,11 +985,11 @@ Evaluates a grid into reusable storage for interactive previews.
 decltype(auto) result = sheet.SampleGrid(stations, many, scratch, 3);
 ```
 
-<a id="h405"></a>
+<a id="h460"></a>
 
 ### `XOS::TS::Solid::Surface::Triangulate`
 
-头文件接口 · [surface.h L405](../../../solid/surface/surface.h#L405) · [grid.cc L122](../../../solid/tessellation/grid.cc#L122)
+头文件接口 · [surface.h L460](../../../solid/surface/surface.h#L460) · [grid.cc L122](../../../solid/tessellation/grid.cc#L122)
 
 ```cpp
 [[nodiscard]] RenderMesh Triangulate(double tolerance = .01) const;
@@ -898,11 +1005,11 @@ Builds an indexed display mesh at a sampled chord tolerance.
 decltype(auto) result = sheet.Triangulate();
 ```
 
-<a id="h412"></a>
+<a id="h467"></a>
 
 ### `XOS::TS::Solid::Surface::Triangulate`
 
-头文件接口 · [surface.h L412](../../../solid/surface/surface.h#L412) · [grid.cc L133](../../../solid/tessellation/grid.cc#L133)
+头文件接口 · [surface.h L467](../../../solid/surface/surface.h#L467) · [grid.cc L133](../../../solid/tessellation/grid.cc#L133)
 
 ```cpp
 [[nodiscard]] RenderMesh Triangulate(const TessellationOptions& options) const;
@@ -918,11 +1025,32 @@ Tessellates with explicit bounds, precision and budget controls.
 decltype(auto) result = sphere.Triangulate(options);
 ```
 
-<a id="h425"></a>
+<a id="h485"></a>
+
+### `XOS::TS::Solid::Surface::CreateAxial`
+
+私有 · [surface.cc L272](../../../solid/surface/surface.cc#L272) · [surface.h L485](../../../solid/surface/surface.h#L485)
+
+```cpp
+[[nodiscard]] static Surface CreateAxial(const AxialForm& form, const Detail::RollChart* roll);
+```
+
+Validates an axial surface and optionally retains its original rolling frame.
+- **参数**　`form` Profile and placement to normalize.
+- **参数**　`roll` Fitted generator before trimming, copied only for paired stock fillets.
+- **返回**　Validated immutable wall or an empty handle.
+
+**内核调用**　[surface.cc L254](../../../solid/surface/surface.cc#L254)
+
+```cpp
+decltype(auto) result = Surface::CreateAxial(wall, this);
+```
+
+<a id="h493"></a>
 
 ### `XOS::TS::Solid::Surface::ReverseTensor`
 
-私有 · [reversal.cc L98](../../../solid/surface/reversal.cc#L98) · [surface.h L425](../../../solid/surface/surface.h#L425)
+私有 · [reversal.cc L99](../../../solid/surface/reversal.cc#L99) · [surface.h L493](../../../solid/surface/surface.h#L493)
 
 ```cpp
 [[nodiscard]] Surface ReverseTensor(unsigned axis, bool checked) const;
@@ -933,17 +1061,17 @@ Builds a reversed handle from a validated tensor.
 - **参数**　`checked` Require span preservation and compatible endpoint evaluation.
 - **返回**　Independent tensor surface or an empty handle.
 
-**内核调用**　[reversal.cc L143](../../../solid/surface/reversal.cc#L143)
+**内核调用**　[reversal.cc L153](../../../solid/surface/reversal.cc#L153)
 
 ```cpp
 decltype(auto) result = ReverseTensor(axis, true);
 ```
 
-<a id="h432"></a>
+<a id="h500"></a>
 
 ### `XOS::TS::Solid::Surface::Surface`
 
-私有 · [surface.cc L87](../../../solid/surface/surface.cc#L87) · [surface.h L432](../../../solid/surface/surface.h#L432)
+私有 · [surface.cc L138](../../../solid/surface/surface.cc#L138) · [surface.h L500](../../../solid/surface/surface.h#L500)
 
 ```cpp
 Surface(SurfaceForm&& form, const ParameterDomain& domain);
@@ -953,17 +1081,17 @@ Stores the immutable form and precomputed seam metadata.
 - **参数**　`form` Validated geometry to adopt.
 - **参数**　`domain` Native parameter bounds.
 
-**内核调用**　[surface.cc L101](../../../solid/surface/surface.cc#L101)
+**内核调用**　[surface.cc L152](../../../solid/surface/surface.cc#L152)
 
 ```cpp
 auto instance = Surface(plane, {});
 ```
 
-<a id="cc29"></a>
+<a id="cc32"></a>
 
 ### `XOS::TS::Solid::IsAffine`
 
-文件内部 · [surface.cc L29](../../../solid/surface/surface.cc#L29)
+文件内部 · [surface.cc L32](../../../solid/surface/surface.cc#L32)
 
 ```cpp
 bool IsAffine(const glm::dmat4& transform) noexcept;
@@ -973,27 +1101,28 @@ Checks all matrix columns and the homogeneous bottom row.
 - **参数**　`transform` Placement applied to revolved points.
 - **返回**　True for a finite nonsingular affine map.
 
-**内核调用**　[surface.cc L172](../../../solid/surface/surface.cc#L172)
+**内核调用**　[surface.cc L223](../../../solid/surface/surface.cc#L223)
 
 ```cpp
 IsAffine(revolution.transform_);
 ```
 
-<a id="cc52"></a>
+<a id="cc59"></a>
 
 ### `XOS::TS::Solid::Surface::Data::Data`
 
-文件内部 · [surface.cc L52](../../../solid/surface/surface.cc#L52)
+文件内部 · [surface.cc L59](../../../solid/surface/surface.cc#L59)
 
 ```cpp
-explicit Data(SurfaceForm&& form);
+explicit Data(SurfaceForm&& form, const Detail::RollChart* roll = nullptr);
 ```
 
 Moves the shape into the shared allocation.
 - **参数**　`form` Validated surface form.
+- **参数**　`roll` Original frame when this wall carries a trimmed fillet.
 
 **按签名构造的调用片段**
 
 ```cpp
-Data instance(std::move(form));
+Data instance(std::move(form), roll);
 ```

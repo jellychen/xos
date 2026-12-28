@@ -225,6 +225,8 @@ public:
 
 private:
 
+    friend class HeldSheet;
+
     /**
      * @brief Renumbers a selected region list and rotates retained radial cycles.
      * @param regions Destination region order with source shell references.

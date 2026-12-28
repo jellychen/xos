@@ -8,6 +8,21 @@
  */
 const pathRayLimit: f32 = 3.4028234e38f;
 
+/*
+ * Private tag for an interior vertex. Neither the BVH nor the material table
+ * is indexed with this value, and the regular miss value stays unchanged.
+ */
+const kVolumeCollision: u32 = 0xfffffffeu;
+
+/*
+ * The low nine bits of events.x hold ray flags. Cutouts and portals share
+ * the next seventeen bits, while only portals advance the top six bits.
+ */
+const kRayPortal: u32 = 13u;
+const kTransparentMask: u32 = 0x1ffffu;
+const kPortalShift: u32 = 26u;
+const kTransparentLimit: u32 = 32u;
+
 struct TraceNode {
     low: vec4<f32>,
     high: vec4<f32>,
@@ -70,6 +85,7 @@ struct PathSurface {
     model: u32,
     absorption: vec3<f32>,
     transmission: f32,
+    diffuseWidth: f32,
     ior: f32,
     thinWalled: bool,
     tintInterface: bool,
@@ -81,6 +97,8 @@ struct PathSurface {
     scattering: u32,
     edge: vec4f,
     dielectric: vec4f,
+    glassScale: vec3f,
+    glassF0: vec3f,
 }
 
 struct PathScatter {
@@ -208,6 +226,15 @@ fn PathLobeWeights(surface: PathSurface) -> vec3<f32> {
     return vec3(1f, 0f, 0f);
 }
 
+/*
+ * Orient the LTC in the incident plane, with a stable axis at the pole.
+ */
+fn fiberAxis(n: vec3f, v: vec3f) -> vec3f {
+    let side = cross(n, v);
+    let seed = select(vec3f(1, 0, 0), vec3f(0, 0, 1), abs(n.z) < 0.99);
+    return normalize(cross(select(side, seed, dot(side, side) < 1e-12), n));
+}
+
 fn PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3_(surface_2: ptr<function, PathSurface>, view_1: ptr<function, vec3<f32>>, variates: ptr<function, vec3<f32>>, choseDiffuse: ptr<function, bool>) -> vec3<f32> {
     var selector: f32;
     var azimuth: f32;
@@ -234,6 +261,23 @@ fn PathSampleReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41v
     let _e160 = elevation;
     disk_1 = (vec2<f32>(cos(_e155), sin(_e157)) * sqrt(_e160));
     let _e164 = (*surface_2).normal;
+    if (*surface_2).model == 11u || (*surface_2).model == 12u {
+        *choseDiffuse = true;
+        let n = (*surface_2).normal;
+        let t = fiberAxis(n, *view_1);
+        let b = cross(n, t);
+        var wo: vec3f;
+        if (*surface_2).model == 11u {
+            let ab = (*surface_2).specular.xy;
+            if ab.x == 0 { return vec3f(0); }
+            let z = sqrt(1 - elevation);
+            wo = normalize(t * (disk_1.x - ab.y * z) + b * disk_1.y + n * (ab.x * z));
+        } else {
+            let z = 1 - elevation;
+            wo = n * z + (t * cos(azimuth) + b * sin(azimuth)) * sqrt(1 - z * z);
+        }
+        return select(vec3f(0), wo, dot(wo, (*surface_2).geometric) > 0);
+    }
     if (*surface_2).model == 8u || (*surface_2).model == 9u {
         *choseDiffuse = (*surface_2).model == 8u;
         let center = select(reflect(-(*view_1), _e164), _e164, *choseDiffuse);
@@ -389,7 +433,7 @@ fn PathRoughDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_(
     var phi_2880_: bool;
 
     let _e133 = (*surface_3).ior;
-    if (*surface_3).model >= 6u {
+    if (*surface_3).model >= 6u || ((*surface_3).scattering & 3u) == 3u {
         let a = (*surface_3).roughness * (*surface_3).roughness;
         let ratio = select(1.0/_e133, _e133, (*surface_3).front);
         return abs(ratio-1.0) >= 1e-4 && a*a > 2e-10;
@@ -398,10 +442,28 @@ fn PathRoughDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_(
     phi_2880_ = _e134;
     if _e134 {
         let _e136 = (*surface_3).roughness;
-        phi_2880_ = _e136 > 0.015f || (*surface_3).tangentWidth.w != 0;
+        let stretched = (*surface_3).tangentWidth.w != 0 &&
+                        ((*surface_3).thinWalled || ((*surface_3).scattering & 3u) != 2u);
+        phi_2880_ = _e136 > 0.015f || stretched;
     }
     let _e139 = phi_2880_;
     return _e139;
+}
+
+/*
+ * Keep the scalar proposal density for both sides. The spectral
+ * correction uses the same physical index for a ray entering or leaving.
+ */
+fn pathGlassWeight(s: ptr<function, PathSurface>, fresnel: f32, reflected: bool) -> vec3f {
+    let a = ((*s).ior - 1) / ((*s).ior + 1);
+    let t = saturate((fresnel - a*a) / (1 - a*a));
+    let power = mix((*s).glassF0, vec3f(1), t);
+    let mass = select(1 - fresnel, fresnel, reflected);
+    if mass <= 0 {
+        return vec3f(0);
+    }
+    let tint = select((1 - power) * sqrt(saturate((*s).color)), power, reflected);
+    return (*s).glassScale * tint / mass;
 }
 
 fn PathDielectricTintstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_(surface_4: ptr<function, PathSurface>) -> vec3<f32> {
@@ -435,7 +497,7 @@ fn PathRelativeIorstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41_(surf
     return _e143;
 }
 
-fn PathSampleDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3_(surface_6: ptr<function, PathSurface>, view_2: ptr<function, vec3<f32>>, variates_1: ptr<function, vec3<f32>>) -> PathScatter {
+fn PathSampleDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3_(surface_6: ptr<function, PathSurface>, view_2: ptr<function, vec3<f32>>, variates_1: ptr<function, vec3<f32>>, randomState: ptr<function, u32>) -> PathScatter {
     var selector_1: f32;
     var azimuth_1: f32;
     var elevation_1: f32;
@@ -494,9 +556,11 @@ fn PathSampleDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41v
     let _e183 = normal;
     halfVector = _e183;
     let _e184 = rough;
-    if rough && (*surface_6).model == 7u {
+    if rough && ((*surface_6).model == 7u || (*surface_6).scattering == 15u) {
+        var proposal = *variates_1;
+        if (*surface_6).scattering == 15u { proposal.x = PathRandomu1_(randomState); }
         let width = (*surface_6).roughness;
-        halfVector = pathBeckmannVisible(normal,*view_2,width*width,*variates_1);
+        halfVector = pathBeckmannVisible(normal,*view_2,width*width,proposal);
     } else if _e184 {
         let _e186 = normal[2u];
         axis_1 = select(vec3<f32>(1f, 0f, 0f), vec3<f32>(0f, 0f, 1f), vec3((abs(_e186) < 0.99f)));
@@ -510,6 +574,9 @@ fn PathSampleDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41v
         let _e203 = elevation_1;
         let _e206 = (*surface_6);
         param_9 = _e206;
+        if (param_9.scattering & 3u) == 2u && !param_9.thinWalled {
+            param_9.tangentWidth.w = 0;
+        }
         let _e207 = (*view_2);
         param_10 = _e207;
         let _e208 = tangent_2;
@@ -580,6 +647,9 @@ fn PathSampleDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41v
     }
     let _e260 = (*surface_6).thinWalled;
     let _e261 = eta_1;
+    if !rough && !(_e260) && ((*surface_6).scattering & 3u) == 2u {
+        return PathScatter(outgoing, pathGlassWeight(surface_6, _e221, reflected), true);
+    }
     let glass = ((*surface_6).scattering & 3u) == 3u;
     ratio = select(_e261, 1f, _e260 || glass);
     let _e263 = reflected;
@@ -744,28 +814,52 @@ fn PathSampleEnvironmentu1b1_(rng: ptr<function, u32>, uniformEnvironment: ptr<f
 }
 
 fn PathSpawnRaystructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3f1_(surface_7: ptr<function, PathSurface>, direction: ptr<function, vec3<f32>>, limit: ptr<function, f32>) -> TraceRay {
-    var magnitudes: vec3<f32>;
-    var bias: f32;
-    var sign_1: f32;
+    let point = (*surface_7).position;
+    if (*surface_7).model == kVolumeCollision {
+        return TraceRay(vec4f(point, 0), vec4f(*direction, *limit));
+    }
+    let normal = (*surface_7).geometric;
+    let extent = abs(point);
+    let bias = max(1e-6f, max(extent.x, max(extent.y, extent.z)) * 7.1525574e-7f);
+    let cosine = dot(normal, *direction);
+    // Fall back to a displaced origin only for grazing directions.
+    if (abs(cosine) >= 0.25f) {
+        let nearT = bias / abs(cosine);
+        return TraceRay(vec4f(point, nearT), vec4f(*direction, max(nearT, *limit - bias)));
+    }
+    let origin = point + normal * select(bias, -bias, cosine < 0f);
+    return TraceRay(vec4f(origin, 0f), vec4f(*direction, max(0f, *limit - bias)));
+}
 
-    let _e138 = (*surface_7).position;
-    magnitudes = abs(_e138);
-    let _e141 = magnitudes[0u];
-    let _e143 = magnitudes[1u];
-    let _e145 = magnitudes[2u];
-    bias = max(0.000001f, (max(_e141, max(_e143, _e145)) * 0.00000071525574f));
-    let _e151 = (*surface_7).geometric;
-    let _e152 = (*direction);
-    sign_1 = select(1f, -1f, (dot(_e151, _e152) < 0f));
-    let _e157 = (*surface_7).position;
-    let _e158 = sign_1;
-    let _e159 = bias;
-    let _e162 = (*surface_7).geometric;
-    let _e164 = (_e157 + (_e162 * (_e158 * _e159)));
-    let _e169 = (*direction);
-    let _e170 = (*limit);
-    let _e171 = bias;
-    return TraceRay(vec4<f32>(_e164.x, _e164.y, _e164.z, 0f), vec4<f32>(_e169.x, _e169.y, _e169.z, (_e170 - _e171)));
+/**
+ * @brief Spawn a portal ray using the selected closure's world-space sockets.
+ * @param surface Selected portal. Reuse its position for local self-intersection bias.
+ * @param incoming Unit direction of the incident segment.
+ * @return An unbounded ray with the geometric offset only at the original surface.
+ */
+fn SpawnPortalRay(surface: ptr<function, PathSurface>, incoming: vec3f) -> TraceRay {
+    let point = (*surface).position;
+    let destination = select((*surface).specular, point, (*surface).ior == 1.0);
+    let axis = (*surface).absorption;
+    let magnitude = abs(axis);
+    let scale = max(magnitude.x, max(magnitude.y, magnitude.z));
+    var outgoing = incoming;
+    if scale > 0.0 {
+        outgoing = normalize(axis / scale);
+    }
+
+    /*
+     * A displaced origin may legitimately intersect the portal itself.
+     * Only coincident origins inherit the hit surface's near-plane bias.
+     */
+    let offset = destination - point;
+    if dot(offset, offset) > 1e-9 {
+        return TraceRay(vec4f(destination, 0), vec4f(outgoing, pathRayLimit));
+    }
+    (*surface).position = destination;
+    var limit = pathRayLimit;
+    return PathSpawnRaystructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3f1_(
+        surface, &outgoing, &limit);
 }
 
 fn PathCrossesVolumestructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3_(surface_8: ptr<function, PathSurface>, direction_1: ptr<function, vec3<f32>>) -> bool {
@@ -897,8 +991,10 @@ fn PathEvaluateDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf4
     nl_1 = dot(_e173, _e174);
     let _e176 = nv_1;
     let _e177 = (_e176 <= 0f);
-    phi_2987_ = _e177;
-    if !(_e177) {
+    let mixed = ((*surface_9).scattering & 3u) == 2u && !(*surface_9).thinWalled;
+    let glass = ((*surface_9).scattering & 3u) == 3u || mixed;
+    phi_2987_ = _e177 || nl_1 == 0;
+    if !phi_2987_ && !glass {
         let _e179 = nl_1;
         let _e181 = (*surface_9).geometric;
         let _e182 = (*outgoing_1);
@@ -990,12 +1086,24 @@ fn PathEvaluateDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf4
         phi_3087_ = _e251;
     }
     let _e253 = phi_3087_;
-    if _e253 && (*surface_9).model < 6u {
+    if !glass && _e253 && (*surface_9).model < 6u {
         return vec3<f32>(0f, 0f, 0f);
     }
-    if (*surface_9).model >= 6u {
-        if nl_1 >= 0 || 1.0-vh*vh >= eta_2*eta_2 { return vec3f(0); }
-        let gaussian = (*surface_9).model == 7u;
+    if glass || (*surface_9).model >= 6u {
+        if !glass && 1.0-vh*vh >= eta_2*eta_2 { return vec3f(0); }
+        let gaussian = (*surface_9).model == 7u || (*surface_9).scattering == 15u;
+        var jacobian = select(abs(vh * lh) * eta_2 * eta_2 / norm2_, 0.25, reflected_1);
+        var gain = (*surface_9).color * (*surface_9).glossScale;
+        if glass {
+            var angle = abs(vh);
+            var index = eta_2;
+            var sheet = false;
+            let fraction = PathFresnelf1f1b1_(&angle, &index, &sheet);
+            jacobian *= select(1 - fraction, fraction, reflected_1);
+            if mixed {
+                gain = pathGlassWeight(surface_9, fraction, reflected_1);
+            }
+        }
         let a = (*surface_9).roughness*(*surface_9).roughness;
         let a2 = a*a;
         let radial = cross(normal_2,halfVector_2);
@@ -1004,10 +1112,10 @@ fn PathEvaluateDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf4
         let w = a2+(1.0-a2)*s;
         var density = a2/(3.14159265359*w*w);
         if gaussian { density = exp(-s/(a2*c))/(3.14159265359*a2*c*c); }
-        let projected = density * (abs(vh * lh) * eta_2 * eta_2 / norm2_) / nv_1;
+        let projected = density * jacobian / nv_1;
         let incidence = 1.0+pathRefractionLambda(nv_1,a2,gaussian);
         *pdf = projected/incidence;
-        return (*surface_9).color*(projected/(incidence+pathRefractionLambda(-nl_1,a2,gaussian)));
+        return gain * (projected/(incidence+pathRefractionLambda(abs(nl_1),a2,gaussian)));
     }
     let _e254 = nl_1;
     cosine_2 = abs(_e254);
@@ -1038,8 +1146,7 @@ fn PathEvaluateDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf4
     let _e271 = terms[1u];
     let _e273 = cosine_2;
     response = ((_e269 * _e271) * _e273);
-    let glass = ((*surface_9).scattering & 3u) == 3u;
-    let gain = select(vec3f(1), (*surface_9).glossScale, glass);
+
     let _e275 = reflected_1;
     if _e275 {
         let _e276 = fresnel;
@@ -1047,7 +1154,7 @@ fn PathEvaluateDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf4
         (*pdf) = (_e276 * _e278);
         let _e280 = fresnel;
         let _e281 = response;
-        return gain * select(vec3(1f), (*surface_9).color, (*surface_9).tintInterface) * (_e280 * _e281);
+        return select(vec3(1f), (*surface_9).color, (*surface_9).tintInterface) * (_e280 * _e281);
     }
     let _e284 = fresnel;
     if (_e284 == 1f) {
@@ -1068,7 +1175,7 @@ fn PathEvaluateDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf4
         conversion = ((4f * _e292) * (-(_e294) / max((_e296 * _e297), 0.00000000000000000001f)));
         let _e302 = eta_2;
         let _e303 = eta_2;
-        radianceScale = select(1f / (_e302 * _e303), 1f, glass);
+        radianceScale = 1f / (_e302 * _e303);
     }
     let _e306 = fresnel;
     let _e309 = terms[2u];
@@ -1081,7 +1188,7 @@ fn PathEvaluateDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf4
     let _e318 = response;
     let _e319 = conversion;
     let _e321 = radianceScale;
-    return gain * ((_e316 * (1f - _e313)) * ((_e318 * _e319) * _e321));
+    return ((_e316 * (1f - _e313)) * ((_e318 * _e319) * _e321));
 }
 
 /**
@@ -1091,36 +1198,46 @@ fn PathEvaluateDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf4
  */
 fn pathDiffuseIntegral(cosine: f32) -> f32 {
     let c = saturate(cosine);
-    if c < 1e-6 {
-        return 0.9041296601 - c;
-    }
     let s = sqrt((1 - c) * (1 + c));
-    return s * (acos(c) - s * c + (2.0 / 3.0) * ((1 - s * s * s) / c - 1));
+
+    /*
+     * Rationalize (1 - s^3) / c before evaluating grazing directions.
+     */
+    let ratio = c * (1 + s * s / (1 + s));
+    return s * (acos(c) - s * c + (2.0 / 3.0) * (ratio - 1));
 }
 
 /**
  * @brief Combine single and multiple scattering before applying the cosine density.
- * @param surface Packed surface. Opaque materials store roughness in absorption.z.
+ * @param surface Shaded leaf with independent diffuse width and volume extinction.
  * @param nv Positive view cosine.
  * @param nl Positive light cosine.
  * @param cosine Dot product of outgoing and incoming directions.
  * @return Linear reflected color including energy compensation.
  */
 fn pathDiffuseResponse(surface: PathSurface, nv: f32, nl: f32, cosine: f32) -> vec3f {
-    let rough = surface.absorption.z;
-    if surface.transmission > 0 || rough <= 1e-7 {
+    let rough = surface.diffuseWidth;
+    if surface.metalness >= 1 || rough < 1e-5 {
         return surface.color;
     }
     let pi = 3.14159265359;
-    let scale = 1 / (1 + (0.5 - 2 / (3 * pi)) * rough);
-    let average = scale * (1 + (2.0 / 3.0 - 28 / (15 * pi)) * rough);
-    let color = saturate(surface.color);
+    let peak = pi / 2 - 2.0 / 3.0;
+    let mean = (2 * pi - 5.6) / 3;
+    let slope = rough / (pi + peak * rough);
     let tangent = cosine - nv * nl;
-    let alignment = select(tangent, tangent / max(1e-7, max(nl, nv)), tangent > 0);
-    let lossV = max(1e-7, 1 - scale * (1 + rough * pathDiffuseIntegral(nv) / pi));
-    let lossL = max(1e-7, 1 - scale * (1 + rough * pathDiffuseIntegral(nl) / pi));
-    let trapped = color * color * color * average / max(vec3f(1e-7), 1 - color * (1 - average));
-    return color * scale * (1 + rough * alignment) + trapped * lossL * (lossV / max(1e-7, 1 - average));
+    let alignment = select(tangent, tangent / max(nl, nv), tangent > 0);
+    let single = 1 + slope * (pi * alignment - peak);
+
+    /*
+     * Factor the common slope out of the angular losses at the Lambert limit.
+     * Only energy recovery needs bounded albedo. The closure weight can be HDR.
+     */
+    let loss = slope * (peak - mean);
+    let view = max(0.0, peak - pathDiffuseIntegral(nv));
+    let light = max(0.0, peak - pathDiffuseIntegral(nl));
+    let multiple = slope * (1 - loss) * view * light / (peak - mean);
+    let albedo = saturate(surface.color);
+    return surface.color * (single + multiple * albedo * albedo / (1 - albedo * loss));
 }
 
 fn PathEvaluateReflectionstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3f1_(surface_10: ptr<function, PathSurface>, view_4: ptr<function, vec3<f32>>, light: ptr<function, vec3<f32>>, pdf_1: ptr<function, f32>) -> vec3<f32> {
@@ -1279,6 +1396,37 @@ fn pathEvaluateSingle(surface_11: ptr<function, PathSurface>, view_5: ptr<functi
     var param_55: f32;
     var phi_3200_: bool;
 
+    if (*surface_11).model == kRayPortal {
+        *pdf_2 = 0.0;
+        return vec3f(0);
+    }
+    if (*surface_11).model == 11u || (*surface_11).model == 12u {
+        *pdf_2 = 0;
+        let n = (*surface_11).normal;
+        let v = *view_5;
+        let l = *outgoing_2;
+        let nv = dot(n, v);
+        let nl = dot(n, l);
+        if min(nv, nl) <= 0 || dot(l, (*surface_11).geometric) <= 0 { return vec3f(0); }
+        let fit = (*surface_11).specular;
+        if (*surface_11).model == 11u {
+            if fit.x == 0 { return vec3f(0); }
+            let shift = fit.y * fiberAxis(n, v) + (1 - fit.x) * n;
+            let w = fit.x * l + nl * shift;
+            let factor = fit.x / dot(w, w);
+            *pdf_2 = factor * factor * nl / 3.14159265;
+            return (*surface_11).color * (*pdf_2);
+        }
+        let h = normalize(v + l);
+        let nh = dot(n, h);
+        let vh = abs(dot(v, h));
+        if abs(nh) >= 0.99999 || vh <= 1e-5 { return vec3f(0); }
+        let inv = 1.0 / (1.0 - nh * nh);
+        let d = exp(-fit.x * nh * nh * inv) * inv * inv * fit.x / 3.14159265;
+        let g = min(1.0, 2.0 * max(nh / vh, 1e-5) * min(nv, nl));
+        *pdf_2 = 0.5 / 3.14159265;
+        return (*surface_11).color * (d * g * 0.25 / nv);
+    }
     if (*surface_11).model == 8u || (*surface_11).model == 9u {
         *pdf_2 = 0;
         let n = (*surface_11).normal;
@@ -1526,171 +1674,71 @@ fn PathLoadAttributeu1_(index_5: ptr<function, u32>) -> vec4<f32> {
     return _e139;
 }
 
-fn PathBaseMapu1vu3vf3_(block: ptr<function, u32>, indices: ptr<function, vec3<u32>>, weights: ptr<function, vec3<f32>>) -> vec4<f32> {
-    var header: vec4<f32>;
-    var param_65: u32;
-    var size_2: vec2<i32>;
-    var uvBase: u32;
-    var flags_1: u32;
-    var uv: vec2<f32>;
-    var param_66: u32;
-    var param_67: u32;
-    var param_68: u32;
-    var u: f32;
-    var param_69: u32;
-    var v: f32;
-    var param_70: u32;
-    var st: vec2<f32>;
-    var param_71: f32;
-    var param_72: u32;
-    var param_73: f32;
-    var param_74: u32;
-    var point: vec2<f32>;
-    var base_1: u32;
-    var param_75: u32;
-    var param_76: vec2<i32>;
-    var param_77: vec2<i32>;
-    var param_78: u32;
-    var lo: vec2<i32>;
-    var t: vec2<f32>;
-    var a: vec4<f32>;
-    var param_79: u32;
-    var param_80: vec2<i32>;
-    var param_81: vec2<i32>;
-    var param_82: u32;
-    var b: vec4<f32>;
-    var param_83: u32;
-    var param_84: vec2<i32>;
-    var param_85: vec2<i32>;
-    var param_86: u32;
-    var c: vec4<f32>;
-    var param_87: u32;
-    var param_88: vec2<i32>;
-    var param_89: vec2<i32>;
-    var param_90: u32;
-    var d: vec4<f32>;
-    var param_91: u32;
-    var param_92: vec2<i32>;
-    var param_93: vec2<i32>;
-    var param_94: u32;
-
-    let _e180 = (*block);
-    param_65 = _e180;
-    let _e181 = PathLoadAttributeu1_((&param_65));
-    header = _e181;
-    let _e182 = header;
-    size_2 = vec2<i32>(_e182.xy);
-    let _e186 = header[2u];
-    uvBase = u32(_e186);
-    let _e189 = header[3u];
-    flags_1 = u32(_e189);
-    let _e191 = uvBase;
-    let _e193 = (*indices)[0u];
-    param_66 = (_e191 + _e193);
-    let _e195 = PathLoadAttributeu1_((&param_66));
-    let _e198 = (*weights)[0u];
-    let _e200 = uvBase;
-    let _e202 = (*indices)[1u];
-    param_67 = (_e200 + _e202);
-    let _e204 = PathLoadAttributeu1_((&param_67));
-    let _e207 = (*weights)[1u];
-    let _e210 = uvBase;
-    let _e212 = (*indices)[2u];
-    param_68 = (_e210 + _e212);
-    let _e214 = PathLoadAttributeu1_((&param_68));
-    let _e217 = (*weights)[2u];
-    uv = (((_e195.xy * _e198) + (_e204.xy * _e207)) + (_e214.xy * _e217));
-    let _e220 = (*block);
-    param_69 = (_e220 + 1u);
-    let _e222 = PathLoadAttributeu1_((&param_69));
-    let _e224 = uv;
-    u = dot(_e222.xyz, vec3<f32>(_e224.x, _e224.y, 1f));
-    let _e229 = (*block);
-    param_70 = (_e229 + 2u);
-    let _e231 = PathLoadAttributeu1_((&param_70));
-    let _e233 = uv;
-    v = dot(_e231.xyz, vec3<f32>(_e233.x, _e233.y, 1f));
-    let _e238 = flags_1;
-    let _e240 = u;
-    param_71 = _e240;
-    param_72 = (_e238 & 3u);
-    let _e241 = PathCoordinatef1u1_((&param_71), (&param_72));
-    let _e242 = flags_1;
-    let _e246 = v;
-    param_73 = _e246;
-    param_74 = ((_e242 >> bitcast<u32>(2u)) & 3u);
-    let _e247 = PathCoordinatef1u1_((&param_73), (&param_74));
-    st = vec2<f32>(_e241, _e247);
-    let _e249 = st;
-    let _e250 = size_2;
-    point = ((_e249 * vec2<f32>(_e250)) - vec2(0.5f));
-    let _e255 = (*block);
-    base_1 = (_e255 + 3u);
-    let _e257 = flags_1;
-    if ((_e257 & 16u) == 0u) {
-        let _e260 = point;
-        let _e265 = base_1;
-        param_75 = _e265;
-        param_76 = vec2<i32>(floor((_e260 + vec2(0.5f))));
-        let _e266 = size_2;
-        param_77 = _e266;
-        let _e267 = flags_1;
-        param_78 = _e267;
-        let _e268 = PathTexelColoru1vi2vi2u1_((&param_75), (&param_76), (&param_77), (&param_78));
-        return _e268;
+/**
+ * @brief Filter a material image at the normalized position supplied by the shader.
+ * @param address Packed image descriptor in the scene attribute buffer.
+ * @param fromGraph Use signed cell selection for a program's image lookup.
+ * @param header Dimensions, vertex UV base and sampler flags.
+ * @param uv Normalized coordinates before wrapping or clamping.
+ * @return RGBA with the RGB transfer applied before bilinear filtering.
+ */
+fn pathImageFilter(address: u32, header: vec4f, uv: vec2f, fromGraph: bool) -> vec4f {
+    var size = vec2i(header.xy);
+    var flags = u32(header.w);
+    var wrapX = flags & 3u;
+    var wrapY = (flags >> 2u) & 3u;
+    let inputUv = select(uv, abs(uv), fromGraph && (flags & 16u) == 0u);
+    var u = inputUv.x;
+    var v = inputUv.y;
+    let st = vec2f(PathCoordinatef1u1_(&u, &wrapX), PathCoordinatef1u1_(&v, &wrapY));
+    let point = st * vec2f(size) - vec2f(0.5);
+    var base = address + 3u;
+    if (flags & 16u) == 0u {
+        var nearest = vec2i(floor(point + vec2f(0.5)));
+        if fromGraph {
+            // Negative whole periods resolve to the cell before the seam.
+            let cell = vec2i(st * vec2f(size));
+            let negative = (uv < vec2f(0.0)) & (abs(uv) <= vec2f(3.402823466e38));
+            nearest = select(cell, ~cell, negative);
+        }
+        return PathTexelColoru1vi2vi2u1_(&base, &nearest, &size, &flags);
     }
-    let _e269 = point;
-    lo = vec2<i32>(floor(_e269));
-    let _e272 = point;
-    t = fract(_e272);
-    let _e274 = base_1;
-    param_79 = _e274;
-    let _e275 = lo;
-    param_80 = _e275;
-    let _e276 = size_2;
-    param_81 = _e276;
-    let _e277 = flags_1;
-    param_82 = _e277;
-    let _e278 = PathTexelColoru1vi2vi2u1_((&param_79), (&param_80), (&param_81), (&param_82));
-    a = _e278;
-    let _e279 = lo;
-    let _e281 = base_1;
-    param_83 = _e281;
-    param_84 = (_e279 + vec2<i32>(1i, 0i));
-    let _e282 = size_2;
-    param_85 = _e282;
-    let _e283 = flags_1;
-    param_86 = _e283;
-    let _e284 = PathTexelColoru1vi2vi2u1_((&param_83), (&param_84), (&param_85), (&param_86));
-    b = _e284;
-    let _e285 = lo;
-    let _e287 = base_1;
-    param_87 = _e287;
-    param_88 = (_e285 + vec2<i32>(0i, 1i));
-    let _e288 = size_2;
-    param_89 = _e288;
-    let _e289 = flags_1;
-    param_90 = _e289;
-    let _e290 = PathTexelColoru1vi2vi2u1_((&param_87), (&param_88), (&param_89), (&param_90));
-    c = _e290;
-    let _e291 = lo;
-    let _e293 = base_1;
-    param_91 = _e293;
-    param_92 = (_e291 + vec2<i32>(1i, 1i));
-    let _e294 = size_2;
-    param_93 = _e294;
-    let _e295 = flags_1;
-    param_94 = _e295;
-    let _e296 = PathTexelColoru1vi2vi2u1_((&param_91), (&param_92), (&param_93), (&param_94));
-    d = _e296;
-    let _e297 = a;
-    let _e298 = b;
-    let _e300 = t[0u];
-    let _e303 = c;
-    let _e304 = d;
-    let _e306 = t[0u];
-    let _e310 = t[1u];
-    return mix(mix(_e297, _e298, vec4(_e300)), mix(_e303, _e304, vec4(_e306)), vec4(_e310));
+
+    /*
+     * Resolve the four taps independently so repeat and mirror work across seams.
+     */
+    var origin = vec2i(floor(point));
+    var right = origin + vec2i(1, 0);
+    var lower = origin + vec2i(0, 1);
+    var corner = origin + vec2i(1);
+    let a = PathTexelColoru1vi2vi2u1_(&base, &origin, &size, &flags);
+    let b = PathTexelColoru1vi2vi2u1_(&base, &right, &size, &flags);
+    let c = PathTexelColoru1vi2vi2u1_(&base, &lower, &size, &flags);
+    let d = PathTexelColoru1vi2vi2u1_(&base, &corner, &size, &flags);
+    let f = fract(point);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+/**
+ * @brief Compute transformed mesh UVs only for an unconnected image Vector input.
+ * @param address Address of the image descriptor and its two transform rows.
+ * @param first First row of the selected mesh UV attribute.
+ * @param ids Triangle vertex indices.
+ * @param weights Barycentric weights for the accepted hit.
+ * @return Normalized image coordinates before extension.
+ */
+fn pathImageCoordinates(address: u32, first: u32, ids: vec3u, weights: vec3f) -> vec2f {
+    let uv = normalRow(first + ids.x).xy * weights.x +
+             normalRow(first + ids.y).xy * weights.y +
+             normalRow(first + ids.z).xy * weights.z;
+    let axis = vec3f(uv, 1.0);
+    return vec2f(dot(normalRow(address + 1u).xyz, axis), dot(normalRow(address + 2u).xyz, axis));
+}
+
+fn PathBaseMapu1vu3vf3_(block: ptr<function, u32>, indices: ptr<function, vec3<u32>>, weights: ptr<function, vec3<f32>>) -> vec4<f32> {
+    let header = normalRow(*block);
+    let uv = pathImageCoordinates(*block, u32(header.z), *indices, *weights);
+    return pathImageFilter(*block, header, uv, false);
 }
 
 fn PathVertexColorvu3vf3u1u1_(indices_1: ptr<function, vec3<u32>>, weights_1: ptr<function, vec3<f32>>, colorBase: ptr<function, u32>, block_1: ptr<function, u32>) -> vec4<f32> {
@@ -2227,11 +2275,27 @@ fn PathPrepareGgx(s: ptr<function, PathSurface>, cosine: f32) {
         uv.x = sqrt(sqrt(slopes.x * slopes.y));
     }
     let amplitude = ((*s).ior - 1.0) / ((*s).ior + 1.0);
+    /*
+     * Glass takes its own isotropic energy lookup. The metal and paint
+     * reflection lobes below still use the anisotropic effective width.
+     */
+    if kind == 2u && (*s).transmission > 0 && !(*s).thinWalled {
+        (*s).glassF0 = saturate((*s).specular * (amplitude * amplitude));
+        if multi {
+            let z = sqrt(abs(amplitude));
+            let entering = (*s).front == ((*s).ior >= 1);
+            let width = (*s).roughness;
+            let e = PathEnergyCube(select(9504u, 1056u, entering), vec2f(width, cosine), z);
+            let average = PathEnergyPlane(select(13600u, 5152u, entering), 16u, vec2f(width, z));
+            (*s).glassScale = PathRecovered(sqrt(saturate((*s).color)), e, average);
+        }
+    }
     if kind == 3u {
         if multi {
             let z = sqrt(abs(amplitude));
-            let e = PathEnergyCube(select(9504u, 1056u, (*s).front), uv, z);
-            let avg = PathEnergyPlane(select(13600u, 5152u, (*s).front), 16u, vec2f(uv.x, z));
+            let entering = (*s).front == ((*s).ior >= 1);
+            let e = PathEnergyCube(select(9504u, 1056u, entering), uv, z);
+            let avg = PathEnergyPlane(select(13600u, 5152u, entering), 16u, vec2f(uv.x, z));
             (*s).glossScale = PathRecovered((*s).color, e, avg);
         }
         return;
@@ -2404,17 +2468,58 @@ struct ClosureHit {
 }
 
 /**
- * @brief Stream material records from GPU storage without a fixed array per invocation.
- * The root and each leaf use the same five-row material ABI.
+ * @brief Stream an arbitrary number of leaves using the root's five-row material ABI.
+ * A sampled emitter owns a separate group, so its evaluation cannot overwrite the
+ * receiver's live outputs between direct lighting and continuation sampling.
  */
 struct ClosureGroup {
     hit: ClosureHit,
+    /*
+     * Surface triangle, draw owner table, scrambled pixel seed and absolute
+     * sample index. A sampled emitter uses its own triangle with the same
+     * path coordinates, leaving all receiver state untouched.
+     */
+    occlusionKey: vec4u,
+    /*
+     * The endpoint owns a single closest-hit entry, valid only at positive
+     * limits. The origin's spare lane records the local object restriction.
+     */
+    castKey: TraceRay,
+    castHit: TraceHit,
+    /*
+     * A positive sample count identifies a cached bevel normal and radius.
+     * A negative count disables the estimate on blurry indirect paths.
+     */
+    bevelSamples: i32,
+    bevelNormalRadius: vec4f,
     header: u32,
     first: u32,
     count: u32,
     mass: f32,
     roughnessFloor: f32,
+
+    /*
+     * A positive portal proposal can continue at the ordinary bounce limit.
+     */
+    hasPortal: bool,
+
+    /*
+     * Matte weight affects the film independently of shadow visibility.
+     */
+    holdout: f32,
     ambient: vec3f,
+
+    /*
+     * A single phase or the full mixture header shared by both MIS strategies.
+     * Surface vertices ignore this local copy of the material descriptor.
+     */
+    volumePhase: vec4f,
+
+    /*
+     * Only a completed joint program publishes outputs to this hit.
+     * Independent channel evaluators never modify these registers.
+     */
+    lanes: array<f32, 16>,
 }
 
 /**
@@ -2431,20 +2536,491 @@ fn pathTexture(address: u32, hit: ClosureHit) -> vec4f {
 }
 
 /**
+ * @brief Read a pair of raw half-float words without UV transforms or color transfer.
+ * @param word Absolute offset of the first packed channel pair in scene storage.
+ * @return Four signed components of an interval or polynomial record.
+ */
+fn pathIesTexel(word: u32) -> vec4f {
+    let rg = unpack2x16float(unnamed_2.sceneWords[word]);
+    let ba = unpack2x16float(unnamed_2.sceneWords[word + 1u]);
+    return vec4f(rg, ba);
+}
+
+struct PathIesInterval {
+    index: u32,
+    weight: f32,
+}
+
+/**
+ * @brief Locate a clipped angle on a nonuniform grid, keeping exact knots on the left.
+ * @param base Word offset of the image origin.
+ * @param stride Word distance between successive horizontal or vertical records.
+ * @param count Interval count, zero for an axial distribution.
+ * @param angle Angle in radians after the program's domain checks.
+ * @return Interval index and local interpolation weight.
+ */
+fn pathIesInterval(base: u32, stride: u32, count: u32, angle: f32) -> PathIesInterval {
+    if count == 0u { return PathIesInterval(0u, 0); }
+    var first = 0u;
+    var last = count - 1u;
+    loop {
+        let mid = (first + last) >> 1u;
+        let record = pathIesTexel(base + (mid + 1u) * stride);
+        let bounds = record.rb + record.ga / 4096.0;
+        if angle <= bounds.x && mid > first {
+            last = mid - 1u;
+        } else if angle > bounds.y && mid < last {
+            first = mid + 1u;
+        } else {
+            let span = bounds.y - bounds.x;
+            let t = select(0.0, (angle - bounds.x) / span, span > 0.0);
+            return PathIesInterval(mid, t);
+        }
+    }
+}
+
+/**
+ * @brief Evaluate the measured distribution directly in the packed RGBA16F image.
+ * @param address Relocated material image descriptor.
+ * @param azimuth Horizontal angle in radians.
+ * @param polar Vertical angle in radians.
+ * @return Nonnegative intensity before the program restores physical units and coverage.
+ */
+fn pathIesIntensity(address: u32, azimuth: f32, polar: f32) -> f32 {
+    /*
+     * The descriptor retains exact dimensions even beyond binary16 integer precision.
+     */
+    let size = vec2u(normalRow(address).xy);
+    let nx = select(size.x - 4u, 0u, size.x == 2u);
+    let stride = size.x * 2u;
+    let base = unnamed_2.sceneWords[1u] + (address + 3u) * 4u;
+    let x = pathIesInterval(base, 2u, nx, azimuth);
+    let y = pathIesInterval(base, stride, size.y / 2u, polar);
+    let top = base + (2u * y.index + 1u) * stride + 2u * (x.index + 1u);
+    let columns = select(4u, 1u, nx == 0u);
+    var taps = vec4f(0);
+    for (var i = 0u; i < columns; i++) {
+        let word = top + 2u * i;
+        let c = pathIesTexel(word) + pathIesTexel(word + stride) / 4096.0;
+        taps[i] = c.r + y.weight * (c.g + y.weight * (c.b + y.weight * c.a));
+    }
+    var value = taps.x;
+    if columns == 4u {
+        let slope = 0.5 * (taps.z - taps.x);
+        let delta = taps.z - taps.y;
+        let bend = 0.5 * (taps.w - taps.y) + slope - 2.0 * delta;
+        let inner = (x.weight - 1.0) * bend + (delta - slope);
+        value = taps.y + x.weight * (slope + x.weight * inner);
+    }
+    return max(value, 0.0) / 2048.0;
+}
+
+/**
+ * @brief Reflect the lower octahedral hemisphere into the normal square.
+ * @param uv Normal coordinates projected onto the L1 sphere.
+ * @return Folded pair, assigning the zero axis to the positive quadrant.
+ */
+fn pathFoldNormal(uv: vec2f) -> vec2f {
+    let extent = vec2f(1.0) - abs(uv.yx);
+    return select(extent, -extent, uv < vec2f(0.0));
+}
+
+/**
+ * @brief Pack a graph normal into two twelve-bit fields in one exact float.
+ * @param direction Unnormalized world-space input.
+ * @return Numeric normal code, or -2 when the input has no direction.
+ */
+fn pathEncodeNormal(direction: vec3f) -> f32 {
+    let magnitude = max(abs(direction.x), max(abs(direction.y), abs(direction.z)));
+    if !(magnitude > 0.0 && magnitude <= pathRayLimit) {
+        return -2.0;
+    }
+    let axis = direction / magnitude;
+    let uv = axis.xy / (abs(axis.x) + abs(axis.y) + abs(axis.z));
+    let projected = select(uv, pathFoldNormal(uv), axis.z < 0.0);
+
+    /*
+     * Round exact half steps away from zero. WGSL round uses even ties.
+     */
+    let code = sign(projected) * floor(abs(projected) * 2047.0 + 0.5) + 2047.0;
+    return code.x + code.y * 4096.0;
+}
+
+/**
+ * @brief Expand an octahedral code in the same hemisphere as the original vector.
+ * @param code Nonnegative packed normal.
+ * @return Unit world-space axis.
+ */
+fn pathDecodeNormal(code: u32) -> vec3f {
+    let uv = (vec2f(f32(code & 4095u), f32(code >> 12u)) - 2047.0) / 2047.0;
+    let z = 1.0 - abs(uv.x) - abs(uv.y);
+    return normalize(vec3f(select(uv, pathFoldNormal(uv), z < 0.0), z));
+}
+
+/**
+ * @brief Convert a stratified square point into signed radius and azimuth.
+ * @param square Input in the closed square from -1 to 1.
+ * @return Polar coordinates preserving the concentric disk distribution.
+ */
+fn pathDiskPolar(square: vec2f) -> vec2f {
+    let horizontal = abs(square.x) >= abs(square.y);
+    let axes = select(square.yx, square, horizontal);
+    let slope = axes.y / select(axes.x, 1.0, axes.x == 0.0);
+    return vec2f(axes.x, select(2.0 - slope, slope, horizontal) * 0.7853981634);
+}
+
+/**
+ * @brief Trace cosine-weighted visibility from the actual shading point.
+ * @param hit Unperturbed world-space position and orientation.
+ * @param key Source triangle, draw owner base, pixel seed and absolute sample.
+ * @param radius Maximum distance to a blocker in world units.
+ * @param flags Sample count in the low byte, inside in bit eight and local in bit nine.
+ * @param code Custom normal code, -1 for the shading normal or -2 for a zero vector.
+ * @return Fraction of rays that leave the bounded hemisphere without a blocker.
+ */
+fn pathAmbientOcclusion(hit: ClosureHit, key: vec4u, radius: f32, flags: u32, code: f32) -> f32 {
+    let count = flags & 255u;
+    if count == 0u || !(radius > 0.0) || code == -2.0 {
+        return 1.0;
+    }
+    var owner = -1.0;
+    if (flags & 512u) != 0u {
+        owner = pathInstance(key.y, key.x);
+    }
+    var axis = hit.normal;
+    if code >= 0.0 {
+        axis = pathDecodeNormal(u32(code));
+    }
+    if (flags & 256u) != 0u {
+        axis = -axis;
+    }
+    let diagonal = select(vec3f(1.0), vec3f(-1.0, 1.0, 1.0), all(axis == axis.xxx));
+    let tangent = normalize(cross(diagonal, axis));
+    let bitangent = cross(axis, tangent);
+
+    /*
+     * Limit the minimum distance to four units of relative roundoff at
+     * the hit and at most 1/16384 of the requested hemisphere radius.
+     * This avoids counting the adjacent face of a shared edge as a blocker.
+     */
+    let magnitude = abs(hit.position);
+    let scale = max(radius, max(magnitude.x, max(magnitude.y, magnitude.z)));
+    let nearDistance = min(radius * 0x1p-14f, scale * 0x1p-21f);
+
+    /*
+     * Reserve a separate sequence for this node. Its first and last samples
+     * depend only on the path index and branch count, never the order in
+     * which the material evaluates color, weight and light contributions.
+     */
+    var shiftX = key.z ^ 0x94d32ad1u;
+    var shiftY = key.z ^ 0xe41c6a07u;
+    let shifts = vec2u(PathPermuteu1_(&shiftX), PathPermuteu1_(&shiftY));
+    var visible = 0u;
+    for (var i = 0u; i < count; i++) {
+        let index = key.w * count + i;
+        let bits = reverseBits(vec2u(index * 0x9e3779b9u, PascalCoordinate(index)) + shifts);
+        let polar = pathDiskPolar(vec2f(bits >> vec2u(8u)) * 0x1p-23f - 1.0);
+        let disk = polar.x * vec2f(cos(polar.y), sin(polar.y));
+        let normalWeight = sqrt(max(0.0, 1.0 - dot(disk, disk)));
+        let direction = tangent * disk.x + bitangent * disk.y + axis * normalWeight;
+        let ray = TraceRay(vec4f(hit.position, nearDistance), vec4f(direction, radius));
+        let blocker = pathTraceTriangles(ray, key.x, key.y, owner, kProbeVisibility);
+        visible += select(0u, 1u, blocker.primitiveIndex == 0xffffffffu);
+    }
+    return f32(visible) / f32(count);
+}
+
+/**
+ * @brief Interpolate a probe normal without orienting it toward the probe.
+ * @param face Selected triangle with a world-space geometric normal.
+ * @param hit Barycentric position on the selected triangle.
+ * @return Smooth world normal or the geometric fallback on a flat surface.
+ */
+fn pathProbeNormal(face: PathFace, hit: TraceHit) -> vec3f {
+    let ids = face.verticesAndMaterial.xyz;
+    let weights = vec3f(1.0 - hit.u - hit.v, hit.u, hit.v);
+    let blended = normalRow(ids.x).xyz * weights.x + normalRow(ids.y).xyz * weights.y +
+                  normalRow(ids.z).xyz * weights.z;
+    var squared = dot(blended, blended);
+    if squared > 0.0 && PathIsFinitef1_(&squared) {
+        return blended * inverseSqrt(squared);
+    }
+    return bitcast<vec4f>(face.geometricBits).xyz;
+}
+
+/**
+ * @brief Invert the radial probability integral of the cubic disk profile.
+ * @param u Uniform input in the half-open unit interval.
+ * @return A radius relative to the sphere radius.
+ */
+fn pathBevelRadius(u: f32) -> f32 {
+    var x = 0.25;
+    for (var iteration = 0u; iteration < 10u; iteration++) {
+        let residual = x * x * (10.0 + x * (-20.0 + x * (15.0 - 4.0 * x))) - u;
+        let t = 1.0 - x;
+        let derivative = 20.0 * x * t * t * t;
+        if abs(residual) < 1e-6 || derivative == 0.0 {
+            break;
+        }
+        x = saturate(x - residual / derivative);
+    }
+    return x;
+}
+
+/**
+ * @brief Integrate one local chord with a uniform reservoir of up to four crossings.
+ * @param ray Full chord through the sphere, including the receiver triangle.
+ * @param point Current surface position.
+ * @param radius World-space sphere radius.
+ * @param disk Projected distance to the chord.
+ * @param basis Axis of the chord and the two axes spanning its disk.
+ * @param probabilities Selection probabilities in that same order.
+ * @param table Object placement lookup in the existing scene attributes.
+ * @param owner First draw belonging to the receiver's placement.
+ * @param state Private reservoir random sequence across all chords of this query.
+ * @return Sum of weighted world normals before orientation to the receiver.
+ */
+fn pathBevelChord(ray: TraceRay, point: vec3f, radius: f32, disk: f32, basis: mat3x3f,
+                  probabilities: vec3f, table: u32, owner: f32,
+                  state: ptr<function, u32>) -> vec3f {
+    let inverse = vec3f(1) / ray.direction.xyz;
+    let empty = TraceHit(ray.direction.w, 0, 0, 0xffffffffu);
+    var retained: array<TraceHit, 4>;
+    var total = 0u;
+    var cursor = 0u;
+    while cursor < dispatch.tile.w {
+        let node = unnamed.nodes[cursor];
+        if !pathIntersectsBounds(node, ray, inverse, ray.direction.w) {
+            cursor = bitcast<u32>(node.low.w);
+            continue;
+        }
+        cursor++;
+        let id = bitcast<u32>(node.high.w);
+        if id == 0xffffffffu || pathInstance(table, id) != owner {
+            continue;
+        }
+
+        /*
+         * Never shorten the segment. Incident faces meeting at a shared
+         * edge count only once when their intersection parameters coincide.
+         */
+        let hit = pathTriangleHit(ray, id, empty, kProbeClosest);
+        if hit.primitiveIndex == 0xffffffffu {
+            continue;
+        }
+        var duplicate = false;
+        for (var j = 0u; j < min(total, 4u); j++) {
+            if retained[j].distance == hit.distance {
+                duplicate = true;
+                break;
+            }
+        }
+        if duplicate {
+            continue;
+        }
+        var slot = total;
+        total++;
+        if slot >= 4u {
+            *state = 1664525u * (*state) + 1013904223u;
+            slot = (*state) % total;
+        }
+        if slot < 4u {
+            retained[slot] = hit;
+        }
+    }
+
+    /*
+     * The power heuristic needs all three projected densities. Its sampled
+     * component cancels once against the proposal. The ratio of cubic kernels
+     * cancels their common radius normalization as well.
+     */
+    let correction = max(1.0, f32(total) * 0.25);
+    var sum = vec3f(0);
+    for (var j = 0u; j < min(total, 4u); j++) {
+        let hit = retained[j];
+        var triangle = hit.primitiveIndex;
+        let face = PathLoadFaceu1_(&triangle);
+        let geometric = bitcast<vec4f>(face.geometricBits).xyz;
+        let density = probabilities * abs(geometric * basis);
+        let denominator = dot(density, density);
+        if !(denominator > 0.0) {
+            continue;
+        }
+        let position = ray.origin.xyz + ray.direction.xyz * hit.distance;
+        let ratio = max(0.0, radius - distance(position, point)) / (radius - disk);
+        let weight = (density.x / denominator) * correction * (ratio * ratio * ratio);
+        sum += weight * pathProbeNormal(face, hit);
+    }
+    return sum;
+}
+
+/**
+ * @brief Estimate a bevel normal without consuming samples from the main path stream.
+ * @param group Receiver or sampled emitter, including the cached vector and probe key.
+ * @param radius Radius of the neighborhood in world space.
+ * @param count Number of independent disk samples.
+ * @return Signed world normal or the incoming shading normal for a degenerate estimate.
+ */
+fn pathBevel(group: ptr<function, ClosureGroup>, radius: f32, count: u32) -> vec3f {
+    let cached = (*group).bevelSamples;
+    let hit = (*group).hit;
+    if cached < 0 || count == 0u || !(radius > 0.0 && radius <= pathRayLimit) {
+        return hit.normal;
+    }
+    if cached == i32(count) && (*group).bevelNormalRadius.w == radius {
+        return (*group).bevelNormalRadius.xyz;
+    }
+    let key = (*group).occlusionKey;
+    let owner = pathInstance(key.y, key.x);
+    let n = hit.geometric;
+    let diagonal = select(vec3f(1), vec3f(-1, 1, 1), all(n == n.xxx));
+    let tangent = normalize(cross(diagonal, n));
+    let bitangent = cross(n, tangent);
+    var shiftX = key.z ^ 0x64c6a40eu;
+    var shiftY = key.z ^ 0xd1b54a35u;
+    var initial = key.z ^ key.w ^ 0x92d68ca2u;
+    var state = PathPermuteu1_(&initial);
+    let shifts = vec2u(PathPermuteu1_(&shiftX), PathPermuteu1_(&shiftY));
+    let first = key.w * count;
+    var sum = vec3f(0);
+    for (var i = 0u; i < count; i++) {
+        let index = first + i;
+        let bits = reverseBits(vec2u(index * 0x9e3779b9u, PascalCoordinate(index)) + shifts);
+        let uv = vec2f(bits >> vec2u(8u)) * 0x1p-24f;
+
+        /*
+         * Give half of the probability to the geometric normal and split
+         * the remainder equally. Remap the selected interval onto a full turn.
+         */
+        var phase = uv.x * 2.0;
+        var basis = mat3x3f(n, tangent, bitangent);
+        var probabilities = vec3f(0.5, 0.25, 0.25);
+        if uv.x >= 0.75 {
+            phase = (uv.x - 0.75) * 4.0;
+            basis = mat3x3f(bitangent, tangent, n);
+            probabilities = vec3f(0.25, 0.25, 0.5);
+        } else if uv.x >= 0.5 {
+            phase = (uv.x - 0.5) * 4.0;
+            basis = mat3x3f(tangent, n, bitangent);
+            probabilities = vec3f(0.25, 0.5, 0.25);
+        }
+        let disk = radius * pathBevelRadius(uv.y);
+        let height = sqrt(max(0.0, radius * radius - disk * disk));
+        if !(disk < radius && height > 0.0 && height <= pathRayLimit) {
+            continue;
+        }
+        let angle = 6.28318530718 * phase;
+        let lateral = basis[1] * (disk * cos(angle)) + basis[2] * (disk * sin(angle));
+        let origin = hit.position + basis[0] * height + lateral;
+        let chord = TraceRay(vec4f(origin, 0), vec4f(-basis[0], 2.0 * height));
+        sum += pathBevelChord(chord, hit.position, radius, disk, basis, probabilities,
+                              key.y, owner, &state);
+    }
+    var squared = dot(sum, sum);
+    var normal = hit.normal;
+    if squared > 0.0 && PathIsFinitef1_(&squared) {
+        normal = sum * (select(-1.0, 1.0, hit.front) * inverseSqrt(squared));
+    }
+    (*group).bevelNormalRadius = vec4f(normal, radius);
+    (*group).bevelSamples = i32(count);
+    return normal;
+}
+
+/**
+ * @brief Read a scalar from a closest-hit query without recursively shading its material.
+ * @param group Current receiver or emitter, including its private query cache.
+ * @param key Origin and direction with the object restriction and maximum parameter in W.
+ * @param socket Hit, self-hit, distance or one normal component.
+ * @return The selected result. A miss preserves the requested distance only.
+ */
+fn pathRaycast(group: ptr<function, ClosureGroup>, key: TraceRay, socket: u32) -> f32 {
+    let limit = key.direction.w;
+    let fallback = select(0.0, limit, socket == 2u);
+    let origin = key.origin.xyz;
+    let direction = key.direction.xyz;
+    if !(limit > 0.0) || all(direction == vec3f(0)) ||
+       !all(abs(origin) <= vec3f(pathRayLimit)) || !all(abs(direction) <= vec3f(pathRayLimit)) {
+        return fallback;
+    }
+
+    /*
+     * Repeated normal, position and distance reads share the closest triangle.
+     * An explicitly displaced origin may intersect the shading primitive.
+     */
+    let context = (*group).occlusionKey;
+    let previous = (*group).castKey;
+    if any(previous.origin != key.origin) || any(previous.direction != key.direction) {
+        let exclude = select(0xffffffffu, context.x, all(origin == (*group).hit.position));
+        var owner = -1.0;
+        if key.origin.w != 0.0 {
+            owner = pathInstance(context.y, context.x);
+        }
+        let segment = TraceRay(vec4f(origin, 0.0), key.direction);
+        (*group).castHit = pathTraceTriangles(segment, exclude, context.y, owner, kProbeClosest);
+        (*group).castKey = key;
+    }
+    let hit = (*group).castHit;
+    if hit.primitiveIndex == 0xffffffffu {
+        return fallback;
+    }
+    if socket == 0u {
+        return 1.0;
+    }
+    if socket == 1u {
+        let source = pathInstance(context.y, context.x);
+        return select(0.0, 1.0, pathInstance(context.y, hit.primitiveIndex) == source);
+    }
+    if socket == 2u {
+        return hit.distance;
+    }
+
+    /*
+     * Orient the unperturbed interpolated normal with the geometric face.
+     * No material texture, normal perturbation or lighting is evaluated here.
+     */
+    var triangle = hit.primitiveIndex;
+    let face = PathLoadFaceu1_(&triangle);
+    let geometric = bitcast<vec4f>(face.geometricBits).xyz;
+    let normal = pathProbeNormal(face, hit);
+    return select(normal, -normal, dot(geometric, direction) > 0.0)[socket - 3u];
+}
+
+/**
  * @brief Execute validated scalar instructions attached to one path hit.
- * @param address First attribute row for this socket.
+ * @param address First attribute row for this socket or the joined program.
  * @param size Instruction count from the material compiler.
  * @param cosine Projected shading direction.
- * @param hit Interpolation data and incoming path state.
- * @return Three channel values or a broadcast scalar.
+ * @param group Interpolation data, incoming path state and live joint outputs.
+ * @param retain Publish all register values for the subsequent closure visits.
+ * @return Three channel values or a broadcast scalar. Joined programs use the lanes directly.
  */
-fn pathRunMaterial(address: u32, size: u32, cosine: f32, hit: ClosureHit) -> vec3f {
+fn pathRunMaterial(address: u32, size: u32, cosine: f32,
+                   group: ptr<function, ClosureGroup>, retain: bool) -> vec3f {
+    /*
+     * Keep dynamic indexing local to the interpreter. Transient writes in a
+     * standalone channel never escape into the longer-lived closure group.
+     */
+    var lanes: array<f32, 16>;
+    let hit = (*group).hit;
     let radius = hit.travel;
     let entering = hit.front;
     let events = hit.events;
-    var values: array<f32, 16>;
     var outputValue = 0.0;
     var index = address;
+
+    /*
+     * Descriptor addresses fit in 24 bits. Tag explicit coordinates in the
+     * cache key so a mesh sample can never satisfy a computed position.
+     */
+    var lastDescriptor = 0u;
+    var lastUv: vec2f;
+    var rgba: vec4f;
+    /*
+     * Raycast staging rows consume regular operands without overwriting
+     * scalar lanes that remain live for the rest of the program.
+     */
+    var castOrigin: vec3f;
+    var castDirection: vec3f;
     for (var i = 0u; i < min(512u, size); i++) {
         let data = PathLoadAttributeu1_(&index);
         index++;
@@ -2452,11 +3028,32 @@ fn pathRunMaterial(address: u32, size: u32, cosine: f32, hit: ClosureHit) -> vec
         let kind = bits & 63u;
         var a = data.y;
         var b = data.z;
-        if (bits & 64u) != 0u { a = values[u32(data.y)]; }
-        if (bits & 128u) != 0u { b = values[u32(data.z)]; }
+        if (bits & 64u) != 0u { a = lanes[u32(data.y)]; }
+        if (bits & 128u) != 0u { b = lanes[u32(data.z)]; }
         var c = data.w;
-        if (bits & 256u) != 0u { c = values[u32(data.w)]; }
+        if (bits & 256u) != 0u { c = lanes[u32(data.w)]; }
         switch kind {
+            case 0u: { outputValue = pathEncodeNormal(vec3f(a, b, c)); }
+            case 52u: {
+                if (bits & 512u) != 0u {
+                    if (bits >> 10u) == 0u {
+                        castOrigin = vec3f(a, b, c);
+                    } else {
+                        castDirection = vec3f(a, b, c);
+                    }
+                    continue;
+                }
+                let key = TraceRay(vec4f(castOrigin, c), vec4f(castDirection, a));
+                outputValue = pathRaycast(group, key, u32(b));
+            }
+            case 63u: {
+                let settings = u32(b);
+                if (settings & 1024u) != 0u {
+                    outputValue = pathBevel(group, a, settings & 255u)[u32(c)];
+                } else {
+                    outputValue = pathAmbientOcclusion(hit, (*group).occlusionKey, a, settings, c);
+                }
+            }
             case 1u, 2u, 3u: {
                 outputValue = a;
                 if radius < pathRayLimit {
@@ -2555,9 +3152,39 @@ fn pathRunMaterial(address: u32, size: u32, cosine: f32, hit: ClosureHit) -> vec
             }
             case 41u: { outputValue = sinh(a); }
             case 42u: { outputValue = cosh(a); }
-            case 43u: { outputValue = tanh(a); }
+            case 43u: { outputValue = tanh(clamp(a, -10.0, 10.0)); }
             case 44u: { outputValue = radians(a); }
             case 45u: { outputValue = degrees(a); }
+
+            /*
+             * Branch before pow to keep signed inputs outside its evaluation domain.
+             * Hue remains in sixths of a turn until the graph adds its offset.
+             */
+            case 53u: {
+                outputValue = a;
+                if b == 0.0 {
+                    outputValue = 1.0;
+                } else if a > 0.0 {
+                    outputValue = pow(a, b);
+                }
+            }
+            case 54u: {
+                let peak = max(a, max(b, c));
+                let span = peak - min(a, min(b, c));
+                outputValue = 0.0;
+                if span != 0.0 {
+                    let base = select(select(4.0, 2.0, peak == b), 0.0, peak == a);
+                    let delta = select(select(a - b, c - a, peak == b), b - c, peak == a);
+                    outputValue = base + delta / span;
+                }
+            }
+
+            /*
+             * Bound the phase weights before applying scene-linear chroma and gray.
+             */
+            case 55u: { outputValue = saturate(abs(a - 3.0) - 1.0) * b + c; }
+            case 56u: { outputValue = saturate(2.0 - abs(a - 2.0)) * b + c; }
+            case 57u: { outputValue = saturate(2.0 - abs(a - 4.0)) * b + c; }
             case 46u: { return vec3f(a,b,c); }
             case 50u: {
                 let lane = u32(a) % 3u;
@@ -2622,8 +3249,41 @@ fn pathRunMaterial(address: u32, size: u32, cosine: f32, hit: ClosureHit) -> vec
                     outputValue = hit.camera[u32(a)] / max(distanceToEye, 1e-30);
                 }
             }
-            case 48u: {
-                outputValue = pathTexture(u32(a), hit).r;
+            case 48u, 58u, 59u, 60u, 61u, 62u: {
+                let block = u32(a);
+                if kind == 58u && (bits & 512u) != 0u {
+                    /*
+                     * Keep the UV cache and the four result lanes available to ordinary reads.
+                     */
+                    outputValue = pathIesIntensity(block, b, c);
+                    break;
+                }
+                let fromGraph = kind != 48u;
+                let key = select(block, block | 0x80000000u, fromGraph);
+                var uv = vec2f(b, c);
+                if key != lastDescriptor || (fromGraph && any(uv != lastUv)) {
+                    let header = normalRow(block);
+                    if !fromGraph {
+                        uv = pathImageCoordinates(block, u32(header.z), hit.ids, hit.bary);
+                    }
+                    rgba = pathImageFilter(block, header, uv, fromGraph);
+                    lastDescriptor = key;
+                    lastUv = uv;
+                }
+                /*
+                 * A fused RGBA read may reuse a source UV lane. Both coordinates
+                 * and the filtered texel are complete before any lane changes.
+                 */
+                if kind == 62u {
+                    let dst = bits >> 10u;
+                    lanes[dst] = rgba.r;
+                    lanes[dst + 1u] = rgba.g;
+                    lanes[dst + 2u] = rgba.b;
+                    lanes[dst + 3u] = rgba.a;
+                    continue;
+                }
+                let channel = select(b, f32(kind) - 58.0, fromGraph);
+                outputValue = rgba[u32(channel)];
             }
             case 47u: {
                 let socket = u32(a);
@@ -2631,20 +3291,24 @@ fn pathRunMaterial(address: u32, size: u32, cosine: f32, hit: ClosureHit) -> vec
                     case 8u: { outputValue = radius; }
                     case 9u: {
                         let endpoint = select(0u, 1u, (events.x & 258u) != 0u);
-                        outputValue = f32(events.y + events.z + events.w + endpoint);
+                        let depth = (events.w & 65535u) + (events.w >> 16u);
+                        outputValue = f32(events.y + events.z + depth + endpoint);
                     }
                     case 10u: { outputValue = f32(events.y); }
                     case 11u: { outputValue = f32(events.z); }
-                    case 12u: { outputValue = f32(events.x >> 9u); }
-                    case 13u: { outputValue = f32(events.w); }
-                    case 14u: { outputValue = 0.0; }
+                    case 12u: { outputValue = f32((events.x >> 9u) & kTransparentMask); }
+                    case 13u: { outputValue = f32(events.w & 65535u); }
+                    case 14u: { outputValue = f32(events.x >> kPortalShift); }
                     default: { outputValue = f32((events.x >> socket) & 1u); }
                 }
             }
             default: { return vec3f(0); }
         }
         if (bits & 512u) != 0u { outputValue = saturate(outputValue); }
-        values[bits >> 10u] = outputValue;
+        lanes[bits >> 10u] = outputValue;
+    }
+    if retain {
+        (*group).lanes = lanes;
     }
     return vec3f(outputValue);
 }
@@ -2653,10 +3317,11 @@ fn pathRunMaterial(address: u32, size: u32, cosine: f32, hit: ClosureHit) -> vec
  * @brief Resolve one optional response from the draw's extended material rows.
  * @param offset Attribute address of the curve header.
  * @param normal Oriented surface normal.
- * @param hit Incident view and path state at the shading point.
+ * @param group Incident frame and retained results of the joined program.
  * @return Linear weight with unit fallback.
  */
-fn pathViewWeight(offset: u32, normal: vec3f, hit: ClosureHit) -> vec3f {
+fn pathViewWeight(offset: u32, normal: vec3f, group: ptr<function, ClosureGroup>) -> vec3f {
+    let hit = (*group).hit;
     let exterior = hit.front;
     let view = hit.view;
     let rayLength = hit.travel;
@@ -2669,11 +3334,21 @@ fn pathViewWeight(offset: u32, normal: vec3f, hit: ClosureHit) -> vec3f {
     let low = PathLoadAttributeu1_(&index);
     index += 1u;
     let high = PathLoadAttributeu1_(&index).rgb;
-    if curve.w == -0.5 || curve.w == -0.25 {
+    if curve.w == -0.5 || curve.w == -0.25 || curve.w == -0.375 {
         var intensity = curve.z;
-        if curve.w == -0.25 {
-            let tint = pathRunMaterial(offset + u32(curve.x), u32(curve.y),
-                                        abs(dot(normal, view)), hit);
+        if curve.w != -0.5 {
+            /*
+             * The joined program retains raw socket values. Apply the same
+             * endpoint interpolation and clamp rules as a standalone socket.
+             */
+            var tint: vec3f;
+            if curve.w == -0.375 {
+                let ids = vec3u(curve.xyz);
+                tint = vec3f((*group).lanes[ids.x], (*group).lanes[ids.y], (*group).lanes[ids.z]);
+            } else {
+                tint = pathRunMaterial(offset + u32(curve.x), u32(curve.y),
+                                       abs(dot(normal, view)), group, false);
+            }
             if low.w == 0 { return tint; }
             intensity = tint.x;
         } else if rayLength < pathRayLimit {
@@ -2762,11 +3437,12 @@ fn pathReadTangent(hit: ClosureHit, p: u32, n: vec3f) -> vec4f {
 
 /**
  * @brief Read a single BSDF and its emission in the shared hit frame.
- * @param hit Unperturbed geometry and incident path.
+ * @param group Unperturbed geometry, incident path and current material registers.
  * @param source Five material vectors for this leaf.
  * @return Local surface before GGX preparation.
  */
-fn pathReadLeaf(hit: ClosureHit, source: PathMaterial) -> PathSurface {
+fn pathReadLeaf(group: ptr<function, ClosureGroup>, source: PathMaterial) -> PathSurface {
+    let hit = (*group).hit;
     var normal = hit.normal;
     var relief = vec4f(0, 0, 0, -1);
     var emission = vec4f(0);
@@ -2776,9 +3452,12 @@ fn pathReadLeaf(hit: ClosureHit, source: PathMaterial) -> PathSurface {
     var optical = source.transmissionIorThin;
     let flags = u32(source.coverageFlagsModel.z);
     var tangentWidth = vec4f(0);
+    var absorption = source.absorption.xyz;
+    var diffuseWidth = select(absorption.z, 0f, optical.x > 0);
     var extra = u32(source.absorption.w);
     if extra != 0u {
         let maps = normalRow(extra);
+        var diffuseGain = 1.0;
         var gains = vec2f(1);
         if maps.x != 0 {
             normal = mappedNormal(extra, hit.ids, hit.bary, hit.normal, hit.front);
@@ -2797,23 +3476,114 @@ fn pathReadLeaf(hit: ClosureHit, source: PathMaterial) -> PathSurface {
         }
         var ids = hit.ids;
         var bary = hit.bary;
-        let tangentRecord = u32(normalRow(extra+3u).w);
-        if tangentRecord != 0u { tangentWidth = pathReadTangent(hit, tangentRecord, normal); }
         emission = PathEmissionu1vu3vf3_(&extra, &ids, &bary);
         if (flags & 16u) != 0u {
-            let base = pathViewWeight(extra + 6u, normal, hit);
-            let glow = pathViewWeight(extra + 9u, normal, hit);
-            gains.x *= pathViewWeight(extra + 12u, normal, hit).x;
-            gains.y *= pathViewWeight(extra + 15u, normal, hit).x;
+            let base = pathViewWeight(extra + 6u, normal, group);
+            let glow = pathViewWeight(extra + 9u, normal, group);
+            let width = pathViewWeight(extra + 12u, normal, group);
+            let metal = pathViewWeight(extra + 15u, normal, group);
+            if kind == f32(kRayPortal) {
+                /*
+                 * These two slots carry signed world position and direction.
+                 * Keep all components until the selected portal spawns a ray.
+                 */
+                specular = vec4f(specular.xyz * width, specular.w);
+                absorption *= metal;
+            } else {
+                gains.x *= width.x;
+                gains.y *= metal.x;
+                diffuseGain = width.y;
+                /*
+                 * The signed normal program starts after four three-row
+                 * headers. A shared response has a zero count. All earlier
+                 * channel computations keep the original incidence angle.
+                 */
+                let normalRows = normalRow(extra + 8u).w;
+                if normalRows > 0.0 {
+                    let cosine = abs(dot(hit.normal, hit.view));
+                    let authored = pathRunMaterial(extra + 18u, u32(normalRows), cosine, group, false);
+                    var squared = dot(authored, authored);
+                    if squared > 0.0 && PathIsFinitef1_(&squared) &&
+                       dot(authored, hit.geometric) > 0.0 && dot(authored, hit.view) > 0.0 {
+                        normal = authored * inverseSqrt(squared);
+                        /*
+                         * Store the unperturbed normal with its GGX masking width
+                         * for the diffuse lighting and continuation evaluations.
+                         */
+                        let cosineDeviation = dot(hit.normal, normal);
+                        if cosineDeviation < 1.0 {
+                            let width = 1.0 / max(cosineDeviation * cosineDeviation, 1e-20) - 1.0;
+                            relief = vec4f(hit.normal, saturate(0.125 * width));
+                        }
+                    }
+                }
+            }
             emission = vec4f(emission.xyz * glow, emission.w);
             color = vec4f(color.rgb * base, color.w);
         }
-        color.w = clamp(color.w * gains.x, select(0.015, 0.0, kind >= 6), 1);
-        if kind == 6 || kind == 7 {
+        /*
+         * Orthogonalize the anisotropic direction against the final BSDF normal.
+         */
+        let tangentRecord = u32(normalRow(extra + 3u).w);
+        if tangentRecord != 0u {
+            tangentWidth = pathReadTangent(hit, tangentRecord, normal);
+        }
+        let glass = (flags & 96u) == 96u;
+
+        /*
+         * A standalone diffuse closure has no GGX width. The green channel
+         * and roughness program control its angular spread down to zero.
+         */
+        let opaque = optical.x == 0;
+        if kind == 1 || kind == 2 {
+            let field = u32(normalRow(extra + 4u).w);
+            let width = normalRow(extra + 5u).w;
+            var spread = select(select(1f, diffuseGain, width < 0), gains.x, kind == 1);
+            if field != 0u {
+                spread *= pathTexture(field, hit).r;
+            }
+            diffuseWidth = saturate(abs(width) * spread);
+        }
+        if kind != 1 || !opaque {
+            color.w = clamp(color.w * gains.x, select(0.015, 0.0, kind >= 6 || glass), 1);
+        }
+        if glass || kind == 6 || kind == 7 {
             optical.y = max(1e-5, optical.y * gains.y);
         } else {
             specular.w = saturate(specular.w * gains.y);
         }
+    }
+    /*
+     * Resolve metal before the transmission branch. At an entirely
+     * metallic hit, clear unused extinction so it cannot become a coat.
+     */
+    if optical.x > 0 {
+        let metal = specular.w;
+        optical.x *= 1 - metal;
+        if metal >= 1 {
+            absorption = vec3f(0);
+        } else if metal > 0 && (flags & 96u) == 64u {
+            specular.w = metal / max(metal, 1 - optical.x);
+        }
+    }
+    /*
+     * Decode a bilinear 32 by 32 footprint from the end of the normal
+     * records. Only microfiber materials reference this region.
+     */
+    if kind == 11 {
+        let point = 31.0 * vec2f(saturate(dot(normal, hit.view)), max(0.001, color.w));
+        let cell = min(vec2u(point), vec2u(30));
+        let blend = point - vec2f(cell);
+        let index = u32(specular.x) + 32u * cell.y + cell.x;
+        let low = mix(normalRow(index), normalRow(index + 1u), blend.x);
+        let high = mix(normalRow(index + 32u), normalRow(index + 33u), blend.x);
+        let coeff = mix(low.xyz, high.xyz, blend.y);
+        let valid = coeff.x >= 1e-5 && coeff.z >= 1e-5;
+        specular = select(vec4f(0), vec4f(coeff, 0), valid);
+        color = vec4f(color.rgb * specular.z, color.w);
+    } else if kind == 12 {
+        let sigma = max(color.w, 0.01);
+        specular.x = 1.0 / (sigma * sigma);
     }
     if kind == 8 || kind == 9 {
         let core = 1.570796327 * clamp(color.w, 1e-5, 1);
@@ -2826,9 +3596,10 @@ fn pathReadLeaf(hit: ClosureHit, source: PathMaterial) -> PathSurface {
         tint *= pathTexture(u32(optical.w), hit).xyz;
     }
     return PathSurface(hit.position, normal, hit.geometric, max(color.xyz * tint, vec3f(0)),
-                       specular.xyz, color.w, specular.w, u32(source.coverageFlagsModel.w),
-                       source.absorption.xyz, optical.x, optical.y, (optical.z > 0), (optical.z < 0),
-                       hit.front, vec3f(1), emission, relief, tangentWidth, flags >> 5u, vec4f(0,0,0,1), vec4f(1));
+                       specular.xyz, color.w, specular.w, select(u32(kind), 1u, kind == 10),
+                       absorption, optical.x, diffuseWidth, optical.y, (optical.z > 0), (optical.z < 0),
+                       hit.front, vec3f(1), emission, relief, tangentWidth, flags >> 5u, vec4f(0,0,0,1), vec4f(1),
+                       vec3f(1), vec3f(0));
 }
 
 /**
@@ -2839,22 +3610,35 @@ fn pathReadLeaf(hit: ClosureHit, source: PathMaterial) -> PathSurface {
  */
 fn pathClosureWeight(group: ptr<function, ClosureGroup>, i: u32) -> f32 {
     let entry = normalRow((*group).header + 6u + i);
+    if entry.w > 0 {
+        return (*group).lanes[u32(entry.w) - 1u];
+    }
     if entry.z == 0 {
         return entry.x;
     }
     let hit = (*group).hit;
     return pathRunMaterial((*group).header + u32(entry.y), u32(entry.z),
-                           abs(dot(hit.normal, hit.view)), hit).x;
+                           abs(dot(hit.normal, hit.view)), group, false).x;
 }
 
 /**
- * @brief Weight the sampling distribution by average spectral energy.
+ * @brief Weight a scattering proposal by average spectral energy.
  * @param leaf Fully mapped scattering component.
- * @return Importance per unit graph weight, retaining dielectric reflections on black paint.
+ * @param weight Accumulated Add or Mix coefficient, or one for a standalone leaf.
+ * @return Selection mass, retaining dielectric reflections on black paint.
  */
-fn pathImportance(leaf: PathSurface) -> f32 {
+fn pathImportance(leaf: PathSurface, weight: f32) -> f32 {
+    if leaf.model == kRayPortal {
+        /*
+         * The portal cutoff applies to the weighted tint. Use the same
+         * threshold during accumulation and selection to avoid lost mass.
+         */
+        let tint = leaf.color * weight;
+        let mass = (tint.x + tint.y + tint.z) / 3.0;
+        return select(0.0, mass, mass >= 1e-5);
+    }
     let mean = (leaf.color.x + leaf.color.y + leaf.color.z) / 3.0;
-    return select(mean, max(mean, 0.05), (leaf.scattering & 3u) == 2u);
+    return weight * select(mean, max(mean, 0.05), (leaf.scattering & 3u) == 2u);
 }
 
 /**
@@ -2893,24 +3677,32 @@ fn pathAmbientLeaf(view: ptr<function, PathView>, leaf: PathSurface) -> vec3f {
  * @param view Scene lighting data and roughness filter controls.
  * @param minimumPdf Minimum path density through the previous vertex.
  * @param endpoint Skip receiver lighting at a sampled emitter.
+ * @param footprint Projected ray width for geometry operations at this endpoint.
+ * @param probeKey Owner table address, scrambled pixel seed and absolute sample.
  * @param group Output context for direct evaluation and continuation sampling.
  * @return A prepared single surface or the aggregate with the root emitter density.
  */
 fn pathGather(ray: TraceRay, hit: TraceHit, events: vec4u, view: ptr<function, PathView>,
-              minimumPdf: f32, endpoint: bool, footprint: f32, group: ptr<function, ClosureGroup>) -> PathSurface {
+              minimumPdf: f32, endpoint: bool, footprint: f32, probeKey: vec3u,
+              group: ptr<function, ClosureGroup>) -> PathSurface {
     var triangle = hit.primitiveIndex;
     let face = PathLoadFaceu1_(&triangle);
     var rootIndex = face.verticesAndMaterial.w;
     let root = PathLoadMaterialu1_(&rootIndex);
     let point = pathFrame(ray, hit, face, u32(root.coverageFlagsModel.z), events, view, footprint);
     (*group).hit = point;
+    (*group).occlusionKey = vec4u(triangle, probeKey);
+    (*group).bevelSamples = select(0, -1, minimumPdf < 8.0);
+    (*group).holdout = select(0.0, 1.0, root.coverageFlagsModel.w == 10);
     let filterScale = (*view).gradient[0].w;
     if !endpoint && minimumPdf < filterScale {
         (*group).roughnessFloor = sqrt(0.5 * sqrt(1 - minimumPdf / filterScale));
     }
-    var result = pathReadLeaf(point, root);
+    var result = pathReadLeaf(group, root);
     if result.model != 4u {
-        if !endpoint {
+        if result.model == kRayPortal {
+            (*group).hasPortal = pathImportance(result, 1.0) > 0.0;
+        } else if !endpoint {
             pathPrepareLeaf(&result, group);
             (*group).ambient = pathAmbientLeaf(view, result);
         }
@@ -2918,10 +3710,19 @@ fn pathGather(ray: TraceRay, hit: TraceHit, events: vec4u, view: ptr<function, P
     }
 
     let header = u32(root.absorption.w);
-    let range = vec2u(normalRow(header + 3u).xy);
+    let range = vec3u(normalRow(header + 3u).xyz);
     (*group).header = header;
     (*group).first = range.x;
     (*group).count = range.y;
+
+    /*
+     * The shared code follows the weight directory. Resolve this hit once in
+     * the unperturbed frame, before any branch can affect its own normal.
+     */
+    if range.z != 0u {
+        let incident = abs(dot(point.normal, point.view));
+        _ = pathRunMaterial(header + 6u + range.y, range.z, incident, group, true);
+    }
     var energy = vec3f(0);
     for (var i = 0u; i < range.y; i++) {
         let weight = pathClosureWeight(group, i);
@@ -2929,15 +3730,252 @@ fn pathGather(ray: TraceRay, hit: TraceHit, events: vec4u, view: ptr<function, P
             continue;
         }
         var index = range.x + i;
-        let leaf = pathReadLeaf(point, PathLoadMaterialu1_(&index));
+        let source = PathLoadMaterialu1_(&index);
+        if source.coverageFlagsModel.w == 10 {
+            (*group).holdout += weight;
+            continue;
+        }
+        let leaf = pathReadLeaf(group, source);
         energy += weight * leaf.emission.xyz;
         if !endpoint {
-            (*group).mass += weight * pathImportance(leaf);
-            (*group).ambient += weight * pathAmbientLeaf(view, leaf);
+            let mass = pathImportance(leaf, weight);
+            (*group).mass += mass;
+            if leaf.model == kRayPortal {
+                (*group).hasPortal = (*group).hasPortal || mass > 0.0;
+            } else {
+                (*group).ambient += weight * pathAmbientLeaf(view, leaf);
+            }
         }
     }
     result.emission = vec4f(energy, result.emission.w);
     return result;
+}
+
+/**
+ * @brief Recover the complete angular distribution at a medium collision.
+ * @param owners XOR of contributing material indices and their active count.
+ * @param scattering Current RGB scattering and its weighted HG moment.
+ * @return Single phase descriptor or a reference to the contiguous phase records.
+ */
+fn VolumePhaseDescriptor(owners: vec2u, scattering: vec4f) -> vec4f {
+    /*
+     * Independent overlapping shells retain a single moment approximation.
+     * Absorption-only layers never hide the index of a scattering material.
+     */
+    if owners.y == 1u && owners.x != 0xffffffffu {
+        var index = owners.x;
+        let owner = PathLoadMaterialu1_(&index);
+        if owner.transmissionIorThin.z == -2.0 {
+            return owner.colorRoughness;
+        }
+    }
+    let weight = dot(scattering.xyz, vec3f(1.0 / 3.0));
+    if weight > 0.0 {
+        return vec4f(clamp(scattering.w / weight, -0.999, 0.999), 0, 0, 0);
+    }
+    return vec4f(0);
+}
+
+/**
+ * @brief Select a proposal only when launching a phase continuation.
+ * @param descriptor Complete angular distribution at the current vertex.
+ * @param rng Stream for the scalar mixture selector.
+ * @return The chosen leaf, retaining the last positive entry on rounding overflow.
+ */
+fn SelectVolumeProposal(descriptor: vec4f, rng: ptr<function, u32>) -> vec4f {
+    if descriptor.y != -2.0 {
+        return descriptor;
+    }
+    var selector = PathRandomu1_(rng);
+    var selected = vec4f(0);
+    for (var i = 0u; i < u32(descriptor.z); i++) {
+        var index = u32(descriptor.x) + i;
+        let leaf = PathLoadMaterialu1_(&index);
+        let weight = leaf.specularMetalness.w;
+        if !(weight > 0.0) {
+            continue;
+        }
+        selected = leaf.colorRoughness;
+        if selector < weight {
+            break;
+        }
+        selector -= weight;
+    }
+    return selected;
+}
+
+/**
+ * @brief Evaluate the Fournier-Forand quotient and its derivative together.
+ * @param d Positive scaled squared sine of the half angle.
+ * @param a Exponent of the particle distribution.
+ * @return H(d) and its derivative, with the removable singularity resolved.
+ */
+fn FournierTerms(d: f32, a: f32) -> vec2f {
+    let offset = d - 1.0;
+    if abs(offset) < 0.02 {
+        let second = 0.5 * a * (a - 1.0);
+        let third = second * (a - 2.0) / 3.0;
+        return vec2f(1.0 - a - offset * (second + third * offset),
+                     -second - 2.0 * third * offset);
+    }
+    let power = pow(d, a);
+    let slope = (a * (power / d) * (1.0 - d) + power - 1.0) / (offset * offset);
+    return vec2f((d - power) / offset, slope);
+}
+
+/**
+ * @brief Evaluate a homogeneous phase in the same frame as continuation sampling.
+ * @param incoming Unit direction of propagation towards the collision.
+ * @param outgoing Unit direction towards a light or the next vertex.
+ * @param phase Packed HG, Rayleigh, Draine or Fournier-Forand descriptor.
+ * @return Probability per unit solid angle.
+ */
+fn EvaluatePhaseLeaf(incoming: vec3f, outgoing: vec3f, phase: vec4f) -> f32 {
+    let sphere = 12.566370614359172;
+    if phase.y < 0.0 {
+        let mu = dot(incoming, outgoing);
+        if abs(mu) >= 1.0 || !(phase.z > 0.0) {
+            return 0.0;
+        }
+        let t = 0.5 * (1.0 - mu);
+        let terms = FournierTerms(max(phase.x * t, 0x1p-126f), phase.z);
+        let slope = 1.0 - terms.x + (1.0 - t) * phase.x * terms.y;
+        return max(0.0, slope + 0.25 * phase.w * (3.0 * mu * mu - 1.0)) / sphere;
+    }
+
+    /*
+     * The squared chord retains angular precision near either HG pole.
+     * Draine adjusts the same density by its normalized second moment.
+     */
+    let g = phase.x;
+    let h = abs(g);
+    let difference = incoming - select(outgoing, -outgoing, g < 0.0);
+    let d = (1.0 - h) * (1.0 - h) + h * dot(difference, difference);
+    let hg = ((1.0 - h) * (1.0 + h)) / (sphere * d * sqrt(d));
+    if phase.y == 0.0 {
+        return hg;
+    }
+    let mu = clamp(dot(incoming, outgoing), -1.0, 1.0);
+    let second = (1.0 + 2.0 * g * g) / 3.0;
+    return hg * ((1.0 + phase.y * mu * mu) / (1.0 + phase.y * second));
+}
+
+/**
+ * @brief Evaluate the same scalar phase mixture for direct and continuation MIS.
+ * @param incoming Incident propagation direction at the collision.
+ * @param outgoing Sampled light or continuation direction.
+ * @param descriptor Single phase or the first material index and leaf count.
+ * @return Marginal density per steradian over all phase proposals.
+ */
+fn EvaluatePhase(incoming: vec3f, outgoing: vec3f, descriptor: vec4f) -> f32 {
+    if descriptor.y != -2.0 {
+        return EvaluatePhaseLeaf(incoming, outgoing, descriptor);
+    }
+    /*
+     * The host normalizes each leaf's mean RGB scattering coefficient.
+     * Free flight already accounts for the full spectral scattering, so
+     * all channels share this angular response without further tinting.
+     */
+    var density = 0.0;
+    for (var i = 0u; i < u32(descriptor.z); i++) {
+        var index = u32(descriptor.x) + i;
+        let leaf = PathLoadMaterialu1_(&index);
+        let probability = leaf.specularMetalness.w;
+        if probability > 0.0 {
+            density += probability * EvaluatePhaseLeaf(incoming, outgoing, leaf.colorRoughness);
+        }
+    }
+    return density;
+}
+
+/**
+ * @brief Invert the HG distribution around the preferred pole.
+ * @param h Absolute value of the HG parameter.
+ * @param polar Uniform polar variate.
+ * @return One minus the cosine at the preferred pole.
+ */
+fn HenyeyGreensteinHeight(h: f32, polar: f32) -> f32 {
+    /*
+     * Solve for 1 - cos(theta) to preserve narrow forward lobes. This form
+     * also has the correct uniform limit without a division by g.
+     */
+    let ratio = (1.0 - h) / (1.0 - h + 2.0 * h * polar);
+    return clamp(2.0 * (1.0 - polar) * (1.0 + h * polar) * ratio * ratio, 0.0, 2.0);
+}
+
+/**
+ * @brief Invert the Fournier-Forand CDF on a bounded half-angle interval.
+ * @param phase Precomputed scale, phase tag, exponent and correction term.
+ * @param polar Uniform cumulative probability.
+ * @return Cosine and sine of the sampled scattering angle.
+ */
+fn FournierAngle(phase: vec4f, polar: f32) -> vec2f {
+    /*
+     * Bisect the sine of the half angle to resolve the narrow forward peak
+     * without subtracting nearly equal cosines or dividing by a small PDF.
+     */
+    if !(phase.z > 0.0) {
+        return vec2f(1, 0);
+    }
+    var low = 0.0;
+    var high = 1.0;
+    for (var i = 0u; i < 20u; i++) {
+        let mid = 0.5 * (low + high);
+        let t = mid * mid;
+        let mu = 1.0 - 2.0 * t;
+        let ratio = FournierTerms(max(phase.x * t, 0x1p-126f), phase.z).x;
+        let cdf = t + (1.0 - t) * ratio + 0.125 * phase.w * mu * (1.0 - mu * mu);
+        if cdf < polar {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    let mid = 0.5 * (low + high);
+    let t = mid * mid;
+    return vec2f(1.0 - 2.0 * t, 2.0 * sqrt(t * (1.0 - t)));
+}
+
+/**
+ * @brief Sample the selected phase around the incident propagation axis.
+ * @param incoming Forward ray axis in world coordinates.
+ * @param phase Individual proposal sampled from the angular distribution.
+ * @param angles Coordinates for the polar sample and azimuth.
+ * @param rng Stream for Draine acceptance and replacement polar variates.
+ * @return Unit direction for the subsequent traversal.
+ */
+fn SamplePhase(incoming: vec3f, phase: vec4f, angles: vec2f, rng: ptr<function, u32>) -> vec3f {
+    var polar: vec2f;
+    if phase.y < 0.0 {
+        polar = FournierAngle(phase, angles.x);
+    } else if phase.x == 0.0 && phase.y == 1.0 {
+        let mu = clamp(2.0 * sinh(asinh(4.0 * angles.x - 2.0) / 3.0), -1.0, 1.0);
+        polar = vec2f(mu, sqrt(max(0.0, 1.0 - mu * mu)));
+    } else {
+        let h = abs(phase.x);
+        var t = HenyeyGreensteinHeight(h, angles.x);
+        if phase.y > 0.0 {
+            /*
+             * Draine reweights HG by an even angular factor. Keep the
+             * azimuth fixed across retries. Acceptance averages at least
+             * one third, bounding the probability of reaching the cap.
+             */
+            for (var i = 0u; i < 96u; i++) {
+                let mu = 1.0 - t;
+                let probability = (1.0 + phase.y * mu * mu) / (1.0 + phase.y);
+                if PathRandomu1_(rng) < probability {
+                    break;
+                }
+                t = HenyeyGreensteinHeight(h, PathRandomu1_(rng));
+            }
+        }
+        polar = vec2f(select(1.0 - t, t - 1.0, phase.x < 0.0), sqrt(t * (2.0 - t)));
+    }
+    let azimuth = 6.283185307179586 * angles.y;
+    let reference = select(vec3f(1, 0, 0), vec3f(0, 0, 1), abs(incoming.z) < 0.99);
+    let x = normalize(cross(reference, incoming));
+    return normalize(x * (polar.y * cos(azimuth)) + cross(incoming, x) * (polar.y * sin(azimuth)) +
+                     incoming * polar.x);
 }
 
 /**
@@ -2952,6 +3990,10 @@ fn pathGather(ray: TraceRay, hit: TraceHit, events: vec4u, view: ptr<function, P
 fn pathEvaluateGroup(group: ptr<function, ClosureGroup>, surface: ptr<function, PathSurface>,
                      view: ptr<function, vec3f>, direction: ptr<function, vec3f>,
                      pdf: ptr<function, f32>) -> vec3f {
+    if (*surface).model == kVolumeCollision {
+        *pdf = EvaluatePhase(-(*view), *direction, (*group).volumePhase);
+        return vec3f(*pdf);
+    }
     if (*group).count == 0u {
         return pathEvaluateSingle(surface, view, direction, pdf);
     }
@@ -2963,8 +4005,17 @@ fn pathEvaluateGroup(group: ptr<function, ClosureGroup>, surface: ptr<function, 
             continue;
         }
         var index = (*group).first + i;
-        var leaf = pathReadLeaf((*group).hit, PathLoadMaterialu1_(&index));
-        let mass = weight * pathImportance(leaf);
+        let source = PathLoadMaterialu1_(&index);
+
+        /*
+         * Portals contribute to the proposal denominator only. Their
+         * position and direction programs cannot affect a continuous PDF.
+         */
+        if source.coverageFlagsModel.w == f32(kRayPortal) {
+            continue;
+        }
+        var leaf = pathReadLeaf(group, source);
+        let mass = pathImportance(leaf, weight);
         if mass > 0 {
             pathPrepareLeaf(&leaf, group);
             var density = 0.0;
@@ -2992,8 +4043,8 @@ fn pathPick(group: ptr<function, ClosureGroup>, variates: ptr<function, vec3f>,
             continue;
         }
         var index = (*group).first + i;
-        let leaf = pathReadLeaf((*group).hit, PathLoadMaterialu1_(&index));
-        let probability = weight * pathImportance(leaf) / (*group).mass;
+        let leaf = pathReadLeaf(group, PathLoadMaterialu1_(&index));
+        let probability = pathImportance(leaf, weight) / (*group).mass;
         if probability > 0 {
             *selected = leaf;
             gain = weight / probability;
@@ -3423,262 +4474,379 @@ fn PathRadiance(tilt: vec2<f32>, atlas_2: ptr<function, u32>, metadata: ptr<func
     return (_e347 * _e349);
 }
 
-fn IntersectsBoundsstructTraceNodevf4vf41structTraceRayvf4vf41vf3f1_(node: ptr<function, TraceNode>, ray_2: ptr<function, TraceRay>, inverse: ptr<function, vec3<f32>>, limit_1: ptr<function, f32>) -> bool {
-    var nearDistance: f32;
-    var farDistance: f32;
-    var axis_3: i32;
-    var origin: f32;
-    var direction_5: f32;
-    var lower_1: f32;
-    var upper: f32;
-    var reciprocal: f32;
-    var a_3: f32;
-    var local_31: f32;
-    var b_3: f32;
-    var local_32: f32;
-    var phi_360_: bool;
-
-    let _e149 = (*ray_2).origin[3u];
-    nearDistance = _e149;
-    let _e150 = (*limit_1);
-    farDistance = _e150;
-    axis_3 = 0i;
-    loop {
-        let _e151 = axis_3;
-        if (_e151 < 3i) {
-            let _e153 = axis_3;
-            let _e156 = (*ray_2).origin[_e153];
-            origin = _e156;
-            let _e157 = axis_3;
-            let _e160 = (*ray_2).direction[_e157];
-            direction_5 = _e160;
-            let _e161 = direction_5;
-            if (_e161 == 0f) {
-                let _e163 = origin;
-                let _e164 = axis_3;
-                let _e167 = (*node).low[_e164];
-                let _e168 = (_e163 < _e167);
-                phi_360_ = _e168;
-                if !(_e168) {
-                    let _e170 = origin;
-                    let _e171 = axis_3;
-                    let _e174 = (*node).high[_e171];
-                    phi_360_ = (_e170 > _e174);
-                }
-                let _e177 = phi_360_;
-                if _e177 {
-                    return false;
-                }
-            } else {
-                let _e178 = axis_3;
-                let _e181 = (*node).low[_e178];
-                let _e182 = origin;
-                lower_1 = (_e181 - _e182);
-                let _e184 = axis_3;
-                let _e187 = (*node).high[_e184];
-                let _e188 = origin;
-                upper = (_e187 - _e188);
-                let _e190 = axis_3;
-                let _e192 = (*inverse)[_e190];
-                reciprocal = _e192;
-                let _e193 = reciprocal;
-                if (abs(_e193) <= 300000000000000000000000000000000000000f) {
-                    let _e196 = lower_1;
-                    let _e197 = reciprocal;
-                    local_31 = (_e196 * _e197);
-                } else {
-                    let _e199 = lower_1;
-                    let _e200 = direction_5;
-                    local_31 = (_e199 / _e200);
-                }
-                let _e202 = local_31;
-                a_3 = _e202;
-                let _e203 = reciprocal;
-                if (abs(_e203) <= 300000000000000000000000000000000000000f) {
-                    let _e206 = upper;
-                    let _e207 = reciprocal;
-                    local_32 = (_e206 * _e207);
-                } else {
-                    let _e209 = upper;
-                    let _e210 = direction_5;
-                    local_32 = (_e209 / _e210);
-                }
-                let _e212 = local_32;
-                b_3 = _e212;
-                let _e213 = nearDistance;
-                let _e214 = a_3;
-                let _e215 = b_3;
-                nearDistance = max(_e213, min(_e214, _e215));
-                let _e218 = farDistance;
-                let _e219 = a_3;
-                let _e220 = b_3;
-                farDistance = min(_e218, max(_e219, _e220));
+/**
+ * @brief Clip a segment against a BVH node without excluding its boundary.
+ * @param node World bounds followed by escape and primitive indices.
+ * @param ray Current segment, including its minimum distance.
+ * @param inverse Reciprocal direction shared by all nodes of this query.
+ * @param limit Closest distance or the original occlusion radius.
+ * @return True for any overlap, including tangency.
+ */
+fn pathIntersectsBounds(node: TraceNode, ray: TraceRay, inverse: vec3f, limit: f32) -> bool {
+    var lo = ray.origin.w;
+    var hi = limit;
+    for (var axis = 0u; axis < 3u; axis++) {
+        let origin = ray.origin[axis];
+        let direction = ray.direction[axis];
+        if direction == 0.0 {
+            if origin < node.low[axis] || origin > node.high[axis] {
+                return false;
             }
             continue;
+        }
+
+        /*
+         * A nearly parallel ray can have an overflowing reciprocal. Divide
+         * the two offsets explicitly in this case to preserve exact zeroes.
+         */
+        let offsets = vec2f(node.low[axis], node.high[axis]) - origin;
+        var slab: vec2f;
+        if abs(inverse[axis]) <= 3e38f {
+            slab = offsets * inverse[axis];
         } else {
-            break;
+            slab = offsets / direction;
         }
-        continuing {
-            let _e223 = axis_3;
-            axis_3 = (_e223 + 1i);
-        }
+        lo = max(lo, min(slab.x, slab.y));
+        hi = min(hi, max(slab.x, slab.y));
     }
-    let _e225 = nearDistance;
-    let _e226 = farDistance;
-    return (_e225 <= _e226);
+    return lo <= hi;
 }
 
-fn QueryCloseststructTraceRayvf4vf41u1_(ray_3: ptr<function, TraceRay>, size_3: ptr<function, u32>) -> TraceHit {
-    var hit_2: TraceHit;
-    var inverse_1: vec3<f32>;
-    var index_12: u32;
-    var node_1: TraceNode;
-    var param_209: TraceNode;
-    var param_210: TraceRay;
-    var param_211: vec3<f32>;
-    var param_212: f32;
-    var id: u32;
-    var primitive: TracePrimitive;
-    var a_4: vec3<f32>;
-    var ab: vec3<f32>;
-    var ac: vec3<f32>;
-    var p_2: vec3<f32>;
-    var determinant: f32;
-    var delta: vec3<f32>;
-    var q: vec3<f32>;
-    var u_2: f32;
-    var v_2: f32;
-    var t_1: f32;
-    var phi_588_: bool;
-    var phi_595_: bool;
-    var phi_602_: bool;
+/*
+ * One binary32 ulp at unity. The broad candidate band is expressed in
+ * barycentric units and the final tolerance scales with projected area.
+ */
+const kEdgeEpsilon: f32 = 0x1p-23f;
 
-    let _e155 = (*ray_3).direction[3u];
-    hit_2.distance = _e155;
-    hit_2.u = 0f;
-    hit_2.v = 0f;
-    hit_2.primitiveIndex = 4294967295u;
-    let _e161 = (*ray_3).direction;
-    inverse_1 = (vec3(1f) / _e161.xyz);
-    index_12 = 0u;
-    loop {
-        let _e165 = index_12;
-        let _e166 = (*size_3);
-        if (_e165 < _e166) {
-            let _e168 = index_12;
-            let _e171 = unnamed.nodes[_e168];
-            node_1.low = _e171.low;
-            node_1.high = _e171.high;
-            let _e176 = node_1;
-            param_209 = _e176;
-            let _e177 = (*ray_3);
-            param_210 = _e177;
-            let _e178 = inverse_1;
-            param_211 = _e178;
-            let _e180 = hit_2.distance;
-            param_212 = _e180;
-            let _e181 = IntersectsBoundsstructTraceNodevf4vf41structTraceRayvf4vf41vf3f1_((&param_209), (&param_210), (&param_211), (&param_212));
-            if !(_e181) {
-                let _e185 = node_1.low[3u];
-                index_12 = bitcast<u32>(_e185);
-                continue;
-            }
-            let _e189 = node_1.high[3u];
-            id = bitcast<u32>(_e189);
-            let _e191 = index_12;
-            index_12 = (_e191 + bitcast<u32>(1i));
-            let _e194 = id;
-            if (_e194 == 4294967295u) {
-                continue;
-            }
-            let _e196 = id;
-            let _e199 = unnamed_1.primitives[_e196];
-            primitive.a = _e199.a;
-            primitive.b = _e199.b;
-            primitive.c = _e199.c;
-            let _e207 = primitive.a;
-            a_4 = _e207.xyz;
-            let _e210 = primitive.b;
-            let _e212 = a_4;
-            ab = (_e210.xyz - _e212);
-            let _e215 = primitive.c;
-            let _e217 = a_4;
-            ac = (_e215.xyz - _e217);
-            let _e220 = (*ray_3).direction;
-            let _e222 = ac;
-            p_2 = cross(_e220.xyz, _e222);
-            let _e224 = ab;
-            let _e225 = p_2;
-            determinant = dot(_e224, _e225);
-            let _e227 = determinant;
-            if (_e227 == 0f) {
-                continue;
-            }
-            let _e230 = (*ray_3).origin;
-            let _e232 = a_4;
-            delta = (_e230.xyz - _e232);
-            let _e234 = delta;
-            let _e235 = ab;
-            q = cross(_e234, _e235);
-            let _e237 = delta;
-            let _e238 = p_2;
-            let _e240 = determinant;
-            u_2 = (dot(_e237, _e238) / _e240);
-            let _e243 = (*ray_3).direction;
-            let _e245 = q;
-            let _e247 = determinant;
-            v_2 = (dot(_e243.xyz, _e245) / _e247);
-            let _e249 = ac;
-            let _e250 = q;
-            let _e252 = determinant;
-            t_1 = (dot(_e249, _e250) / _e252);
-            let _e254 = u_2;
-            let _e256 = v_2;
-            let _e258 = ((_e254 >= 0f) && (_e256 >= 0f));
-            phi_588_ = _e258;
-            if _e258 {
-                let _e259 = u_2;
-                let _e260 = v_2;
-                phi_588_ = ((_e259 + _e260) <= 1f);
-            }
-            let _e264 = phi_588_;
-            phi_595_ = _e264;
-            if _e264 {
-                let _e265 = t_1;
-                let _e268 = (*ray_3).origin[3u];
-                phi_595_ = (_e265 >= _e268);
-            }
-            let _e271 = phi_595_;
-            phi_602_ = _e271;
-            if _e271 {
-                let _e272 = t_1;
-                let _e274 = hit_2.distance;
-                phi_602_ = (_e272 < _e274);
-            }
-            let _e277 = phi_602_;
-            if _e277 {
-                let _e278 = t_1;
-                hit_2.distance = _e278;
-                let _e280 = u_2;
-                hit_2.u = _e280;
-                let _e282 = v_2;
-                hit_2.v = _e282;
-                let _e284 = id;
-                hit_2.primitiveIndex = _e284;
-            }
+/**
+ * @brief Recheck a rejected near-edge hit using symmetric Plucker coordinates.
+ * @param a First vertex relative to the ray origin.
+ * @param b Second vertex relative to the ray origin.
+ * @param c Third vertex relative to the ray origin.
+ * @param direction World-space ray direction.
+ * @return Weights of b and c on the closed simplex, or a negative pair on rejection.
+ */
+fn ResolveSharedEdge(a: vec3f, b: vec3f, c: vec3f, direction: vec3f) -> vec2f {
+    /*
+     * Reversing an edge negates its difference while preserving its sum.
+     * Both incident triangles therefore test the same line independently
+     * of their third vertices and accept either winding.
+     */
+    let edges = vec3f(dot(cross(c - a, c + a), direction),
+                      dot(cross(a - b, a + b), direction),
+                      dot(cross(b - c, b + c), direction));
+    let area = edges.x + edges.y + edges.z;
+    let tolerance = vec3f(kEdgeEpsilon * abs(area));
+    if (area > 0.0 && all(edges >= -tolerance)) || (area < 0.0 && all(edges <= tolerance)) {
+        let uv = saturate(edges.xy / area);
+        return vec2f(uv.x, min(uv.y, 1.0 - uv.x));
+    }
+    return vec2f(-1);
+}
+
+/**
+ * @brief Identify the instance shared by all material draws of one object.
+ * @param table Attribute offset of the draw ownership table.
+ * @param triangle Primitive index in the current BVH.
+ * @return First draw belonging to the instance, encoded as an exact float.
+ */
+fn pathInstance(table: u32, triangle: u32) -> f32 {
+    var index = triangle;
+    let draw = PathLoadFaceu1_(&index).verticesAndMaterial.w;
+    return normalRow(table + draw).x;
+}
+
+/**
+ * @brief Detect parallel visibility rays with an exit before slab entry.
+ * @param ray Original shadow segment.
+ * @param hit Candidate on a triangle edge.
+ * @param draw Instance draw index addressed by the hit face.
+ * @param table Geometric normal in XYZ and object table base in W.
+ * @return True when the candidate must be skipped without changing coverage.
+ */
+fn pathExitsShadowBounds(ray: TraceRay, hit: TraceHit, draw: u32, table: vec4f) -> bool {
+    if min(min(hit.u, hit.v), 1.0 - hit.u - hit.v) > 1e-6 {
+        return false;
+    }
+    let index = u32(normalRow(u32(table.w) + draw).y);
+    if index == 0u {
+        return false;
+    }
+    let upper = normalRow(index + 1u).xyz;
+    let p = ray.origin.xyz;
+    let d = ray.direction.xyz;
+    if !any((d == vec3f(0)) & (p == upper)) {
+        return false;
+    }
+    /*
+     * Ray Tracing Gems, chapter 6. Compute the normal offset for this
+     * decision alone. Preserve the ray during subsequent transparency tests.
+     */
+    let normal = select(table.xyz, -table.xyz, dot(d, table.xyz) < 0);
+    let units = vec3i(256.0 * normal);
+    let delta = bitcast<vec3u>(select(units, -units, p < vec3f(0)));
+    let moved = bitcast<vec3f>(bitcast<vec3u>(p) + delta);
+    let point = select(moved, p + normal / 65536.0, abs(p) < vec3f(0.03125));
+    return any((d > vec3f(0)) & (point < normalRow(index).xyz)) ||
+           any((d < vec3f(0)) & (point > upper));
+}
+
+/*
+ * Ordinary traversal has an exclusive far bound. The visibility query may
+ * stop at the first accepted hit. Raycast includes both interval endpoints.
+ */
+const kPathClosest: u32 = 0u;
+const kProbeVisibility: u32 = 1u;
+const kProbeClosest: u32 = 2u;
+
+/**
+ * @brief Test one triangle, including the shared-edge precision fallback.
+ * @param ray World-space segment retaining the original direction length.
+ * @param id Triangle selected by traversal or by a film-edge visibility hit.
+ * @param hit Previous closest result, or the exclusive segment limit.
+ * @param mode Only a material raycast includes its far endpoint.
+ * @return Updated barycentric hit when accepted, otherwise the incoming result.
+ */
+fn pathTriangleHit(ray: TraceRay, id: u32, hit: TraceHit, mode: u32) -> TraceHit {
+    let triangle = unnamed_1.primitives[id];
+    let edgeB = triangle.b.xyz - triangle.a.xyz;
+    let edgeC = triangle.c.xyz - triangle.a.xyz;
+    let p = cross(ray.direction.xyz, edgeC);
+    let determinant = dot(edgeB, p);
+    if determinant == 0.0 {
+        return hit;
+    }
+    let delta = ray.origin.xyz - triangle.a.xyz;
+    let q = cross(delta, edgeB);
+    let distanceToPlane = dot(edgeC, q) / determinant;
+    let endpoint = mode == kProbeClosest && hit.primitiveIndex == 0xffffffffu &&
+                   distanceToPlane == hit.distance;
+    if !(distanceToPlane >= ray.origin.w && (distanceToPlane < hit.distance || endpoint)) {
+        return hit;
+    }
+
+    /*
+     * Recheck only near-edge rejections. Keep the original intersection
+     * distance and accept either winding under the same tolerance.
+     */
+    var uv = vec2f(dot(delta, p), dot(ray.direction.xyz, q)) / determinant;
+    if !(uv.x >= 0.0 && uv.y >= 0.0 && uv.x + uv.y <= 1.0) {
+        if !(min(min(uv.x, uv.y), 1.0 - uv.x - uv.y) >= -32.0 * kEdgeEpsilon) {
+            return hit;
+        }
+        uv = ResolveSharedEdge(triangle.a.xyz - ray.origin.xyz, triangle.b.xyz - ray.origin.xyz,
+                               triangle.c.xyz - ray.origin.xyz, ray.direction.xyz);
+        if uv.x < 0.0 {
+            return hit;
+        }
+    }
+    return TraceHit(distanceToPlane, uv.x, uv.y, id);
+}
+
+/**
+ * @brief Traverse the threaded BVH for ordinary shading, ambient occlusion or raycast.
+ * @param ray World-space segment with its original direction length.
+ * @param source Primitive to exclude, or the miss tag to accept all primitives.
+ * @param table Draw owner lookup for local queries, otherwise unused.
+ * @param owner First draw of the requested object, or a negative value for all objects.
+ * @param mode Select early exit or the applicable closest-hit interval.
+ * @return Closest hit, any eligible blocker, or the miss tag at the segment limit.
+ */
+fn pathTraceTriangles(ray: TraceRay, source: u32, table: u32, owner: f32, mode: u32) -> TraceHit {
+    var hit = TraceHit(ray.direction.w, 0.0, 0.0, 0xffffffffu);
+    let inverse = vec3f(1.0) / ray.direction.xyz;
+    var index = 0u;
+    while index < dispatch.tile.w {
+        let node = unnamed.nodes[index];
+        if !pathIntersectsBounds(node, ray, inverse, hit.distance) {
+            index = bitcast<u32>(node.low.w);
             continue;
-        } else {
-            break;
+        }
+        index++;
+        let id = bitcast<u32>(node.high.w);
+        if id == 0xffffffffu || id == source {
+            continue;
+        }
+        if owner >= 0.0 && pathInstance(table, id) != owner {
+            continue;
+        }
+
+        hit = pathTriangleHit(ray, id, hit, mode);
+        if mode == kProbeVisibility && hit.primitiveIndex != 0xffffffffu {
+            return hit;
         }
     }
-    let _e286 = hit_2;
-    return _e286;
+    return hit;
 }
 
-fn PathIntersectstructTraceRayvf4vf41u1_(ray_4: ptr<function, TraceRay>, rng_2: ptr<function, u32>, rayFlags: ptr<function, u32>) -> TraceHit {
+/**
+ * @brief Compute the second coordinate of a procedural sample pair.
+ * @param index Absolute sample number across progressive dispatches.
+ * @return Permuted binary Pascal bits before camera shifts and bit reversal.
+ */
+fn PascalCoordinate(index: u32) -> u32 {
+    var row = index;
+    row ^= row >> 16u;
+    row ^= (row >> 8u) & 0x00ff00ffu;
+    row ^= (row >> 4u) & 0x0f0f0f0fu;
+    row ^= (row >> 2u) & 0x33333333u;
+    row ^= (row >> 1u) & 0x55555555u;
+    return row * 0x85ebca6bu;
+}
+
+/**
+ * @brief Stratify the first two free flights without advancing the surface RNG.
+ * @param key Per-pixel seed and absolute sample index.
+ * @param count Ordinal of the next interval, retained across all crossings.
+ * @param rng Stream for later flights.
+ * @return One variate in [0,1) for a positive-length scattering interval.
+ */
+fn NextFlight(key: vec2u, count: ptr<function, u32>, rng: ptr<function, u32>) -> f32 {
+    let index = *count;
+    *count += 1u;
+    if index >= 2u {
+        return PathRandomu1_(rng);
+    }
+    var salt = key.x ^ select(0x632be59bu, 0xa24baed5u, index == 1u);
+    var coordinate = key.y;
+    if index == 1u {
+        coordinate = PascalCoordinate(key.y);
+    }
+    let bits = reverseBits(coordinate) ^ PathPermuteu1_(&salt);
+    return f32(bits >> 8u) * 0x1p-24f;
+}
+
+/**
+ * @brief Advance to a collision or the end of a homogeneous interval.
+ * @param sigmaT Total extinction of the current medium per world unit.
+ * @param sigmaS Scattering part of extinction.
+ * @param start Inclusive lower bound of the scattering interval.
+ * @param end Exclusive distance to the next primitive or ray endpoint.
+ * @param variate Single coordinate selecting a spectral event or escape.
+ * @param energy Receives the transport weight divided by the RGB mixture PDF.
+ * @return Absolute ray distance for a collision, or end on escape.
+ */
+fn SampleFreeFlight(
+    sigmaT: vec3f, sigmaS: vec3f, start: f32, end: f32,
+    variate: f32, energy: ptr<function, vec3f>) -> f32 {
+    var span = end - start;
+    var attenuation = sigmaT;
+    var tr = PathTransmittancevf3f1_(&attenuation, &span);
+    let mass = vec3f(1) - tr;
+
+    /*
+     * Give each channel its collision mass and combine all survival
+     * probabilities into one tail. A zero-rate channel has no interval.
+     */
+    var u = 3.0 * variate;
+    var channel = 0u;
+    if u >= mass.x {
+        u -= mass.x;
+        channel = 1u;
+        if u >= mass.y {
+            u -= mass.y;
+            channel = 2u;
+        }
+    }
+    let collision = channel < 2u || u < mass.z;
+    var travel = end;
+    if collision {
+        /*
+         * Preserve the event even if the final addition rounds to the
+         * excluded endpoint. Distances are nonnegative finite floats.
+         */
+        var d = min(-log(1.0 - u) / sigmaT[channel], span);
+        tr = PathTransmittancevf3f1_(&attenuation, &d);
+        travel = min(start + d, bitcast<f32>(bitcast<u32>(end) - 1u));
+    }
+    let density = select(tr, tr * sigmaT, collision);
+    let pdf = dot(density, vec3f(1.0 / 3.0));
+    if pdf > 0.0 {
+        *energy *= select(tr, tr * sigmaS, collision) / pdf;
+    } else {
+        *energy = vec3f(0);
+    }
+    return travel;
+}
+
+/**
+ * @brief Integrate a homogeneous source over a complete ray interval.
+ * @param source Signed RGB emission coefficient per world unit.
+ * @param extinction Combined absorption and scattering of the open shells.
+ * @param glass Absorption applied separately by the surface integrator.
+ * @param start Distance from the ray origin to the current interval.
+ * @param end Distance to the next boundary, surface or ray limit.
+ * @param energy Throughput before sampling a collision in this interval.
+ * @return Contribution to the camera radiance, including glass attenuation.
+ */
+fn IntegrateVolumeEmission(
+    source: vec3f, extinction: vec3f, glass: vec3f, start: f32, end: f32, energy: vec3f) -> vec3f {
+    /*
+     * The path weight already includes the preceding volume intervals.
+     * Glass attenuation is deferred until the next interaction, so account
+     * for its prefix here and its remaining distance inside the integral.
+     */
+    var weighted = energy * source;
+    if start > 0.0 && any(glass > vec3f(0)) {
+        weighted *= exp(-glass * start);
+    }
+    let rate = extinction + glass;
+    if end >= pathRayLimit {
+        /*
+         * Only channels with positive extinction have a finite integral
+         * on an unbounded interval. Keep both operands of select finite.
+         */
+        let bounded = rate > vec3f(0);
+        return select(vec3f(0), weighted / select(vec3f(1), rate, bounded), bounded);
+    }
+
+    /*
+     * At small optical depth the subtraction loses significant digits.
+     * The series includes the exact vacuum limit and avoids dividing by
+     * zero in transparent channels even when other channels are opaque.
+     */
+    let span = max(end - start, 0.0);
+    let depth = rate * span;
+    let small = depth < vec3f(1e-3);
+    let t = select(vec3f(0), depth, small);
+    let thin = span * (vec3f(1) - 0.5 * t + t * t / 6.0);
+    if all(small) {
+        return weighted * thin;
+    }
+    let thick = (vec3f(1) - exp(-depth)) / select(rate, vec3f(1), small);
+    return weighted * select(thick, thin, small);
+}
+
+/**
+ * @brief Walk the ordered boundaries and alpha-tested primitives of one ray.
+ * @param ray_4 Local query interval with the previous boundary excluded.
+ * @param rng_2 Per-path stream for flights and transparent intersections.
+ * @param rayFlags Incoming ray kind and transparent depth.
+ * @param extinction Active total extinction copied for shadow rays.
+ * @param scattering Active scattering and its strength-weighted first moment.
+ * @param owners XOR of scattering material indices and number of active scatterers.
+ * @param layers Number of open shells with nonzero extinction.
+ * @param emission Active source in RGB and number of open emitting shells in W.
+ * @param glass Independent absorption of the current transmissive surface.
+ * @param radiance Receives integrated volume emission only along transport rays.
+ * @param energy Spectral path weight or direct contribution to attenuate.
+ * @param allowEmission Accumulate signed volume sources, including on the terminal segment.
+ * @param allowScatter Sample a collision only when another lighting vertex is allowed.
+ * @param flightKey Pixel seed and absolute sample number.
+ * @param flights Next free-flight dimension, independent of medium layer count.
+ * @param edgeOrigin Unbiased camera origin when W is nonzero, otherwise unused.
+ * @param shadowTable Receiver geometric normal and draw address for parallel visibility.
+ * @return First surface or volume interaction, otherwise a miss.
+ */
+fn pathVisibility(
+    ray_4: ptr<function, TraceRay>, rng_2: ptr<function, u32>, rayFlags: ptr<function, u32>,
+    extinction: ptr<function, vec3f>, scattering: ptr<function, vec4f>,
+    owners: ptr<function, vec2u>, layers: ptr<function, u32>, emission: ptr<function, vec4f>,
+    glass: vec3f, radiance: ptr<function, vec3f>, energy: ptr<function, vec3f>,
+    allowEmission: bool, allowScatter: bool, flightKey: vec2u,
+    flights: ptr<function, u32>, edgeOrigin: vec4f, shadowTable: vec4f) -> TraceHit {
+    var refine = edgeOrigin.w != 0.0;
     var hit_3: TraceHit;
-    var param_213: TraceRay;
-    var param_214: u32;
     var face_3: PathFace;
     var param_215: u32;
     var material_1: PathMaterial;
@@ -3702,15 +4870,66 @@ fn PathIntersectstructTraceRayvf4vf41u1_(ray_4: ptr<function, TraceRay>, rng_2: 
     var phi_1622_: bool;
 
     loop {
-        let _e155 = (*ray_4).origin[3u];
-        let _e158 = (*ray_4).direction[3u];
-        if (_e155 < _e158) {
-            let _e160 = (*ray_4);
-            param_213 = _e160;
-            let _e163 = dispatch.tile[3u];
-            param_214 = _e163;
-            let _e164 = QueryCloseststructTraceRayvf4vf41u1_((&param_213), (&param_214));
-            hit_3 = _e164;
+        let start = (*ray_4).origin.w;
+        let limit = (*ray_4).direction.w;
+        if start < limit {
+            /*
+             * Look past the far plane only inside an emitting medium.
+             * An unbounded miss leaves an open tail with no valid exit.
+             * A hit at or beyond the exclusive endpoint instead confirms
+             * a clipped segment, which can still scatter before the limit.
+             */
+            let emitting = allowEmission && (*emission).w > 0.0;
+            var query = *ray_4;
+            query.direction.w = select(limit, pathRayLimit, emitting);
+            hit_3 = pathTraceTriangles(query, 0xffffffffu, 0u, -1.0, kPathClosest);
+            /*
+             * Keep the original visibility winner. Re-evaluate only this
+             * triangle before alpha and material reads, never on retries.
+             */
+            if refine {
+                refine = false;
+                if hit_3.primitiveIndex != 0xffffffffu && any(edgeOrigin.xyz != query.origin.xyz) {
+                    let exact = TraceRay(vec4f(edgeOrigin.xyz, start), (*ray_4).direction);
+                    let empty = TraceHit(limit, 0.0, 0.0, 0xffffffffu);
+                    let updated = pathTriangleHit(exact, hit_3.primitiveIndex, empty, kPathClosest);
+                    if updated.primitiveIndex == hit_3.primitiveIndex {
+                        (*ray_4).origin = exact.origin;
+                        hit_3 = updated;
+                    }
+                }
+            }
+            if emitting {
+                let clipped = TraceHit(limit, 0.0, 0.0, 0xffffffffu);
+                if hit_3.primitiveIndex == 0xffffffffu {
+                    return clipped;
+                }
+                if hit_3.distance >= limit {
+                    hit_3 = clipped;
+                }
+            }
+            if *layers != 0u || emitting {
+                let end = hit_3.distance;
+                var distanceInside = max(end - start, 0.0);
+
+                /*
+                 * The source integral already averages over every free
+                 * flight. Truncating it at a sampled event biases the light.
+                 */
+                if emitting {
+                    *radiance += IntegrateVolumeEmission(
+                        (*emission).xyz, *extinction, glass, start, end, *energy);
+                }
+                if allowScatter && distanceInside > 0.0 && any((*scattering).xyz > vec3f(0)) {
+                    let u = NextFlight(flightKey, flights, rng_2);
+                    let d = SampleFreeFlight(*extinction, (*scattering).xyz, start, end, u, energy);
+                    if d < end {
+                        return TraceHit(d, 0.0, 0.0, kVolumeCollision);
+                    }
+                } else if *layers != 0u {
+                    *energy *= PathTransmittancevf3f1_(extinction, &distanceInside);
+                }
+            }
             let _e166 = hit_3.primitiveIndex;
             if (_e166 == 4294967295u) {
                 let _e168 = hit_3;
@@ -3721,6 +4940,11 @@ fn PathIntersectstructTraceRayvf4vf41u1_(ray_4: ptr<function, TraceRay>, rng_2: 
             let _e171 = PathLoadFaceu1_((&param_215));
             face_3 = _e171;
             let _e174 = face_3.verticesAndMaterial[3u];
+            if shadowTable.w > 0 && pathExitsShadowBounds(*ray_4, hit_3, _e174, shadowTable) {
+                let entry = bitcast<u32>(max(start, hit_3.distance));
+                (*ray_4).origin.w = bitcast<f32>(max(entry + 1u, 0x00800000u));
+                continue;
+            }
             param_216 = _e174;
             let _e175 = PathLoadMaterialu1_((&param_216));
             material_1 = _e175;
@@ -3741,7 +4965,102 @@ fn PathIntersectstructTraceRayvf4vf41u1_(ray_4: ptr<function, TraceRay>, rng_2: 
                 phi_1557_ = ((_e195 != 1u) || !(_e197));
             }
             let _e201 = phi_1557_;
-            if _e201 {
+            if material_1.transmissionIorThin.z == -2.0 {
+                /*
+                 * Continue traversing null interfaces, even at zero remaining
+                 * bounces. An unmatched first exit starts at the camera.
+                 */
+                let density = material_1.absorption.xyz;
+                let sigmaS = material_1.specularMetalness.xyz;
+                let weight = dot(sigmaS, vec3f(1.0 / 3.0));
+                let moment = weight * material_1.specularMetalness.w;
+                let nonempty = any(density > vec3f(0));
+                let source = vec3f(
+                    material_1.coverageFlagsModel.xy, material_1.transmissionIorThin.w);
+                let hasSource = allowEmission && any(source != vec3f(0));
+                if hasSource {
+                    /*
+                     * Signed sources can cancel while both shells remain
+                     * open. Track their count independently of extinction
+                     * and clear any rounding residue on the last exit.
+                     */
+                    if front_2 {
+                        *emission += vec4f(source, 1.0);
+                    } else if (*emission).w == 0.0 || (nonempty && *layers == 0u) {
+                        *radiance += IntegrateVolumeEmission(
+                            source, density, glass, 0.0, hit_3.distance, *energy);
+                    } else if (*emission).w == 1.0 {
+                        *emission = vec4f(0);
+                    } else {
+                        *emission -= vec4f(source, 1.0);
+                    }
+                }
+                if front_2 {
+                    *layers += select(0u, 1u, nonempty);
+                    *extinction += density;
+                    if allowScatter && weight > 0.0 {
+                        /*
+                         * Entering and exiting the same shell cancel in XOR.
+                         * The count distinguishes a sole owner at index zero
+                         * from an empty medium and handles shared materials.
+                         */
+                        *owners = vec2u((*owners).x ^ _e174, (*owners).y + 1u);
+                        *scattering += vec4f(sigmaS, moment);
+                    }
+                } else if nonempty {
+                    let difference = *extinction - density;
+                    if allowScatter && weight > 0.0 && *layers == 0u && hit_3.distance > 0.0 {
+                        let u = NextFlight(flightKey, flights, rng_2);
+                        let d = SampleFreeFlight(density, sigmaS, 0.0, hit_3.distance, u, energy);
+                        if d < hit_3.distance {
+                            *extinction = density;
+                            *scattering = vec4f(sigmaS, moment);
+                            *owners = vec2u(_e174, 1u);
+                            *layers = 1u;
+                            if hasSource {
+                                /*
+                                 * The first collision precedes the exit.
+                                 * Its continuation still sees this source.
+                                 */
+                                *emission += vec4f(source, 1.0);
+                            }
+                            return TraceHit(d, 0.0, 0.0, kVolumeCollision);
+                        }
+                    } else {
+                        *energy *= exp(min(difference, vec3f(0)) * hit_3.distance);
+                    }
+                    /*
+                     * Remove floating-point residue after the final exit.
+                     * Even tiny positive extinction blocks an infinite ray.
+                     */
+                    if *layers <= 1u {
+                        *layers = 0u;
+                        *extinction = vec3f(0);
+                        *scattering = vec4f(0);
+                        *owners = vec2u(0);
+                    } else {
+                        *layers -= 1u;
+                        *extinction = max(difference, vec3f(0));
+                        if allowScatter && weight > 0.0 {
+                            if (*owners).y <= 1u {
+                                *owners = vec2u(0);
+                                *scattering = vec4f(0);
+                            } else {
+                                /*
+                                 * A partial overlap may have an unpaired
+                                 * boundary. Validate the last surviving index.
+                                 */
+                                let candidate = (*owners).x ^ _e174;
+                                let count = (*owners).y - 1u;
+                                let invalid = count == 1u && candidate >= u32(material_1.transmissionIorThin.y);
+                                *owners = vec2u(select(candidate, 0xffffffffu, invalid), count);
+                                let remaining = max((*scattering).xyz - sigmaS, vec3f(0));
+                                *scattering = vec4f(remaining, (*scattering).w - moment);
+                            }
+                        }
+                    }
+                }
+            } else if _e201 {
                 let _e204 = material_1.coverageFlagsModel[0u];
                 cutoff = _e204;
                 let _e205 = flags_2;
@@ -3798,7 +5117,9 @@ fn PathIntersectstructTraceRayvf4vf41u1_(ray_4: ptr<function, TraceRay>, rng_2: 
                     let _e254 = hit_3;
                     return _e254;
                 }
-                *rayFlags += 512u;
+                if ((*rayFlags >> 9u) & kTransparentMask) < kTransparentMask {
+                    *rayFlags += 512u;
+                }
             }
             let _e257 = (*ray_4).origin[3u];
             let _e259 = hit_3.distance;
@@ -3864,9 +5185,28 @@ fn pathProjectLight(a: vec3f, b: vec3f, c: vec3f, variates: vec2f, warp: bool) -
     return vec4f(weights/max(1e-30,weights.x+weights.y+weights.z),scale);
 }
 
-fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4vf4vf43vf45vf4vf41u1u1vf3u1_(ray_5: ptr<function, TraceRay>, maxBounces: ptr<function, u32>, lightCount: ptr<function, u32>, view_8: ptr<function, PathView>, pixelSeed: ptr<function, u32>, absoluteSample: ptr<function, u32>, primaryScatter: ptr<function, vec3<f32>>, rng_3: ptr<function, u32>) -> vec4<f32> {
+fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4vf4vf43vf45vf4vf41u1u1vf3u1_(
+    ray_5: ptr<function, TraceRay>,
+    maxBounces: ptr<function, u32>,
+    lightCount: ptr<function, u32>,
+    view_8: ptr<function, PathView>,
+    pixelSeed: ptr<function, u32>,
+    absoluteSample: ptr<function, u32>,
+    primaryScatter: ptr<function, vec3<f32>>,
+    lobeOffset: u32,
+    rng_3: ptr<function, u32>,
+    cameraEdge: vec4f) -> vec4<f32> {
+    var edgeOrigin = cameraEdge;
     var radiance: vec3<f32>;
     var throughput: vec3<f32>;
+    var medium = vec3f(0);
+    var scattering = vec4f(0);
+    var emission = vec4f(0);
+    var phaseOwners = vec2u(0);
+    var layers = 0u;
+    var flights = 0u;
+    let flightKey = vec2u(*pixelSeed, *absoluteSample);
+    let hasScattering = (dispatch.sampling.w & (1u << 13u)) != 0u;
     var absorption_2: vec3<f32>;
     var coverage: f32;
     var scatteringPdf: f32;
@@ -4040,10 +5380,6 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
     var param_324: PathSurface;
     var param_325: vec3<f32>;
     var local_45: vec3<f32>;
-    var peak: f32;
-    var param_326: f32;
-    var survive: f32;
-    var param_327: u32;
     var param_328: PathSurface;
     var param_329: vec3<f32>;
     var param_330: f32;
@@ -4052,7 +5388,6 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
     var param_332: u32;
     var phi_4560_: bool;
     var phi_4566_: bool;
-    var phi_4717_: bool;
     var phi_4833_: bool;
     var phi_4959_: bool;
     var phi_5102_: bool;
@@ -4061,15 +5396,17 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
     var phi_5399_: bool;
     var phi_5409_: bool;
     var phi_5530_: bool;
-    var phi_5579_: bool;
 
     radiance = vec3<f32>(0f, 0f, 0f);
     throughput = vec3<f32>(1f, 1f, 1f);
     absorption_2 = vec3<f32>(0f, 0f, 0f);
-    coverage = 0f;
+    coverage = 1f;
     scatteringPdf = 0f;
-    let _e340 = (*view_8).gradient[0i][3u];
-    minimumPdf = _e340;
+    /*
+     * Primary rays have no preceding scattering density. In particular,
+     * disabling glossy filtering must not disable material bevel queries.
+     */
+    minimumPdf = pathRayLimit;
     let _e343 = dispatch.sampling[3u];
     hasEnvironment = ((_e343 & 4u) != 0u);
     let _e346 = hasEnvironment;
@@ -4102,7 +5439,8 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
      * transmission depths in YZW. Each sample begins on the camera.
      */
     var spacingRow = unnamed_2.sceneWords[0] + 68u;
-    let spacing = PathReadVectoru1_(&spacingRow).xy;
+    let spacing = PathReadVectoru1_(&spacingRow);
+    let hasVolumeEmission = spacing.z > 0.0;
     var spread = 0.0;
     var footprint = abs(spacing.x);
     if spacing.x != 0 && (*view_8).rightOrtho.w <= 0 {
@@ -4118,18 +5456,45 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
         spread = 0.5 * (distance(du,d) + distance(dv,d));
     }
     var events = vec4u(1u, 0u, 0u, 0u);
+
+    /*
+     * A scene with volume sources needs one final ray from the last
+     * lighting vertex. Preserve the original bounce limit for NEE and
+     * MIS because this ray cannot contribute a light or sky endpoint.
+     */
+    let lastRay = *maxBounces + select(0u, 1u, hasVolumeEmission);
     bounce = 0u;
     loop {
-        let _e370 = bounce;
-        let _e371 = (*maxBounces);
-        if (_e370 <= _e371) {
+        var crossedPortal = false;
+        if bounce <= lastRay {
             let _e373 = (*ray_5);
             param_223 = _e373;
             let _e374 = (*rng_3);
             param_224 = _e374;
             var hitFlags = events.x;
-            let _e375 = PathIntersectstructTraceRayvf4vf41u1_(&param_223, &param_224, &hitFlags);
+
+            /*
+             * The terminal segment crosses null interfaces and cutouts
+             * with deterministic extinction. Stop before shading any hit.
+             */
+            let emissionOnly = bounce > *maxBounces;
+            let _e375 = pathVisibility(
+                &param_223, &param_224, &hitFlags, &medium, &scattering, &phaseOwners, &layers,
+                &emission, absorption_2, &radiance, &throughput, hasVolumeEmission,
+                hasScattering && !emissionOnly, flightKey, &flights, edgeOrigin, vec4f(0));
+            if edgeOrigin.w != 0.0 {
+                /*
+                 * Retain only the corrected position. The traversal copy
+                 * may have advanced its near limit through alpha cutouts.
+                 */
+                (*ray_5).origin = vec4f(param_223.origin.xyz, (*ray_5).origin.w);
+                edgeOrigin = vec4f(0);
+            }
+            if emissionOnly {
+                break;
+            }
             events.x = hitFlags;
+            let afterPortal = (events.x >> kPortalShift) != 0u;
             let _e376 = param_224;
             (*rng_3) = _e376;
             hit_4 = _e375;
@@ -4147,13 +5512,13 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                         let _e394 = (*view_8).up[3u];
                         param_228 = _e394;
                         let _e395 = PathRadiance(vec2<f32>((*view_8).curvature[2].w, (*view_8).curvature[3].w), (&param_225), (&param_226), (&param_227), (&param_228));
-                        return vec4<f32>(_e395.x, _e395.y, _e395.z, 1f);
+                        return vec4f(radiance + throughput * _e395, 1f);
                     }
                     let _e401 = (*view_8).background;
                     let _e405 = (*view_8).background[3u];
                     let _e406 = (_e401.xyz * _e405);
                     let _e409 = (*view_8).background[3u];
-                    return vec4<f32>(_e406.x, _e406.y, _e406.z, _e409);
+                    return vec4f(radiance + throughput * _e406, _e409);
                 }
                 let _e414 = hasEnvironment;
                 if _e414 {
@@ -4195,7 +5560,6 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                 }
                 break;
             }
-            coverage = 1f;
             let _e449 = absorption_2;
             param_239 = _e449;
             let _e451 = hit_4.distance;
@@ -4205,16 +5569,30 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
             throughput = (_e453 * _e452);
             var group: ClosureGroup;
             footprint += spread * hit_4.distance;
-            surface_14 = pathGather(*ray_5, hit_4, events, view_8, minimumPdf, false, footprint, &group);
-            let _e458 = emitterCount;
-            let _e459 = (_e458 > 0u);
-            phi_4717_ = _e459;
-            if _e459 {
-                let _e462 = surface_14.emission[3u];
-                phi_4717_ = (_e462 > 0f);
+            let probeKey = vec3u(u32(spacing.w), *pixelSeed ^ (bounce * 0x9e3779b9u), *absoluteSample);
+            let inMedium = hit_4.primitiveIndex == kVolumeCollision;
+            if inMedium {
+                /*
+                 * Route the position through every light sampler without
+                 * loading a surface, inventing a normal or adding ambient.
+                 */
+                surface_14 = PathSurface();
+                surface_14.model = kVolumeCollision;
+                surface_14.position = (*ray_5).origin.xyz + (*ray_5).direction.xyz * hit_4.distance;
+                group.volumePhase = VolumePhaseDescriptor(phaseOwners, scattering);
+            } else {
+                surface_14 = pathGather(
+                    *ray_5, hit_4, events, view_8, minimumPdf, false, footprint, probeKey, &group);
             }
-            let _e465 = phi_4717_;
-            if _e465 {
+            if bounce == 0u {
+                coverage = 1.0 - group.holdout;
+                if coverage == 0 { return vec4f(0); }
+            }
+            /*
+             * A zero selection density leaves the visible emission at
+             * unit weight. Avoid reading an absent light distribution.
+             */
+            if any(surface_14.emission.xyz != vec3f(0)) {
                 weight_2 = 1f;
                 let _e467 = surface_14.geometric;
                 let _e469 = (*ray_5).direction;
@@ -4222,7 +5600,8 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                 let _e473 = scatteringPdf;
                 let _e475 = previousLightChoices;
                 let _e478 = cosine_4;
-                if (((_e473 > 0f) && (_e475 > 0u)) && (_e478 > 0.00000001f)) {
+                if emitterCount > 0u && surface_14.emission.w > 0 &&
+                   _e473 > 0 && _e475 > 0u && _e478 > 1e-8 {
                     var primitive = hit_4.primitiveIndex;
                     let indices = PathLoadFaceu1_(&primitive).verticesAndMaterial.xyz;
                     var firstEntry = u32((*view_8).gradient[1].w);
@@ -4276,6 +5655,7 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
             let _e572 = lightChoices;
             previousLightChoices = _e572;
             lightTriangle = 4294967295u;
+            var shadowTable = vec4f(0);
             let _e573 = sampleEnvironment;
             let _e574 = lightChoices;
             previousEnvironmentChoices = select(0u, _e574, _e573);
@@ -4284,10 +5664,13 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
             radiance += throughput * group.ambient;
             direct = vec3<f32>(0f, 0f, 0f);
             let _e600 = lightChoices;
-            if (_e600 > 0u) {
+            if _e600 > 0u && surface_14.model != kRayPortal {
                 light_4 = 0u;
                 let _e602 = lightChoices;
-                if (_e602 > 1u) {
+                if _e602 > 1u && afterPortal {
+                    let choice = PathRandomu1_(rng_3) * f32(lightChoices);
+                    light_4 = min(u32(choice), lightChoices - 1u);
+                } else if (_e602 > 1u) {
                     let _e604 = (*pixelSeed);
                     let _e605 = bounce;
                     let _e609 = (*absoluteSample);
@@ -4325,6 +5708,10 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                     let _e650 = pathDirect(&group, (&param_251), (&param_252), (&param_253), (&param_254), (&param_255), (&param_256));
                     let _e651 = param_255;
                     shadow_1 = _e651;
+                    if !inMedium && _e645.position.w < 0 && _e645.decay.y == 0 &&
+                       any(shadow_1.direction.xyz == vec3f(0)) {
+                        shadowTable = vec4f(surface_14.geometric, spacing.w);
+                    }
                     let _e652 = param_256;
                     (*rng_3) = _e652;
                     let _e654 = lightChoices;
@@ -4469,7 +5856,8 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                                     let endpoint = vec4u((events.x & ~511u) | 256u, events.yzw);
                                     var sourceGroup: ClosureGroup;
                                     let lightFrame = pathGather(probe, sampleHit, endpoint, view_8,
-                                                                minimumPdf, true, footprint, &sourceGroup);
+                                                                minimumPdf, true, footprint,
+                                                                probeKey, &sourceGroup);
                                     emitted = lightFrame.emission;
                                 }
                                 let _e814 = lamp.coverageFlagsModel[1u];
@@ -4665,11 +6053,39 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                     }
                 }
             }
-            let _e955 = bounce;
-            let _e956 = (*maxBounces);
-            continues = (_e955 < _e956);
+
+            /*
+             * The last ordinary vertex may still teleport. Sample the complete
+             * mixture so the reciprocal proposal probability stays unchanged.
+             */
+            let canScatter = bounce < lastRay;
+            let transparentDepth = (events.x >> 9u) & kTransparentMask;
+            let canTeleport = group.hasPortal && transparentDepth < kTransparentLimit;
+            continues = canScatter || canTeleport;
+            var deltaGain = 1.0;
             let _e958 = continues;
-            if _e958 {
+            if _e958 && inMedium {
+                /*
+                 * The proposal only generates a direction. Both the phase
+                 * and its sampling PDF are the full mixture and cancel in
+                 * throughput. Retain that density for emitter and sky MIS.
+                 */
+                let axis = (*ray_5).direction.xyz;
+                var angles = (*primaryScatter).yz;
+                if bounce != 0u || afterPortal {
+                    angles.x = PathRandomu1_(rng_3);
+                    angles.y = PathRandomu1_(rng_3);
+                }
+                let proposal = SelectVolumeProposal(group.volumePhase, rng_3);
+                let outgoing = SamplePhase(axis, proposal, angles, rng_3);
+                if bounce < *maxBounces {
+                    scatteringPdf = EvaluatePhase(axis, outgoing, group.volumePhase);
+                    minimumPdf = min(minimumPdf, scatteringPdf);
+                }
+                events.x = (events.x & ~511u) | 128u;
+                events.w += 65536u;
+                *ray_5 = TraceRay(vec4f(surface_14.position, 0), vec4f(outgoing, pathRayLimit));
+            } else if _e958 && surface_14.model != kRayPortal {
                 let _e961 = dispatch.sampling[3u];
                 let _e963 = ((_e961 & 2u) != 0u);
                 phi_5399_ = _e963;
@@ -4693,9 +6109,9 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                 let _e977 = (*primaryScatter);
                 variates_2 = _e977;
                 let _e978 = bounce;
-                if (_e978 > 0u) {
+                if _e978 > 0u || afterPortal {
                     let _e980 = bounce;
-                    if (_e980 == 1u) {
+                    if _e980 == 1u && !afterPortal {
                         let _e982 = (*pixelSeed);
                         param_310 = (_e982 ^ 2496678331u);
                         let _e984 = PathPermuteu1_((&param_310));
@@ -4724,11 +6140,43 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                     (*rng_3) = _e1003;
                     variates_2[2u] = _e1002;
                 }
-                var deltaGain = 1.0;
                 if group.count != 0u {
+                    /*
+                     * Stratify the first camera choice in a portal mixture.
+                     * Reuse the pixel scramble and absolute sample number so
+                     * progressive batches preserve the same Gray-code sequence.
+                     * Direction samples and the random stream are untouched.
+                     */
+                    if group.hasPortal && bounce == 0u && !afterPortal {
+                        let gray = *absoluteSample ^ (*absoluteSample >> 1u);
+                        let bits = reverseBits(gray) ^ lobeOffset;
+                        variates_2.x = f32(bits >> 8u) * 0x1p-24f;
+                    }
                     deltaGain = pathPick(&group, &variates_2, &surface_14);
                     dielectric = surface_14.transmission > 0 && PathRandomu1_(rng_3) < surface_14.transmission;
                 }
+            }
+            if continues && surface_14.model == kRayPortal {
+                /*
+                 * A singular teleport has no competing light-sampling density.
+                 * Preserve ray type and medium state, and let a pending shadow
+                 * finish even when this would be the 33rd transparent crossing.
+                 */
+                continues = canTeleport;
+                if canTeleport {
+                    crossedPortal = true;
+                    throughput *= surface_14.color * deltaGain;
+                    *ray_5 = SpawnPortalRay(&surface_14, (*ray_5).direction.xyz);
+                    events.x += (1u << kPortalShift) + (1u << 9u);
+                    scatteringPdf = 0.0;
+                    previousLightChoices = 0u;
+                    previousEnvironmentChoices = 0u;
+                    minimumPdf = pathRayLimit;
+                }
+            } else if !canScatter {
+                continues = false;
+            }
+            if continues && !inMedium && !crossedPortal {
                 var choseDiffuse = false;
                 let _e1005 = dielectric;
                 if _e1005 {
@@ -4738,7 +6186,7 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                     param_315 = _e1007;
                     let _e1008 = variates_2;
                     param_316 = _e1008;
-                    let _e1009 = PathSampleDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3_((&param_314), (&param_315), (&param_316));
+                    let _e1009 = PathSampleDielectricstructPathSurfacevf3vf3vf3vf3vf3f1f1u1vf3f1f1b1b1vf3vf41vf3vf3_((&param_314), (&param_315), (&param_316), rng_3);
                     local_44 = _e1009;
                 } else {
                     let _e1010 = surface_14;
@@ -4819,37 +6267,6 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                 }
                 let _e1075 = continues;
                 if _e1075 {
-                    let _e1077 = throughput[0u];
-                    let _e1079 = throughput[1u];
-                    let _e1081 = throughput[2u];
-                    peak = max(_e1077, max(_e1079, _e1081));
-                    let _e1084 = peak;
-                    let _e1085 = (_e1084 > 0f);
-                    phi_5579_ = _e1085;
-                    if _e1085 {
-                        let _e1086 = peak;
-                        param_326 = _e1086;
-                        let _e1087 = PathIsFinitef1_((&param_326));
-                        phi_5579_ = _e1087;
-                    }
-                    let _e1089 = phi_5579_;
-                    continues = _e1089;
-                    let _e1090 = continues;
-                    let _e1091 = bounce;
-                    if (_e1090 && (_e1091 >= 3u)) {
-                        let _e1094 = peak;
-                        survive = sqrt(min(_e1094, 1.0));
-                        let _e1098 = (*rng_3);
-                        param_327 = _e1098;
-                        let _e1099 = PathRandomu1_((&param_327));
-                        let _e1100 = param_327;
-                        (*rng_3) = _e1100;
-                        let _e1101 = survive;
-                        continues = (_e1099 < _e1101);
-                        let _e1103 = survive;
-                        let _e1104 = throughput;
-                        throughput = (_e1104 / vec3(_e1103));
-                    }
                     let transmit = surface_14.model == 5u || (dielectric && dot(surface_14.geometric, next) < 0);
                     events.x = (events.x & ~511u) | select(8u, 4u, choseDiffuse) |
                                select(0u, 16u, scatter.delta) | select(32u, 64u, transmit);
@@ -4869,6 +6286,15 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                     (*ray_5) = _e1111;
                 }
             }
+            if continues {
+                var peak = max(throughput.x, max(throughput.y, throughput.z));
+                continues = peak > 0.0 && PathIsFinitef1_(&peak);
+                if continues && !crossedPortal && bounce >= 3u && bounce < *maxBounces {
+                    let survival = sqrt(min(peak, 1.0));
+                    continues = PathRandomu1_(rng_3) < survival;
+                    throughput /= vec3f(survival);
+                }
+            }
             let _e1112 = direct;
             if any((_e1112 != vec3<f32>(0f, 0f, 0f))) {
                 let _e1115 = shadow_1;
@@ -4876,7 +6302,17 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
                 let _e1116 = (*rng_3);
                 param_332 = _e1116;
                 var shadowFlags = 2u;
-                let _e1117 = PathIntersectstructTraceRayvf4vf41u1_(&param_331, &param_332, &shadowFlags);
+                var shadowMedium = medium;
+                var shadowScattering = vec4f(0);
+                var shadowOwners = vec2u(0);
+                var shadowLayers = layers;
+                var shadowEmission = vec4f(0);
+                var shadowRadiance = vec3f(0);
+                let _e1117 = pathVisibility(
+                    &param_331, &param_332, &shadowFlags, &shadowMedium,
+                    &shadowScattering, &shadowOwners, &shadowLayers, &shadowEmission,
+                    vec3f(0), &shadowRadiance, &direct, false, false, flightKey, &flights,
+                    vec4f(0), shadowTable);
                 let _e1118 = param_332;
                 (*rng_3) = _e1118;
                 blocker = _e1117.primitiveIndex;
@@ -4898,8 +6334,9 @@ fn IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4v
             break;
         }
         continuing {
-            let _e1131 = bounce;
-            bounce = (_e1131 + bitcast<u32>(1i));
+            if !crossedPortal {
+                bounce++;
+            }
         }
     }
     let _e1134 = radiance;
@@ -4935,36 +6372,73 @@ fn filmPoint(sequence: vec2u, index: u32, span: u32, plane: u32) -> vec2f {
 }
 
 fn cameraRay(camera: ptr<function, PathView>, coord: vec2u, index: u32, span: u32,
-             filterKey: vec2u, lensKey: vec2u) -> TraceRay {
-    var jitter = vec2f(511.5 / 1022.0);
+             filterKey: vec2u, lensKey: vec2u, edgeOrigin: ptr<function, vec4f>) -> TraceRay {
+    let corner = vec2f(coord);
+    var film: vec2f;
+    var fromBottom = 0.0;
     var bits = vec2u(0);
     if span == 0u {
-        var row = index;
-        row ^= row >> 16u;
-        row ^= (row >> 8u) & 0x00ff00ffu;
-        row ^= (row >> 4u) & 0x0f0f0f0fu;
-        row ^= (row >> 2u) & 0x33333333u;
-        row ^= (row >> 1u) & 0x55555555u;
-        bits = reverseBits(vec2u(index * 0x9e3779b9u, row * 0x85ebca6bu) + filterKey);
-        jitter = vec2f(bits >> vec2u(8u)) * 0x1p-24f;
+        bits = reverseBits(vec2u(index * 0x9e3779b9u, PascalCoordinate(index)) + filterKey);
+        film = corner + vec2f(bits >> vec2u(8u)) * 0x1p-24f;
     } else {
+        var jitter = vec2f(511.5 / 1022.0);
         if index != 0u {
             jitter = filmPoint(filterKey, index, span, 0u);
         }
-        jitter.y = 1.0 - jitter.y;
+
+        /*
+         * Round the bottom-up film position before flipping it. The position
+         * is nonnegative, so abs preserves its value and keeps fast math
+         * from folding the flip into the subpixel offset at texture seams.
+         */
+        let height = dispatch.frame.y;
+        fromBottom = f32(height - 1u - coord.y) + jitter.y;
+        film = vec2f(corner.x + jitter.x, f32(height) - abs(fromBottom));
     }
-    let corner = vec2f(coord);
     let lo = bitcast<vec2f>(bitcast<vec2u>(corner) + vec2u(1u));
     let hi = bitcast<vec2f>(bitcast<vec2u>(corner + 1.0) - vec2u(1u));
-    let uv = clamp(corner + jitter, lo, hi) / vec2f(dispatch.frame.xy);
+    /*
+     * Table samples on an interior boundary belong to the positive side
+     * in film space. The output row axis points in the opposite direction.
+     */
+    var interior = clamp(film, lo, hi);
+    if span != 0u {
+        if coord.x + 1u < dispatch.frame.x && film.x == corner.x + 1.0 {
+            interior.x = bitcast<f32>(bitcast<u32>(film.x) + 1u);
+        }
+        if coord.y != 0u && film.y == corner.y {
+            interior.y = bitcast<f32>(bitcast<u32>(film.y) - 1u);
+        }
+    }
+    let uv = interior / vec2f(dispatch.frame.xy);
     let bounds = (*camera).bounds;
     let right = (*camera).rightOrtho;
     let up = (*camera).up.xyz;
-    let offset = right.xyz * mix(bounds.x, bounds.y, uv.x) + up * mix(bounds.w, bounds.z, uv.y);
+    var offset = right.xyz * mix(bounds.x, bounds.y, uv.x) + up * mix(bounds.w, bounds.z, uv.y);
     let near = (*camera).eyeNear.w;
     let forward = (*camera).forwardFar;
     var origin = (*camera).eyeNear.xyz;
     if right.w > 0 {
+        /*
+         * The shifted sample chooses the triangle. Recover the tabulated
+         * location separately so nearest texels see the original boundary.
+         */
+        if span != 0u && (any(film == corner) || any(film == corner + vec2f(1))) {
+            let sampleUV = film / vec2f(dispatch.frame.xy);
+            let exact = right.xyz * mix(bounds.x, bounds.y, sampleUV.x) +
+                        up * mix(bounds.w, bounds.z, sampleUV.y);
+            *edgeOrigin = vec4f(origin + exact, 1);
+        } else if span != 0u {
+            /*
+             * Preserve the rounded bottom-up product before translation.
+             * The film coordinate is nonnegative even for a mirrored view.
+             */
+            var address = unnamed_2.sceneWords[0] + 68u;
+            let scale = PathReadVectoru1_(&address).xy;
+            let delta = abs(vec2f(film.x, fromBottom) * scale);
+            let xy = bounds.xz + select(delta, -delta, scale < vec2f(0));
+            offset = right.xyz * xy.x + up * xy.y;
+        }
         return TraceRay(vec4f(origin + offset, near), forward);
     }
     var point = forward.xyz * near + offset;
@@ -4977,11 +6451,8 @@ fn cameraRay(camera: ptr<function, PathView>, coord: vec2u, index: u32, span: u3
         } else {
             square = filmPoint(lensKey, index, span, 1u) * 2.0 - 1.0;
         }
-        let alongX = abs(square.x) >= abs(square.y);
-        let axes = select(square.yx, square, alongX);
-        let ratio = axes.y / select(axes.x, 1.0, axes.x == 0);
-        let phi = select(2.0 - ratio, ratio, alongX) * 0.7853981634;
-        let lens = -right.w * axes.x * (right.xyz * cos(phi) + up * sin(phi));
+        let polar = pathDiskPolar(square);
+        let lens = -right.w * polar.x * (right.xyz * cos(polar.y) + up * sin(polar.y));
         origin += lens;
         point -= lens * (near / (*camera).curvature[4].w);
     }
@@ -5199,7 +6670,8 @@ fn main_1() {
             let _e256 = azimuth_3;
             let _e260 = radius_3;
             primaryScatter_1 = (vec3<f32>(f32((_e252 >> bitcast<u32>(8u))), f32((_e256 >> bitcast<u32>(8u))), f32((_e260 >> bitcast<u32>(8u)))) * 0.000000059604645f);
-            ray_6 = cameraRay(&view_11, coord, absoluteSample_2, span, filterKey, lensKey);
+            var cameraEdge = vec4f(0);
+            ray_6 = cameraRay(&view_11, coord, absoluteSample_2, span, filterKey, lensKey, &cameraEdge);
             let _e274 = ray_6;
             param_354 = _e274;
             let _e277 = dispatch.frame[3u];
@@ -5216,7 +6688,9 @@ fn main_1() {
             param_360 = _e284;
             let _e285 = rng_4;
             param_361 = _e285;
-            let _e286 = IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4vf4vf43vf45vf4vf41u1u1vf3u1_((&param_354), (&param_355), (&param_356), (&param_357), (&param_358), (&param_359), (&param_360), (&param_361));
+            let _e286 = IntegrateVulkanPathstructTraceRayvf4vf41u1u1structPathViewvf4vf4vf4vf4vf4vf4vf4vf43vf45vf4vf41u1u1vf3u1_(
+                &param_354, &param_355, &param_356, &param_357, &param_358,
+                &param_359, &param_360, lobeOffset, &param_361, cameraEdge);
             let _e287 = param_361;
             rng_4 = _e287;
             let _e288 = sum_1;

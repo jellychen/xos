@@ -34,7 +34,7 @@ The cubic path uses the same control polygon for position, tangent and curvature
 
 - [`operator bool`](#h36) · [`Value`](#h45) · [`Inverse`](#h52) · [`MatchBoundary`](#h64) · [`Interpolate`](#cc32) · [`Eligible`](#cc61)
 - [`RationalGap`](#cc89) · [`ProbeCurve`](#cc144) · [`Space`](#cc151) · [`Evaluate`](#cc161) · [`At`](#cc199) · [`Project`](#cc223)
-- [`Crossings`](#cc272) · [`Refine`](#cc322) · [`Initialize`](#cc404)
+- [`Crossings`](#cc273) · [`Refine`](#cc326) · [`Initialize`](#cc408)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -61,7 +61,7 @@ auto converted = self.operator bool();
 
 ### `XOS::TS::Solid::ParameterMap::Value`
 
-头文件接口 · [parameter-map.cc L454](../../../solid/curve/parameter-map.cc#L454) · [parameter-map.h L45](../../../solid/curve/parameter-map.h#L45)
+头文件接口 · [parameter-map.cc L458](../../../solid/curve/parameter-map.cc#L458) · [parameter-map.h L45](../../../solid/curve/parameter-map.h#L45)
 
 ```cpp
 [[nodiscard]] std::optional<double> Value(double t) const noexcept;
@@ -71,7 +71,7 @@ Maps an edge parameter to the native coordinate along the patch.
 - **参数**　`t` Parameter in the closed edge interval.
 - **返回**　Interpolated value or no value outside the domain.
 
-**测试调用**　[solid-patch-test.cc L5518](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5518)
+**测试调用**　[solid-patch-test.cc L5544](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5544)
 
 ```cpp
 decltype(auto) result = map.Value(t);
@@ -81,7 +81,7 @@ decltype(auto) result = map.Value(t);
 
 ### `XOS::TS::Solid::ParameterMap::Inverse`
 
-头文件接口 · [parameter-map.cc L463](../../../solid/curve/parameter-map.cc#L463) · [parameter-map.h L52](../../../solid/curve/parameter-map.h#L52)
+头文件接口 · [parameter-map.cc L467](../../../solid/curve/parameter-map.cc#L467) · [parameter-map.h L52](../../../solid/curve/parameter-map.h#L52)
 
 ```cpp
 [[nodiscard]] std::optional<double> Inverse(double s) const noexcept;
@@ -91,7 +91,7 @@ Maps a patch coordinate back to the shared edge for welding.
 - **参数**　`s` Parameter in the boundary range.
 - **返回**　Edge coordinate or no value outside the domain.
 
-**测试调用**　[solid-patch-test.cc L5514](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5514)
+**测试调用**　[solid-patch-test.cc L5540](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5540)
 
 ```cpp
 decltype(auto) result = map.Inverse(1.);
@@ -101,7 +101,7 @@ decltype(auto) result = map.Inverse(1.);
 
 ### `XOS::TS::Solid::MatchBoundary`
 
-头文件接口 · [parameter-map.cc L475](../../../solid/curve/parameter-map.cc#L475) · [parameter-map.h L64](../../../solid/curve/parameter-map.h#L64)
+头文件接口 · [parameter-map.cc L479](../../../solid/curve/parameter-map.cc#L479) · [parameter-map.h L64](../../../solid/curve/parameter-map.h#L64)
 
 ```cpp
 ParameterMap MatchBoundary(const Curve& edge, const Curve& iso, bool reversed, double tolerance = .001);
@@ -114,7 +114,7 @@ Matches an entire edge against a clamped isoparametric boundary.
 - **参数**　`tolerance` Maximum spatial separation, capped at 0.001 model units.
 - **返回**　A checked map or an empty result when the correspondence cannot be proved.
 
-**测试调用**　[solid-patch-test.cc L5500](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5500)
+**测试调用**　[solid-patch-test.cc L5526](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5526)
 
 ```cpp
 MatchBoundary(arc, damaged, false);
@@ -136,7 +136,7 @@ Evaluates either coordinate of an invertible piecewise linear correspondence.
 - **参数**　`value` Query on the selected axis.
 - **返回**　Interpolated coordinate or no value outside the closed domain.
 
-**内核调用**　[parameter-map.cc L455](../../../solid/curve/parameter-map.cc#L455)
+**内核调用**　[parameter-map.cc L459](../../../solid/curve/parameter-map.cc#L459)
 
 ```cpp
 Interpolate(nodes_, 0, t);
@@ -157,7 +157,7 @@ Requires interpolating endpoints, positive weights and a continuous curve.
 - **参数**　`rational` Set when controls carry non-unit weights.
 - **返回**　True when eligible for span comparison.
 
-**内核调用**　[parameter-map.cc L478](../../../solid/curve/parameter-map.cc#L478)
+**内核调用**　[parameter-map.cc L482](../../../solid/curve/parameter-map.cc#L482)
 
 ```cpp
 Eligible(iso, rational);
@@ -179,7 +179,7 @@ Uses the common positive rational basis to bound a full edge by its control gaps
 - **参数**　`reversed` True when the boundary is traversed backwards.
 - **返回**　An upper bound or infinity when the bases cannot be identified.
 
-**内核调用**　[parameter-map.cc L499](../../../solid/curve/parameter-map.cc#L499)
+**内核调用**　[parameter-map.cc L503](../../../solid/curve/parameter-map.cc#L503)
 
 ```cpp
 RationalGap(edge, iso, reversed);
@@ -218,7 +218,7 @@ ProbeCurve instance(curve, pieces);
 Returns the original full knot space.
 - **返回**　Borrowed native basis.
 
-**内核调用**　[parameter-map.cc L423](../../../solid/curve/parameter-map.cc#L423)
+**内核调用**　[parameter-map.cc L427](../../../solid/curve/parameter-map.cc#L427)
 
 ```cpp
 decltype(auto) result = iso.Space();
@@ -239,7 +239,7 @@ Evaluates derivatives through second order from the left at interior knots.
 - **参数**　`order` Last derivative needed for the probe.
 - **返回**　Position and derivatives or a failed sample.
 
-**内核调用**　[parameter-map.cc L366](../../../solid/curve/parameter-map.cc#L366)
+**内核调用**　[parameter-map.cc L370](../../../solid/curve/parameter-map.cc#L370)
 
 ```cpp
 decltype(auto) result = iso.Evaluate(s, 1);
@@ -259,7 +259,7 @@ Evaluates one point along the matched polynomial.
 - **参数**　`t` Native parameter.
 - **返回**　Position or failure.
 
-**内核调用**　[parameter-map.cc L416](../../../solid/curve/parameter-map.cc#L416)
+**内核调用**　[parameter-map.cc L420](../../../solid/curve/parameter-map.cc#L420)
 
 ```cpp
 decltype(auto) result = iso.At(s);
@@ -289,39 +289,40 @@ Projects a spatial point using a sampled bracket and at most six Newton iteratio
 - **参数**　`result` Native coordinate of the refined candidate.
 - **返回**　False if the edge lies too far from the boundary or evaluation fails.
 
-**内核调用**　[parameter-map.cc L438](../../../solid/curve/parameter-map.cc#L438)
+**内核调用**　[parameter-map.cc L442](../../../solid/curve/parameter-map.cc#L442)
 
 ```cpp
 Project(iso, samples, *p, start, samples.size(), s);
 ```
 
-<a id="cc272"></a>
+<a id="cc273"></a>
 
 ### `XOS::TS::Solid::Crossings`
 
-文件内部 · [parameter-map.cc L272](../../../solid/curve/parameter-map.cc#L272)
+文件内部 · [parameter-map.cc L273](../../../solid/curve/parameter-map.cc#L273)
 
 ```cpp
-Nodes Crossings(const Nodes& nodes, std::span<const Curve> pieces, bool reversed);
+Nodes Crossings(const Nodes& nodes, std::span<const Curve> pieces, bool reversed, bool temporary);
 ```
 
 Adds crossed boundary knots so each affine lift stays inside a single polynomial span.
 - **参数**　`nodes` Monotone sampled map in edge order.
 - **参数**　`pieces` Boundary Bezier spans in increasing coordinate order.
 - **参数**　`reversed` Boundary direction.
+- **参数**　`temporary` True only when the returned knots are discarded after an affine gap test.
 - **返回**　Breakpoint list, empty if the knots cannot be kept separate.
 
-**内核调用**　[parameter-map.cc L527](../../../solid/curve/parameter-map.cc#L527)
+**内核调用**　[parameter-map.cc L531](../../../solid/curve/parameter-map.cc#L531)
 
 ```cpp
-Crossings(nodes, sides, reversed);
+Crossings(nodes, sides, reversed, false);
 ```
 
-<a id="cc322"></a>
+<a id="cc326"></a>
 
 ### `XOS::TS::Solid::Refine`
 
-文件内部 · [parameter-map.cc L322](../../../solid/curve/parameter-map.cc#L322)
+文件内部 · [parameter-map.cc L326](../../../solid/curve/parameter-map.cc#L326)
 
 ```cpp
 bool Refine(const ProbeCurve& edge,
@@ -341,17 +342,17 @@ Refines unsettled map segments in breadth-first order within the point budget.
 - **参数**　`reversed` Boundary direction.
 - **返回**　True when the candidate may proceed to the independent span bound.
 
-**内核调用**　[parameter-map.cc L524](../../../solid/curve/parameter-map.cc#L524)
+**内核调用**　[parameter-map.cc L528](../../../solid/curve/parameter-map.cc#L528)
 
 ```cpp
 Refine(spatial, boundary, samples, nodes, target, reversed);
 ```
 
-<a id="cc404"></a>
+<a id="cc408"></a>
 
 ### `XOS::TS::Solid::Initialize`
 
-文件内部 · [parameter-map.cc L404](../../../solid/curve/parameter-map.cc#L404)
+文件内部 · [parameter-map.cc L408](../../../solid/curve/parameter-map.cc#L408)
 
 ```cpp
 bool Initialize(const ProbeCurve& edge,
@@ -371,7 +372,7 @@ Builds a monotone initial projection from eight equal edge intervals.
 - **参数**　`nodes` Receives the coarse correspondence.
 - **返回**　True when all projected interior points remain ordered.
 
-**内核调用**　[parameter-map.cc L519](../../../solid/curve/parameter-map.cc#L519)
+**内核调用**　[parameter-map.cc L523](../../../solid/curve/parameter-map.cc#L523)
 
 ```cpp
 Initialize(spatial, boundary, sides, reversed, samples, nodes);

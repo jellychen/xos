@@ -14,30 +14,30 @@ One transactional rebuild using original face and halfedge indices.
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
-| `Detail` | `using Ring = std::vector<unsigned>` |  |
 | `Builder` | `const Boundary& shell_` | 文件内部　Read-only source and positions of the independent candidate. |
 | `Builder` | `std::vector<Point> points_` | 文件内部　 |
 | `Builder` | `std::vector<Point> sizes_, planes_` | 文件内部　Per-use side distances, rolling radius and section plane normal. |
-| `Builder` | `std::vector<unsigned> tips_` | 文件内部　Optional mitre index by vertex and entering and leaving indices by use. |
-| `Builder` | `std::vector<glm::uvec2> ends_` | 文件内部　 |
+| `Builder` | `std::vector<glm::uvec2> ends_` | 文件内部　Entering and leaving corner indices by use. |
+| `Builder` | `Ring mitres_` | 文件内部　Lazy per-use mitre marks. Zero denotes a free use, the maximum a small roll, and a one-based vertex index denotes a split on the large roll. |
+| `Builder` | `std::optional<std::array<RollChart, 2>> rolls_` | 文件内部　Fitted stock frames in descending radius order, independent of pick order. |
 | `Builder` | `std::vector<TrimmedFace> faces_` | 文件内部　Oriented face loops and one exact curve per nonlinear boundary. |
 | `Builder` | `std::vector<CurveEdge> curves_` | 文件内部　 |
 | `Builder` | `bool rounded_ = false` | 文件内部　Selects the tensor shell builder for circular strips. |
 
 ## 函数索引
 
-- [`Crossings`](#cc29) · [`Builder`](#cc47) · [`Run`](#cc64) · [`Use`](#cc127) · [`Turn`](#cc136) · [`Selected`](#cc145)
-- [`FaceOf`](#cc154) · [`Flat`](#cc163) · [`Curved`](#cc173) · [`Normal`](#cc182) · [`Along`](#cc192) · [`Inward`](#cc202)
-- [`Add`](#cc211) · [`Crossing`](#cc222) · [`Corner`](#cc231) · [`Triple`](#cc287) · [`Originals`](#cc351) · [`Arc`](#cc407)
-- [`Strip`](#cc428)
+- [`Crossings`](#cc36) · [`Builder`](#cc54) · [`Run`](#cc70) · [`Use`](#cc137) · [`Turn`](#cc146) · [`Selected`](#cc155)
+- [`FaceOf`](#cc164) · [`Flat`](#cc173) · [`Curved`](#cc183) · [`Normal`](#cc192) · [`Along`](#cc202) · [`Inward`](#cc212)
+- [`Add`](#cc221) · [`Crossing`](#cc232) · [`Corner`](#cc242) · [`Intersection`](#cc300) · [`Unequal`](#cc351) · [`Triple`](#cc415)
+- [`Originals`](#cc486) · [`Arc`](#cc542) · [`Profile`](#cc564) · [`Strip`](#cc608)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc29"></a>
+<a id="cc36"></a>
 
 ### `XOS::TS::Solid::Detail::Crossings`
 
-文件内部 · [straight.cc L29](../../../solid/blend/straight.cc#L29)
+文件内部 · [straight.cc L36](../../../solid/blend/straight.cc#L36)
 
 ```cpp
 Point Crossings(Point a, Point b, double x, double y);
@@ -50,17 +50,17 @@ Solves two independent unit-normal constraints in their common span.
 - **参数**　`y` Signed second offset.
 - **返回**　Minimum norm intersection or zero for an ambiguous system.
 
-**内核调用**　[straight.cc L223](../../../solid/blend/straight.cc#L223)
+**内核调用**　[straight.cc L233](../../../solid/blend/straight.cc#L233)
 
 ```cpp
 Crossings(Inward(Use(h).twin_), Inward(g), sizes_[h].y, sizes_[g].x);
 ```
 
-<a id="cc47"></a>
+<a id="cc54"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Builder`
 
-文件内部 · [straight.cc L47](../../../solid/blend/straight.cc#L47)
+文件内部 · [straight.cc L54](../../../solid/blend/straight.cc#L54)
 
 ```cpp
 explicit Builder(const Boundary& shell);
@@ -69,17 +69,17 @@ explicit Builder(const Boundary& shell);
 Prepares one pair of incident corner indices for every directed edge.
 - **参数**　`shell` Immutable source preserved through publication.
 
-**内核调用**　[straight.cc L501](../../../solid/blend/straight.cc#L501)
+**内核调用**　[straight.cc L683](../../../solid/blend/straight.cc#L683)
 
 ```cpp
 auto instance = Builder(body.Shell());
 ```
 
-<a id="cc64"></a>
+<a id="cc70"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Run`
 
-文件内部 · [straight.cc L64](../../../solid/blend/straight.cc#L64)
+文件内部 · [straight.cc L70](../../../solid/blend/straight.cc#L70)
 
 ```cpp
 Body Run(std::span<const EdgeBlend> edits);
@@ -89,17 +89,17 @@ Stages the selected rails before modifying any corner.
 - **参数**　`edits` One normal section law per edge.
 - **返回**　Verified edited solid or a failure handle.
 
-**内核调用**　[straight.cc L501](../../../solid/blend/straight.cc#L501)
+**内核调用**　[straight.cc L683](../../../solid/blend/straight.cc#L683)
 
 ```cpp
 Builder(body.Shell()).Run(edits);
 ```
 
-<a id="cc127"></a>
+<a id="cc137"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Use`
 
-文件内部 · [straight.cc L127](../../../solid/blend/straight.cc#L127)
+文件内部 · [straight.cc L137](../../../solid/blend/straight.cc#L137)
 
 ```cpp
 const EdgeUse& Use(unsigned h) const;
@@ -109,17 +109,17 @@ Gets an original use.
 - **参数**　`h` Halfedge index.
 - **返回**　Borrowed incidence.
 
-**内核调用**　[straight.cc L94](../../../solid/blend/straight.cc#L94)
+**内核调用**　[straight.cc L100](../../../solid/blend/straight.cc#L100)
 
 ```cpp
 Use(h);
 ```
 
-<a id="cc136"></a>
+<a id="cc146"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Turn`
 
-文件内部 · [straight.cc L136](../../../solid/blend/straight.cc#L136)
+文件内部 · [straight.cc L146](../../../solid/blend/straight.cc#L146)
 
 ```cpp
 unsigned Turn(unsigned h) const;
@@ -129,17 +129,17 @@ Advances around the start vertex.
 - **参数**　`h` Outgoing halfedge.
 - **返回**　Next outgoing halfedge.
 
-**内核调用**　[straight.cc L232](../../../solid/blend/straight.cc#L232)
+**内核调用**　[straight.cc L243](../../../solid/blend/straight.cc#L243)
 
 ```cpp
 Turn(h);
 ```
 
-<a id="cc145"></a>
+<a id="cc155"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Selected`
 
-文件内部 · [straight.cc L145](../../../solid/blend/straight.cc#L145)
+文件内部 · [straight.cc L155](../../../solid/blend/straight.cc#L155)
 
 ```cpp
 bool Selected(unsigned h) const;
@@ -149,17 +149,17 @@ Checks if an edge has a section.
 - **参数**　`h` Halfedge.
 - **返回**　True for either use of a pick.
 
-**内核调用**　[straight.cc L236](../../../solid/blend/straight.cc#L236)
+**内核调用**　[straight.cc L247](../../../solid/blend/straight.cc#L247)
 
 ```cpp
 Selected(g);
 ```
 
-<a id="cc154"></a>
+<a id="cc164"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::FaceOf`
 
-文件内部 · [straight.cc L154](../../../solid/blend/straight.cc#L154)
+文件内部 · [straight.cc L164](../../../solid/blend/straight.cc#L164)
 
 ```cpp
 unsigned FaceOf(unsigned h) const;
@@ -169,17 +169,17 @@ Returns the incident face index.
 - **参数**　`h` Halfedge.
 - **返回**　Owner in the original shell.
 
-**内核调用**　[straight.cc L165](../../../solid/blend/straight.cc#L165)
+**内核调用**　[straight.cc L175](../../../solid/blend/straight.cc#L175)
 
 ```cpp
 FaceOf(h);
 ```
 
-<a id="cc163"></a>
+<a id="cc173"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Flat`
 
-文件内部 · [straight.cc L163](../../../solid/blend/straight.cc#L163)
+文件内部 · [straight.cc L173](../../../solid/blend/straight.cc#L173)
 
 ```cpp
 bool Flat(unsigned h) const;
@@ -189,17 +189,17 @@ Excludes curved supporting surfaces from the local plane solve.
 - **参数**　`h` Incident halfedge.
 - **返回**　True for a planar face.
 
-**内核调用**　[straight.cc L233](../../../solid/blend/straight.cc#L233)
+**内核调用**　[straight.cc L244](../../../solid/blend/straight.cc#L244)
 
 ```cpp
 Flat(g);
 ```
 
-<a id="cc173"></a>
+<a id="cc183"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Curved`
 
-文件内部 · [straight.cc L173](../../../solid/blend/straight.cc#L173)
+文件内部 · [straight.cc L183](../../../solid/blend/straight.cc#L183)
 
 ```cpp
 bool Curved(unsigned h) const;
@@ -209,17 +209,17 @@ Checks for an explicit space curve.
 - **参数**　`h` Incident halfedge.
 - **返回**　True if the edge has a spline.
 
-**内核调用**　[straight.cc L233](../../../solid/blend/straight.cc#L233)
+**内核调用**　[straight.cc L244](../../../solid/blend/straight.cc#L244)
 
 ```cpp
 Curved(g);
 ```
 
-<a id="cc182"></a>
+<a id="cc192"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Normal`
 
-文件内部 · [straight.cc L182](../../../solid/blend/straight.cc#L182)
+文件内部 · [straight.cc L192](../../../solid/blend/straight.cc#L192)
 
 ```cpp
 Point Normal(unsigned h) const;
@@ -229,17 +229,17 @@ Reads an outward unit normal.
 - **参数**　`h` Halfedge of a planar face.
 - **返回**　Oriented plane normal.
 
-**内核调用**　[straight.cc L203](../../../solid/blend/straight.cc#L203)
+**内核调用**　[straight.cc L213](../../../solid/blend/straight.cc#L213)
 
 ```cpp
 Normal(h);
 ```
 
-<a id="cc192"></a>
+<a id="cc202"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Along`
 
-文件内部 · [straight.cc L192](../../../solid/blend/straight.cc#L192)
+文件内部 · [straight.cc L202](../../../solid/blend/straight.cc#L202)
 
 ```cpp
 Point Along(unsigned h) const;
@@ -249,17 +249,17 @@ Gets the original unit edge direction.
 - **参数**　`h` Directed halfedge.
 - **返回**　Tangent leaving its vertex.
 
-**内核调用**　[straight.cc L203](../../../solid/blend/straight.cc#L203)
+**内核调用**　[straight.cc L213](../../../solid/blend/straight.cc#L213)
 
 ```cpp
 Along(h);
 ```
 
-<a id="cc202"></a>
+<a id="cc212"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Inward`
 
-文件内部 · [straight.cc L202](../../../solid/blend/straight.cc#L202)
+文件内部 · [straight.cc L212](../../../solid/blend/straight.cc#L212)
 
 ```cpp
 Point Inward(unsigned h) const;
@@ -269,17 +269,17 @@ Computes the setback direction within a face.
 - **参数**　`h` Oriented use of the selected edge.
 - **返回**　Inward unit vector perpendicular to that edge.
 
-**内核调用**　[straight.cc L223](../../../solid/blend/straight.cc#L223)
+**内核调用**　[straight.cc L233](../../../solid/blend/straight.cc#L233)
 
 ```cpp
 Inward(g);
 ```
 
-<a id="cc211"></a>
+<a id="cc221"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Add`
 
-文件内部 · [straight.cc L211](../../../solid/blend/straight.cc#L211)
+文件内部 · [straight.cc L221](../../../solid/blend/straight.cc#L221)
 
 ```cpp
 unsigned Add(Point p);
@@ -289,17 +289,17 @@ Adds a unique rail endpoint.
 - **参数**　`p` New position.
 - **返回**　Position index in the candidate.
 
-**内核调用**　[straight.cc L297](../../../solid/blend/straight.cc#L297)
+**内核调用**　[straight.cc L425](../../../solid/blend/straight.cc#L425)
 
 ```cpp
 Add(p + b);
 ```
 
-<a id="cc222"></a>
+<a id="cc232"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Crossing`
 
-文件内部 · [straight.cc L222](../../../solid/blend/straight.cc#L222)
+文件内部 · [straight.cc L232](../../../solid/blend/straight.cc#L232)
 
 ```cpp
 Point Crossing(unsigned h, unsigned g) const;
@@ -310,59 +310,105 @@ Finds the two-rail crossing on the intervening plane.
 - **参数**　`g` Next edge in the same fan.
 - **返回**　Displacement from the old corner.
 
-**内核调用**　[straight.cc L269](../../../solid/blend/straight.cc#L269)
+**内核调用**　[straight.cc L283](../../../solid/blend/straight.cc#L283)
 
 ```cpp
 Crossing(h, g);
 ```
 
-<a id="cc231"></a>
+<a id="cc242"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Corner`
 
-文件内部 · [straight.cc L231](../../../solid/blend/straight.cc#L231)
+文件内部 · [straight.cc L242](../../../solid/blend/straight.cc#L242)
 
 ```cpp
-bool Corner(unsigned h);
+bool Corner(unsigned h, std::span<const EdgeBlend> edits);
 ```
 
 Resolves one incident fan before constructing any of its edge strips.
 - **参数**　`h` A selected edge directed away from the corner.
+- **参数**　`edits` Sections in original pick order.
 - **返回**　True if both ends of each original sector have a valid replacement.
 
-**内核调用**　[straight.cc L95](../../../solid/blend/straight.cc#L95)
+**内核调用**　[straight.cc L101](../../../solid/blend/straight.cc#L101)
 
 ```cpp
-Corner(h);
+Corner(h, edits);
 ```
 
-<a id="cc287"></a>
+<a id="cc300"></a>
+
+### `XOS::TS::Solid::Detail::Builder::Intersection`
+
+文件内部 · [straight.cc L300](../../../solid/blend/straight.cc#L300)
+
+```cpp
+std::optional<Curve> Intersection(const FilletMitre& joint, std::span<const EdgeBlend> edits);
+```
+
+Builds the paired supports in stock coordinates when the original block is available.
+- **参数**　`joint` Orthogonal frame and exact topological endpoints.
+- **参数**　`edits` Sections in pick order, before walking the directed vertex fan.
+- **返回**　Shared trim or no value when a required solve fails.
+
+**内核调用**　[straight.cc L375](../../../solid/blend/straight.cc#L375)
+
+```cpp
+Intersection(joint, edits);
+```
+
+<a id="cc351"></a>
+
+### `XOS::TS::Solid::Detail::Builder::Unequal`
+
+文件内部 · [straight.cc L351](../../../solid/blend/straight.cc#L351)
+
+```cpp
+bool Unequal(unsigned h, unsigned g, unsigned k, std::span<const EdgeBlend> edits);
+```
+
+Splits the farther rail from the point where the smaller fillet terminates.
+A single common vertex works only at equal setbacks. The large roll keeps a short section against the third plane, then follows the mutual intersection.
+- **参数**　`h` First selected outgoing use.
+- **参数**　`g` Other selected use, sharing the face of g with h.
+- **参数**　`k` Unselected outgoing use closing this original fan.
+- **参数**　`edits` Sections in original pick order.
+- **返回**　True after staging both curves and the updated directed face corners.
+
+**内核调用**　[straight.cc L281](../../../solid/blend/straight.cc#L281)
+
+```cpp
+Unequal(h, g, k, edits);
+```
+
+<a id="cc415"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Triple`
 
-文件内部 · [straight.cc L287](../../../solid/blend/straight.cc#L287)
+文件内部 · [straight.cc L415](../../../solid/blend/straight.cc#L415)
 
 ```cpp
 bool Triple(unsigned h, unsigned g, unsigned k);
 ```
 
-Intersects three bevel planes or constructs the common ball of a trihedral round.
+Closes three chamfers with a plane or three rolling strips with a ball.
 - **参数**　`h` First outgoing edge.
 - **参数**　`g` Second outgoing edge.
 - **参数**　`k` Last outgoing edge.
 - **返回**　True for a complete, nondegenerate corner.
 
-**内核调用**　[straight.cc L237](../../../solid/blend/straight.cc#L237)
+**内核调用**　[straight.cc L248](../../../solid/blend/straight.cc#L248)
 
 ```cpp
 Triple(h, g, k);
 ```
 
-<a id="cc351"></a>
+<a id="cc486"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Originals`
 
-文件内部 · [straight.cc L351](../../../solid/blend/straight.cc#L351)
+文件内部 · [straight.cc L486](../../../solid/blend/straight.cc#L486)
 
 ```cpp
 bool Originals();
@@ -371,17 +417,17 @@ bool Originals();
 Replaces the affected corners in the original oriented loops.
 - **返回**　True when old straight edges retain positive length and curve identities survive.
 
-**内核调用**　[straight.cc L101](../../../solid/blend/straight.cc#L101)
+**内核调用**　[straight.cc L107](../../../solid/blend/straight.cc#L107)
 
 ```cpp
 Originals();
 ```
 
-<a id="cc407"></a>
+<a id="cc542"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Arc`
 
-文件内部 · [straight.cc L407](../../../solid/blend/straight.cc#L407)
+文件内部 · [straight.cc L542](../../../solid/blend/straight.cc#L542)
 
 ```cpp
 bool Arc(unsigned h, const Surface& surface, bool last, unsigned a, unsigned b);
@@ -395,17 +441,38 @@ Appends the shared trim of a cylinder with a cap, corner or second round.
 - **参数**　`b` Second rail vertex.
 - **返回**　True if the edge was already shared or its curve was generated.
 
-**内核调用**　[straight.cc L461](../../../solid/blend/straight.cc#L461)
+**内核调用**　[straight.cc L633](../../../solid/blend/straight.cc#L633)
 
 ```cpp
 Arc(g, face.surface_, true, e, c);
 ```
 
-<a id="cc428"></a>
+<a id="cc564"></a>
+
+### `XOS::TS::Solid::Detail::Builder::Profile`
+
+文件内部 · [straight.cc L564](../../../solid/blend/straight.cc#L564)
+
+```cpp
+bool Profile(unsigned joint, TrimmedFace& face);
+```
+
+Bounds one cylinder by a flat end and the already traced mitre.
+- **参数**　`joint` Outgoing use at the intersecting end.
+- **参数**　`face` Staged oriented cylinder face, without the split vertex.
+- **返回**　True for an unambiguous quarter cylinder with a free opposite end.
+
+**内核调用**　[straight.cc L623](../../../solid/blend/straight.cc#L623)
+
+```cpp
+Profile(mitres_[h] ? h : g, face);
+```
+
+<a id="cc608"></a>
 
 ### `XOS::TS::Solid::Detail::Builder::Strip`
 
-文件内部 · [straight.cc L428](../../../solid/blend/straight.cc#L428)
+文件内部 · [straight.cc L608](../../../solid/blend/straight.cc#L608)
 
 ```cpp
 bool Strip(glm::uvec2 edge);
@@ -415,7 +482,7 @@ Joins both corner solutions along one original edge.
 - **参数**　`edge` Opposite original halfedges.
 - **返回**　True if the new supporting plane or cylinder and its trims are regular.
 
-**内核调用**　[straight.cc L105](../../../solid/blend/straight.cc#L105)
+**内核调用**　[straight.cc L111](../../../solid/blend/straight.cc#L111)
 
 ```cpp
 Strip(shell_.edges_[edit.edge_]);

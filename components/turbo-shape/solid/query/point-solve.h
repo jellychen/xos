@@ -23,9 +23,21 @@ struct PointMinimum {
  * @brief Builds the regular open-net seed from both triangles of each control quad.
  * @param tensor Validated control net.
  * @param target Cartesian test point.
+ * @param distance Optional distance to the selected control triangle.
  * @return Interpolated Greville parameters of the nearest triangle.
  */
-[[nodiscard]] glm::dvec2 PolygonGuess(const Tensor& tensor, glm::dvec3 target) noexcept;
+[[nodiscard]] glm::dvec2
+PolygonGuess(const Tensor& tensor, glm::dvec3 target, double* distance = nullptr) noexcept;
+
+/**
+ * @brief Estimates open-chart parameters along the nearest control vertex's incident legs.
+ * @param patch Polynomial support.
+ * @param target Cartesian start point.
+ * @param loose Distance threshold for terminating a tied row search.
+ * @return Greville parameters shifted towards the two adjacent control stations.
+ */
+[[nodiscard]] glm::dvec2
+PolygonLegGuess(TensorEvaluator& patch, glm::dvec3 target, double loose) noexcept;
 
 /**
  * @brief Runs the bounded minimum branch of LocalPointSolve_1.

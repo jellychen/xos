@@ -61,7 +61,7 @@ public:
         }
     }
 
-    void Finish(SkSurface& surface, float radius, float scale) {
+    void Finish(SkSurface& surface, float radius, float scale, bool lightFrame) {
         auto& canvas = *surface.getCanvas();
         // Preserve the ordinary white client clear if alpha was requested
         // solely to antialias a previously opaque tool or modal window.
@@ -71,7 +71,7 @@ public:
         radius = std::min(radius, std::floor(std::min(w, h) * .5f));
         if (radius <= 0) return;
         PaintFrameEdge(canvas, SkRRect::MakeRectXY(SkRect::MakeWH(w, h), radius, radius),
-                       scale, 1.f);
+                       scale, 1.f, lightFrame);
         if (!native_) {
             if (!coverage_ || radius != cached_radius_) {
                 coverage_ = Coverage(radius);

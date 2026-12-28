@@ -40,7 +40,10 @@ Window::Window(const WindowOptions& options, bool transparentPopup)
       closable_(options.closable_),
       minimizable_(options.minimizable_ && role_ == WindowRole::NORMAL),
       maximizable_(options.maximizable_ && options.resizable_ && role_ == WindowRole::NORMAL),
-      caption_buttons_(!options.hide_titlebar_buttons_ && role_ == WindowRole::NORMAL &&
+      caption_buttons_(!options.hide_titlebar_buttons_ &&
+                       (role_ == WindowRole::NORMAL ||
+                        (options.modal_ && options.custom_title_bar_ && !options.borderless_ &&
+                         options.extend_content_into_titlebar_)) &&
                        (closable_ || minimizable_ || maximizable_)),
       transparent_(options.layered_ || transparentPopup),
       requested_backdrop_(options.backdrop_) {
@@ -569,7 +572,9 @@ void Window::DispatchPointerLeave() {
  * @return Current properties, or an empty drawable after close.
  */
 WindowMetrics Window::GetMetrics() const noexcept {
-    return IsClosed() ? WindowMetrics{} : GetNativeMetrics();
+    if (IsClosed()) return {};
+    // During a native prepaint the proposed client may differ from the live window.
+    return rendering_ ? GetFrameMetrics() : GetNativeMetrics();
 }
 
 /**
@@ -1187,10 +1192,45 @@ void Window::NotifyPointerHandler(PointerPhase phase, const PointerEvent& event)
 }
 
 /**
+ * @brief Pair each auxiliary drag with the button that captured it.
+ * @param event Middle or right button transition in logical client coordinates.
+ * @return True for a captured transition or an unrelated button during a grab.
+ */
+bool Window::DispatchAuxiliaryButton(PointerEvent event) {
+    using Type = PointerEvent::Type;
+    if (auxiliary_drag_) {
+        if (event.type_ != Type::UP || event.button_ != *auxiliary_drag_) {
+            return true;
+        }
+        auxiliary_drag_.reset();
+    } else {
+        const auto client = client_.lock();
+        if (event.type_ != Type::DOWN || IsClosed() || IsInputBlocked() || !client ||
+            !client->CanStartAuxiliaryDrag(SkPoint::Make(event.x_, event.y_))) {
+            return false;
+        }
+        auxiliary_drag_ = event.button_;
+    }
+    DispatchPointer(event);
+    return true;
+}
+
+/**
  * @brief Deliver input through a temporary strong client reference.
  * @param event Input in window coordinates.
  */
 void Window::DispatchPointer(PointerEvent event) {
+    using Type = PointerEvent::Type;
+    if (event.type_ == Type::CANCEL) {
+        auxiliary_drag_.reset();
+    } else if (auxiliary_drag_) {
+        if (event.type_ == Type::MOVE) {
+            event.button_ = *auxiliary_drag_;
+        } else if ((event.type_ == Type::DOWN || event.type_ == Type::UP) &&
+                   event.button_ != *auxiliary_drag_) {
+            return;
+        }
+    }
     const auto keep = weak_from_this().lock();
     if (IsClosed() || (event.type_ != PointerEvent::Type::CANCEL && IsInputBlocked())) return;
     if (event.UpdatesPointerPosition()) {

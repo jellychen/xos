@@ -1,0 +1,142 @@
+label,symbol,ordinal,signature,inputs
+rigid16.add.qq,warp.add,50,"(a, b)","a=quath, b=quath"
+rigid16.sub.qq,warp.sub,63,"(a, b)","a=quath, b=quath"
+rigid16.neg.q,warp.neg,50,(x),x=quath
+rigid16.pos.q,warp.pos,50,(x),x=quath
+rigid16.mul.qq,warp.mul,95,"(a, b)","a=quath, b=quath"
+rigid16.mul.qs,warp.mul,87,"(a, b)","a=quath, b=float16"
+rigid16.mul.sq,warp.mul,91,"(a, b)","a=float16, b=quath"
+rigid16.div.qs,warp.div,113,"(a, b)","a=quath, b=float16"
+rigid16.div.sq,warp.div,117,"(a, b)","a=float16, b=quath"
+rigid16.lerp.qqs,warp.lerp,31,"(a, b, t)","a=quath, b=quath, t=float16"
+rigid16.dot.qq,warp.dot,37,"(a, b)","a=quath, b=quath"
+rigid16.length_sq.q,warp.length_sq,37,(a),a=quath
+rigid16.length.q,warp.length,13,(a),a=quath
+rigid16.normalize.q,warp.normalize,13,(a),a=quath
+rigid16.quat_inverse.q,warp.quat_inverse,0,(quat),quat=quath
+rigid16.quat_rotate.qv,warp.quat_rotate,0,"(quat, vec)","quat=quath, vec=vec3h"
+rigid16.quat_rotate_inv.qv,warp.quat_rotate_inv,0,"(quat, vec)","quat=quath, vec=vec3h"
+rigid16.quat_to_matrix.q,warp.quat_to_matrix,0,(quat),quat=quath
+rigid16.isfinite.q,warp.isfinite,18,(a),a=quath
+rigid16.isinf.q,warp.isinf,18,(a),a=quath
+rigid16.isnan.q,warp.isnan,18,(a),a=quath
+rigid16.add.tt,warp.add,67,"(a, b)","a=transformh, b=transformh"
+rigid16.sub.tt,warp.sub,67,"(a, b)","a=transformh, b=transformh"
+rigid16.mul.tt,warp.mul,164,"(a, b)","a=transformh, b=transformh"
+rigid16.mul.ts,warp.mul,172,"(a, b)","a=transformh, b=float16"
+rigid16.mul.st,warp.mul,168,"(a, b)","a=float16, b=transformh"
+rigid16.lerp.tts,warp.lerp,35,"(a, b, t)","a=transformh, b=transformh, t=float16"
+rigid16.transform_multiply.tt,warp.transform_multiply,0,"(a, b)","a=transformh, b=transformh"
+rigid16.transform_inverse.t,warp.transform_inverse,0,(xform),xform=transformh
+rigid16.transform_point.tv,warp.transform_point,0,"(xform, point)","xform=transformh, point=vec3h"
+rigid16.transform_vector.tv,warp.transform_vector,0,"(xform, vec)","xform=transformh, vec=vec3h"
+rigid16.transform_get_translation.t,warp.transform_get_translation,0,(xform),xform=transformh
+rigid16.transform_get_rotation.t,warp.transform_get_rotation,0,(xform),xform=transformh
+rigid16.transform_set_translation.tv,warp.transform_set_translation,0,"(xform, p)","xform=transformh, p=vec3h"
+rigid16.transform_set_rotation.tq,warp.transform_set_rotation,0,"(xform, q)","xform=transformh, q=quath"
+rigid16.transform_point.av,warp.transform_point,4,"(mat, point)","mat=mat44h, point=vec3h"
+rigid16.transform_vector.av,warp.transform_vector,4,"(mat, vec)","mat=mat44h, vec=vec3h"
+rigid16.div_approx.ss,warp.div_approx,0,"(a, b)","a=warp._src.types.Float, b=warp._src.types.Float"
+rigid16.div_approx.vs,warp.div_approx,1,"(a, b)","a=vector(length=0, dtype=warp._src.types.Float), b=warp._src.types.Float"
+rigid16.div_approx.sv,warp.div_approx,2,"(a, b)","a=warp._src.types.Float, b=vector(length=0, dtype=warp._src.types.Float)"
+rigid16.div_approx.ms,warp.div_approx,3,"(a, b)","a=matrix(shape=(0, 0), dtype=warp._src.types.Float), b=warp._src.types.Float"
+rigid16.div_approx.sm,warp.div_approx,4,"(a, b)","a=warp._src.types.Float, b=matrix(shape=(0, 0), dtype=warp._src.types.Float)"
+rigid16.div_approx.qs,warp.div_approx,5,"(a, b)","a=quat(dtype=warp._src.types.Float), b=warp._src.types.Float"
+rigid16.div_approx.sq,warp.div_approx,6,"(a, b)","a=warp._src.types.Float, b=quat(dtype=warp._src.types.Float)"
+rigid16.quat_from_matrix.m,warp.quat_from_matrix,0,(mat),mat=mat33h
+rigid16.quat_from_matrix.a,warp.quat_from_matrix,4,(mat),mat=mat44h
+rigid32.add.qq,warp.add,51,"(a, b)","a=quatf, b=quatf"
+rigid32.sub.qq,warp.sub,64,"(a, b)","a=quatf, b=quatf"
+rigid32.neg.q,warp.neg,51,(x),x=quatf
+rigid32.pos.q,warp.pos,51,(x),x=quatf
+rigid32.mul.qq,warp.mul,96,"(a, b)","a=quatf, b=quatf"
+rigid32.mul.qs,warp.mul,88,"(a, b)","a=quatf, b=float32"
+rigid32.mul.sq,warp.mul,92,"(a, b)","a=float32, b=quatf"
+rigid32.div.qs,warp.div,114,"(a, b)","a=quatf, b=float32"
+rigid32.div.sq,warp.div,118,"(a, b)","a=float32, b=quatf"
+rigid32.lerp.qqs,warp.lerp,32,"(a, b, t)","a=quatf, b=quatf, t=float32"
+rigid32.dot.qq,warp.dot,38,"(a, b)","a=quatf, b=quatf"
+rigid32.length_sq.q,warp.length_sq,38,(a),a=quatf
+rigid32.length.q,warp.length,14,(a),a=quatf
+rigid32.normalize.q,warp.normalize,14,(a),a=quatf
+rigid32.quat_inverse.q,warp.quat_inverse,1,(quat),quat=quatf
+rigid32.quat_rotate.qv,warp.quat_rotate,1,"(quat, vec)","quat=quatf, vec=vec3f"
+rigid32.quat_rotate_inv.qv,warp.quat_rotate_inv,1,"(quat, vec)","quat=quatf, vec=vec3f"
+rigid32.quat_to_matrix.q,warp.quat_to_matrix,1,(quat),quat=quatf
+rigid32.isfinite.q,warp.isfinite,19,(a),a=quatf
+rigid32.isinf.q,warp.isinf,19,(a),a=quatf
+rigid32.isnan.q,warp.isnan,19,(a),a=quatf
+rigid32.add.tt,warp.add,68,"(a, b)","a=transformf, b=transformf"
+rigid32.sub.tt,warp.sub,68,"(a, b)","a=transformf, b=transformf"
+rigid32.mul.tt,warp.mul,165,"(a, b)","a=transformf, b=transformf"
+rigid32.mul.ts,warp.mul,173,"(a, b)","a=transformf, b=float32"
+rigid32.mul.st,warp.mul,169,"(a, b)","a=float32, b=transformf"
+rigid32.lerp.tts,warp.lerp,36,"(a, b, t)","a=transformf, b=transformf, t=float32"
+rigid32.transform_multiply.tt,warp.transform_multiply,1,"(a, b)","a=transformf, b=transformf"
+rigid32.transform_inverse.t,warp.transform_inverse,1,(xform),xform=transformf
+rigid32.transform_point.tv,warp.transform_point,1,"(xform, point)","xform=transformf, point=vec3f"
+rigid32.transform_vector.tv,warp.transform_vector,1,"(xform, vec)","xform=transformf, vec=vec3f"
+rigid32.transform_get_translation.t,warp.transform_get_translation,1,(xform),xform=transformf
+rigid32.transform_get_rotation.t,warp.transform_get_rotation,1,(xform),xform=transformf
+rigid32.transform_set_translation.tv,warp.transform_set_translation,1,"(xform, p)","xform=transformf, p=vec3f"
+rigid32.transform_set_rotation.tq,warp.transform_set_rotation,1,"(xform, q)","xform=transformf, q=quatf"
+rigid32.transform_point.av,warp.transform_point,5,"(mat, point)","mat=mat44f, point=vec3f"
+rigid32.transform_vector.av,warp.transform_vector,5,"(mat, vec)","mat=mat44f, vec=vec3f"
+rigid32.div_approx.ss,warp.div_approx,0,"(a, b)","a=warp._src.types.Float, b=warp._src.types.Float"
+rigid32.div_approx.vs,warp.div_approx,1,"(a, b)","a=vector(length=0, dtype=warp._src.types.Float), b=warp._src.types.Float"
+rigid32.div_approx.sv,warp.div_approx,2,"(a, b)","a=warp._src.types.Float, b=vector(length=0, dtype=warp._src.types.Float)"
+rigid32.div_approx.ms,warp.div_approx,3,"(a, b)","a=matrix(shape=(0, 0), dtype=warp._src.types.Float), b=warp._src.types.Float"
+rigid32.div_approx.sm,warp.div_approx,4,"(a, b)","a=warp._src.types.Float, b=matrix(shape=(0, 0), dtype=warp._src.types.Float)"
+rigid32.div_approx.qs,warp.div_approx,5,"(a, b)","a=quat(dtype=warp._src.types.Float), b=warp._src.types.Float"
+rigid32.div_approx.sq,warp.div_approx,6,"(a, b)","a=warp._src.types.Float, b=quat(dtype=warp._src.types.Float)"
+rigid32.quat_from_matrix.m,warp.quat_from_matrix,1,(mat),mat=mat33f
+rigid32.quat_from_matrix.a,warp.quat_from_matrix,5,(mat),mat=mat44f
+rigid32.transform_from_matrix.a,warp.transform_from_matrix,0,(mat),mat=mat44f
+rigid32.transform_to_matrix.t,warp.transform_to_matrix,0,(xform),xform=transformf
+rigid32.transform_compose.vqv,warp.transform_compose,0,"(position, rotation, scale)","position=vec3f, rotation=quatf, scale=vec3f"
+rigid64.add.qq,warp.add,52,"(a, b)","a=quatd, b=quatd"
+rigid64.sub.qq,warp.sub,65,"(a, b)","a=quatd, b=quatd"
+rigid64.neg.q,warp.neg,52,(x),x=quatd
+rigid64.pos.q,warp.pos,52,(x),x=quatd
+rigid64.mul.qq,warp.mul,97,"(a, b)","a=quatd, b=quatd"
+rigid64.mul.qs,warp.mul,89,"(a, b)","a=quatd, b=float64"
+rigid64.mul.sq,warp.mul,93,"(a, b)","a=float64, b=quatd"
+rigid64.div.qs,warp.div,115,"(a, b)","a=quatd, b=float64"
+rigid64.div.sq,warp.div,119,"(a, b)","a=float64, b=quatd"
+rigid64.lerp.qqs,warp.lerp,33,"(a, b, t)","a=quatd, b=quatd, t=float64"
+rigid64.dot.qq,warp.dot,39,"(a, b)","a=quatd, b=quatd"
+rigid64.length_sq.q,warp.length_sq,39,(a),a=quatd
+rigid64.length.q,warp.length,15,(a),a=quatd
+rigid64.normalize.q,warp.normalize,15,(a),a=quatd
+rigid64.quat_inverse.q,warp.quat_inverse,2,(quat),quat=quatd
+rigid64.quat_rotate.qv,warp.quat_rotate,2,"(quat, vec)","quat=quatd, vec=vec3d"
+rigid64.quat_rotate_inv.qv,warp.quat_rotate_inv,2,"(quat, vec)","quat=quatd, vec=vec3d"
+rigid64.quat_to_matrix.q,warp.quat_to_matrix,2,(quat),quat=quatd
+rigid64.isfinite.q,warp.isfinite,20,(a),a=quatd
+rigid64.isinf.q,warp.isinf,20,(a),a=quatd
+rigid64.isnan.q,warp.isnan,20,(a),a=quatd
+rigid64.add.tt,warp.add,69,"(a, b)","a=transformd, b=transformd"
+rigid64.sub.tt,warp.sub,69,"(a, b)","a=transformd, b=transformd"
+rigid64.mul.tt,warp.mul,166,"(a, b)","a=transformd, b=transformd"
+rigid64.mul.ts,warp.mul,174,"(a, b)","a=transformd, b=float64"
+rigid64.mul.st,warp.mul,170,"(a, b)","a=float64, b=transformd"
+rigid64.lerp.tts,warp.lerp,37,"(a, b, t)","a=transformd, b=transformd, t=float64"
+rigid64.transform_multiply.tt,warp.transform_multiply,2,"(a, b)","a=transformd, b=transformd"
+rigid64.transform_inverse.t,warp.transform_inverse,2,(xform),xform=transformd
+rigid64.transform_point.tv,warp.transform_point,2,"(xform, point)","xform=transformd, point=vec3d"
+rigid64.transform_vector.tv,warp.transform_vector,2,"(xform, vec)","xform=transformd, vec=vec3d"
+rigid64.transform_get_translation.t,warp.transform_get_translation,2,(xform),xform=transformd
+rigid64.transform_get_rotation.t,warp.transform_get_rotation,2,(xform),xform=transformd
+rigid64.transform_set_translation.tv,warp.transform_set_translation,2,"(xform, p)","xform=transformd, p=vec3d"
+rigid64.transform_set_rotation.tq,warp.transform_set_rotation,2,"(xform, q)","xform=transformd, q=quatd"
+rigid64.transform_point.av,warp.transform_point,6,"(mat, point)","mat=mat44d, point=vec3d"
+rigid64.transform_vector.av,warp.transform_vector,6,"(mat, vec)","mat=mat44d, vec=vec3d"
+rigid64.div_approx.ss,warp.div_approx,0,"(a, b)","a=warp._src.types.Float, b=warp._src.types.Float"
+rigid64.div_approx.vs,warp.div_approx,1,"(a, b)","a=vector(length=0, dtype=warp._src.types.Float), b=warp._src.types.Float"
+rigid64.div_approx.sv,warp.div_approx,2,"(a, b)","a=warp._src.types.Float, b=vector(length=0, dtype=warp._src.types.Float)"
+rigid64.div_approx.ms,warp.div_approx,3,"(a, b)","a=matrix(shape=(0, 0), dtype=warp._src.types.Float), b=warp._src.types.Float"
+rigid64.div_approx.sm,warp.div_approx,4,"(a, b)","a=warp._src.types.Float, b=matrix(shape=(0, 0), dtype=warp._src.types.Float)"
+rigid64.div_approx.qs,warp.div_approx,5,"(a, b)","a=quat(dtype=warp._src.types.Float), b=warp._src.types.Float"
+rigid64.div_approx.sq,warp.div_approx,6,"(a, b)","a=warp._src.types.Float, b=quat(dtype=warp._src.types.Float)"
+rigid64.quat_from_matrix.m,warp.quat_from_matrix,2,(mat),mat=mat33d
+rigid64.quat_from_matrix.a,warp.quat_from_matrix,6,(mat),mat=mat44d

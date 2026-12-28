@@ -332,7 +332,7 @@ decltype(auto) result = self.SignedFloodFill();
 Separates diagonally touching zero-level regions on a private grid.
 - **返回**　True when samples changed. The extracted surface still needs validation.
 
-**内核调用**　[voxel-remesh.cc L207](../../sculpter/voxel-remesh.cc#L207)
+**内核调用**　[voxel-remesh.cc L208](../../sculpter/adapter/voxel-remesh.cc#L208)
 
 ```cpp
 decltype(auto) result = field->ResolveAmbiguities();

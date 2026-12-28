@@ -16,7 +16,6 @@ Step decision after distance and angular tests.
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
-| `Detail` | `using Jet = std::array<Point, 5>` |  |
 | `Step` | `CUT` | The interval is too long. |
 | `Step` | `ACCEPT` | Keep the current interval. |
 | `Step` | `GROW` | Try twice the current width. |
@@ -42,7 +41,7 @@ Tessellates a trimming edge at fifteen degrees and half its five-chord length.
 - **参数**　`points` Destination in native direction including both endpoints.
 - **返回**　True for a complete trace.
 
-**内核调用**　[planar-sheet.cc L79](../../../solid/construct/planar-sheet.cc#L79)
+**内核调用**　[planar-sheet.cc L104](../../../solid/construct/planar-sheet.cc#L104)
 
 ```cpp
 Detail::TraceTrim(edge, samples);

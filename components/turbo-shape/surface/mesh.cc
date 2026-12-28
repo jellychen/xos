@@ -1258,7 +1258,8 @@ Halfedge Mesh::InsertVertex(Halfedge h0, Vertex v) {
 Mesh::SplitChannels::SplitChannels(const Mesh& mesh)
     : uv_(mesh.GetVertexProperty<glm::vec2>("v:topo:uv")),
       color_(mesh.GetVertexProperty<glm::vec3>("v:topo:color")),
-      corner_(mesh.GetHalfedgeProperty<glm::vec2>("h:topo:uv")) {
+      corner_(mesh.GetHalfedgeProperty<glm::vec2>("h:topo:uv")),
+      sources_(mesh.GetVertexProperty<Base::VertexStencil>(Base::kVertexStencil)) {
 }
 
 /**
@@ -1270,15 +1271,15 @@ Mesh::SplitChannels::SplitChannels(const Mesh& mesh)
  * @return Opposite side of the new edge.
  */
 Halfedge Mesh::SplitSide(Halfedge h0, Vertex v, SplitChannels& channels, double t) {
-    const auto v0                           = FromVertex(h0);
-    const auto previous                     = PrevHalfedge(h0);
-    const auto h2                           = NextHalfedge(h0);
-    const auto o0                           = OppositeHalfedge(h0);
-    const auto o2                           = PrevHalfedge(o0);
-    const auto v2                           = ToVertex(h0);
-    const auto fh                           = GetFace(h0);
-    const auto fo                           = GetFace(o0);
-    auto& [vertexUv, vertexColor, cornerUv] = channels;
+    const auto v0                                    = FromVertex(h0);
+    const auto previous                              = PrevHalfedge(h0);
+    const auto h2                                    = NextHalfedge(h0);
+    const auto o0                                    = OppositeHalfedge(h0);
+    const auto o2                                    = PrevHalfedge(o0);
+    const auto v2                                    = ToVertex(h0);
+    const auto fh                                    = GetFace(h0);
+    const auto fo                                    = GetFace(o0);
+    auto& [vertexUv, vertexColor, cornerUv, sources] = channels;
     const glm::vec2 uvH =
         cornerUv && fh.IsValid()
             ? glm::vec2(glm::mix(glm::dvec2(cornerUv[previous]), glm::dvec2(cornerUv[h0]), t))
@@ -1293,6 +1294,10 @@ Halfedge Mesh::SplitSide(Halfedge h0, Vertex v, SplitChannels& channels, double 
      * interpolation when a new authored continuous attribute is introduced.
      */
     CopyVertexCustomProperties(t <= 0.5 ? v0 : v2, v);
+    if (sources) {
+        const std::array<Base::VertexStencil, 2> endpoints{sources[v0], sources[v2]};
+        sources.Set(v, Base::VertexStencil::Blend(endpoints, std::array{1 - t, t}));
+    }
     if (vertexUv) {
         vertexUv.Set(v, glm::vec2(glm::mix(glm::dvec2(vertexUv[v0]), glm::dvec2(vertexUv[v2]), t)));
     }

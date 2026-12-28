@@ -204,6 +204,13 @@ struct VulkanFrameSlot {
     std::vector<VkDescriptorSet> bokeh_;
 
     /**
+     * @brief Reuse grid descriptor pairs only after this slot's submission completes.
+     */
+    VkDescriptorPool             coordinate_pool_{VK_NULL_HANDLE};
+    unsigned                     coordinate_capacity_{};
+    std::vector<VkDescriptorSet> coordinates_;
+
+    /**
      * @brief Normal and depth bindings for the current submission's SSAO gathers.
      */
     VkDescriptorPool occlusion_pool_{VK_NULL_HANDLE};

@@ -1,0 +1,1431 @@
+<Strings>
+    <Locale id="ja">
+        <String id="objSurface" value="サーフェスモデル"/>
+        <String id="objMesh" value="メッシュモデル"/>
+        <String id="objSheets" value="開いた面"/>
+        <String id="objArea" value="ローカル表面積"/>
+        <String id="objConvert" value="編集可能なメッシュに変換"/>
+        <String id="objBusy" value="多様体メッシュを生成中…"/>
+        <String id="objFailed" value="有効な閉多様体を生成できません。元の形状は保持されます。"/>
+        <String id="objOpen" value="閉じたソリッドのみ変換できます。開いた面や独立した曲線を確認してください。"/>
+        <String id="objClosed" value="閉多様体"/>
+        <String id="objQuads" value="四角面の割合"/>
+        <String id="objMix" value="四角面 / 三角面"/>
+        <String id="objDegenerate" value="縮退した辺 / 面"/>
+        <String id="rmTitle" value="リメッシュ"/>
+        <String id="rmQuad" value="四角形"/>
+        <String id="rmVoxel" value="ボクセル"/>
+        <String id="rmQuadHelp" value="編集や細分化に適したエッジを生成します。"/>
+        <String id="rmVoxelHelp" value="重なりを結合します。大きなボクセルでは薄い壁や小さな穴が失われます。"/>
+        <String id="rmLimit" value="面数上限"/>
+        <String id="rmAuto" value="自動推定"/>
+        <String id="rmSharp" value="鋭角を保持"/>
+        <String id="rmBefore" value="元の形状"/>
+        <String id="rmSplit" value="比較"/>
+        <String id="rmAfter" value="結果"/>
+        <String id="rmSource" value="元のメッシュ"/>
+        <String id="rmFaces" value="面"/>
+        <String id="rmQuads" value="四角面"/>
+        <String id="rmDeviation" value="最大サンプル偏差"/>
+        <String id="rmAdjust" value="再調整"/>
+        <String id="rmApply" value="適用"/>
+        <String id="rmPending" value="プレビュー · 未適用"/>
+        <String id="rmBackground" value="処理中"/>
+        <String id="rmRunQuad" value="四角形メッシュを生成中"/>
+        <String id="rmRunVoxel" value="ボクセルを生成中"/>
+        <String id="rmWorking" value="元のメッシュを変更せずに視点を操作できます。"/>
+        <String id="rmDiscard" value="プレビューを破棄"/>
+        <String id="rmFailed" value="検証失敗"/>
+        <String id="rmKept" value="元のメッシュは保持されています。"/>
+        <String id="rmBudget" value="形状を維持できません。面数上限を上げるか自動にしてください。"/>
+        <String id="rmFeature" value="鋭い辺を保持できません。面数上限や角度を調整してください。"/>
+        <String id="rmInvalid" value="開いた辺、面の向き、自己交差を先に確認してください。"/>
+        <String id="rmMemory" value="解像度を下げるか、後でやり直してください。"/>
+        <String id="rmRetry" value="自動で再試行"/>
+        <String id="uiTheme" value="テーマ"/>
+        <String id="uiThemeLight" value="ライト"/>
+        <String id="uiThemeDark" value="ダーク"/>
+        <String id="uiThemeSystem" value="システムに合わせる"/>
+        <String id="surfaceShading" value="陰影"/>
+        <String id="shadeFlat" value="フラット"/>
+        <String id="shadeAuto" value="自動平滑"/>
+        <String id="shadeLimit" value="角度のしきい値"/>
+        <String id="shadeMixed" value="複数の角度"/>
+        <String id="shadeFlatTip" value="三角面ごとに面の法線を使用"/>
+        <String id="shadeAutoTip" value="しきい値を超える辺はシャープに保ち、印刷用の形状は保持します"/>
+        <String id="somePatched" value="部分修復済み"/>
+        <String id="scopeAll" value="すべて"/>
+        <String id="scopeSingle" value="現在の穴"/>
+        <String id="scopeSmall" value="サイズ"/>
+        <String id="maxOpening" value="最大直径"/>
+        <String id="openingWidth" value="穴の直径"/>
+        <String id="singleOpeningHint" value="画面の左右の矢印で、埋める穴を 1 つ選びます。"/>
+        <String id="smallOpeningHint" value="縁の最も離れた 2 点間の距離で判定します。大きい穴は残ります。"/>
+        <String id="noSmallOpening" value="該当する穴がありません。最大直径を大きくしてください。"/>
+        <String id="previewPatch" value="穴埋めを確認"/>
+        <String id="originalFootprint" value="元の修復範囲を強調"/>
+        <String id="sourceFaces" value="変更した元の面"/>
+        <String id="addedFaces" value="追加した面"/>
+        <String id="inspectionIdle" value="トポロジー、開いた境界、自己交差を確認します。"/>
+        <String id="repairDecide" value="変更を確認"/>
+        <String id="repairedSuffix" value="修復済み"/>
+        <String id="holdCompare" value="長押しで元のモデルを表示"/>
+        <String id="startRepair" value="メッシュを検査"/>
+        <String id="reviewResults" value="検査結果を表示"/>
+        <String id="boundaryLoops" value="水密性 · 穴"/>
+        <String id="checkingMesh" value="検査中"/>
+        <String id="applyCopy" value="複製に適用"/>
+        <String id="keepSource" value="元のモデルを保持"/>
+        <String id="auditScope" value="多様体の条件、開いた辺、自己交差を確認しています。元のモデルは変更されません。"/>
+        <String id="checkingCandidate" value="プレビューの前に修復したメッシュを再検査しています。"/>
+        <String id="geometryClear" value="形状の検査に合格"/>
+        <String id="geometryScope" value="非多様体、開いた辺、自己交差は見つかりませんでした。印刷前に肉厚とオーバーハングも確認してください。"/>
+        <String id="copyHint" value="元のモデルは非表示になります。シーンから再表示できます。"/>
+        <String id="replaceHint" value="選択したメッシュを置き換えます。取り消すと元に戻ります。"/>
+        <String id="previewClosure" value="修復で開口部をふさぎます。必要な貫通穴や取り付け穴が残っているかプレビューで確認してください。"/>
+        <String id="previewSafe" value="プレビューで修復結果を確認してから適用できます。"/>
+        <String id="protectedSource" value="別のメッシュを作成し、元のパラメーターと編集データを保持します。"/>
+        <String id="patchLegend" value="補完した面を強調"/>
+        <String id="linkScale" value="寸法とスケールの比率を固定"/>
+        <String id="unlinkScale" value="比率の固定を解除"/>
+        <String id="returnView" value="元の視点に戻る"/>
+        <String id="locateFinding" value="問題箇所を表示"/>
+        <String id="leaveFinding" value="元の視点に戻る · Esc"/>
+        <String id="exportChecked" value="選択をエクスポート"/>
+        <String id="sampledFindings" value="検出された箇所の一部にマーカーを表示しています。"/>
+        <String id="auditPartial" value="一部の面で交差を確認できませんでした。検出済みの問題のみ表示します。"/>
+        <String id="cleanupTitle" value="メッシュの整理"/>
+        <String id="collapsedFaces" value="面積がゼロの三角形"/>
+        <String id="cleanupScope" value="頂点が重なるため、これらの面は自交を検査できません。プレビューではコピーから該当面を除いて再検査します。"/>
+        <String id="previewCleanup" value="整理結果をプレビュー"/>
+        <String id="cleanupChecked" value="コピーの検査が完了しました。修復が必要な箇所が残っています。"/>
+        <String id="auditUnavailable" value="メッシュ全体を検査できません。元のファイルを確認し、再試行してください。"/>
+        <String id="reviewVoxel" value="ボクセルリメッシュ設定"/>
+        <String id="firstModel" value="最初のモデルを追加"/>
+        <String id="loadMesh" value="モデルを読み込む"/>
+        <String id="resetPosition" value="位置をリセット"/>
+        <String id="resetRotation" value="回転をリセット"/>
+        <String id="resetScale" value="スケールをリセット"/>
+        <String id="resetTransform" value="すべての変換をリセット"/>
+        <String id="expandSection" value="展開"/>
+        <String id="collapseSection" value="折りたたむ"/>
+        <String id="settingOn" value="オン"/>
+        <String id="settingOff" value="オフ"/>
+        <String id="quickGroups" value="面セット"/>
+        <String id="quickPaint" value="ペイント"/>
+        <String id="subdivisionPreview" value="細分化プレビュー"/>
+        <String id="coatGroup" value="コートと異方性"/>
+        <String id="transmitGroup" value="透過と散乱"/>
+        <String id="grainGroup" value="表面の詳細"/>
+        <String id="transformHint" value="ビューまたはシーンツリーで変形するオブジェクトを選択します。"/>
+        <String id="sceneFolder" value="フォルダー"/>
+        <String id="sceneCopy" value="コピー"/>
+        <String id="scenePaste" value="貼り付け"/>
+        <String id="sceneNewGroup" value="新規グループ"/>
+        <String id="sceneGroup" value="選択項目をグループ化"/>
+        <String id="sceneNew" value="新規フォルダー"/>
+        <String id="sceneLocate" value="選択項目を表示"/>
+        <String id="sceneDelete" value="選択項目を削除"/>
+        <String id="sceneRename" value="名前を変更"/>
+        <String id="sceneHide" value="非表示"/>
+        <String id="sceneLock" value="ロック"/>
+        <String id="sceneUnlock" value="ロック解除"/>
+        <String id="tabProject" value="プロジェクト"/>
+        <String id="tabNew" value="新しいタブ"/>
+        <String id="tabAll" value="すべてのタブ"/>
+        <String id="tabRename" value="タブ名を変更"/>
+        <String id="tabDetach" value="新しいウィンドウに移動"/>
+        <String id="tabTransfer" value="別のウィンドウに移動"/>
+        <String id="tabNone" value="一致するタブがありません"/>
+        <String id="tabConfirm" value="閉じる前に変更を保存しますか？"/>
+        <String id="tabDiscard" value="破棄"/>
+        <String id="placeOnBed" value="接地"/>
+        <String id="snapMm" value="移動スナップ · 1 mm"/>
+        <String id="measureHint" value="表面の2点を選択"/>
+        <String id="pickParts" value="要素を選択してください"/>
+        <String id="pickPair" value="2つ選択してください"/>
+        <String id="pickAtLeastTwo" value="2つ以上選択してください"/>
+        <String id="pickMovable" value="ロックされていない物体を選択"/>
+        <String id="cadConicRetry" value="独立した直線エッジを選ぶか、2 つの距離を近づけてください。"/>
+        <String id="cadConic" value="2 距離フィレット"/>
+        <String id="cadFilletShell" value="シェルのフィレット"/>
+        <String id="edgeRound" value="フィレット"/>
+        <String id="finishSculpt" value="スカルプトを終了"/>
+        <String id="adaptiveSculpt" value="動的トポロジー"/>
+        <String id="brushRim" value="開いた境界をブラシの円に入れてドラッグします。"/>
+        <String id="brushRimLocked" value="開いた境界がロックされています。下の設定で解除してください。"/>
+        <String id="brushDisplaced" value="起伏を作ってから、その上をドラッグします。"/>
+        <String id="brushSide" value="輪郭を内側または外側にドラッグします。"/>
+        <String id="brushTwist" value="押した位置を中心に、円弧を描くようにドラッグします。"/>
+        <String id="brushNumber" value="数値入力"/>
+        <String id="brushForward" value="通常方向"/>
+        <String id="invertSculpt" value="ブラシを反転"/>
+        <String id="remeshNow" value="再メッシュ"/>
+        <String id="sculptRunning" value="再構築中…"/>
+        <String id="voxelFailed" value="密閉性とボクセルサイズを確認"/>
+        <String id="sculptFailed" value="メッシュの形状を確認"/>
+        <String id="sculptShift" value="Shift でスムーズ"/>
+        <String id="voxelSpacing" value="ボクセルサイズ"/>
+        <String id="protectSculpt" value="マスクを保護"/>
+        <String id="cuts" value="カット数"/>
+        <String id="applyBevel" value="ベベルを適用"/>
+        <String id="applyRound" value="丸めを適用"/>
+        <String id="replaceMesh" value="選択メッシュを置換"/>
+        <String id="cutAim" value="辺に合わせる · ホイールでズーム"/>
+        <String id="cutEqual" value="ホイールで本数 · クリックで等分"/>
+        <String id="profileHint" value="Shift + ホイールで分割数 · Enter で適用"/>
+        <String id="editNoFace" value="面の境界が未選択です"/>
+        <String id="editNoEdge" value="辺の両端を選択してください"/>
+        <String id="cutGuide" value="ホイールで本数 · Shift で中央 · クリックで確定"/>
+        <String id="bevelGuide" value="幅をドラッグ · Enter で適用"/>
+        <String id="applyMesh" value="適用"/>
+        <String id="dragHandle" value="ハンドルをドラッグして離すと適用"/>
+        <String id="orbit" value="視点を調整"/>
+        <String id="viewWheelTop" value="上面"/>
+        <String id="viewWheelBack" value="背面"/>
+        <String id="viewWheelRight" value="右側面"/>
+        <String id="viewWheelBottom" value="底面"/>
+        <String id="viewWheelFront" value="正面"/>
+        <String id="viewWheelLeft" value="左側面"/>
+        <String id="viewWheelChoose" value="視点を選択"/>
+        <String id="viewWheelRelease" value="離して決定"/>
+        <String id="azimuth" value="方位角"/>
+        <String id="polar" value="極角"/>
+        <String id="orbitKeys" value="ドラッグまたは矢印キーで回転。Shift で 5° 刻み"/>
+        <String id="zoomIn" value="拡大"/>
+        <String id="zoomOut" value="縮小"/>
+        <String id="deselectAll" value="すべて選択解除"/>
+        <String id="frameSelection" value="選択範囲を表示"/>
+        <String id="frameAll" value="全体を表示"/>
+        <String id="sceneActions" value="シーン操作"/>
+        <String id="soloSelection" value="選択物のみ表示"/>
+        <String id="exitSolo" value="単独表示を解除"/>
+        <String id="hideSelected" value="選択物を隠す"/>
+        <String id="revealAll" value="すべて表示"/>
+        <String id="placementOptions" value="配置オプション"/>
+        <String id="placeGroup" value="まとめて接地"/>
+        <String id="placeIndividually" value="個別に接地"/>
+        <String id="centerOnBed" value="中央に接地"/>
+        <String id="exportCopy" value="出力のみ調整し、部品間隔は維持"/>
+        <String id="exportBedMM" value="mm · XY 中央、最小 Z = 0"/>
+        <String id="resetCamera" value="カメラをリセット"/>
+        <String id="orbitFixed" value="検査中は視点が固定されます"/>
+        <String id="resizeScene" value="シーンの高さを調整、ダブルクリックで自動調整"/>
+        <String id="resizeSidebar" value="サイドバーの幅を変更、ダブルクリックでリセット"/>
+        <String id="file" value="ファイル"/>
+        <String id="edit" value="編集"/>
+        <String id="view" value="表示"/>
+        <String id="mesh" value="メッシュ"/>
+        <String id="tools" value="ツール"/>
+        <String id="window" value="ウィンドウ"/>
+        <String id="help" value="ヘルプ"/>
+        <String id="open" value="開く"/>
+        <String id="import" value="読み込み"/>
+        <String id="export" value="書き出し"/>
+        <String id="prepare" value="モデル準備"/>
+        <String id="repair" value="メッシュ修復"/>
+        <String id="analyze" value="印刷分析"/>
+        <String id="object" value="物体モード"/>
+        <String id="editing" value="編集モード"/>
+        <String id="select" value="選択"/>
+        <String id="global" value="グローバル"/>
+        <String id="exit" value="終了"/>
+        <String id="pair" value="並べて比較"/>
+        <String id="sync" value="視点を同期"/>
+        <String id="current" value="穴 01"/>
+        <String id="ortho" value="ユーザー平行投影"/>
+        <String id="local" value="ローカル平行投影"/>
+        <String id="dragon" value="雲龍"/>
+        <String id="scanned" value="スキャン"/>
+        <String id="focus" value="フォーカス"/>
+        <String id="only" value="選択のみ"/>
+        <String id="before" value="修復前"/>
+        <String id="after" value="修復後"/>
+        <String id="wire" value="ワイヤー"/>
+        <String id="changes" value="変更を表示"/>
+        <String id="fill" value="補完プレビュー"/>
+        <String id="faces" value="38 面"/>
+        <String id="rotate" value="回転"/>
+        <String id="handTool" value="手のひら · ビューを移動"/>
+        <String id="pan" value="パン"/>
+        <String id="middlePan" value="中ボタンでパン"/>
+        <String id="wheelZoom" value="ホイールでズーム"/>
+        <String id="pointerZoom" value="カーソル位置でズーム"/>
+        <String id="camera" value="カメラ"/>
+        <String id="lens" value="焦点距離"/>
+        <String id="horizontalFov" value="水平画角 FOV"/>
+        <String id="verticalFov" value="垂直画角 FOV"/>
+        <String id="sensorWidth" value="センサー幅"/>
+        <String id="autoLens" value="自動調整"/>
+        <String id="lensReset" value="自動調整に戻す"/>
+        <String id="cameraOrtho" value="透視投影に切り替えるとレンズを調整できます。"/>
+        <String id="renderGuides" value="グリッドとギズモを表示"/>
+        <String id="lightGuides" value="ライトガイド"/>
+        <String id="moveLamp" value="軸をドラッグして移動"/>
+        <String id="showLamp" value="ライトを表示"/>
+        <String id="hideLamp" value="ライトを非表示"/>
+        <String id="resetLamp" value="ライト設定をリセット"/>
+        <String id="lampHidden" value="非表示"/>
+        <String id="meshIndividual" value="面ごとに適用"/>
+        <String id="lampFine" value="微調整"/>
+        <String id="lampScreen" value="ビュー平面で移動"/>
+        <String id="aimLamp" value="表面にドラッグして照準 · Shift で微調整"/>
+        <String id="lightDirection" value="照射方向"/>
+        <String id="lightPosition" value="相対位置"/>
+        <String id="iblTitle" value="IBL 環境マップ"/>
+        <String id="hdrOpen" value="ローカル画像を選択"/>
+        <String id="iblChange" value="ローカル画像…"/>
+        <String id="importMesh" value="モデル"/>
+        <String id="importImage" value="画像"/>
+        <String id="importProject" value="プロジェクトファイル"/>
+        <String id="guideOpacity" value="不透明度"/>
+        <String id="guideOnly" value="印刷用の出力から除外"/>
+        <String id="panoramaDrag" value="ドラッグで回転"/>
+        <String id="meshDestination" value="現在のシーンに追加"/>
+        <String id="imageDestination" value="元の縦横比で参照画像を追加"/>
+        <String id="projectDestination" value="新しいタブで開く"/>
+        <String id="referenceImage" value="参照画像"/>
+        <String id="imageError" value="有効な JPG または PNG ファイルを選択してください。"/>
+        <String id="hdrReplace" value="環境マップを置き換え"/>
+        <String id="hdrClear" value="環境マップを削除"/>
+        <String id="hdrLoading" value="画像を処理中…"/>
+        <String id="hdrError" value="有効な HDR、JPG、PNG 画像を選択してください。"/>
+        <String id="lightPoint" value="ポイントライト"/>
+        <String id="lightSpot" value="スポットライト"/>
+        <String id="lightTint" value="カラー"/>
+        <String id="tintApply" value="適用"/>
+        <String id="lampPicker" value="ライトの色"/>
+        <String id="iblPicker" value="IBL の色"/>
+        <String id="ambientPicker" value="環境光の色"/>
+        <String id="lightArea" value="エリアライト"/>
+        <String id="lightSun" value="平行光源"/>
+        <String id="lightElevation" value="仰角"/>
+        <String id="lightCone" value="半頂角"/>
+        <String id="lightEnergy" value="強さ"/>
+        <String id="lightPreview" value="シーン照明"/>
+        <String id="zoom" value="ズーム"/>
+        <String id="undo" value="元に戻す"/>
+        <String id="vertices" value="頂点"/>
+        <String id="triangles" value="三角面"/>
+        <String id="units" value="単位"/>
+        <String id="scene" value="シーン"/>
+        <String id="collection" value="シーンコレクション"/>
+        <String id="bed" value="プリントベッド"/>
+        <String id="diagnosis" value="欠陥検出"/>
+        <String id="rescan" value="再検査"/>
+        <String id="total" value="5 件"/>
+        <String id="kind" value="欠陥の種類"/>
+        <String id="count" value="件数"/>
+        <String id="show" value="表示"/>
+        <String id="hole" value="穴"/>
+        <String id="edge" value="非多様体エッジ"/>
+        <String id="cross" value="自己交差面"/>
+        <String id="norm" value="法線の反転"/>
+        <String id="loose" value="孤立した断片"/>
+        <String id="plan" value="修復設定"/>
+        <String id="range" value="修復範囲"/>
+        <String id="all" value="すべての欠陥（5 件）"/>
+        <String id="method" value="修復方法"/>
+        <String id="smart" value="自動修復（推奨）"/>
+        <String id="detail" value="表面の細部を保持"/>
+        <String id="original" value="元のモデルを保持"/>
+        <String id="advanced" value="詳細設定"/>
+        <String id="hint" value="適用前にメッシュを比較できます"/>
+        <String id="preview" value="修復をプレビュー"/>
+        <String id="title" value="修復プレビュー"/>
+        <String id="summary" value="5 件の欠陥を修復予定"/>
+        <String id="single" value="1 件の欠陥を修復予定"/>
+        <String id="copy" value="修復したコピーを作成します"/>
+        <String id="replace" value="現在のモデルを更新します"/>
+        <String id="results" value="検査結果"/>
+        <String id="surface" value="曲面で穴埋め"/>
+        <String id="span" value="穴の幅"/>
+        <String id="boundary" value="境界の頂点"/>
+        <String id="added" value="追加した三角面"/>
+        <String id="check" value="境界検査"/>
+        <String id="closed" value="閉じた境界"/>
+        <String id="info" value="メッシュ詳細"/>
+        <String id="back" value="設定に戻る"/>
+        <String id="apply" value="修復を適用"/>
+        <String id="target" value="選択した欠陥"/>
+        <String id="reset" value="初期化"/>
+        <String id="triangulate" value="三角分割"/>
+        <String id="adaptive" value="自動調整"/>
+        <String id="length" value="目標辺長"/>
+        <String id="smooth" value="平滑度"/>
+        <String id="iterations" value="反復回数"/>
+        <String id="lock" value="境界頂点を固定"/>
+        <String id="live" value="リアルタイムプレビュー"/>
+        <String id="localHint" value="選択した穴だけを修復します"/>
+        <String id="compare" value="比較する"/>
+        <String id="language" value="言語"/>
+        <String id="close" value="閉じる"/>
+        <String id="minimize" value="最小化"/>
+        <String id="maximize" value="最大化"/>
+        <String id="n18" value="18 個"/>
+        <String id="n38" value="38 面"/>
+        <String id="localObject" value="雲龍 · 穴 01"/>
+        <String id="scanObject" value="雲龍 · スキャン"/>
+        <String id="about" value="Sr3Dについて"/>
+        <String id="activate" value="ライセンス認証"/>
+        <String id="add" value="追加"/>
+        <String id="address" value="アドレス"/>
+        <String id="align" value="整列"/>
+        <String id="allObjects" value="すべて"/>
+        <String id="allSurface" value="全体"/>
+        <String id="ambient" value="環境光"/>
+        <String id="badCode" value="サンプルコードを使用してください"/>
+        <String id="badName" value="無効な名前"/>
+        <String id="badPort" value="アドレスとポートを確認"/>
+        <String id="base" value="台座"/>
+        <String id="batch" value="一括検査 · Pro"/>
+        <String id="bevel" value="ベベル"/>
+        <String id="black" value="黒曜石"/>
+        <String id="boolean" value="ブーリアン"/>
+        <String id="bounces" value="反射回数"/>
+        <String id="cancel" value="キャンセル"/>
+        <String id="clay" value="白磁"/>
+        <String id="connect" value="接続"/>
+        <String id="continue" value="無料で続ける"/>
+        <String id="demo" value="デモ"/>
+        <String id="demoSuccess" value="認証のデモが完了"/>
+        <String id="renderOptions" value="レンダー設定"/>
+        <String id="highShort" value="高品質"/>
+        <String id="traceShort" value="光線追跡"/>
+        <String id="renderMsaa" value="アンチエイリアス（MSAA）"/>
+        <String id="renderShadows" value="リアルタイムシャドウ"/>
+        <String id="renderIndirect" value="間接照明"/>
+        <String id="renderContact" value="アンビエントオクルージョン"/>
+        <String id="renderReflections" value="スクリーンスペース反射"/>
+        <String id="renderShadowSize" value="シャドウマップ解像度"/>
+        <String id="previewSamples" value="プレビュー"/>
+        <String id="finalSamples" value="最終画像"/>
+        <String id="liveTrace" value="光線追跡プレビュー"/>
+        <String id="stopRender" value="レンダリング停止"/>
+        <String id="renderStill" value="画像をレンダリング"/>
+        <String id="renderNormal" value="標準"/>
+        <String id="renderHigh" value="高品質"/>
+        <String id="pbrEmission" value="発光"/>
+        <String id="pbrGlowPower" value="発光強度"/>
+        <String id="traceSettings" value="レイトレーシング"/>
+        <String id="traceDraft" value="高速"/>
+        <String id="traceStudio" value="標準"/>
+        <String id="traceFine" value="高精細"/>
+        <String id="renderOutput" value="画像出力"/>
+        <String id="filterPending" value="ノイズ除去待ち"/>
+        <String id="filterActive" value="OIDN ノイズ除去中…"/>
+        <String id="filterDone" value="OIDN ノイズ除去済み"/>
+        <String id="filterOff" value="ノイズ除去オフ"/>
+        <String id="addLamp" value="ライトを追加"/>
+        <String id="renderBusy" value="レンダリング中…"/>
+        <String id="renderDone" value="レンダリング完了"/>
+        <String id="renderFailed" value="シーンとデバイスを確認してください"/>
+        <String id="renderNoGpu" value="レイトレーシング対応の GPU が見つかりません"/>
+        <String id="renderUnsupported" value="この GPU では描画できません。マテリアルやクリッピング設定を確認してください"/>
+        <String id="renderGpuFailed" value="GPU レンダリングが中断されました。もう一度お試しください"/>
+        <String id="renderLimit" value="モデルを簡略化するか、解像度を下げてください"/>
+        <String id="renderRaw" value="GPU ノイズ除去が使えないため、元の画像を保持しました"/>
+        <String id="denoise" value="OIDN ノイズ除去"/>
+        <String id="dissolve" value="溶解"/>
+        <String id="duplicate" value="雲龍 · 複製"/>
+        <String id="duration" value="所要時間"/>
+        <String id="enterRepair" value="モデル修復"/>
+        <String id="environment" value="環境"/>
+        <String id="example" value="サンプル"/>
+        <String id="extract" value="選択面を新規オブジェクトとして抽出"/>
+        <String id="extrude" value="押し出し"/>
+        <String id="face" value="面"/>
+        <String id="falloff" value="減衰"/>
+        <String id="filename" value="ファイル名"/>
+        <String id="filter" value="絞り込み"/>
+        <String id="finish" value="完了して再検査"/>
+        <String id="fit" value="画面サイズ"/>
+        <String id="forest" value="森"/>
+        <String id="format" value="形式"/>
+        <String id="freeItems" value="単体の検査、修復、再検査と出力"/>
+        <String id="freePlan" value="無料"/>
+        <String id="gcode" value="サンプルを選択"/>
+        <String id="glaze" value="青釉"/>
+        <String id="gold" value="金"/>
+        <String id="health" value="モデル検査"/>
+        <String id="imageExport" value="画像を保存"/>
+        <String id="inset" value="差し込み"/>
+        <String id="inside" value="内側"/>
+        <String id="intersection" value="自己交差"/>
+        <String id="ivory" value="象牙色"/>
+        <String id="jade" value="翡翠"/>
+        <String id="join" value="結合"/>
+        <String id="lan" value="ローカル機器"/>
+        <String id="license" value="ライセンス"/>
+        <String id="light" value="ライト"/>
+        <String id="line" value="辺"/>
+        <String id="locked" value="ロック"/>
+        <String id="loop" value="ループカット"/>
+        <String id="manifold" value="多様体"/>
+        <String id="mask" value="マスク"/>
+        <String id="material" value="材質"/>
+        <String id="measure" value="測定"/>
+        <String id="merge" value="統合"/>
+        <String id="modelLoading" value="読み込み中…"/>
+        <String id="modelFailed" value="読み込み失敗。ファイルを確認してください"/>
+        <String id="importedMesh" value="メッシュを読み込み済み"/>
+        <String id="notScanned" value="未検査"/>
+        <String id="meshStats" value="437,645 頂点 · 871,414 三角形"/>
+        <String id="metal" value="金属度"/>
+        <String id="mfHint" value="単位を保持"/>
+        <String id="modes" value="モード変更"/>
+        <String id="networkDemo" value="デモのみ。実機に接続しません"/>
+        <String id="next" value="次"/>
+        <String id="normal" value="法線強度"/>
+        <String id="nozzle" value="ノズル"/>
+        <String id="objHint" value="編集用メッシュ"/>
+        <String id="objectMode" value="オブジェクト"/>
+        <String id="occlusion" value="遮蔽"/>
+        <String id="offline" value="デモです。実際のキーは入力しないでください"/>
+        <String id="offlineImage" value="サンプル画像"/>
+        <String id="outside" value="外側"/>
+        <String id="overhang" value="オーバーハング"/>
+        <String id="paidItems" value="一括修復、誤差管理、解析レポート、4K 出力"/>
+        <String id="parallel" value="平行"/>
+        <String id="passed" value="合格"/>
+        <String id="pbr" value="PBR 材質"/>
+        <String id="pending" value="件の問題"/>
+        <String id="perspective" value="透視"/>
+        <String id="plans" value="プラン比較"/>
+        <String id="point" value="頂点"/>
+        <String id="port" value="ポート"/>
+        <String id="position" value="位置"/>
+        <String id="presets" value="プリセット"/>
+        <String id="printer" value="プリンター接続"/>
+        <String id="proRepair" value="誤差管理 · Pro"/>
+        <String id="product" value="3D 印刷のためのモデリングと修復"/>
+        <String id="proposal" value="価格未定"/>
+        <String id="radius" value="半径"/>
+        <String id="recommended" value="推奨修復"/>
+        <String id="remove" value="クリックで削除"/>
+        <String id="render" value="レンダリング"/>
+        <String id="report" value="レポート · Pro"/>
+        <String id="rotation" value="回転"/>
+        <String id="rough" value="粗さ"/>
+        <String id="sampleImage" value="雲龍 · サンプル"/>
+        <String id="sampleMesh" value="雲龍 · 簡略版"/>
+        <String id="sampleOnly" value="固定サンプルのみ"/>
+        <String id="samples" value="サンプル数"/>
+        <String id="saveFailed" value="別の名前で保存してください"/>
+        <String id="saved" value="保存しました"/>
+        <String id="scale" value="拡縮"/>
+        <String id="sculpt" value="スカルプト"/>
+        <String id="search" value="検索"/>
+        <String id="second" value="穴 02"/>
+        <String id="send" value="G-code 送信"/>
+        <String id="sent" value="送信デモ完了"/>
+        <String id="singleMesh" value="編集可能な単体を選択"/>
+        <String id="size" value="寸法"/>
+        <String id="source" value="雲龍 · 原型"/>
+        <String id="spacing" value="間隔"/>
+        <String id="split" value="分割"/>
+        <String id="start" value="追跡開始"/>
+        <String id="stlHint" value="読み込み時に mm を選択"/>
+        <String id="strength" value="強さ"/>
+        <String id="stroke" value="ストローク"/>
+        <String id="studio" value="スタジオ 01"/>
+        <String id="studioLight" value="スタジオ"/>
+        <String id="subdivide" value="CC 細分化"/>
+        <String id="submit" value="認証"/>
+        <String id="sunrise" value="日の出"/>
+        <String id="symmetry" value="対称"/>
+        <String id="trace" value="光線追跡"/>
+        <String id="traceDemo" value="追跡デモ"/>
+        <String id="transform" value="変換"/>
+        <String id="version" value="バージョン"/>
+        <String id="voxel" value="ボクセル再構築"/>
+        <String id="voxelPreview" value="再構築プレビュー"/>
+        <String id="wall" value="最小肉厚"/>
+        <String id="watertight" value="水密"/>
+        <String id="weld" value="溶接"/>
+        <String id="brush0" value="スムーズ"/>
+        <String id="brush1" value="フィル"/>
+        <String id="brush2" value="スクレイプ"/>
+        <String id="brush3" value="グラブ"/>
+        <String id="brush4" value="ピンチ"/>
+        <String id="brush5" value="リラックス"/>
+        <String id="brush6" value="ドロー"/>
+        <String id="brush7" value="クレイ"/>
+        <String id="brush8" value="クレイストリップ"/>
+        <String id="brush9" value="クレイサム"/>
+        <String id="brush10" value="インフレート"/>
+        <String id="brush11" value="ブロブ"/>
+        <String id="brush12" value="レイヤー"/>
+        <String id="brush13" value="台地"/>
+        <String id="brush14" value="フラット化"/>
+        <String id="brush15" value="トリム"/>
+        <String id="brush16" value="マルチスクレイプ"/>
+        <String id="brush17" value="局所細分化"/>
+        <String id="brush18" value="しわ磨き"/>
+        <String id="brush19" value="シャープクリース"/>
+        <String id="brush20" value="ドローシャープ"/>
+        <String id="brush21" value="ピンチ緩和"/>
+        <String id="brush22" value="シャープ"/>
+        <String id="brush23" value="スミア"/>
+        <String id="brush24" value="変位消去"/>
+        <String id="brush25" value="変位スミア"/>
+        <String id="brush26" value="境界調整"/>
+        <String id="brush27" value="弾性グラブ"/>
+        <String id="brush28" value="弾性フック"/>
+        <String id="brush29" value="平面グラブ"/>
+        <String id="brush30" value="輪郭グラブ"/>
+        <String id="brush31" value="移動"/>
+        <String id="brush32" value="ポーズ"/>
+        <String id="brush33" value="プル"/>
+        <String id="brush34" value="スネークフック"/>
+        <String id="brush35" value="サム"/>
+        <String id="brush36" value="ツイスト"/>
+        <String id="brush37" value="マスク"/>
+        <String id="brush38" value="面グループ"/>
+        <String id="brush39" value="エアブラシ"/>
+        <String id="brush40" value="ハードミックス"/>
+        <String id="brush41" value="ソフトミックス"/>
+        <String id="brush42" value="四角ミックス"/>
+        <String id="brush43" value="ぼかし"/>
+        <String id="brush44" value="カラーミックス"/>
+        <String id="brush45" value="硬筆"/>
+        <String id="brush46" value="硬筆筆圧"/>
+        <String id="brush47" value="軟筆"/>
+        <String id="brush48" value="軟筆筆圧"/>
+        <String id="brush49" value="角筆"/>
+        <String id="brush50" value="布端曲げ"/>
+        <String id="brush51" value="曲げとねじり"/>
+        <String id="brush52" value="布ドラッグ"/>
+        <String id="brush53" value="布の伸縮"/>
+        <String id="brush54" value="布グラブ"/>
+        <String id="brush55" value="平面布グラブ"/>
+        <String id="brush56" value="ランダム布グラブ"/>
+        <String id="brush57" value="布膨張"/>
+        <String id="brush58" value="ひだ寄せ"/>
+        <String id="brush59" value="布ピンチ"/>
+        <String id="brush60" value="布の押し出し"/>
+        <String id="brush61" value="布の引き伸ばし"/>
+        <String id="brush62" value="布端ツイスト"/>
+        <String id="shape0" value="立方体"/>
+        <String id="shape1" value="円柱"/>
+        <String id="shape2" value="球体"/>
+        <String id="shape3" value="円錐"/>
+        <String id="shape4" value="トーラス"/>
+        <String id="shape5" value="六角柱"/>
+        <String id="shape6" value="四角錐"/>
+        <String id="shape7" value="カプセル"/>
+        <String id="findIssues" value="欠陥を確認"/>
+        <String id="repairAll" value="すべての修復を確認"/>
+        <String id="repairApply" value="適用して再検査"/>
+        <String id="repairUndo" value="修復を取り消す"/>
+        <String id="inspectDone" value="再検査に合格"/>
+        <String id="samplePatch" value="部分例 · 穴 01"/>
+        <String id="flowPreview" value="プレビュー"/>
+        <String id="flowCheck" value="再検査"/>
+        <String id="repairGuide" value="修復案を見る"/>
+        <String id="repairHint" value="元のモデルを残して修復を確認します。"/>
+        <String id="previousIssue" value="前の欠陥"/>
+        <String id="returnToObject" value="オブジェクトモードに戻る"/>
+        <String id="wholeModel" value="全体比較"/>
+        <String id="runScan" value="検査を開始"/>
+        <String id="skipScan" value="デモをスキップ"/>
+        <String id="scanRunning" value="検査中"/>
+        <String id="scanWait" value="待機中"/>
+        <String id="scanEdge" value="辺の接続を確認"/>
+        <String id="scanHole" value="開いた境界を検索"/>
+        <String id="scanCross" value="交差する面を確認"/>
+        <String id="scanClear" value="合格"/>
+        <String id="localAxes" value="ローカル"/>
+        <String id="width" value="幅"/>
+        <String id="depth" value="奥行き"/>
+        <String id="height" value="高さ"/>
+        <String id="segments" value="分割数"/>
+        <String id="rings" value="リング数"/>
+        <String id="majorRadius" value="主半径"/>
+        <String id="tubeRadius" value="管半径"/>
+        <String id="bodyHeight" value="胴部の高さ"/>
+        <String id="parametric" value="パラメトリック"/>
+        <String id="convertMesh" value="編集可能なメッシュに変換"/>
+        <String id="redo" value="やり直す"/>
+        <String id="meshMirror" value="ミラー"/>
+        <String id="ccShort" value="細分化"/>
+        <String id="liveCC" value="細分化プレビュー"/>
+        <String id="sculptLevels" value="マルチレゾ彫刻"/>
+        <String id="levelsHint" value="トポロジー変更前に最上位を適用"/>
+        <String id="bakeLevels" value="最上位レベルを適用"/>
+        <String id="ccLimit" value="メッシュが高密度のためプレビューできません"/>
+        <String id="ccApply" value="細分化を適用"/>
+        <String id="meshAll" value="すべて選択"/>
+        <String id="meshInvert" value="選択を反転"/>
+        <String id="meshLinked" value="リンク選択"/>
+        <String id="meshGrow" value="選択を拡大"/>
+        <String id="meshShrink" value="選択を縮小"/>
+        <String id="meshBoundary" value="開いた境界を選択"/>
+        <String id="meshLoop" value="辺ループ"/>
+        <String id="meshRing" value="辺リング"/>
+        <String id="meshBridge" value="辺ループをブリッジ"/>
+        <String id="meshFlip" value="対角線を反転"/>
+        <String id="meshCoplanar" value="同一平面の辺を溶解"/>
+        <String id="meshCollapse" value="辺を縮約"/>
+        <String id="meshCenter" value="面を中心で分割"/>
+        <String id="meshPlanar" value="平面化"/>
+        <String id="meshCircle" value="円形化"/>
+        <String id="meshTriangulate" value="三角面化"/>
+        <String id="meshSolid" value="メッシュに厚みを付ける"/>
+        <String id="meshMove" value="軸方向に移動"/>
+        <String id="meshOffset" value="法線方向に移動"/>
+        <String id="meshDelete" value="選択を削除"/>
+        <String id="seam" value="結合距離"/>
+        <String id="mirrorGuide" value="元のメッシュを編集 · リアルタイムミラー · 中心線を固定"/>
+        <String id="mirrorApply" value="ミラーを適用"/>
+        <String id="editDone" value="編集を終了"/>
+        <String id="evaluating" value="計算中…"/>
+        <String id="meshSelection" value="選択範囲"/>
+        <String id="meshToggle" value="選択を切替"/>
+        <String id="ccRejected" value="細分化できませんでした。元のメッシュを検査してください。"/>
+        <String id="editRejected" value="選択範囲と細分化レベルを確認"/>
+        <String id="convertHint" value="上のツールバーでメッシュに変換"/>
+        <String id="editValues" value="操作パラメーター"/>
+        <String id="meshDistance" value="距離"/>
+        <String id="freeKnife" value="ナイフ"/>
+        <String id="knifePolyline" value="折れ線"/>
+        <String id="knifeThrough" value="貫通カット"/>
+        <String id="knifeVisible" value="可視面のみ"/>
+        <String id="knifeBack" value="点を戻す"/>
+        <String id="knifeApply" value="カット"/>
+        <String id="knifeFaceGuide" value="面上に中心を置き、マウスで半径と角度を調整。クリックまたはボタンを離して配置し、Enter でカットします。"/>
+        <String id="knifeGuide" value="クリックで点を追加し、始点で閉じます。視点を変えるとパスが消えます。"/>
+        <String id="pickVisibleOnly" value="見えている要素のみ選択"/>
+        <String id="pickAllLayers" value="面の背後の要素も選択"/>
+        <String id="cutAllLayers" value="交差するすべての面をカット"/>
+        <String id="meshXray" value="透過選択"/>
+        <String id="cage" value="制御メッシュ"/>
+        <String id="meshPath" value="最短経路"/>
+        <String id="previousTools" value="前のツール"/>
+        <String id="nextTools" value="次のツール"/>
+        <String id="mirrorSource" value="ミラー方向を反転"/>
+        <String id="ccPreview" value="表示メッシュ"/>
+        <String id="meshSolo" value="選択物のみ表示"/>
+        <String id="surfaceOnly" value="表面のみ"/>
+        <String id="lockBoundary" value="境界を固定"/>
+        <String id="projectOpen" value="プロジェクトを開く…"/>
+        <String id="projectOpenFailed" value="プロジェクトを開けません。現在のシーンは保持されています。"/>
+        <String id="projectSave" value="プロジェクトを保存"/>
+        <String id="projectAs" value="名前を付けて保存…"/>
+        <String id="projectRecover" value="バックアップを復元…"/>
+        <String id="savingFile" value="保存中…"/>
+        <String id="fileSaved" value="保存済み"/>
+        <String id="scope" value="出力対象"/>
+        <String id="selectedRows" value="選択中の物体"/>
+        <String id="visibleRows" value="表示中のすべての物体"/>
+        <String id="worldMM" value="ワールド座標 · mm（STL は mm 想定）"/>
+        <String id="meshOnly" value="細分化を反映、マスクとマテリアルは除外"/>
+        <String id="actualGrid" value="実際の間隔"/>
+        <String id="gridAuto" value="寸法と計算量に応じて自動調整"/>
+        <String id="showSource" value="元のモデルを表示"/>
+        <String id="showResult" value="結果を表示"/>
+        <String id="closeOpen" value="開口部の補完を許可"/>
+        <String id="sealed" value="補完後の穴を確認してください"/>
+        <String id="filtered" value="平滑化後の細部を確認"/>
+        <String id="voxelOpen" value="境界を修復するか補完を許可"/>
+        <String id="voxelBudget" value="グリッド上限 · 部品を分割"/>
+        <String id="protectChannels" value="マスクと細分化を確認"/>
+        <String id="auditIncomplete" value="未完了"/>
+        <String id="auditFailed" value="再検査失敗 · 元のモデルを保持"/>
+        <String id="topologyIssues" value="トポロジーの問題"/>
+        <String id="openEdges" value="開いた境界辺"/>
+        <String id="controlCage" value="制御メッシュを編集中"/>
+        <String id="gridRisk" value="開口部や細部の変化を確認"/>
+        <String id="fillCavities" value="密閉空洞を埋める"/>
+        <String id="solidPreview" value="密閉空洞を充填。元と比較してください"/>
+        <String id="fillLeaked" value="閉じた領域がありません。穴を確認"/>
+        <String id="sourceMesh" value="元モデル"/>
+        <String id="voxelResult" value="再構築結果"/>
+        <String id="maskProtect" value="保護"/>
+        <String id="maskOnly" value="内側"/>
+        <String id="maskIgnore" value="無視"/>
+        <String id="maskInvert" value="反転"/>
+        <String id="maskClear" value="クリア"/>
+        <String id="maskGrow" value="拡張"/>
+        <String id="maskShrink" value="縮小"/>
+        <String id="maskSoften" value="ぼかす"/>
+        <String id="maskSharpen" value="鮮鋭化"/>
+        <String id="groupToMask" value="マスクに変換"/>
+        <String id="groupClear" value="全グループ消去"/>
+        <String id="paintColor" value="頂点カラー"/>
+        <String id="paintFill" value="塗りつぶし"/>
+        <String id="paintClear" value="全色消去"/>
+        <String id="stabilizer" value="手ぶれ補正"/>
+        <String id="edgeRatio" value="辺長 / 半径"/>
+        <String id="pressureStrength" value="筆圧で強さを調整"/>
+        <String id="pressureRadius" value="筆圧で半径を調整"/>
+        <String id="untitledScene" value="名称未設定"/>
+        <String id="textObject" value="文字"/>
+        <String id="textAdd" value="文字を追加"/>
+        <String id="textSize" value="サイズ"/>
+        <String id="textThreshold" value="許容誤差"/>
+        <String id="textLimit" value="最大分割数"/>
+        <String id="textFlat" value="平面"/>
+        <String id="textRound" value="丸め"/>
+        <String id="textRounds" value="丸め分割数"/>
+        <String id="textBuilding" value="生成中…"/>
+        <String id="textInvalid" value="文字と数値を確認してください。分割 1–16、丸め 2–256。"/>
+        <String id="textMissing" value="輪郭を生成できません。別のフォントを選んでください。"/>
+        <String id="fontPicker" value="フォントを選択"/>
+        <String id="fontSearch" value="名前やスタイルで検索"/>
+        <String id="fontFamilies" value="ファミリー"/>
+        <String id="fontStyles" value="スタイル数"/>
+        <String id="fontStyle" value="スタイル"/>
+        <String id="fontSample" value="プレビューを編集"/>
+        <String id="fontWait" value="読み込み中…"/>
+        <String id="fontNoResults" value="該当するフォントなし"/>
+        <String id="fontFailed" value="使用できません"/>
+        <String id="fontKeys" value="↑ ↓  移動      ↵  選択"/>
+        <String id="fontConfirm" value="OK"/>
+        <String id="sculptMaterial" value="彫刻マテリアル"/>
+        <String id="matcapReset" value="スレートに戻す"/>
+        <String id="matcapHover" value="プレビュー"/>
+        <String id="matcapScope" value="表示のみ"/>
+        <String id="matcap0" value="スレート"/>
+        <String id="matcap1" value="テラコッタ"/>
+        <String id="matcap2" value="象牙"/>
+        <String id="matcap3" value="青磁"/>
+        <String id="matcap4" value="黒鉛"/>
+        <String id="matcap5" value="チタン"/>
+        <String id="matcap6" value="シルエット"/>
+        <String id="matcap7" value="紫の地平線"/>
+        <String id="matcap8" value="同心円"/>
+        <String id="matcap9" value="赤と緑"/>
+        <String id="matcap10" value="水平ゼブラ"/>
+        <String id="matcap11" value="垂直ゼブラ"/>
+        <String id="maskBrush" value="マスクブラシ"/>
+        <String id="maskBox" value="矩形マスク"/>
+        <String id="maskOval" value="楕円マスク"/>
+        <String id="maskLasso" value="投げ縄マスク"/>
+        <String id="maskHint" value="余白をクリックで反転、ドラッグで消去"/>
+        <String id="maskThrough" value="貫通選択 · 裏面も含む"/>
+        <String id="maskAdd" value="マスクを追加"/>
+        <String id="maskSubtract" value="マスクを削除"/>
+        <String id="maskDepthFront" value="可視部分"/>
+        <String id="maskDepthAll" value="貫通"/>
+        <String id="maskFrontHint" value="編集中のモデルで見えている部分のみ"/>
+        <String id="maskBorder" value="開口部をマスク"/>
+        <String id="maskToGroup" value="グループへ"/>
+        <String id="pbrGraphite" value="黒鉛"/>
+        <String id="pbrMist" value="霧白"/>
+        <String id="pbrBlue" value="深海ブルー"/>
+        <String id="pbrGrey" value="暖灰"/>
+        <String id="pbrGold" value="シャンパンゴールド"/>
+        <String id="pbrSilver" value="銀鏡"/>
+        <String id="pbrCopper" value="ヘアライン銅"/>
+        <String id="pbrTitanium" value="チタン"/>
+        <String id="pbrIce" value="氷河ブルー"/>
+        <String id="pbrCrystal" value="クリスタル"/>
+        <String id="pbrAmber" value="琥珀"/>
+        <String id="pbrFrost" value="すりガラス"/>
+        <String id="pbrCeladon" value="青磁"/>
+        <String id="pbrMoon" value="月白"/>
+        <String id="pbrIndigo" value="藍釉"/>
+        <String id="pbrOnyx" value="黒釉"/>
+        <String id="pbrIvory" value="象牙"/>
+        <String id="pbrWax" value="蜜蝋"/>
+        <String id="pbrRose" value="薄紅"/>
+        <String id="pbrJade" value="翡翠"/>
+        <String id="pbrRed" value="赤土"/>
+        <String id="pbrWhite" value="白土"/>
+        <String id="pbrPurple" value="紫砂"/>
+        <String id="pbrCarbon" value="炭土"/>
+        <String id="pbrStandard" value="標準"/>
+        <String id="pbrMetal" value="金属"/>
+        <String id="pbrGlass" value="ガラス"/>
+        <String id="pbrCeramic" value="陶磁器"/>
+        <String id="pbrResin" value="樹脂"/>
+        <String id="pbrClay" value="粘土"/>
+        <String id="pbrTypes" value="材質タイプ"/>
+        <String id="pbrSelect" value="ロックされていないメッシュを選択"/>
+        <String id="pbrColor" value="基本色"/>
+        <String id="pbrReflect" value="反射強度"/>
+        <String id="pbrAnisotropy" value="異方性"/>
+        <String id="pbrDirection" value="方向"/>
+        <String id="pbrTransmission" value="透過率"/>
+        <String id="pbrIor" value="屈折率"/>
+        <String id="pbrAbsorb" value="吸収距離"/>
+        <String id="pbrGlaze" value="釉薬"/>
+        <String id="pbrGlazeRough" value="釉の粗さ"/>
+        <String id="pbrScatter" value="散乱強度"/>
+        <String id="pbrRadius" value="散乱半径"/>
+        <String id="pbrGrain" value="粒子感"/>
+        <String id="pbrPores" value="気孔率"/>
+        <String id="pbrGrainSize" value="粒径"/>
+        <String id="pbrCoat" value="コート強度"/>
+        <String id="pbrCoatRough" value="コート粗さ"/>
+        <String id="pbrU" value="U 拡大率"/>
+        <String id="pbrV" value="V 拡大率"/>
+        <String id="pbrThin" value="薄い壁"/>
+        <String id="pbrClear" value="クリアコート"/>
+        <String id="pbrSurface" value="表面の詳細"/>
+        <String id="pbrUV" value="UV マッピング"/>
+        <String id="pbrMap" value="テクスチャ"/>
+        <String id="pbrPick" value="材質を取得"/>
+        <String id="pbrCopy" value="材質をコピー"/>
+        <String id="pbrPaste" value="材質を貼り付け"/>
+        <String id="pbrReset" value="初期値に戻す"/>
+        <String id="pbrNone" value="なし"/>
+        <String id="pbrNoise" value="細砂"/>
+        <String id="pbrBrush" value="ブラシ"/>
+        <String id="pbrWeave" value="織物"/>
+        <String id="pbrLoad" value="テクスチャを読込"/>
+        <String id="pbrFailed" value="4096 × 4096 以下の PNG または JPEG を選択"/>
+        <String id="pbrCompare" value="比較"/>
+        <String id="resetBrush" value="このブラシを初期化"/>
+        <String id="recentBrushes" value="最近使用"/>
+        <String id="previousBrush" value="前のブラシ"/>
+        <String id="returnBrush" value="ブラシに戻る"/>
+        <String id="editMask" value="マスクを編集"/>
+        <String id="onlyFinish" value="完了"/>
+        <String id="finishCheck" value="完了して検査"/>
+        <String id="sculptConvertHint" value="スカルプトには編集可能なメッシュが必要です。変換後は現在の形状を保持し、プリミティブのパラメーターは編集できなくなります。変換は取り消せます。"/>
+        <String id="convertSculpt" value="変換してスカルプト"/>
+        <String id="repairNeeded" value="修復が必要"/>
+        <String id="reviewLayers" value="修復するとトポロジーが変わります。続行するには、スカルプトモードで以下の属性を消去してください。"/>
+        <String id="reviewSubdivision" value="編集モードでリアルタイム細分化を適用するかオフにしてください。"/>
+        <String id="maskAll" value="全体をマスク"/>
+        <String id="rigChain" value="連結ボーンを選択"/>
+        <String id="rigParent" value="親ボーン"/>
+        <String id="rigConnect" value="接続"/>
+        <String id="rigOffset" value="オフセット保持"/>
+        <String id="rigClearParent" value="親をクリア"/>
+        <String id="rigKeep" value="ウェイトとアクションは保持されます。新しいボーンにはウェイトを設定してください。"/>
+        <String id="rigKeepFailed" value="ウェイト、位置または IK が競合しています。元のバインドは保持されます。"/>
+        <String id="rigCycle" value="子孫を親にできません"/>
+        <String id="rigPoseCopy" value="ポーズをコピー"/>
+        <String id="rigPosePaste" value="ポーズを貼り付け"/>
+        <String id="rigFlip" value="反転貼り付け"/>
+        <String id="rigDuplicateBones" value="ボーンを複製"/>
+        <String id="rigSequence" value="NLA ストリップ"/>
+        <String id="rigAppend" value="アクションを追加"/>
+        <String id="rigMute" value="ミュート"/>
+        <String id="rigCopyStrip" value="ストリップを複製"/>
+        <String id="rigInUse" value="使用中のストリップを先に削除してください。"/>
+        <String id="rigSource" value="元を編集"/>
+        <String id="rigStripStart" value="開始フレーム"/>
+        <String id="rigStripLength" value="長さ"/>
+        <String id="rigStripKeys" value="端をドラッグして速度を調整   ·   Shift + D ストリップを複製   ·   H ミュート   ·   X 削除"/>
+        <String id="rigControls" value="ポーズコントローラー"/>
+        <String id="rigFocus" value="選択のみ"/>
+        <String id="rigMirrorEdit" value="ミラー"/>
+        <String id="rigSelection" value="選択の概要"/>
+        <String id="rigPending" value="未記録"/>
+        <String id="rigKeyChanges" value="変更を記録"/>
+        <String id="rigRecover" value="ポーズを復元"/>
+        <String id="rigDiscardPrompt" value="今回のリグとアニメーションの変更を破棄しますか？"/>
+        <String id="rigKeepEditing" value="編集を続ける"/>
+        <String id="rigDiscard" value="破棄"/>
+        <String id="rigReturn" value="編成に戻る"/>
+        <String id="rigOpenHint" value="ダブルクリックで元の動作を編集"/>
+        <String id="rigMirrorHint" value="ミラー有効　·　.L または .R をドラッグして両側を操作　·　M 解除"/>
+        <String id="rigControlHint" value="緑の四角で伸縮　·　R R 自由回転　·　/ 選択のみ　·　I キー　·　スペース 再生"/>
+        <String id="rigDragHint" value="Shift 微調整　·　Ctrl スナップ　·　I 確定と記録　·　Esc 取消"/>
+        <String id="rigPin" value="接地固定"/>
+        <String id="rigRangeIn" value="現在のフレームを開始に設定"/>
+        <String id="rigRangeOut" value="現在のフレームを終了に設定"/>
+        <String id="rigPinRange" value="括弧ボタンまたは Shift ドラッグで範囲を設定し、範囲内の固定するポーズで停止。"/>
+        <String id="rigPinFail" value="接地を保てません。キーは未変更です。このフレームを確認するか範囲を短くしてください。"/>
+        <String id="rigIKScale" value="IK チェーンに不均一な拡縮があります。親を含めて XYZ 倍率を確認してください。"/>
+        <String id="rigSmart" value="自動"/>
+        <String id="rigLimb" value="四肢"/>
+        <String id="rigMaster" value="ルート"/>
+        <String id="rigPelvis" value="骨盤"/>
+        <String id="rigChest" value="胸部"/>
+        <String id="rigCranium" value="頭部"/>
+        <String id="rigHand" value="手"/>
+        <String id="rigFoot" value="足"/>
+        <String id="rigBody" value="胴体"/>
+        <String id="rigFace" value="顔"/>
+        <String id="rigArms" value="腕"/>
+        <String id="rigLegs" value="脚"/>
+        <String id="rigShift" value="オフセット"/>
+        <String id="rigStudio" value="リグ設定"/>
+        <String id="rigGroups" value="グループと表示"/>
+        <String id="rigLinks" value="アクション制約"/>
+        <String id="rigUnlink" value="制約を削除"/>
+        <String id="rigAim" value="注視"/>
+        <String id="rigSpin" value="回転"/>
+        <String id="rigHold" value="追従"/>
+        <String id="rigChooseTarget" value="ターゲットを選択"/>
+        <String id="rigPicking" value="対象を選択  ·  Esc で取消"/>
+        <String id="rigPickHint" value="ビューまたは階層で別のボーンを選択  ·  Esc で取消"/>
+        <String id="rigKeyFK" value="FK に一致してキー挿入   ⇧ K"/>
+        <String id="rigKeyIK" value="IK に一致してキー挿入   ⇧ K"/>
+        <String id="rigNoMatch" value="姿勢を保てないため中止しました"/>
+        <String id="rigLinkConflict" value="循環参照、IK、スケールを確認してください"/>
+        <String id="rigDesignHint" value="コントロールを選択  ·  Shift で複数選択  ·  菱形で影響度を記録"/>
+        <String id="browseBrushes" value="ブラシ一覧  ·  Space"/>
+        <String id="brushFind" value="ブラシを検索"/>
+        <String id="brushBuild" value="造形"/>
+        <String id="brushRefine" value="調整"/>
+        <String id="brushMove" value="変形"/>
+        <String id="brushUtils" value="ツール"/>
+        <String id="brushPaint" value="ペイント"/>
+        <String id="brushSim" value="クロス"/>
+        <String id="brushNone" value="該当なし"/>
+        <String id="brushMatches" value="ブラシ"/>
+        <String id="rigDrawChain" value="ボーン作成"/>
+        <String id="rigDrawMore" value="先端から延長"/>
+        <String id="rigStopDraw" value="作成終了"/>
+        <String id="rigBiped" value="T ポーズ"/>
+        <String id="rigFirstPoint" value="メッシュを2回クリックしてボーンを作成。"/>
+        <String id="rigNextPoint" value="クリックで延長、Enter で完了。"/>
+        <String id="rigClickMesh" value="メッシュをクリック"/>
+        <String id="rigChooseBone" value="ボーン選択"/>
+        <String id="rigMirrorTree" value="チェーン反転"/>
+        <String id="rigXSync" value="X 対称 · M"/>
+        <String id="rigMirrorParent" value="片側のチェーンと親の対応を確認してください"/>
+        <String id="rigProbe" value="採取 · I"/>
+        <String id="rigProbeHint" value="メッシュをクリックして頂点の影響を確認。Esc で取消"/>
+        <String id="rigFlex" value="曲げ"/>
+        <String id="rigPreviewOnly" value="プレビューのみ"/>
+        <String id="rigLocalBind" value="局所再計算"/>
+        <String id="rigFlipWeights" value="ウェイト反転"/>
+        <String id="rigRebindAll" value="全ウェイト再計算"/>
+        <String id="rigPartialMirror" value="固定または対応のない頂点を除外しました"/>
+        <String id="rigShared" value="骨格を共有"/>
+        <String id="rigParts" value="オブジェクト"/>
+        <String id="rigGroupError" value="同じ骨格の全パーツを編集可能にして、相対位置を確認してください。"/>
+        <String id="rigSoloAll" value="すべて表示"/>
+        <String id="rigNoPairs" value="書き込み可能な対応頂点なし。対称とロックを確認してください"/>
+        <String id="rigSoloPrev" value="前を単独表示"/>
+        <String id="rigSoloNext" value="次を単独表示"/>
+        <String id="rigAttached" value="最近接ボーンに固定"/>
+        <String id="rigSummary" value="概要"/>
+        <String id="rigTween" value="中割り"/>
+        <String id="rigPush" value="強調"/>
+        <String id="rigRelax" value="緩和"/>
+        <String id="rigNeighbor" value="隣のポーズに寄せる"/>
+        <String id="rigMotion" value="ボーンの軌跡"/>
+        <String id="rigGhost" value="前後のキーポーズ"/>
+        <String id="rigClean" value="骨格を隠す · Shift + Alt + Z"/>
+        <String id="rigNeedKeys" value="キーのあるボーンを選び、2 つのキーの間に移動してください。"/>
+        <String id="rigTweenHint" value="左右に移動または割合を入力   ·   I 確定してキーを挿入"/>
+        <String id="rigMotionHint" value="青は過去、赤は未来   ·   軌跡のひし形で移動   ·   Shift + E 中割り"/>
+        <String id="rigHiddenHint" value="Shift + Alt + Z 骨格を表示   ·   空白 再生"/>
+        <String id="rigRepeat" value="繰り返し"/>
+        <String id="rigBackward" value="反転"/>
+        <String id="rigReplace" value="置換"/>
+        <String id="rigLayer" value="加算"/>
+        <String id="rigAutoBlend" value="自動補間"/>
+        <String id="rigSolo" value="ソロ"/>
+        <String id="rigFadeIn" value="フェードイン"/>
+        <String id="rigFadeOut" value="フェードアウト"/>
+        <String id="rigCopyKeys" value="キーをコピー"/>
+        <String id="rigPasteKeys" value="キーを貼り付け"/>
+        <String id="rigStripHint" value="＋で追加。ドラッグで移動、端で長さを変更。重なる部分はブレンドします。"/>
+        <String id="rigCurveHint" value="G 移動 (X / Y)  ·  点を選択してハンドルを編集 · I 挿入 · Delete 削除 · F 全体表示"/>
+        <String id="rigTitle" value="ボーンアニメーション"/>
+        <String id="rigBack" value="オブジェクト"/>
+        <String id="rigStructure" value="骨格"/>
+        <String id="rigWeights" value="ウェイト"/>
+        <String id="rigPose" value="ポーズ"/>
+        <String id="rigFinish" value="適用して戻る"/>
+        <String id="rigClips" value="アクション"/>
+        <String id="rigNew" value="新規アクション"/>
+        <String id="rigCopy" value="アクションを複製"/>
+        <String id="rigDelete" value="アクションを削除"/>
+        <String id="rigMove" value="移動"/>
+        <String id="rigLength" value="長さ"/>
+        <String id="rigScaleHint" value="緑の四角をドラッグして伸縮  ·  S 拡縮  ·  Y Y ローカル Y  ·  I キー"/>
+        <String id="rigConfirmHint" value="Enter 確定  ·  Esc キャンセル"/>
+        <String id="rigReconnected" value="関節を再接続しました。適用すると関節を離す以前の移動量は削除されます。"/>
+        <String id="rigMoveHint" value="G 移動  ·  R 回転  ·  S 拡縮  ·  I キー"/>
+        <String id="rigPreviewHint" value="Shift ドラッグで範囲指定　·　Shift + D キーを複製"/>
+        <String id="rigClipNameError" value="重複しないアクション名を入力してください。"/>
+        <String id="rigClearRange" value="プレビュー範囲を解除"/>
+        <String id="rigAnimation" value="アニメ"/>
+        <String id="rigTree" value="ボーン階層"/>
+        <String id="rigChild" value="子を追加"/>
+        <String id="rigRoot" value="ルート追加"/>
+        <String id="rigMirror" value="X 反転"/>
+        <String id="rigRemove" value="削除"/>
+        <String id="rigHead" value="始点 · XYZ"/>
+        <String id="rigTail" value="終点 · XYZ"/>
+        <String id="rigRoll" value="ロール °"/>
+        <String id="rigName" value="ボーン名"/>
+        <String id="rigRename" value="名前を変更"/>
+        <String id="rigBind" value="自動バインド"/>
+        <String id="rigUnbind" value="バインド解除"/>
+        <String id="rigBound" value="バインド済み"/>
+        <String id="rigUnbindHint" value="解除すると骨格を調整できます。再バインドでウェイトとキーが初期化されます。元に戻す操作で復元できます。"/>
+        <String id="rigSkin" value="スキニング"/>
+        <String id="rigLinear" value="リニア"/>
+        <String id="rigDual" value="デュアルクォータニオン"/>
+        <String id="rigDraw" value="描画"/>
+        <String id="rigAdd" value="加算"/>
+        <String id="rigSubtract" value="減算"/>
+        <String id="rigSmooth" value="平滑化"/>
+        <String id="rigRadius" value="半径"/>
+        <String id="rigStrength" value="強さ"/>
+        <String id="rigValue" value="ウェイト"/>
+        <String id="rigLock" value="ロック"/>
+        <String id="rigUnlock" value="解除"/>
+        <String id="rigRebind" value="再計算"/>
+        <String id="rigIssues" value="問題の頂点を表示"/>
+        <String id="rigReport" value="ウェイト検査"/>
+        <String id="rigInfluenced" value="影響を受ける頂点"/>
+        <String id="rigMissing" value="未割り当ての頂点"/>
+        <String id="rigInvalidRows" value="無効なウェイト"/>
+        <String id="rigMaximum" value="最大影響数"/>
+        <String id="rigExcess" value="影響が 4 本を超える頂点"/>
+        <String id="rigUnused" value="未使用ボーン"/>
+        <String id="rigColors" value="赤は未割り当て、黄は 4 本超"/>
+        <String id="rigRotation" value="回転 · XYZ °"/>
+        <String id="rigLocation" value="移動 · XYZ"/>
+        <String id="rigScale" value="スケール  ·  XYZ（Y は長さ）"/>
+        <String id="rigReset" value="リセット"/>
+        <String id="rigIKLength" value="チェーン長"/>
+        <String id="rigIKInfluence" value="影響"/>
+        <String id="rigIKPole" value="ポールターゲット  ·  XYZ"/>
+        <String id="rigGoal" value="IK ターゲット · XYZ"/>
+        <String id="rigKeys" value="キーフレーム"/>
+        <String id="rigInterpolation" value="補間"/>
+        <String id="rigStep" value="一定"/>
+        <String id="rigEase" value="イーズ"/>
+        <String id="rigDuration" value="終了フレーム"/>
+        <String id="rigFPS" value="フレームレート"/>
+        <String id="rigInsert" value="キーを挿入"/>
+        <String id="rigErase" value="キーを削除"/>
+        <String id="rigAll" value="全ボーン"/>
+        <String id="rigAuto" value="自動キー"/>
+        <String id="rigStart" value="先頭へ"/>
+        <String id="rigPlay" value="再生"/>
+        <String id="rigPause" value="一時停止"/>
+        <String id="rigLoop" value="ループ"/>
+        <String id="rigPrevious" value="前のキー"/>
+        <String id="rigNext" value="次のキー"/>
+        <String id="rigFrame" value="選択を表示"/>
+        <String id="rigProjection" value="投影切替"/>
+        <String id="rigCancel" value="キャンセル"/>
+        <String id="rigApply" value="適用"/>
+        <String id="rigWorking" value="計算中…"/>
+        <String id="rigRepair" value="閉じたメッシュが必要です。面の向きと自己交差を確認してください。"/>
+        <String id="rigUnsafe" value="変形を適用できません。前のポーズを保持しました。"/>
+        <String id="rigInvalid" value="関節の位置と値を確認してください。"/>
+        <String id="rigLockHint" value="ウェイトがロックされています。"/>
+        <String id="rigReadError" value="骨格を読み込めません。元のメッシュを保持しました。"/>
+        <String id="rigIKFail" value="IK には接続した親と到達可能な目標が必要です。"/>
+        <String id="rigBindFirst" value="先にバインドしてください。"/>
+        <String id="rigSetupHint" value="関節をドラッグして長さを変更  ·  G 移動  ·  R 回転  ·  S 拡縮  ·  E 押し出し"/>
+        <String id="rigWeightHint" value="ドラッグでペイント　·　Shift 平滑化　·　Ctrl クリックでボーン選択　·　[ ] 半径"/>
+        <String id="rigIKHint" value="四角で IK ターゲットを移動　·　ひし形で曲がる方向を調整　·　I でキーを挿入"/>
+        <String id="rigPoseHint" value="リングをドラッグ  ·  R 回転  ·  S Y Y 伸縮  ·  I キー"/>
+        <String id="rigKeyHint" value="スペースで再生　·　移動前に I でキー　·　菱形をドラッグして移動"/>
+        <String id="rigMeshHint" value="適用時にメッシュに変換"/>
+        <String id="rigStick" value="スティック表示"/>
+        <String id="rigAxes" value="ローカル軸"/>
+        <String id="aiAssistant" value="Sr3D AI アシスタント"/>
+        <String id="aiHistory" value="チャット履歴"/>
+        <String id="aiNew" value="新しいチャット"/>
+        <String id="aiDock" value="プロパティの右に固定"/>
+        <String id="aiFloat" value="キャンバス上にフロート"/>
+        <String id="aiCollapse" value="最小化"/>
+        <String id="aiRestore" value="チャットを開く"/>
+        <String id="aiImage" value="参考画像を添付"/>
+        <String id="aiRemove" value="画像を削除"/>
+        <String id="aiImageError" value="4 MB、1,200 万画素以下の PNG または JPEG を選択してください。"/>
+        <String id="aiPrompt" value="コマンドを入力…"/>
+        <String id="aiLocal" value="ローカルツール"/>
+        <String id="aiSend" value="送信"/>
+        <String id="aiBack" value="チャットに戻る"/>
+        <String id="aiNoHistory" value="履歴はありません"/>
+        <String id="aiWelcome" value="何をしますか？"/>
+        <String id="aiHint" value="下の操作を選ぶか、コマンド名を入力してください。"/>
+        <String id="aiStats" value="シーンの情報を表示"/>
+        <String id="aiOffline" value="AI サービスは未接続です。ローカルツールをご利用ください。"/>
+        <String id="aiObjects" value="オブジェクト"/>
+        <String id="aiSelected" value="選択中"/>
+        <String id="aiSettings" value="AI 設定"/>
+        <String id="aiUrl" value="API の URL"/>
+        <String id="aiModel" value="モデル"/>
+        <String id="aiModelHint" value="プロバイダーのモデル ID"/>
+        <String id="aiToken" value="API キー"/>
+        <String id="aiRetain" value="空欄で現在のキーを使用"/>
+        <String id="aiTools" value="シーンツールを許可"/>
+        <String id="aiPrivacy" value="キーはこのタブのみで保持します。AI は統計の取得、全体表示、カメラのリセットを実行できます。"/>
+        <String id="aiApply" value="設定を適用"/>
+        <String id="aiDisconnect" value="切断してキーを消去"/>
+        <String id="aiStop" value="生成を停止"/>
+        <String id="aiWorking" value="処理中"/>
+        <String id="aiThinking" value="返信を待っています…"/>
+        <String id="aiConnectedHint" value="質問を入力するか、ローカルツールを使ってください。"/>
+        <String id="aiBadUrl" value="HTTPS の URL を指定してください。ローカルは HTTP も使用できます。"/>
+        <String id="aiBadModel" value="正しいモデル ID を入力してください。"/>
+        <String id="aiBadToken" value="有効なキーを入力してください。URL 変更時は再入力が必要です。"/>
+        <String id="aiToolError" value="ツールを使用できないか、上限に達しました。"/>
+        <String id="aiInvalidReply" value="応答形式を認識できません。API を確認してください。"/>
+        <String id="aiDenied" value="キーとモデルの権限を確認してください。"/>
+        <String id="aiLimit" value="リクエスト数または利用枠の上限です。"/>
+        <String id="aiHttpError" value="API の URL とモデル ID を確認してください。"/>
+        <String id="aiNetworkError" value="接続エラーです。ネットワークと URL を確認してください。"/>
+        <String id="aiTimeout" value="タイムアウトしました。再試行してください。"/>
+        <String id="aiInterrupted" value="生成を停止しました"/>
+        <String id="aiUnavailable" value="現在のビューでは使用できません"/>
+        <String id="cadEdit" value="曲面編集"/>
+        <String id="cadAuto" value="自動"/>
+        <String id="cadBody" value="ボディ"/>
+        <String id="cadPush" value="面を移動"/>
+        <String id="cadG2" value="G2 フィレット"/>
+        <String id="cadShell" value="シェル"/>
+        <String id="cadUnion" value="和"/>
+        <String id="cadCut" value="差"/>
+        <String id="cadIntersect" value="積"/>
+        <String id="cadU" value="U ノット挿入"/>
+        <String id="cadV" value="V ノット挿入"/>
+        <String id="cadRebuild" value="曲線を再構築"/>
+        <String id="cadRefit" value="再フィット"/>
+        <String id="cadFitPoints" value="制御点"/>
+        <String id="cadFitExplicit" value="指定"/>
+        <String id="cadTolerance" value="許容差"/>
+        <String id="cadFitCorners" value="角を保持"/>
+        <String id="cadFitBound" value="誤差上限"/>
+        <String id="cadFitSampled" value="標本誤差"/>
+        <String id="cadRebuildRange" value="次数、点数、許容差、重みを確認。"/>
+        <String id="cadRefitRetry" value="許容差を増やすか制御点を使用。"/>
+        <String id="cadRebuildRetry" value="点数か区間数を増やしてください。"/>
+        <String id="cadOffsetCurve" value="曲線をオフセット"/>
+        <String id="cadOffsetHelp" value="元の曲線を保持。負の値で反転。"/>
+        <String id="cadOffsetFit" value="3 次近似。負の値で反転。"/>
+        <String id="cadOffsetRetry" value="距離を縮めるか方向を反転してください。"/>
+        <String id="cadJoinCurves" value="曲線を結合"/>
+        <String id="cadUnjoinCurve" value="曲線を分解"/>
+        <String id="cadChainHelp" value="Shift で選択を切替、J で結合。"/>
+        <String id="cadChainRetry" value="分岐のない連続した曲線を選択してください。"/>
+        <String id="cadInsertKnot" value="ノット挿入"/>
+        <String id="cadRaiseDegree" value="次数上げ"/>
+        <String id="cadKnotHelp" value="曲線上をクリックするか、パラメータを入力して適用します。"/>
+        <String id="cadKnotRetry" value="端点と重複度が最大のノットを避けてください。"/>
+        <String id="cadReverseCurve" value="曲線を反転"/>
+        <String id="cadReverse" value="法線を反転"/>
+        <String id="cadPick" value="面や辺をドラッグ。1–4 で選択対象を切り替え、Tab で自動に戻します。"/>
+        <String id="cadKnifeRetry" value="同じ平面の別の境界上に終点を選び直してください。"/>
+        <String id="cadCutBodies" value="ボディを切断"/>
+        <String id="cadCutCurves" value="曲線を切断"/>
+        <String id="cadTargetCurves" value="対象の曲線を選択"/>
+        <String id="cadCutters" value="切断ツールを選択"/>
+        <String id="cadCutExtend" value="延長"/>
+        <String id="cadCutScreen" value="画面に投影"/>
+        <String id="cadCutAxis" value="軸で切断"/>
+        <String id="cadSolidCutHelp" value="直線、円、または別のボディの平面を選択します。"/>
+        <String id="cadCurveCutHelp" value="交差する曲線か平面を選択します。"/>
+        <String id="cadCutShort" value="切断できません。延長するか、対象を横切る線を選択してください。"/>
+        <String id="cadCutRetry" value="切断方向と各対象の交点を確認してください。"/>
+        <String id="cadCutCurveMiss" value="内部に交点がありません。画面への投影を試してください。"/>
+        <String id="cadSliceMiss" value="切断面がソリッドを横切りません。オフセットを小さくしてください。"/>
+        <String id="cadSliceRetry" value="閉じた形状に分割できません。面を移動するか軸を変えてください。"/>
+        <String id="cadAngleLimit" value="角度は 0° より大きく 90° 未満にしてください。"/>
+        <String id="cadPositive" value="正の寸法を入力してください。"/>
+        <String id="cadSmoothJoin" value="すでに接している面です。角のあるエッジを選択してください。"/>
+        <String id="cadEnableChain" value="寸法を小さくするか、連続する円弧では接線の連鎖を有効にしてください。"/>
+        <String id="cadBlendRetry" value="寸法を小さくするか、接線の連鎖を解除して 1 辺で試してください。"/>
+        <String id="cadBooleanRetry" value="重なりを確認するか、ツールボディを移動してください。"/>
+        <String id="cadCenterCut" value="ボディの中心に戻す"/>
+        <String id="cadCoincidentEnds" value="両端が重なっています。片側の距離を変更してください。"/>
+        <String id="cadFaceExtrudeRetry" value="押し出せません。直線や円弧で囲まれた平面を選択してください。"/>
+        <String id="cadRejected" value="値を小さくするか選択を変更してください。"/>
+        <String id="cadBlendHint" value="正の値でフィレット、負の値で面取り。"/>
+        <String id="cadDrag" value="ドラッグまたは数値入力"/>
+        <String id="cadFine" value="微調整"/>
+        <String id="cadGeometry" value="精密形状"/>
+        <String id="cadNew" value="曲面モデルを新規作成"/>
+        <String id="cadCopy" value="移動コピー"/>
+        <String id="cadSplit" value="平面切断"/>
+        <String id="cadHole" value="貫通穴"/>
+        <String id="cadRevolve" value="回転面"/>
+        <String id="cadRuled" value="線織面"/>
+        <String id="cadSweep" value="スイープ"/>
+        <String id="cadWeight" value="重み"/>
+        <String id="cadSplitU" value="U 分割"/>
+        <String id="cadSplitV" value="V 分割"/>
+        <String id="cadDegreeU" value="U 次数上げ"/>
+        <String id="cadDegreeV" value="V 次数上げ"/>
+        <String id="cadPatch" value="パッチ"/>
+        <String id="cadTube" value="パイプ"/>
+        <String id="cadDisk" value="円板"/>
+        <String id="cadCommands" value="コマンド検索"/>
+        <String id="cadNoMatch" value="該当するコマンドはありません。"/>
+        <String id="cadPlacement" value="最初の部品の横に配置。X、Y、Z で方向を変更。"/>
+        <String id="cadCenter" value="重心と選択軸を基準に操作。"/>
+        <String id="cadStepParts" value="STEP · 部品"/>
+        <String id="cadStepCurves" value="STEP · 曲線"/>
+        <String id="cadStepPatches" value="STEP · 曲面"/>
+        <String id="cadStepFree" value="STEP · 曲線と曲面"/>
+        <String id="cadStepAll" value="STEP · すべて"/>
+        <String id="cadLocal" value="部品座標で確定済みの形状を書き出します。"/>
+        <String id="cadExportError" value="この組合せは書き出せません。SR3D で保存してください。"/>
+        <String id="cadDraft" value="勾配"/>
+        <String id="cadVariable" value="可変フィレット"/>
+        <String id="cadSides" value="二距離面取り"/>
+        <String id="cadLinear" value="直線配列"/>
+        <String id="cadRadial" value="円形配列"/>
+        <String id="cadEndRadius" value="終点半径"/>
+        <String id="cadSecond" value="距離 2"/>
+        <String id="cadChain" value="接線チェーン"/>
+        <String id="cadRect" value="長方形"/>
+        <String id="cadCircle" value="円"/>
+        <String id="cadHex" value="正六角形"/>
+        <String id="cadRectCornerMode" value="対角"/>
+        <String id="cadRectCenterMode" value="中心"/>
+        <String id="cadRectThreeMode" value="3 点"/>
+        <String id="cadCornerRect" value="対角の長方形"/>
+        <String id="cadCenterRect" value="中心から長方形"/>
+        <String id="cadThreeRect" value="3 点長方形"/>
+        <String id="cadRectCenterHelp" value="中心、角の順に指定。Shift で正方形。"/>
+        <String id="cadRectThreeHelp" value="底辺の両端、高さの順に指定。Shift で正方形。"/>
+        <String id="cadCorners" value="対角の2点を指定。Shift で正方形に固定。"/>
+        <String id="cadCenterRim" value="中心と半径を指定。ドラッグまたは2回クリック。"/>
+        <String id="cadCentered" value="面の中心に作成"/>
+        <String id="cadOutlineHint" value="Enter で曲線を確定。E または矢印のドラッグで押し出し。"/>
+        <String id="cadAutoOp" value="自動"/>
+        <String id="cadThrough" value="貫通"/>
+        <String id="cadSeparate" value="新規ボディ"/>
+        <String id="cadDiameter" value="直径"/>
+        <String id="cadOffsetU" value="中心 U"/>
+        <String id="cadOffsetV" value="中心 V"/>
+        <String id="cadSnap" value="中心、頂点、中点にスナップ。Ctrl で現在のグリッドにスナップ。"/>
+        <String id="cadSnapCenter" value="面の中心"/>
+        <String id="cadAll" value="面から内側にボディを貫通します。"/>
+        <String id="cadSigned" value="正の深さで追加、負の深さで切り取り。"/>
+        <String id="cadRedraw" value="輪郭を描き直す"/>
+        <String id="cadDraw" value="輪郭を描く"/>
+        <String id="cadConstrain" value="拘束"/>
+        <String id="cadNormal" value="面を正面から見る"/>
+        <String id="cadParts" value="パーツ一覧"/>
+        <String id="cadTarget" value="対象"/>
+        <String id="cadOperand" value="ツール"/>
+        <String id="cadSwapDistances" value="距離を入れ替え"/>
+        <String id="cadSwap" value="対象とツールを入れ替え"/>
+        <String id="cadChord" value="弦長フィレット"/>
+        <String id="cadAngled" value="角度面取り"/>
+        <String id="cadAngle" value="角度"/>
+        <String id="cadMatch" value="面に合わせる"/>
+        <String id="cadMatchPick" value="高さを合わせる平行面を選択"/>
+        <String id="cadPlanePick" value="平面を選ぶか空白から描画を開始"/>
+        <String id="cadPickTargets" value="対象ボディを選択"/>
+        <String id="cadPickTools" value="ツールボディを選択"/>
+        <String id="cadSlice" value="分割"/>
+        <String id="cadDisplay" value="表示"/>
+        <String id="cadShowCurves" value="曲線を表示"/>
+        <String id="cadShowFaces" value="面を表示"/>
+        <String id="cadSnapTypes" value="スナップ対象"/>
+        <String id="cadControlSnap" value="制御点"/>
+        <String id="cadAxisSnap" value="軸"/>
+        <String id="cadGridSnap" value="グリッドにスナップ"/>
+        <String id="cadSnapping" value="スナップ"/>
+        <String id="cadSnap2D" value="2D スナップ"/>
+        <String id="cadSnapMiddle" value="中点"/>
+        <String id="cadSnapCrossing" value="交点"/>
+        <String id="cadSnaps" value="オブジェクトスナップ"/>
+        <String id="cadGrid" value="グリッド · 1 mm"/>
+        <String id="cadEdges" value="エッジを表示"/>
+        <String id="cadView" value="表示とスナップ"/>
+        <String id="cadControlCurve" value="制御点曲線"/>
+        <String id="cadRepeat" value="直前のコマンドを繰り返す"/>
+        <String id="cadAdjacent" value="隣接面を選択"/>
+        <String id="cadHideOthers" value="未選択を非表示"/>
+        <String id="cadInvertHidden" value="表示と非表示を反転"/>
+        <String id="cadXray" value="透過表示"/>
+        <String id="cadOverlays" value="オーバーレイ表示"/>
+        <String id="cadLeftTools" value="左ツールバー"/>
+        <String id="cadRightPanel" value="右サイドバー"/>
+        <String id="cadSelectSolids" value="すべてのソリッドを選択"/>
+        <String id="cadSelectSheets" value="すべてのシートを選択"/>
+        <String id="cadSelectAll" value="すべて選択"/>
+        <String id="cadToEdges" value="エッジに変換"/>
+        <String id="cadToFaces" value="面に変換"/>
+        <String id="cadToBody" value="ソリッドに変換"/>
+        <String id="cadAllTypes" value="全タイプ"/>
+        <String id="cadResetPlane" value="平面をリセット"/>
+        <String id="cadSuggested" value="推奨コマンド"/>
+        <String id="cadStrokeLength" value="長さ"/>
+        <String id="cadLineHelp" value="Tab で長さと角度を入力し、右クリックで確定。"/>
+        <String id="cadKnife" value="ナイフ"/>
+        <String id="cadKnifeStart" value="始点が辺から外れています。辺をクリックして再設定。"/>
+        <String id="cadWall" value="肉厚"/>
+        <String id="cadWallRetry" value="肉厚を小さくするか、0 にして中実にしてください。"/>
+        <String id="cadDraftRetry" value="法線に戻すか、角度と距離を小さくしてください。"/>
+        <String id="cadIndividual" value="個別に押し出し"/>
+        <String id="cadIndividualHint" value="法線が異なります。個別に押し出してください。"/>
+        <String id="cadExtrudeFree" value="自由 F"/>
+        <String id="cadExtrudePivot" value="支点 V"/>
+        <String id="cadExtrudeNormal" value="法線"/>
+        <String id="cadPickStart" value="始点を選択"/>
+        <String id="cadPickEnd" value="終点を選択して方向と距離を指定"/>
+        <String id="cadPickPivot" value="ハンドルの位置を選択"/>
+        <String id="cadExtrudeInvalid" value="無効な方向です。別の終点を選択してください。"/>
+        <String id="cadKnifeControl" value="両端を辺にスナップ。曲線が面内に収まれば制御点は面外でも可。右クリックで確定。"/>
+        <String id="cadKnifeHelp" value="辺から開始し、面内に点を追加できます。別の辺で終え、右クリックで確定。"/>
+        <String id="cadLine" value="直線"/>
+        <String id="cadDegree" value="次数"/>
+        <String id="cadSpans" value="スパン"/>
+        <String id="cadRegion" value="閉領域"/>
+        <String id="cadEqualSides" value="等距離"/>
+        <String id="cadTwoSides" value="2 距離"/>
+        <String id="cadSymmetric" value="対称"/>
+        <String id="cadPickExtrusion" value="押し出す領域、面、曲線を選択"/>
+        <String id="cadCurve" value="曲線"/>
+        <String id="cadControlPoint" value="制御点"/>
+        <String id="cadThroughPoint" value="通過点"/>
+        <String id="cadSplineHelp" value="青い点をドラッグして調整。Tab で切り替え。"/>
+        <String id="cadSpline" value="曲線"/>
+        <String id="cadSpiral" value="らせん"/>
+        <String id="cadParameter" value="パラメータ"/>
+        <String id="cadTension" value="張力"/>
+        <String id="cadSense" value="方向"/>
+        <String id="cadBridgeStart" value="始点 A"/>
+        <String id="cadBridgeEnd" value="終点 B"/>
+        <String id="cadComb" value="曲率コームを表示"/>
+        <String id="cadPickA" value="最初の曲線上で A を選択"/>
+        <String id="cadPickB" value="別の曲線上で B を選択"/>
+        <String id="cadBridge" value="曲線を接続"/>
+        <String id="cadTrim" value="トリム"/>
+        <String id="cadCenterCircle" value="中心円"/>
+        <String id="cadTwoCircle" value="2 点円"/>
+        <String id="cadThreeCircle" value="3 点円"/>
+        <String id="cadCenterArc" value="中心円弧"/>
+        <String id="cadThreeArc" value="3 点円弧"/>
+        <String id="cadTangentArc" value="接線円弧"/>
+        <String id="cadFlipArc" value="向きを反転"/>
+        <String id="cadTiltCircle" value="垂直"/>
+        <String id="cadArcTurn" value="中心角"/>
+        <String id="cadPickCenter" value="中心を指定"/>
+        <String id="cadPickFirst" value="始点を指定"/>
+        <String id="cadPickSecond" value="2 点目を指定"/>
+        <String id="cadPickThird" value="円周上の 3 点目を指定"/>
+        <String id="cadCircleRim" value="円周上の点または直径を指定"/>
+        <String id="cadDiameterEnd" value="直径の反対端を指定"/>
+        <String id="cadArcStart" value="始点または半径を指定"/>
+        <String id="cadArcEnd" value="円弧の終点を指定"/>
+        <String id="cadArcThrough" value="円弧上の点を指定"/>
+        <String id="cadArcTangentPick" value="曲線上の接点を指定"/>
+        <String id="cadNoArc" value="位置や寸法を調整"/>
+        <String id="cadDimensions" value="寸法"/>
+        <String id="cadSegment" value="区間を分割"/>
+        <String id="cadMore" value="その他のツール"/>
+        <String id="cadKeep" value="ツールを保持"/>
+        <String id="cadExtent" value="全体"/>
+        <String id="cadStep" value="間隔"/>
+        <String id="cadRows" value="行数"/>
+        <String id="cadPitch" value="行間隔"/>
+        <String id="cadTurns" value="巻数"/>
+        <String id="cadPolygon" value="多角形"/>
+        <String id="cadOpenDrawing" value="曲線を選択して E でサーフェスを押し出します。"/>
+        <String id="cadClosedDrawing" value="閉じた領域を選んで E でソリッドを押し出します。輪郭線ならサーフェスになります。"/>
+        <String id="cadPickCurve" value="曲線上の位置を選択"/>
+        <String id="cadPath" value="クリックで点を追加し Enter で完了"/>
+        <String id="cadPlanes" value="作業平面"/>
+        <String id="cadSelectedPlane" value="選択平面"/>
+        <String id="cadCameraPlane" value="カメラ平面"/>
+        <String id="cadFromSelection" value="選択から平面を作成"/>
+        <String id="cadFromCamera" value="カメラから平面を作成"/>
+        <String id="cadPlaneOffset" value="オフセット"/>
+        <String id="cadPlaneCenter" value="平面の原点から開始"/>
+    </Locale>
+</Strings>

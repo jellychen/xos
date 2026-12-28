@@ -36,9 +36,10 @@ bool Covers(Vec a, Vec b, double x, double y) {
 /**
  * @brief Performs the rasterize step for level sets.
  * @param triangles Triangles in input order.
+ * @param solid Fill sealed cavities using exterior connectivity.
  * @throws std::out_of_range Voxel coordinates exceed signed grid storage.
  */
-void DistanceGrid::Rasterize(const std::vector<Triangle3>& triangles) {
+void DistanceGrid::Rasterize(const std::vector<Triangle3>& triangles, bool solid) {
     using Event = std::pair<double, int>;
     std::unordered_map<Key, std::vector<Event>> crossings;
     const double                                radius = std::max(2.0, double(limit_) / spacing_);
@@ -66,7 +67,7 @@ void DistanceGrid::Rasterize(const std::vector<Triangle3>& triangles) {
                     const double z = a.z - ((x - a.x) * normal.x + (y - a.y) * normal.y) / normal.z;
                     const auto&  u = normal.z > 0 ? b : c;
                     const auto&  v = normal.z > 0 ? c : b;
-                    if (Covers(a, u, x, y) && Covers(u, v, x, y) && Covers(v, a, x, y)) {
+                    if (!solid && Covers(a, u, x, y) && Covers(u, v, x, y) && Covers(v, a, x, y)) {
                         crossings[key].emplace_back(z, normal.z > 0 ? -1 : 1);
                     }
                     const double extent = radius * length / std::abs(normal.z);
@@ -93,25 +94,30 @@ void DistanceGrid::Rasterize(const std::vector<Triangle3>& triangles) {
         }
     }
 
-    for (auto& [key, line] : lines_) {
-        auto events = crossings.find(key);
-        if (events == crossings.end()) {
-            continue;
-        }
-        auto& hits = events->second;
-        std::sort(hits.begin(), hits.end());
-        auto next    = hits.begin();
-        int  winding = 0;
-        for (auto& [z, value] : line) {
-            while (next != hits.end() && next->first <= z) {
-                winding += next++->second;
+    if (solid && !FillExterior(triangles)) {
+        Clear();
+        return;
+    }
+    if (!solid) {
+        for (auto& [key, line] : lines_) {
+            auto events = crossings.find(key);
+            if (events == crossings.end()) {
+                continue;
             }
-            if (winding != 0) {
-                value = -value;
+            auto& hits = events->second;
+            std::sort(hits.begin(), hits.end());
+            auto next    = hits.begin();
+            int  winding = 0;
+            for (auto& [z, value] : line) {
+                while (next != hits.end() && next->first <= z) {
+                    winding += next++->second;
+                }
+                if (winding != 0) {
+                    value = -value;
+                }
             }
         }
     }
-
     /*
      * Seed a 26-neighborhood around cells touched by the surface. Additional
      * band layers grow through face neighbors, preserving the discrete stencil

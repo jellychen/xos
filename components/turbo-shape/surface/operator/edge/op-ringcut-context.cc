@@ -8,6 +8,7 @@
 #include "surface/algorithms/edge-parameter.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numeric>
 
@@ -65,9 +66,10 @@ void OPRingcutContext::SetPercentOffset(float percentOffset) {
          * Use the same projection as InsertVertex, including rounding on short
          * edges. The two incident faces never borrow each other's UV coordinates.
          */
-        auto uv     = mesh.GetVertexProperty<glm::vec2>("v:topo:uv");
-        auto color  = mesh.GetVertexProperty<glm::vec3>("v:topo:color");
-        auto corner = mesh.GetHalfedgeProperty<glm::vec2>("h:topo:uv");
+        auto uv      = mesh.GetVertexProperty<glm::vec2>("v:topo:uv");
+        auto color   = mesh.GetVertexProperty<glm::vec3>("v:topo:color");
+        auto corner  = mesh.GetHalfedgeProperty<glm::vec2>("h:topo:uv");
+        auto origins = mesh.GetVertexProperty<Base::VertexStencil>(Base::kVertexStencil);
         for (size_t i = 0; i < vs_.size(); ++i) {
             const auto  p    = move(i);
             const auto& rail = vs_[i];
@@ -76,6 +78,16 @@ void OPRingcutContext::SetPercentOffset(float percentOffset) {
             const bool  far  = t > .5;
             if (far != attr.far_) {
                 mesh.CopyVertexCustomProperties(far ? attr.to_ : attr.from_, rail.vertex_);
+            }
+            if (origins) {
+                /*
+                 * Recompute from the original rail, including when the nearest endpoint
+                 * changed and generic property copying replaced the previous stencil.
+                 */
+                const std::array<Base::VertexStencil, 2> endpoints{
+                    origins[attr.from_], origins[attr.to_]};
+                origins.Set(
+                    rail.vertex_, Base::VertexStencil::Blend(endpoints, std::array{1 - t, t}));
             }
             if (uv) {
                 uv.Set(

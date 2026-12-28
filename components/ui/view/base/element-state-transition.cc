@@ -145,8 +145,8 @@ std::optional<SkColor> Element::ResolveTransitionFill(ElementStates state) const
  */
 void Element::UpdateStateTransition(ElementStates previous) noexcept {
     const auto target = GetStates();
-    // Borderless feedback interpolates state weights even without a style table.
-    if ((!state_styles_ && !content_only_) || previous == target) return;
+    // Custom button artwork interpolates weights even without a style table.
+    if ((!state_styles_ && !TracksPress()) || previous == target) return;
     const auto previousMatrix = GetVisualTransform(previous);
     auto*      transition     = state_transition_.get();
     if (!transition || !CanStartAnimation() || bounds_.isEmpty() || !HasDisplayClock() ||
@@ -209,7 +209,7 @@ void Element::UpdateStateTransition(ElementStates previous) noexcept {
         transform.emplace(*from.transform_, *to.transform_);
     }
     // Do not run a frame clock for semantic flags with no painted change.
-    const bool artwork = (has_pressed_style_ || content_only_) && (transition->running_ ||
+    const bool artwork = TracksPress() && (transition->running_ ||
         previous.Has(ElementState::PRESSED) != target.Has(ElementState::PRESSED) ||
         previous.Has(ElementState::HOVER) != target.Has(ElementState::HOVER) ||
         previous.Has(ElementState::FOCUS) != target.Has(ElementState::FOCUS) ||
@@ -304,7 +304,7 @@ bool Element::AdvanceStateTransition(Window::Clock::time_point timestamp, bool p
             current.transform_ = transition.transform_->Sample(eased, velocity, weight);
         }
     }
-    if (transition.from_.background_ || transition.from_.border_color_ || has_pressed_style_ || content_only_) {
+    if (transition.from_.background_ || transition.from_.border_color_ || TracksPress()) {
         InvalidatePaint(SkRect::MakeWH(bounds_.width(), bounds_.height()));
     }
     if (transition.from_.opacity_) {

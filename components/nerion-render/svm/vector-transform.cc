@@ -198,6 +198,31 @@ SvmChannels ViewCompiler::VectorDisplacement(
 }
 
 /**
+ * @brief Transform rest position to normalized texture space at the hit.
+ * @return One affine expression per component, shared across material outputs.
+ * @throws std::domain_error When the virtual instruction range is exhausted.
+ */
+SvmChannels ViewCompiler::Generated() {
+    const auto coefficient = [&](unsigned offset) {
+        return compiler_.Emit(
+            SvmOp::OBJECT_INPUT,
+            static_cast<float>(ObjectField::GENERATED),
+            static_cast<float>(offset));
+    };
+    SvmChannels result;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        /*
+         * The rest stream is shared with radial tangents. One multiply-add
+         * suffices even on a zero-extent axis whose scale is zero.
+         */
+        const auto rest = compiler_.Emit(SvmOp::GEOMETRY, 31.f, static_cast<float>(axis));
+        result[axis]    = compiler_.Emit(
+            SvmOp::MULTIPLY_ADD, rest, coefficient(2 * axis), coefficient(2 * axis + 1));
+    }
+    return result;
+}
+
+/**
  * @brief Emit an affine transform with coefficients supplied by draw capture.
  * @param vector Three existing operands in XYZ order.
  * @param matrix Uniform matrix slot shared by all consumers on this draw.

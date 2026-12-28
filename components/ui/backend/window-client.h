@@ -84,6 +84,16 @@ public:
     virtual void OnPointer(PointerEvent event) = 0;
 
     /**
+     * @brief Query opt-in right and middle button dragging before dispatch.
+     * @param position Logical client point.
+     * @return True only for a receiver that accepts auxiliary pointer capture.
+     */
+    [[nodiscard]] virtual bool CanStartAuxiliaryDrag(SkPoint position) const {
+        static_cast<void>(position);
+        return false;
+    }
+
+    /**
      * @brief Check whether a drag can land on an opted-in component at a window point.
      * @param position Client position in logical pixels.
      * @return True for a valid target.

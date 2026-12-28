@@ -9,7 +9,7 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Evaluate the baked sphere in linear light using the bound samplers.
+ * @brief Apply opacity and fog to a baked sphere or analytic viewport color in linear light.
  */
 inline constexpr auto kGlesMatcapShading = R"glsl(
 #ifndef NXR_MATCAP_PARAMETERS
@@ -32,14 +32,24 @@ float2 NxrMatcapDisk(float3 position, float3 normal, float4x4 worldToView) {
 }
 
 #ifndef NXR_MATCAP_PROJECTION_ONLY
-float4 NxrMatcapColor(NXR_MATCAP_PARAMETERS float4 base, float3 position, float3 normal,
+float4 NxrViewColor(NXR_MATCAP_PARAMETERS float4 base, float3 position, float3 normal,
+                     float4 studio, bool orthographic,
                      float2 alphaUv, float4 raster, float4x4 worldToView, NxrFogData fog,
                      int maps, float opacity, float cutoff, bool transparent, float4 rasterCoverage) {
-    float2 disk = NxrMatcapDisk(position, normal, worldToView);
-    // Reserve a small margin at the disk's rim and sample the engine's top-down image.
-    float3 tint = (maps & 2097152) != 0
-        ? NXR_SAMPLE(propertyMap, float2(disk.x, 1.0 - disk.y)).rgb
-        : float3(mix(0.2, 0.8, disk.y));
+    /*
+     * This uniform branch keeps the analytical lights separate from the
+     * texture projection. Both paths then share the same coverage rules.
+     */
+    float3 rgb;
+    if (studio.w > 0.0) {
+        rgb = NxrInspectColor(base.rgb, position, normal, worldToView, orthographic, studio.xyz);
+    } else {
+        float2 disk = NxrMatcapDisk(position, normal, worldToView);
+        float3 tint = (maps & 2097152) != 0
+            ? NXR_SAMPLE(propertyMap, float2(disk.x, 1.0 - disk.y)).rgb
+            : float3(mix(0.2, 0.8, disk.y));
+        rgb = base.rgb * tint;
+    }
     if ((maps & 8) != 0) {
         base.a *= NXR_SAMPLE(aoMap, alphaUv).g;
     }
@@ -53,7 +63,7 @@ float4 NxrMatcapColor(NXR_MATCAP_PARAMETERS float4 base, float3 position, float3
         }
         float visibility = NxrFogVisibility(raster, fog, (maps & 524288) != 0);
         bool blend = rasterCoverage.y > 0.0;
-        return NxrCoverageColor(float4(base.rgb * tint, blend ? alpha : 1.0), fog, visibility, blend);
+        return NxrCoverageColor(float4(rgb, blend ? alpha : 1.0), fog, visibility, blend);
     }
     // Leave derivative-dependent texture sampling before the fragment-dependent cutoff.
     if (rasterCoverage.x > 0.0) {
@@ -62,14 +72,14 @@ float4 NxrMatcapColor(NXR_MATCAP_PARAMETERS float4 base, float3 position, float3
             NXR_DISCARD();
         }
         float visibility = NxrFogVisibility(raster, fog, (maps & 524288) != 0);
-        return NxrCoverageColor(float4(base.rgb * tint, alpha), fog, visibility, rasterCoverage.y > 0.0);
+        return NxrCoverageColor(float4(rgb, alpha), fog, visibility, rasterCoverage.y > 0.0);
     }
     if (NXR_ALPHA_TEST && base.a * opacity < cutoff) {
         NXR_DISCARD();
     }
     float alpha = opacity * (transparent ? NxrSaturate(base.a) : 1.0);
     float visibility = NxrFogVisibility(raster, fog, (maps & 524288) != 0);
-    return NxrFogged(float4(base.rgb * tint * alpha, alpha), fog, visibility);
+    return NxrFogged(float4(rgb * alpha, alpha), fog, visibility);
 }
 #endif
 

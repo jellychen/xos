@@ -1,6 +1,6 @@
 /**
  * @file physics-world.h
- * @brief Optional Bullet world controlled by the host application.
+ * @brief Optional Jolt world controlled by the host application.
  */
 
 #ifndef NXR_PHYSICS_PHYSICS_WORLD_H
@@ -34,12 +34,12 @@ public:
     ~PhysicsWorld();
 
     /**
-     * @brief Disallows duplicating ownership of the Bullet world and its registered bodies.
+     * @brief Disallows duplicating ownership of the Jolt world and its registered bodies.
      */
     PhysicsWorld(const PhysicsWorld&) = delete;
 
     /**
-     * @brief Disallows replacing the Bullet world and its registered bodies by copy.
+     * @brief Disallows replacing the Jolt world and its registered bodies by copy.
      */
     PhysicsWorld& operator=(const PhysicsWorld&) = delete;
 

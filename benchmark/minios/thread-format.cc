@@ -4,6 +4,7 @@
  */
 
 #include "user/include/errno.h"
+#include "user/include/inttypes.h"
 #include "user/include/limits.h"
 #include "user/include/pthread.h"
 #include "user/include/stdio.h"
@@ -50,7 +51,8 @@ void Bounds() noexcept {
     }
     if (snprintf(data, sizeof(data), "%2$d", 3, 4) != -1 || errno != EINVAL ||
         snprintf(data, sizeof(data), "%1$d%d", 3, 4) != -1 || errno != EINVAL ||
-        snprintf(data, sizeof(data), "%lc", 128u) != -1 || errno != EILSEQ) {
+        snprintf(data, sizeof(data), "%lc", 255u) != 1 || strcmp(data, "\xff") ||
+        snprintf(data, sizeof(data), "%lc", 256u) != -1 || errno != EILSEQ) {
         _exit(68);
     }
     signed char small   = -1;
@@ -264,6 +266,16 @@ void Measure() noexcept {
 extern "C" [[noreturn]] void _start() noexcept {
     Bounds();
     Numbers();
+#if MINIOS_MODULE_inttypes
+    Expect(
+        220,
+        "-128 ffff 18446744073709551615 -9223372036854775808",
+        "%" PRId8 " %" PRIx16 " %" PRIu64 " %" PRIdMAX,
+        static_cast<int8_t>(-128),
+        static_cast<uint16_t>(65535),
+        UINT64_MAX,
+        INTMAX_MIN);
+#endif
     Allocation();
     Descriptors();
     Concurrent();

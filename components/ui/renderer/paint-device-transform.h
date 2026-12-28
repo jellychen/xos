@@ -8,6 +8,8 @@
 
 #include "include/core/SkCanvas.h"
 
+#include <cmath>
+
 namespace XOS::UI::Detail {
 
 /**
@@ -88,6 +90,47 @@ private:
      * @brief Current picture scope on the drawing thread.
      */
     inline static thread_local const PaintDeviceTransform* current_ = nullptr;
+};
+
+/** Shared rounding for hard rectangular edges, including pictures replayed on a device.
+ *  Leave rotations and perspective to Skia. A shared edge must resolve to one pixel
+ *  boundary whether drawn as a clip, background, selected row or separator.
+ */
+class DevicePixelGrid final {
+public:
+    explicit DevicePixelGrid(const SkCanvas& canvas) noexcept
+        : matrix_(PaintDeviceTransform::Get(canvas)),
+          aligned_(matrix_.isScaleTranslate() && std::abs(matrix_.getScaleX()) > .001f &&
+                   std::abs(matrix_.getScaleY()) > .001f) {}
+
+    [[nodiscard]] float Width() const noexcept {
+        return aligned_ ? 1.f / std::abs(matrix_.getScaleX()) : 1.f;
+    }
+    [[nodiscard]] float Height() const noexcept {
+        return aligned_ ? 1.f / std::abs(matrix_.getScaleY()) : 1.f;
+    }
+
+    [[nodiscard]] SkRect Snap(SkRect rect) const noexcept {
+        if (!aligned_) return rect;
+        const auto edge = [](float u, float scale, float origin) {
+            // Keep the half-pixel tolerance in sync with Element::UpdateBounds.
+            return (std::floor(u * scale + origin + .5001f) - origin) / scale;
+        };
+        return SkRect::MakeLTRB(
+            edge(rect.left(), matrix_.getScaleX(), matrix_.getTranslateX()),
+            edge(rect.top(), matrix_.getScaleY(), matrix_.getTranslateY()),
+            edge(rect.right(), matrix_.getScaleX(), matrix_.getTranslateX()),
+            edge(rect.bottom(), matrix_.getScaleY(), matrix_.getTranslateY()));
+    }
+
+    // Direct raster rectangle fills already resolve half-pixel ties upward.
+    [[nodiscard]] static SkRect HardRect(SkCanvas& canvas, SkRect rect) noexcept {
+        if (!canvas.recordingContext() && !PaintDeviceTransform::IsRecording(canvas)) return rect;
+        return DevicePixelGrid(canvas).Snap(rect);
+    }
+private:
+    SkMatrix matrix_;
+    bool aligned_;
 };
 
 }

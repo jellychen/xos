@@ -147,7 +147,7 @@ double Distance(const Net<glm::dvec4>& a, const Net<glm::dvec4>& b, unsigned deg
 }
 
 /**
- * @brief Bounds coordinate magnitudes and derivative speeds on all polynomial spans.
+ * @brief Bounds coordinate magnitudes and derivative speeds on each positive-weight span.
  * @param pieces Increasing spans of one curve.
  * @param magnitude Largest absolute coordinate over both source nets.
  * @param conditioning Largest weight ratio of either source.
@@ -164,20 +164,44 @@ double Speed(
         const auto pts      = piece.Controls();
         const auto interval = piece.Space().Range();
         if (rational) {
-            double lo = kFailure, hi = 0., radius = 0.;
-            for (const auto& p : pts) {
+            /*
+             * For homogeneous controls (w P, w), each derivative term of
+             * N' - C W' equals w1 (P1 - P0) + (w1 - w0) (P0 - C),
+             * scaled by degree / interval. C lies in the local control box.
+             * Using absolute positions here makes a tiny end span acquire
+             * an arbitrarily high speed when translated away from the origin.
+             */
+            double lo = kFailure, hi = 0., radius = 0., step = 0., variation = 0.;
+            Point  low(kFailure), high(-kFailure), previous{};
+            for (std::size_t i = 0; i < pts.size(); ++i) {
+                const auto& p = pts[i];
                 if (!(p.w > 1e-100 && p.w < 1e100)) {
+                    return kFailure;
+                }
+                const auto position = Point(p) / p.w;
+                const auto distance = glm::length(position);
+                if (!std::isfinite(distance)) {
                     return kFailure;
                 }
                 lo     = std::min(lo, p.w);
                 hi     = std::max(hi, p.w);
-                radius = std::max(radius, glm::length(Point(p) / p.w));
+                radius = std::max(radius, distance);
+                low    = glm::min(low, position);
+                high   = glm::max(high, position);
+                if (i) {
+                    step      = std::max(step, glm::length(position - previous));
+                    variation = std::max(variation, std::abs(p.w - pts[i - 1].w));
+                }
+                previous = position;
             }
+            const auto pad = Gamma(8) * radius;
+            const auto bound =
+                (hi / lo) * (step + pad) + (variation / lo) * (glm::length(high - low) + pad);
             magnitude    = std::max(magnitude, radius);
             conditioning = std::max(conditioning, hi / lo);
             speed        = std::max(
                 speed,
-                4. * piece.Space().Degree() * radius * (hi / lo) / (interval.y - interval.x));
+                (1. + Gamma(16)) * piece.Space().Degree() * bound / (interval.y - interval.x));
             continue;
         }
         for (std::size_t i = 0; i < pts.size(); ++i) {

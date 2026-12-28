@@ -4,12 +4,15 @@
  */
 
 #include "webgpu-renderer.h"
+#include "forward-pass.h"
 #include "../../../svm/geometry-fields.h"
+#include "../../../svm/closure-set.h"
 #include "../../rect-area-tables.h"
 #include "../../shadow-atlas-cache.h"
 #include "../../shadow-draw.h"
 #include "../../../scene/camera/projection.h"
 #include "../../../scene/ibl/forward-ggx.h"
+#include "../../../scene/scene.h"
 #include "../../../svm/forward/closure-lookup.h"
 #include "../../../svm/forward/closure-table.h"
 #include "../../../scene/capture/captured-mesh.h"
@@ -31,6 +34,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 
 namespace XOS::Nerion {
 namespace {
@@ -50,13 +54,14 @@ constexpr char kForward[] =
  * @param source Null-terminated WGSL module.
  * @param matrices Borrowed 64 by 64 matrix grid.
  * @param integrals Borrowed reflection and transmission grids.
- * @param lookup Full-resolution GGX coefficients and scattering thresholds.
+ * @param lookup Full-resolution GGX coefficients, scattering thresholds and glass slices.
+ * @param lookupRows Height of the 64-wide RGBA16F atlas in texels.
  * @param samples Fixed coverage sample count.
  * @param shadowBytes Size of the host shadow uniform block.
  * @return Nonzero state key or zero after logging the browser diagnostic.
  */
 EM_ASYNC_JS(unsigned, NxrOpenCanvas, (const char* id, const char* source,
-    const void* matrices, const void* integrals, const void* lookup, unsigned samples, unsigned shadowBytes), {
+    const void* matrices, const void* integrals, const void* lookup, unsigned lookupRows, unsigned samples, unsigned shadowBytes), {
     let device, context;
     try {
         const canvas = document.getElementById(UTF8ToString(id));
@@ -68,22 +73,44 @@ EM_ASYNC_JS(unsigned, NxrOpenCanvas, (const char* id, const char* source,
         context.configure({device, format, alphaMode: 'opaque'});
         const module = device.createShaderModule({code: UTF8ToString(source)});
         const blend = {
-            color: {srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha'},
+            color: {srcFactor: 'one', dstFactor: 'one-minus-src-alpha'},
             alpha: {srcFactor: 'one', dstFactor: 'one-minus-src-alpha'}
         };
         const attributes = Array.from({length:7}, (_, i) =>
             ({format:'float32x4', offset:16*i, shaderLocation:i}));
         /*
-         * Compile both fixed layouts together. The depth pass reads position
+         * Compile the fixed layouts together. The depth pass reads position
          * directly from the interleaved camera stream, including deformation.
          */
-        const [pipeline, shadowPipeline] = await Promise.all([device.createRenderPipelineAsync({
+        const camera = {
             layout:'auto',
             vertex:{module, entryPoint:'project', buffers:[{arrayStride:112, attributes}]},
             fragment:{module, entryPoint:'shade', targets:[{format, blend}]},
             depthStencil:{format:'depth24plus', depthWriteEnabled:true, depthCompare:'less-equal'},
             multisample:{count:samples}
-        }), device.createRenderPipelineAsync({
+        };
+        const matte = {...camera, fragment:{module, entryPoint:'shadeMatte', targets:[{format}]}};
+        const absorption = {...camera,
+            fragment:{module, entryPoint:'shade', targets:[{format, blend:{
+                color:{srcFactor:'zero', dstFactor:'src'},
+                alpha:{srcFactor:'zero', dstFactor:'one'}
+            }}]},
+            depthStencil:{...camera.depthStencil, depthWriteEnabled:false}
+        };
+        /*
+         * The four camera states have a fixed layout independent of the
+         * graph. Compile them together so replacing an opaque surface
+         * with a transparent graph never blocks the first animated frame.
+         */
+        const readOnlyCamera = {
+            ...camera, depthStencil:{...camera.depthStencil, depthWriteEnabled:false}
+        };
+        const [pipeline, mattePipeline, absorptionPipeline, readOnlyPipeline, shadowPipeline] = await Promise.all([
+            device.createRenderPipelineAsync(camera),
+            device.createRenderPipelineAsync(matte),
+            device.createRenderPipelineAsync(absorption),
+            device.createRenderPipelineAsync(readOnlyCamera),
+            device.createRenderPipelineAsync({
             layout:'auto',
             vertex:{module, entryPoint:'projectCaster',
                     buffers:[{arrayStride:112, attributes:[attributes[0]]}]},
@@ -100,11 +127,13 @@ EM_ASYNC_JS(unsigned, NxrOpenCanvas, (const char* id, const char* source,
         bytes.set(HEAPU8.subarray(matrices, matrices + 32768));
         bytes.set(HEAPU8.subarray(integrals, integrals + 14336), 32768);
         optical.unmap();
-        const table = device.createTexture({size:[64,64], format:'rgba16float',
+        const table = device.createTexture({size:[64,lookupRows], format:'rgba16float',
             usage:GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST});
-        device.queue.writeTexture({texture:table}, HEAPU8.subarray(lookup, lookup + 32768),
-                                  {bytesPerRow:512}, [64,64]);
-        const state = {device, canvas, context, format, samples, pipeline, uniform, linear, optical,
+        device.queue.writeTexture({texture:table}, HEAPU8.subarray(lookup, lookup + 512 * lookupRows),
+                                  {bytesPerRow:512}, [64,lookupRows]);
+        const state = {device, canvas, context, format, samples, pipeline,
+                       cameraPipelines:[pipeline, mattePipeline, absorptionPipeline, readOnlyPipeline],
+                       uniform, linear, optical,
                        closureLookup:table.createView(), maps:new Map(), groups:new Map(), draws:[], epoch:0,
                        shadowPipeline, shadowUniform, casters:[]};
         device.lost.then(() => { state.lost = true; });
@@ -185,7 +214,7 @@ EM_JS(void, NxrBindImage, (unsigned key, unsigned image, const void* data,
  * @param glow Emission texture identity.
  * @param normal Tangent-space normal texture identity.
  * @param parameters Packed metallic and roughness texture identity.
- * @param command Depth instance or zero for camera vertices.
+ * @param command Depth instance for casters or the camera blend layout.
  * @param x Left shadow viewport edge.
  * @param y Top shadow viewport edge.
  * @param extent Shadow tile width or zero for a camera range.
@@ -203,8 +232,9 @@ EM_JS(void, NxrDrawRange, (unsigned key, unsigned first, unsigned count, unsigne
      * The second mask texture supplies independent green-channel alpha.
      */
     const ids = extent ? [base, glow] : [base, glow, normal, parameters];
-    const pipeline = extent ? state.shadowPipeline : state.pipeline;
-    const signature = ids.join("/");
+
+    const pipeline = extent ? state.shadowPipeline : state.cameraPipelines[command];
+    const signature = (extent ? "shadow/" : command + "/") + ids.join("/");
     let cached = state.groups.get(signature);
     if (!cached) {
         const entries = ids.flatMap((id,i) => {
@@ -226,7 +256,7 @@ EM_JS(void, NxrDrawRange, (unsigned key, unsigned first, unsigned count, unsigne
             state.casters.push({group:cached.group, first, count, command, x, y, extent});
         }
     } else {
-        state.draws.push({group:cached.group, first, count});
+        state.draws.push({group:cached.group, first, count, mode:command});
     }
 });
 
@@ -317,14 +347,15 @@ EM_JS(int, NxrPresentCanvas, (unsigned key, int width, int height, const void* u
     const envView = s.maps.get(environment).view;
     const skyView = s.maps.get(sky).view;
     if (!s.frame || s.frame.envView !== envView || s.frame.skyView !== skyView) {
-        const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0), entries:[
+        const entries = [
             {binding:0,resource:{buffer:s.uniform}}, {binding:1,resource:envView},
             {binding:2,resource:skyView}, {binding:3,resource:s.linear},
             {binding:4,resource:{buffer:s.angular}}, {binding:5,resource:{buffer:s.optical}},
             {binding:6,resource:s.closureLookup}, {binding:7,resource:{buffer:s.shadowUniform}},
             {binding:8,resource:s.shadowView}
-        ]});
-        s.frame = {envView, skyView, group};
+        ];
+        const bind = p => device.createBindGroup({layout:p.getBindGroupLayout(0), entries});
+        s.frame = {envView, skyView, groups:s.cameraPipelines.map(p => bind(p))};
     }
     const encoder = device.createCommandEncoder();
     if (redraw) {
@@ -332,9 +363,11 @@ EM_JS(int, NxrPresentCanvas, (unsigned key, int width, int height, const void* u
          * A separate group excludes the sampled view during attachment writes.
          * The command stream orders those writes before the camera samples it.
          */
-        s.shadowFrame ??= device.createBindGroup({layout:s.shadowPipeline.getBindGroupLayout(0),
-            entries:[{binding:4,resource:{buffer:s.angular}},
-                     {binding:7,resource:{buffer:s.shadowUniform}}]});
+        if (!s.shadowFrame) {
+            s.shadowFrame = device.createBindGroup({layout:s.shadowPipeline.getBindGroupLayout(0),
+                entries:[{binding:4,resource:{buffer:s.angular}},
+                         {binding:7,resource:{buffer:s.shadowUniform}}]});
+        }
         const depth = encoder.beginRenderPass({colorAttachments:[],
             depthStencilAttachment:{view:s.shadowView, depthClearValue:1,
                                     depthLoadOp:'clear', depthStoreOp:'store'}});
@@ -366,11 +399,15 @@ EM_JS(int, NxrPresentCanvas, (unsigned key, int width, int height, const void* u
         depthStencilAttachment:{view:s.depth.createView(), depthClearValue:1,
                                 depthLoadOp:'clear', depthStoreOp:'discard'}
     });
-    pass.setPipeline(pipeline);
-    pass.setBindGroup(0, s.frame.group);
     pass.setVertexBuffer(0, s.vertices);
-    let bound;
+    let bound, active;
     for (const draw of draws) {
+        if (active !== draw.mode) {
+            active = draw.mode;
+            pass.setPipeline(s.cameraPipelines[active]);
+            pass.setBindGroup(0, s.frame.groups[active]);
+            bound = null;
+        }
         if (bound !== draw.group) {
             pass.setBindGroup(1, draw.group);
             bound = draw.group;
@@ -402,6 +439,15 @@ glm::vec2 Coordinates(
 }
 
 /**
+ * @brief Identify surfaces that blend over the shaded camera backdrop.
+ * @param material Resolved camera material including inherited opacity.
+ * @return True for ordinary source-over surfaces and portal graphs.
+ */
+bool UsesSourceOver(const MeshMaterial& material) noexcept {
+    return material.RasterBlendMode() == MaterialBlendMode::NORMAL || material.HasRayPortal();
+}
+
+/**
  * @brief Encode linear scene radiance for a normalized canvas clear.
  * @param x Exposed channel value.
  * @return sRGB channel in the unit interval.
@@ -417,9 +463,15 @@ float Encode(float x) noexcept {
  * @param exposure Linear gain for the display transform.
  * @param height Frame height for bottom-up material sampling.
  * @param srgb Encode RGB for display when true, otherwise preserve the linear channels.
+ * @param highQuality Apply the scene's slope-space GGX filter independently of shadow maps.
  * @return Complete uniform block with unused light slots cleared.
  */
-auto Uniforms(const Detail::SceneCapture& frame, float exposure, int height, bool srgb) {
+auto Uniforms(
+    const Detail::SceneCapture& frame,
+    float                       exposure,
+    int                         height,
+    bool                        srgb,
+    bool                        highQuality) {
     const auto&                                                      light = frame.lighting_;
     std::array<glm::vec4, 15 + 4 * Detail::SceneLighting::capacity_> data{};
     static_assert(sizeof(data) == 4336);
@@ -466,10 +518,10 @@ auto Uniforms(const Detail::SceneCapture& frame, float exposure, int height, boo
         data[15 + 4 * i].x = light.light_decay_[i / 4][i % 4];
     }
     /*
-     * Only XYZ participates in the camera basis. Use the spare lane for the frame-wide
-     * output transfer, keeping the vertex layout and bind groups stable across edits.
+     * Only XYZ participates in the camera basis. Bit zero of right.w selects
+     * the output transfer and bit one selects the GGX pixel filter.
      */
-    data[data.size() - 3]  = {frame.right_, float(srgb)};
+    data[data.size() - 3]  = {frame.right_, float(unsigned(srgb) | (unsigned(highQuality) << 1))};
     const unsigned uv      = (frame.geometry_fields_ & Detail::kPrimaryUvFields) ? 1u : 0u;
     const unsigned tangent = (frame.geometry_fields_ & Detail::kUvTangentFields) ? 2u : 0u;
     const unsigned rest    = (frame.geometry_fields_ & Detail::kRestPositionField) ? 4u : 0u;
@@ -571,6 +623,7 @@ WebGpuRenderer::WebGpuRenderer(int width, int height, std::string_view canvasId,
         Detail::RectAreaTables().data(),
         Detail::ForwardGgx().data(),
         Detail::ClosureLookup()->PixelBytes().data(),
+        Detail::kClosureLookupSize.height_,
         samples,
         sizeof(Detail::ShadowUniforms));
     if (!handle_) {
@@ -756,21 +809,53 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
         shadow_valid_ = false;
     }
     std::vector<glm::vec4> positions;
-    for (std::uint32_t index = 0; index < (redraw ? frame.draws_.size() : cameraEnd); ++index) {
+    const auto             append = [&](std::uint32_t index) {
         const auto& draw     = frame.draws_[index];
         const auto  geometry = Detail::ResolveCapturedMesh(draw);
         if (!geometry) {
-            continue;
+            return;
         }
         const auto fields = Detail::GeometryFields(draw.Material().Standard());
         frame.geometry_fields_ |= fields;
         const auto tangent = (fields & Detail::kTangentFields) ? Detail::CapturedTangent::DIRECTION
-                                                               : Detail::CapturedTangent::NONE;
+                                                                           : Detail::CapturedTangent::NONE;
         Detail::AppendCapturedMesh(
             frame, index, *geometry, positions, tangent, (fields & Detail::kUvTangentFields) != 0);
+    };
+
+    /*
+     * Scene capture preserves traversal order and the shadow plan owns the
+     * original packet indices. Ordinary transparent objects and portals need
+     * the same back-to-front order, including distinct instance transforms.
+     * Leave adjacent volume filter and source packets in their original order.
+     */
+    using BlendKey = std::tuple<float, float, float, std::uint64_t, std::uint32_t>;
+    std::vector<BlendKey> blended;
+    for (std::uint32_t index = 0; index < (redraw ? frame.draws_.size() : cameraEnd); ++index) {
+        const auto& draw = frame.draws_[index];
+        if (index >= cameraEnd || !UsesSourceOver(draw.Material())) {
+            append(index);
+            continue;
+        }
+        const auto center = draw.geometry_->SortCenter();
+        const auto world  = draw.model_ * glm::vec4{center.x_, center.y_, center.z_, 1};
+        const auto depth  = glm::dot(frame.forward_, frame.eye_ - glm::vec3{world});
+        blended.emplace_back(
+            draw.group_order_,
+            draw.render_order_,
+            std::isfinite(depth) ? depth : std::numeric_limits<float>::infinity(),
+            draw.sort_id_,
+            index);
+    }
+    if (blended.size() > 1) {
+        std::ranges::sort(blended);
+    }
+    for (const auto& key : blended) {
+        append(std::get<std::uint32_t>(key));
     }
     const auto exposure = std::exp2(camera.ExposureStops());
-    const auto uniform  = Uniforms(frame, exposure, size_.height_, srgb_);
+    const auto uniform =
+        Uniforms(frame, exposure, size_.height_, srgb_, scene.IsHighQualityRenderingEnabled());
     /*
      * The clear bypasses the fragment shader. Apply the same exposure and output
      * transfer once so an empty pixel agrees with an equally bright emissive surface.
@@ -864,7 +949,9 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
         }
         const auto& [root, maps] = binding;
         const glm::vec4 tint{base.r_, base.g_, base.b_, material.Opacity() * base.a_};
-        const float     specular = material.Lit() ? response.y : -1.f;
+        const bool      filter =
+            !material.Lit() && material.RasterBlendMode() == MaterialBlendMode::MULTIPLY;
+        const float specular = material.Lit() ? response.y : filter ? -2.f : -1.f;
 
         /*
          * Keep the original triangle order for Parametric. The vertex
@@ -910,7 +997,12 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
                      * Preserve all four coordinate sets until the fragment selects a leaf.
                      * A negative normal space identifies this alternate vertex payload.
                      */
-                    vertices_.emplace_back(0.f);
+                    /*
+                     * The table owns leaf emission. Its vacant vertex lanes
+                     * carry the instance-dependent medium across every leaf.
+                     */
+                    const auto filterTint = pbr->attenuation_color_;
+                    vertices_.emplace_back(filterTint.r_, filterTint.g_, filterTint.b_, 0.f);
                     vertices_.emplace_back(v.uv_[0], v.uv_[1]);
                     vertices_.emplace_back(v.uv_[2], v.uv_[3]);
                     vertices_.emplace_back(0.f, 0.f, root, flags - 1.f);
@@ -937,8 +1029,21 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
             continue;
         }
         const std::array keys{Bind(maps[0]), Bind(maps[1]), Bind(maps[2]), Bind(maps[3])};
+        /*
+         * A matte covers depth like an opaque object. Blending zero alpha
+         * would incorrectly reveal an earlier draw. Choose the state from
+         * the reachable leaves, independently of their animated weights.
+         */
+        const bool matte = pbr && (pbr->closures_ ? pbr->closures_->holdout_
+                                                  : pbr->microfacet_ == MicrofacetModel::HOLDOUT);
+        const bool readOnly =
+            material.depth_test_ && UsesSourceOver(material) && !draw.DepthWrite();
+        const auto mode = matte      ? Detail::ForwardPass::MATTE
+                          : filter   ? Detail::ForwardPass::ABSORPTION
+                          : readOnly ? Detail::ForwardPass::READ_ONLY
+                                     : Detail::ForwardPass::BLEND;
 #if defined(NXR_RENDER_HAS_DAWN)
-        target_->Draw(first, vertices_.size() / 7 - first, keys);
+        target_->Draw(first, vertices_.size() / 7 - first, keys, mode);
 #else
         NxrDrawRange(
             handle_,
@@ -948,7 +1053,7 @@ FrameStatus WebGpuRenderer::Render(const Scene& scene, const Camera& camera) {
             keys[1],
             keys[2],
             keys[3],
-            0,
+            static_cast<unsigned>(mode),
             0,
             0,
             0);

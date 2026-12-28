@@ -34,6 +34,9 @@ struct AccessibilityList {
      * @brief Exclusive end of the intersecting rows before clipping by ancestors.
      */
     std::size_t visible_end_ = 0;
+
+    /** Logical rows carry a disclosure level. */
+    bool outline_ = false;
 };
 
 }

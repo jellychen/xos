@@ -1,0 +1,47 @@
+{
+  "boxes": 64,
+  "groups": {
+    "copy": {
+      "count": 4032,
+      "equal": 4032,
+      "loops": 4032,
+      "rims": 4032,
+      "topology": 4032
+    },
+    "remove": {
+      "count": 3968,
+      "equal": 3968,
+      "loops": 3968,
+      "rims": 3968,
+      "topology": 3968
+    },
+    "reverse": {
+      "count": 4032,
+      "equal": 4032,
+      "loops": 4032,
+      "rims": 4032,
+      "topology": 4032
+    },
+    "stitch": {
+      "count": 4032,
+      "equal": 4032,
+      "loops": 4032,
+      "rims": 4032,
+      "topology": 4032
+    },
+    "unstitch": {
+      "count": 4032,
+      "equal": 4032,
+      "loops": 4032,
+      "rims": 4032,
+      "topology": 4032
+    }
+  },
+  "input_sha256": "be8b3059a76030447f1bef8ba4873a611bfe73bed2668a4a85a8f91f4b477207",
+  "results": {
+    "native": "cd757ed518d19c0ee0c1cf691de4c6a628ad3cee3bc988e20575a5c8f0d0a3df",
+    "smlib": "cd757ed518d19c0ee0c1cf691de4c6a628ad3cee3bc988e20575a5c8f0d0a3df"
+  },
+  "rows": 20096,
+  "seed": 537482
+}

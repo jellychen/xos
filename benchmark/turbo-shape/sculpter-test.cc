@@ -3,11 +3,18 @@
  * @brief Checks sculpt presets, symmetry, manifold preservation and exact history restoration.
  */
 
+#include "sculpter-reference.h"
 #include "surface-state.h"
 #include "surface-topology.h"
 
+#include <sculpter/brushes/operations.h>
 #include <sculpter/sculpter.h>
+#include <sculpter/spatial/tiles.h>
+#include <sculpter/stroke/frontier.h>
+#include <sculpter/stroke/path.h>
+#include <sculpter/adapter/bridge.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -16,6 +23,8 @@
 #include <limits>
 #include <random>
 #include <set>
+#include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <string_view>
 
@@ -685,6 +694,491 @@ void CheckRejections() {
 }
 
 /**
+ * @brief Verify dense reader ranges without letting an extra tile hide in an all-dirty mesh.
+ * @throws std::runtime_error If a gap, word boundary or invalid bit is mishandled.
+ * @throws std::bad_alloc If the synthetic index cannot be allocated.
+ */
+void CheckDirtyRuns() {
+    /*
+     * Give every source a private tile. Compare the merged dense and sparse
+     * update to a slot-by-slot oracle, including a partial final word.
+     */
+    constexpr uint32_t count = 131;
+    TileIndex          index;
+    index.sources_.resize(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        index.starts_.push_back(i);
+        index.readers_.push_back(i);
+    }
+    index.starts_.push_back(count);
+    const std::array<uint32_t, 2> sparse{45, 128};
+    constexpr uint64_t            full = UINT64_MAX;
+    for (uint64_t word : {uint64_t{0}, full, full << 47, full >> 13, full / 3, full ^ 0xf0800}) {
+        std::array<uint64_t, 3> bits{word, ~word, 6};
+        const auto              flags = index.Dirty(sparse, bits);
+        for (uint32_t id = 0; id < count; ++id) {
+            const bool changed = ((bits[id / 64] >> (id % 64)) & 1) || id == 45 || id == 128;
+            RequireSurface(flags[id] == changed, "Dirty range changed an unrelated tile");
+        }
+    }
+
+    /*
+     * A valid run start must not mask a set bit just beyond the last vertex.
+     */
+    bool rejected = false;
+    try {
+        const std::array<uint64_t, 3> bits{0, 0, 15};
+        (void)index.Dirty({}, bits);
+    } catch (const std::out_of_range&) {
+        rejected = true;
+    }
+    RequireSurface(rejected, "Dirty range accepted padding past the last source");
+}
+
+/**
+ * @brief Cross-check compact incidence and tile readers against the editor's face traversal.
+ */
+void CheckSculptGeometry() {
+    namespace Kernel = XOS::TS::Sculpter::Detail;
+    for (bool triangles : {false, true}) {
+        auto mesh = MakeSample(SampleKind::SHEET, 96, 96, triangles, 0);
+        LabelSurface(*mesh, 96);
+        auto frame = Kernel::ImportMesh(*mesh);
+        for (auto v : mesh->Vertices()) {
+            auto   fan = frame.rings_->Fan(v);
+            size_t i   = 0;
+            for (auto edge : mesh->Halfedges(v)) {
+                RequireSurface(i < fan.size(), "Missing incidence");
+                const auto c = fan[i++];
+                RequireSurface(
+                    frame.rings_->ToVertex(c) == mesh->ToVertex(edge) &&
+                        c.first == mesh->GetFace(edge),
+                    "Fan order or face changed");
+                if (mesh->IsBoundary(v)) {
+                    RequireSurface(
+                        frame.rings_->RimEdge(v, c) == mesh->IsBoundary(mesh->GetEdge(edge)),
+                        "Incorrect rim edge");
+                }
+            }
+            RequireSurface(i == fan.size(), "Extra sculpt incidence");
+        }
+        auto         copy = frame;
+        const Vertex untouched(8000);
+        const auto*  old = &frame.GetPosition(untouched);
+        RequireSurface(
+            &frame.GetPosition(Vertex(0)) == &copy.GetPosition(Vertex(0)) &&
+                copy.rings_ == frame.rings_,
+            "Unedited version copied pages");
+        copy.SetPosition(Vertex(0), Point(0, 0, 1));
+        RequireSurface(
+            &copy.GetPosition(untouched) == old && frame.GetPosition(Vertex(0))[2] == 0 &&
+                copy.GetPosition(Vertex(0))[2] == 1,
+            "COW isolation or page reuse failed");
+
+        Session    session(mesh);
+        const auto order = session.VertexOrder();
+        RequireSurface(order && order == session.VertexOrder(), "Spatial order was rebuilt");
+        const auto index     = TileIndex::Build(*mesh, *order);
+        const auto generated = TileIndex::Build(*mesh);
+        RequireSurface(
+            index && generated && index->sources_.size() > 1 &&
+                index->sources_ == generated->sources_ && index->indices_ == generated->indices_ &&
+                index->readers_ == generated->readers_,
+            "Tile partition drift");
+        std::vector<std::vector<uint8_t>> expected(
+            mesh->VerticesSize(), std::vector<uint8_t>(index->sources_.size()));
+        for (size_t page = 0; page < index->sources_.size(); ++page) {
+            for (auto id : index->sources_[page]) {
+                for (auto f : mesh->Faces(Vertex(id))) {
+                    for (auto corner : mesh->Vertices(f)) {
+                        expected[corner.Index()][page] = 1;
+                    }
+                }
+            }
+        }
+        std::vector<uint64_t> bits((mesh->VerticesSize() + 63) / 64);
+        for (uint32_t id = 0; id < expected.size(); ++id) {
+            bits[id / 64] = uint64_t{1} << (id % 64);
+            RequireSurface(
+                index->Dirty({&id, 1}) == expected[id] && index->Dirty({}, bits) == expected[id],
+                "Changed vertex missed a dependent tile");
+            bits[id / 64] = 0;
+        }
+        std::stop_source cancelled;
+        cancelled.request_stop();
+        auto bad = *order;
+        bad[0]   = bad[1];
+        RequireSurface(
+            !TileIndex::Build(*mesh, bad) &&
+                !TileIndex::Build(*mesh, *order, cancelled.get_token()),
+            "Partial layout escaped");
+
+        Brush      brush(Tool::DRAW, .12);
+        const auto before = State(*mesh);
+        RequireSurface(
+            session.BeginStroke(brush) && session.Dab(Sample{
+                                              {.5, .5, 0}
+        }),
+            "Native dab failed");
+        const auto saved = session.TakeSnapshot();
+        const auto first = State(*session.Preview());
+        RequireSurface(
+            session.Dab(Sample{
+                {.51, .5, 0}
+        }) &&
+                session.EndStroke() && State(*mesh) != first,
+            "Native version did not advance");
+        const auto final = State(*mesh);
+        RequireSurface(
+            session.Rollback(saved) && State(*mesh) == first && session.Undo() &&
+                State(*mesh) == final && session.Undo() && State(*mesh) == before &&
+                session.Redo() && State(*mesh) == final && session.Redo() && State(*mesh) == first,
+            "In-flight native snapshot did not restore exactly");
+    }
+}
+
+/**
+ * @brief Reject folds in both cached and uncached neighborhoods of the same dense stamp.
+ */
+void CheckDrawFans() {
+    namespace Kernel         = XOS::TS::Sculpter::Detail;
+    constexpr unsigned cells = 64;
+    auto               mesh  = MakeSample(SampleKind::SHEET, cells, cells, true, 0);
+    LabelSurface(*mesh, cells);
+    const auto         baseline = State(*mesh);
+    const auto         frame    = Kernel::ImportMesh(*mesh);
+    Kernel::VertexTree tree(frame);
+    Kernel::Footprint  patch;
+    patch.draw_slots_.Resize(mesh->VerticesSize());
+    Brush brush(Tool::DRAW, 1.);
+    brush.strength_ = 1.;
+    Sample sample{
+        {.5, .5, 0}
+    };
+    sample.view_ = {0, 0, 1};
+    const Vertex four(32 * (cells + 1) + 31);
+    const Vertex eight(32 * (cells + 1) + 32);
+    const Vertex rim(32 * (cells + 1));
+    for (int pass = 0; pass < 2; ++pass) {
+        sample.center_.x += .01;
+        RequireSurface(
+            patch.Prepare(frame, tree, brush, sample, false, &frame), "Dense Draw did not prepare");
+        const auto* fan = patch.CachedFan(four);
+        RequireSurface(
+            fan && fan->count_ == 4 && !patch.CachedFan(eight) && !patch.CachedFan(rim),
+            "Incomplete triangle ring cached");
+        // A tangential displacement of one cell collapses an edge. Two cells flip a face.
+        for (auto& hit : patch.draw_) {
+            hit.weight_ = 0.;
+        }
+        patch.normal_ = {1, 0, 0};
+        for (auto v : {four, eight, rim}) {
+            auto& hit = patch.draw_[patch.draw_slots_.Get(v.Index())];
+            for (double steps : {.25, 1., 2.}) {
+                auto candidate   = frame;
+                hit.weight_      = steps / cells;
+                const bool valid = Kernel::Deform(candidate, frame, frame, frame.positions_, patch);
+                RequireSurface(valid == (steps < 1.), "Incorrect face orientation test");
+            }
+            hit.weight_ = 0.;
+        }
+    }
+    RequireSurface(State(*mesh) == baseline, "Private Draw candidate modified the source");
+}
+
+/**
+ * @brief A fold on one side must reduce the whole reflected dab or reject it atomically.
+ */
+void CheckReflectedBackoff() {
+    namespace Kernel         = XOS::TS::Sculpter::Detail;
+    constexpr unsigned cells = 64;
+    const auto         mesh  = MakeSample(SampleKind::SHEET, cells, cells, true, 0);
+    const auto         frame = Kernel::ImportMesh(*mesh);
+    const Vertex       left(32 * (cells + 1) + 16);
+    const Vertex       right(32 * (cells + 1) + 48);
+    const auto         a = Kernel::Position(frame, left);
+    const auto         b = Kernel::Position(frame, right);
+    for (double steps : {.25, 2., 10.}) {
+        Kernel::Footprint patch;
+        patch.brush_           = Brush(Tool::DRAW, 1.);
+        patch.brush_.strength_ = 1.;
+        patch.brush_.mirror_.x = true;
+        patch.brush_.origin_   = (a + b) * .5;
+        patch.normal_          = {1, 0, 0};
+        patch.count_           = 2;
+        patch.signs_[0]        = {1, 1, 1};
+        patch.signs_[1]        = {-1, 1, 1};
+        patch.centers_[0]      = a;
+        patch.centers_[1]      = b;
+        for (unsigned side = 0; side < 2; ++side) {
+            auto& hit          = patch.hits_.emplace_back();
+            hit.vertex_        = side ? right : left;
+            hit.point_         = patch.centers_[side];
+            hit.weights_[side] = hit.sum_ = hit.peak_ = (side ? .25 : steps) / cells;
+        }
+        auto       candidate = frame;
+        const bool ok        = Kernel::Deform(candidate, frame, frame, frame.positions_, patch);
+        RequireSurface(ok == (steps < 10.), "Unexpected mirrored Draw retry outcome");
+        if (ok) {
+            /*
+             * The two-cell step flips a face, one cell collapses it. At half
+             * a cell both sides must retain the original displacement ratio.
+             */
+            const double factor = (steps == 2. ? .25 : 1.) / cells;
+            RequireSurface(
+                Kernel::Position(candidate, left).x == a.x + steps * factor &&
+                    Kernel::Position(candidate, right).x == b.x - .25 * factor,
+                "Reflected Draw changed the relative weights");
+        }
+        RequireSurface(
+            Kernel::Position(frame, left) == a && Kernel::Position(frame, right) == b,
+            "Mirrored retry mutated the input");
+    }
+}
+
+/**
+ * @brief Check cache retention across a backward drag, a rebuild and an empty stamp.
+ * @param tree Original spatial index.
+ * @param frame Frozen mesh used to construct an independent vertex order.
+ */
+void CheckBlockReuse(
+    const XOS::TS::Sculpter::Detail::VertexTree& tree,
+    const XOS::TS::Sculpter::Detail::SculptMesh& frame) {
+    namespace Kernel       = XOS::TS::Sculpter::Detail;
+    constexpr size_t width = Kernel::DrawBlock::kSize;
+    Kernel::BlockSet blocks;
+    blocks.ranges_ = {
+        {    width, 2 * width},
+        {3 * width, 4 * width}
+    };
+    RequireSurface(blocks.Bind(tree), "Missing initial block owners");
+
+    /*
+     * A backward drag requests a new block before the retained one. Only the
+     * exiting block can supply storage, and none of its cached fans may survive.
+     */
+    const auto* retained                  = blocks.active_[0].get();
+    const auto* recycled                  = blocks.active_[1].get();
+    blocks.active_[0]->first_neighbor_[7] = 3;
+    blocks.active_[1]->first_neighbor_.fill(5);
+    blocks.ranges_ = {
+        {    0,     width},
+        {width, 2 * width}
+    };
+    const auto cold = [](const auto& block) {
+        const auto& hints = block->first_neighbor_;
+        return std::all_of(hints.begin(), hints.end(), [](auto hint) { return hint == 0; });
+    };
+    RequireSurface(
+        blocks.Bind(tree) && blocks.active_.size() == 2 && blocks.active_[1].get() == retained &&
+            blocks.active_[0].get() == recycled && retained->first_neighbor_[7] == 3 &&
+            cold(blocks.active_[0]),
+        "Backward stamp reused a live owner or inherited stale hints");
+
+    /*
+     * The same offsets can name different vertices after rebuilding the tree.
+     */
+    Kernel::VertexTree replacement(frame);
+    RequireSurface(
+        blocks.Bind(replacement) && std::all_of(blocks.active_.begin(), blocks.active_.end(), cold),
+        "A replacement spatial order inherited old hints");
+    blocks.ranges_.clear();
+    RequireSurface(
+        blocks.Bind(replacement) && blocks.active_.empty() && blocks.scratch_.empty(),
+        "Empty stamp retained old blocks");
+}
+
+/**
+ * @brief Check stable seed ties, empty tips and improvements within a single distance band.
+ * @param tree Spatial tree of a regular unit sheet.
+ * @param frame Frozen positions in the same order.
+ */
+void CheckReflectedSeeds(
+    const XOS::TS::Sculpter::Detail::VertexTree& tree,
+    const XOS::TS::Sculpter::Detail::SculptMesh& frame) {
+    namespace Kernel = XOS::TS::Sculpter::Detail;
+
+    /*
+     * The half-cell offset creates an exact four-way tie across spatial blocks.
+     * Compare against the ordinary ordered gather, including strict exclusion.
+     */
+    const glm::dvec3                           center(.5 - 1. / 512, .5 - 1. / 512, 0.);
+    std::vector<Kernel::VertexTree::Candidate> hits;
+    std::vector<size_t>                        visited;
+    tree.Gather(frame, {&center, 1}, .003, {}, hits, visited);
+    RequireSurface(
+        hits.size() == 4 && tree.Nearest(frame, center, .003) == hits.front().first &&
+            !tree.Nearest(frame, {.5, .5, 1.}, 1.).IsValid(),
+        "Reflected seed tie or strict boundary differs from ordered gather");
+
+    /*
+     * Reaching the same vertex by a shorter route must revisit its outgoing
+     * edges even if its first label was already drained in this band.
+     */
+    Kernel::Frontier      queue(1., 65536);
+    constexpr double      infinity = std::numeric_limits<double>::infinity();
+    std::array<double, 3> costs{infinity, infinity, infinity};
+    const auto            offer = [&](Vertex v, double cost) {
+        auto& best = costs[v.Index()];
+        queue.Push(v, cost, best);
+        best = cost;
+    };
+    offer(Vertex(0), .001);
+    offer(Vertex(1), .0001);
+    double best = 1.;
+    queue.Drain([&](Vertex v) {
+        const auto cost = costs[v.Index()];
+        if (v == Vertex(1)) {
+            offer(Vertex(0), cost + .0002);
+        } else {
+            best = std::min(best, cost);
+        }
+    });
+    RequireSurface(best == .0001 + .0002, "Lost an improvement in the current distance band");
+
+    /*
+     * Two updates in the same future band should consume one ID. A move to
+     * an earlier band leaves a stale ID that must not relax the vertex twice.
+     */
+    costs.fill(infinity);
+    offer(Vertex(0), .7502);
+    offer(Vertex(0), .7501);
+    offer(Vertex(1), .75);
+    offer(Vertex(1), .25);
+    std::array<unsigned, 3> counts{};
+    queue.Drain([&](Vertex v) {
+        if (queue.Current(costs[v.Index()])) {
+            ++counts[v.Index()];
+        }
+    });
+    RequireSurface(counts[0] == 1 && counts[1] == 1, "Duplicate scheduled improvement");
+
+    /*
+     * Reusing a drained queue must include the closed upper endpoint.
+     */
+    offer(Vertex(2), 1.);
+    size_t visits = 0;
+    queue.Drain([&](Vertex v) {
+        ++visits;
+        RequireSurface(
+            v == Vertex(2) && queue.Current(costs[v.Index()]), "Frontier leaked a previous mirror");
+    });
+    RequireSurface(visits == 1, "Frontier dropped the exact budget endpoint");
+
+    /*
+     * Schedule long chains in the band being read and in a future band.
+     * The second drain must work after recycling all storage from the first.
+     */
+    constexpr unsigned kWave = 2049;
+    std::stop_source   interrupted;
+    for (unsigned id = 0; id < kWave; ++id) {
+        queue.Push(Vertex(id), 0., infinity);
+    }
+    unsigned seen = 0;
+    queue.Drain(
+        [&](Vertex) {
+            if (++seen == 1) {
+                interrupted.request_stop();
+            }
+        },
+        interrupted.get_token());
+    RequireSurface(seen > 0 && seen <= 128, "Cancellation did not stop at a page boundary");
+
+    /*
+     * The cancelled queue must not leak unvisited IDs into subsequent tips.
+     */
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        unsigned next = 0;
+        queue.Push(Vertex(0), 0., infinity);
+        queue.Drain([&](Vertex v) {
+            RequireSurface(v.Index() == next++, "Frontier changed order across page boundaries");
+            if (v.Index() < kWave) {
+                if (v.Index() + 1 < kWave) {
+                    queue.Push(Vertex(v.Index() + 1), 0., infinity);
+                }
+                queue.Push(Vertex(v.Index() + kWave), 1., infinity);
+            }
+        });
+        RequireSurface(next == 2 * kWave, "Lost a path when recycling a frontier page");
+    }
+}
+
+/**
+ * @brief Check dense spatial ownership, rejected folds and fallback to a compact stamp.
+ */
+void CheckDrawBlocks() {
+    namespace Kernel         = XOS::TS::Sculpter::Detail;
+    constexpr unsigned cells = 256;
+    auto               mesh  = MakeSample(SampleKind::SHEET, cells, cells, true, 0);
+    const auto         frame = Kernel::ImportMesh(*mesh);
+    Kernel::VertexTree tree(frame);
+    CheckBlockReuse(tree, frame);
+    CheckReflectedSeeds(tree, frame);
+    Kernel::Footprint patch;
+    patch.draw_slots_.Resize(mesh->VerticesSize());
+    Brush brush(Tool::DRAW, .30);
+    brush.strength_ = 1.;
+    Sample sample{
+        {.5, .5, 0}
+    };
+    sample.view_ = {0, 0, 1};
+    auto current = frame;
+    for (double x : {.5, .57}) {
+        sample.center_.x = x;
+        RequireSurface(
+            patch.Prepare(current, tree, brush, sample, false, &frame) && patch.blocks_.ready_,
+            "Missing dense block traversal");
+        auto candidate = current;
+        RequireSurface(
+            Kernel::Deform(candidate, current, frame, frame.positions_, patch),
+            "Valid dense patch rejected");
+        size_t count = 0;
+        for (auto v : mesh->Vertices()) {
+            const auto i       = v.Index();
+            const auto changed = current.GetPosition(v)[2] != candidate.GetPosition(v)[2];
+            const bool marked  = (patch.changed_bits_[i / 64] >> (i % 64)) & 1;
+            RequireSurface(
+                changed == marked && frame.GetPosition(v)[2] == 0,
+                "Incorrect dirty membership or shared page write");
+            count += changed;
+        }
+        RequireSurface(
+            count > 0 && count == patch.changed_.size(), "Dense blocks duplicated a vertex");
+        current = std::move(candidate);
+    }
+    sample.center_.x = .5;
+    RequireSurface(
+        patch.Prepare(frame, tree, brush, sample, false, &frame) && patch.blocks_.ready_,
+        "Missing fold test block");
+    // Move a single interior vertex past its neighbor in the tangent plane.
+    const auto center = (cells / 2) * (cells + 1) + cells / 2;
+    bool       found  = false;
+    for (auto& block : patch.blocks_.active_) {
+        for (auto i = block->first_; i < block->end_; ++i) {
+            const auto v      = (*patch.blocks_.order_)[i];
+            auto&      weight = block->weights_[i % Kernel::DrawBlock::kSize];
+            if (v.Index() == center && weight > 0.) {
+                weight = 1.;
+                found  = true;
+            } else {
+                weight = 0.;
+            }
+        }
+    }
+    patch.normal_ = {1, 0, 0};
+    RequireSurface(found, "Missing fold test vertex");
+    auto rejected = frame;
+    RequireSurface(
+        !Kernel::Deform(rejected, frame, frame, frame.positions_, patch),
+        "Dense block validation accepted a flipped triangle");
+    brush.radius_ = .08;
+    RequireSurface(
+        patch.Prepare(frame, tree, brush, sample, false, &frame) && !patch.blocks_.ready_ &&
+            !patch.draw_.empty(),
+        "Compact stamp inherited a stale spatial block");
+}
+
+/**
  * @brief Exercises shared edge insertion and chart interpolation on a closed triangular shell.
  */
 void CheckDensity() {
@@ -699,6 +1193,19 @@ void CheckDensity() {
     Session    session(mesh);
     const auto root = session.TakeSnapshot();
     Brush      brush(Tool::DENSITY, 0.8);
+    brush.detail_ = 100.;
+    const Sample contact{
+        {4, 0, 0}
+    };
+    RequireSurface(
+        session.Apply(brush, contact) && mesh->VerticesCount() == count &&
+            State(*mesh) != original && mesh->IsManifoldSurface(true),
+        "Density relaxation failed");
+    const auto relaxed = State(*mesh);
+    RequireSurface(
+        session.Undo() && State(*mesh) == original && session.Redo() && State(*mesh) == relaxed &&
+            session.Undo() && State(*mesh) == original,
+        "Relaxation broke history");
     brush.detail_   = 0.15;
     brush.mirror_.x = true;
     RequireSurface(
@@ -727,6 +1234,132 @@ void CheckDensity() {
             session.Undo() && State(*mesh) == refined && session.Rollback(root) &&
             State(*mesh) == original && session.Undo() && State(*mesh) == refined,
         "Topology history did not restore all chart values");
+}
+
+/**
+ * @brief Protect rims, painted data and history during bidirectional detail editing.
+ */
+void CheckCoarsening() {
+    auto mesh = MakeSample(SampleKind::SHEET, 32, 32, true, 0);
+    LabelSurface(*mesh, 32);
+    const auto rim = [](const Mesh& surface) {
+        std::vector<std::array<double, 3>> points;
+        for (auto v : surface.Vertices()) {
+            if (surface.IsBoundary(v)) {
+                const auto p = surface.GetPosition(v);
+                points.push_back({p[0], p[1], p[2]});
+            }
+        }
+        std::sort(points.begin(), points.end());
+        return points;
+    };
+    const auto before   = State(*mesh);
+    const auto boundary = rim(*mesh);
+    const auto count    = mesh->VerticesCount();
+    Session    session(mesh);
+    Brush      brush(Tool::DENSITY, .4);
+    brush.invert_ = true;
+    brush.detail_ = .16;
+    const Sample hit{
+        {.5, .5, 0},
+        { 0,  0, 1}
+    };
+    RequireSurface(session.BeginStroke(brush), "Cannot start coarsening");
+    (void)session.Dab(hit);
+    session.CancelStroke();
+    RequireSurface(before == State(*mesh) && !session.Undo(), "Cancelled collapse changed history");
+    RequireSurface(
+        session.Apply(brush, hit) && mesh->VerticesCount() < count &&
+            mesh->IsManifoldSurface(false) && rim(*mesh) == boundary,
+        "Coarsening failed or removed the boundary");
+    const auto after = State(*mesh);
+    RequireSurface(
+        session.Undo() && State(*mesh) == before && session.Redo() && State(*mesh) == after &&
+            session.Undo(),
+        "Broken coarsening history");
+    brush.mirror_.x = true;
+    RequireSurface(
+        !session.Apply(brush, hit) && State(*mesh) == before,
+        "Asymmetric contraction in mirror mode");
+    brush.mirror_.x = false;
+    auto guarded    = mesh->MakeSnapshot();
+    guarded->AddVertexProperty<float>("v:sculpt:mask", 1.f);
+    Session locked(guarded);
+    RequireSurface(
+        !locked.Apply(brush, hit) && guarded->VerticesCount() == count,
+        "Collapsed masked geometry");
+    auto seam = mesh->MakeSnapshot();
+    seam->AddHalfedgeProperty<glm::vec2>("h:topo:uv", glm::vec2(0));
+    Session chart(seam);
+    RequireSurface(
+        !chart.Apply(brush, hit) && seam->VerticesCount() == count, "Collapsed a protected chart");
+}
+
+/** @brief Only motion across the rim bends the connected interior. */
+void CheckBoundaryBend() {
+    auto    mesh = Sheet(32, false);
+    Session session(mesh);
+    Brush   brush(Tool::BOUNDARY, .55);
+    brush.strength_ = .6;
+    Sample hit{
+        { 0, -1., 0},
+        { 0,   0, 1},
+        {.2,   0, 0}
+    };
+    const auto before = State(*mesh);
+    RequireSurface(
+        !session.Apply(brush, hit) && State(*mesh) == before,
+        "Parallel motion stretched the boundary");
+    hit.drag_ = {0, .15, 0};
+    RequireSurface(session.Apply(brush, hit), "Cannot bend an open rim");
+    bool interior = false;
+    for (auto v : mesh->Vertices()) {
+        const auto& p = mesh->GetPosition(v);
+        if (!mesh->IsBoundary(v) && std::abs(p[2]) > 1.e-5) {
+            interior = true;
+        }
+        RequireSurface(p[1] < -.4 || p[2] == 0., "Boundary influence escaped the local patch");
+    }
+    RequireSurface(
+        interior && mesh->IsManifoldSurface(false) && session.Undo() && State(*mesh) == before,
+        "Rim motion did not propagate safely");
+}
+
+/** @brief Test zero-travel gestures and mask accumulation without UI event processing. */
+void CheckBuildup() {
+    auto         mesh = Sheet(32, false);
+    Session      session(mesh);
+    const Sample hit{
+        {0, 0, 0},
+        {0, 0, 1}
+    };
+    for (const auto& preset : Presets()) {
+        if (RequiresMotion(preset.tool_)) {
+            RequireSurface(
+                !session.Apply(Brush(preset.tool_, .5), hit),
+                "Directional tool stamped before motion");
+        }
+    }
+    Brush brush(Tool::MASK, .4);
+    brush.strength_   = .5;
+    const auto weight = [&]() {
+        const auto mask = mesh->GetVertexProperty<float>("v:sculpt:mask");
+        for (auto v : mesh->Vertices()) {
+            const auto p = mesh->GetPosition(v);
+            if (p[0] == 0 && p[1] == 0 && mask) {
+                return mask[v];
+            }
+        }
+        return -1.f;
+    };
+    RequireSurface(
+        session.Apply(brush, hit) && weight() == .25f && session.Apply(brush, hit) &&
+            weight() == .4375f,
+        "Mask strength ignored existing paint");
+    brush.invert_ = true;
+    RequireSurface(
+        session.Apply(brush, hit) && weight() == .328125f && session.Undo() && weight() == .4375f,
+        "Inverted mask did not respect existing paint");
 }
 
 /**
@@ -814,50 +1447,182 @@ void CheckSpatialHistory() {
         static_cast<unsigned long long>(SurfaceDigest(State(*reference))));
 }
 
-/**
- * @brief Emits the catalog and unrounded per-vertex data for the Blender comparison script.
- */
+/** @brief Verify the editor adapter with the same brush inputs as the Soup session. */
 void Reference() {
-    for (const auto& preset : Presets()) {
-        std::printf(
-            "preset,%.*s,%.*s,%.9g\n",
-            int(preset.name_.size()),
-            preset.name_.data(),
-            int(preset.family_.size()),
-            preset.family_.data(),
-            preset.strength_);
+    const auto root = Sheet(64, false);
+    EmitSculptReference([&](const Brush& brush, const Sample& sample) {
+        auto    mesh = root->MakeSnapshot();
+        Session session(mesh);
+        RequireSurface(session.Apply(brush, sample), "Reference brush failed");
+        CheckTopology(*mesh, 1, 1);
+        const auto mask = mesh->GetVertexProperty<float>("v:sculpt:mask");
+        for (auto vertex : mesh->Vertices()) {
+            const auto& p = mesh->GetPosition(vertex);
+            std::printf("%.9g,%.9g,%.9g\n", p[0], p[1], mask ? mask[vertex] : p[2]);
+        }
+    });
+}
+
+/**
+ * @brief Stretch an open fabric patch in both directions, preserving its pins and history.
+ */
+void CheckClothStrain() {
+    for (bool invert : {false, true}) {
+        auto         mesh = Sheet(48, false);
+        const Vertex probe(24 * 49 + 30);
+        const Vertex pin(24 * 49 + 18);
+        auto         mask = mesh->AddVertexProperty<float>("v:sculpt:mask", 0.f);
+        mask.Set(pin, 1.f);
+        const auto before   = State(*mesh);
+        const auto original = mesh->MakeSnapshot();
+        Session    session(mesh);
+        Brush      brush(Tool::EXPAND_CONTRACT_CLOTH, .55);
+        brush.strength_ = .6;
+        brush.invert_   = invert;
+        const Sample sample{
+            {0., 0., 0.},
+            {0., 0., 1.}
+        };
+        auto invalid      = brush;
+        invalid.strength_ = std::numeric_limits<double>::quiet_NaN();
+        RequireSurface(
+            !session.Apply(invalid, sample) && State(*mesh) == before && !session.Undo(),
+            "Invalid fabric strain consumed history");
+        RequireSurface(session.Apply(brush, sample), "Fabric strain had no effect");
+        const auto dx = mesh->GetPosition(probe)[0] - original->GetPosition(probe)[0];
+        RequireSurface((invert ? -dx : dx) > 0., "Fabric moved against the applied strain");
+        /*
+         * In this regular interior the radial motion should be smaller than the maximum
+         * stretch of a single edge. A second radial impulse overwhelms that correction.
+         */
+        constexpr double pitch = 2. / 48.;
+        RequireSurface(
+            std::abs(dx) < pitch * .1 * brush.strength_,
+            "Fabric strain also applied a direct radial impulse");
+        for (auto v : mesh->Vertices()) {
+            const auto a = original->GetPosition(v);
+            const auto b = mesh->GetPosition(v);
+            RequireSurface(b[2] == 0., "Flat fabric acquired out-of-plane motion");
+            if (v == pin || a[0] * a[0] + a[1] * a[1] >= brush.radius_ * brush.radius_) {
+                RequireSurface(a == b, "Fabric constraint moved a pinned vertex");
+            }
+        }
+        CheckTopology(*mesh, 1, 1);
+        const auto after = State(*mesh);
+        RequireSurface(session.Undo() && State(*mesh) == before, "Cannot undo fabric strain");
+        std::stop_source interrupted;
+        RequireSurface(session.BeginStroke(brush) && session.Dab(sample), "Fabric preview failed");
+        interrupted.request_stop();
+        RequireSurface(!session.Dab(sample, interrupted.get_token()), "Cancelled fabric stamp ran");
+        session.CancelStroke();
+        RequireSurface(
+            State(*mesh) == before && session.Redo() && State(*mesh) == after,
+            "Interrupted fabric stroke consumed redo");
     }
-    const auto           root = Sheet(64, false);
-    constexpr std::array kTools{
-        Tool::DRAW,
-        Tool::INFLATE,
-        Tool::DRAW_SHARP,
-        Tool::BLOB,
-        Tool::CREASE,
-        Tool::CREASE_SHARP,
-        Tool::LAYER,
-        Tool::MASK,
-        Tool::DRAW};
-    for (double strength : {0.25, 0.5, 0.75}) {
-        for (size_t i = 0; i < kTools.size(); ++i) {
-            auto    mesh = root->MakeSnapshot();
-            Session session(mesh);
-            Brush   brush(kTools[i], 0.5);
-            brush.strength_ = strength;
-            brush.mirror_.x = i + 1 == kTools.size();
-            const Sample sample{
-                {brush.mirror_.x ? 0.5 : 0, 0, 0}
-            };
-            RequireSurface(session.Apply(brush, sample), "Reference brush failed");
-            CheckTopology(*mesh, 1, 1);
-            const auto mask = mesh->GetVertexProperty<float>("v:sculpt:mask");
-            std::printf("case,%zu,%.2f\n", i, strength);
-            for (auto vertex : mesh->Vertices()) {
-                const auto& p = mesh->GetPosition(vertex);
-                std::printf("%.9g,%.9g,%.9g\n", p[0], p[1], mask ? mask[vertex] : p[2]);
+}
+
+/**
+ * @brief Verify that sampling density and ray normalization do not change a tablet gesture.
+ */
+void CheckRaySpacing() {
+    const auto replay = [](Tool tool, unsigned segments, const auto& pointer) {
+        auto       mesh     = Sheet(48, false);
+        const auto original = State(*mesh);
+        Session    session(mesh);
+        Brush      brush(tool, .25);
+        brush.strength_ = .15;
+        StrokeOptions options;
+        options.spacing_         = .46;
+        options.pressure_radius_ = true;
+        unsigned   index         = 0;
+        unsigned   changes       = 0;
+        const auto next          = [&]() -> std::optional<StrokeRay> {
+            if (index > segments) {
+                return {};
+            }
+            return pointer(double(index++) / segments);
+        };
+        const auto watch = [&](StrokeEvent event) { changes += event == StrokeEvent::CHANGED; };
+        RequireSurface(
+            ApplyRayStroke(session, brush, next, options, watch) == StrokeResult::COMMITTED &&
+                changes > 1,
+            "Expected a continuous ray stroke");
+        CheckTopology(*mesh, 1, 1);
+        const auto final = State(*mesh);
+        RequireSurface(
+            session.Undo() && State(*mesh) == original && !session.Undo() && session.Redo() &&
+                State(*mesh) == final,
+            "Ray stroke history differs");
+        return std::pair{mesh, changes};
+    };
+    const auto compare = [](const auto& left, const auto& right) {
+        RequireSurface(left.second == right.second, "Input frequency changed dab count");
+        for (auto v : left.first->Vertices()) {
+            const auto a = left.first->GetPosition(v);
+            const auto b = right.first->GetPosition(v);
+            for (int axis = 0; axis < 3; ++axis) {
+                RequireSurface(
+                    std::abs(a[axis] - b[axis]) < 1.e-8,
+                    "Pointer report rate or ray normalization changed geometry");
+            }
+        }
+    };
+    for (auto tool : {Tool::DRAW, Tool::CLAY, Tool::CLAY_STRIPS}) {
+        for (bool descending : {false, true}) {
+            for (float pixels : {0.f, 6.f}) {
+                const auto ramp = [=](double f) {
+                    StrokeRay ray;
+                    ray.origin_    = {f - .5, 0., 1.};
+                    ray.direction_ = {0., 0., -1.};
+                    ray.offset_    = {.25, 0., 0.};
+                    ray.pixels_    = pixels;
+                    ray.pressure_  = float(.25 + .75 * (descending ? 1. - f : f));
+                    return ray;
+                };
+                compare(replay(tool, 1, ramp), replay(tool, 128, ramp));
             }
         }
     }
+
+    /*
+     * The force rises faster than the pointer travels in the middle segment.
+     * The first crossing occurs at the minimum radius, before the end of the ramp.
+     */
+    const auto rapid = [](double f) {
+        StrokeRay  ray;
+        const auto t   = std::clamp(f * 4. - 1., 0., 1.);
+        const auto x   = .046875 * std::min(f, .25) + t / 32. + std::max(f - .5, 0.);
+        ray.origin_    = {x - .25, 0., 1.};
+        ray.direction_ = {0., 0., -1.};
+        ray.offset_    = {.25, 0., 0.};
+        ray.pressure_  = float(.25 + .75 * t);
+        return ray;
+    };
+    compare(replay(Tool::CLAY, 4, rapid), replay(Tool::CLAY, 128, rapid));
+
+    const auto oblique = [](double f) {
+        StrokeRay ray;
+        ray.perspective_ = true;
+        ray.origin_      = {0., 0., 1.};
+        ray.direction_   = {f * .75, 0., -1.};
+        ray.offset_      = {.25, 0., 0.};
+        return ray;
+    };
+    const auto unit = [&](double f) {
+        auto ray       = oblique(f);
+        ray.direction_ = glm::normalize(ray.direction_);
+        return ray;
+    };
+    compare(replay(Tool::DRAW, 1, oblique), replay(Tool::DRAW, 1, unit));
+    compare(replay(Tool::DRAW, 1, oblique), replay(Tool::DRAW, 128, unit));
+    const auto missing = [&](double f) {
+        auto ray = rapid(f);
+        if (f >= .5) {
+            ray.pressure_ = std::numeric_limits<float>::quiet_NaN();
+        }
+        return ray;
+    };
+    compare(replay(Tool::DRAW, 4, rapid), replay(Tool::DRAW, 4, missing));
 }
 
 /**
@@ -898,7 +1663,6 @@ void CheckStrokeSpacing() {
             State(*sparse) == initial && left.Redo(),
         "Stroke rejection consumed history");
 }
-
 }
 
 /**
@@ -920,8 +1684,18 @@ int main(int argc, char** argv) {
     CheckAxisProducts();
     CheckHistory();
     CheckRejections();
+    CheckDrawFans();
+    CheckReflectedBackoff();
+    CheckDrawBlocks();
+    CheckDirtyRuns();
+    CheckSculptGeometry();
     CheckDensity();
+    CheckCoarsening();
+    CheckBoundaryBend();
+    CheckBuildup();
     CheckSpatialHistory();
     CheckStrokeSpacing();
+    CheckRaySpacing();
+    CheckClothStrain();
     std::puts("symmetry, history, invalid inputs, density and UV charts verified");
 }

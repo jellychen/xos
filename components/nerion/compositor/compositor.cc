@@ -976,16 +976,16 @@ void Compositor::EncodeSceneSamples(
                                   !material.Lit() && material.MappedUnlit() &&
                                   !material.Transparent() && material.UnlitAlphaThreshold() >= -1.0f;
         /*
-         * Matcap already applies the display transfer before fog in each
+         * View-space shading applies the display transfer before fog in each
          * backend. Keeping opaque triangles on that path avoids quantizing
          * dark colors to linear RGBA8 and blending fog in the wrong space.
          */
-        const bool opaqueMatcap = standalone && !toneMapped && material.Matcap() &&
-                                  topology == PrimitiveTopology::TRIANGLES &&
-                                  !material.Transparent() && material.Opacity() == 1.0f;
+        const bool opaqueViewShaded = standalone && !toneMapped && material.ViewShaded() &&
+                                      topology == PrimitiveTopology::TRIANGLES &&
+                                      !material.Transparent() && material.Opacity() == 1.0f;
         return canvasTopology && !item.reflector_ && (!material.Transparent() || canvasBlend) &&
                !item.AlphaToCoverage() && !material.alpha_hash_ &&
-               (material.Lit() || opaqueBasic || opaqueMirror || opaqueMatcap || canvasBlend ||
+               (material.Lit() || opaqueBasic || opaqueMirror || opaqueViewShaded || canvasBlend ||
                 (toneMapped && item.environment_background_));
     });
     if (!supported) {
@@ -1393,6 +1393,12 @@ void Compositor::Visit(
     std::optional<unsigned>        source;
     std::optional<DepthProjection> projection;
     std::span<const OutlineMask>   outlineMasks;
+
+    /*
+     * Compose and PNG export must see the same grid and camera as the last
+     * accepted depth image even if the application has already edited the scene.
+     */
+    std::span<const CoordinatePass> coordinates;
     OutlineComposition             outline;
     const OcclusionGuide*          occlusionGuide = nullptr;
     bool                           hasBackdrop    = false;
@@ -1403,7 +1409,8 @@ void Compositor::Visit(
     if (contoursEnabled) {
         outline.antialiasing_mode_ = scene->GetScene().object_outline_antialiasing_;
     }
-    const auto borrowContour = [&](const ViewImage& image) {
+    const auto borrowLayers = [&](const ViewImage& image) {
+        coordinates = image.coordinates_;
         if (contoursEnabled && image.object_outline_) {
             outline.layer_ = AddTarget(*image.object_outline_);
         }
@@ -1531,7 +1538,8 @@ void Compositor::Visit(
                                (!ssrGuide && !NeedsAmbientGuide(effects, true))))) && taaInput &&
                             backing.taa_ && backing.taa_->input_ == *taaInput &&
                             backing.target_.size_ == raster.Size() &&
-                            backing.target_.sample_depth_ == (sampleDepth || retainedSsrDepth) &&
+                            backing.target_.sample_depth_ ==
+                                (sampleDepth || retainedSsrDepth || !backing.coordinates_.empty()) &&
                             backing.pixel_ratio_ == pixel_ratio_ &&
                             backing.raster_ratio_.value_or(pixel_ratio_) == rasterRatio;
         if (resume && backing.taa_->completed_ == TaaHistory::sample_limit_) {
@@ -1541,7 +1549,7 @@ void Compositor::Visit(
                 source         = AddTarget(backing.target_);
                 outlineMasks   = backing.outline_masks_;
                 occlusionGuide = backing.occlusion_guide_ ? &*backing.occlusion_guide_ : nullptr;
-                borrowContour(backing);
+                borrowLayers(backing);
             }
         } else {
             const bool linearColor =
@@ -1574,7 +1582,8 @@ void Compositor::Visit(
                     contoursEnabled ? &outline.plan_ : nullptr);
                 outline.previous_ = backing.object_outline_ ? &*backing.object_outline_ : nullptr;
                 outline.staged_   = &staged;
-                outlineMasks = staged.outline_masks_;
+                coordinates    = staged.coordinates_;
+                outlineMasks   = staged.outline_masks_;
                 occlusionGuide = staged.occlusion_guide_ ? &*staged.occlusion_guide_ : nullptr;
             }
         }
@@ -1588,7 +1597,7 @@ void Compositor::Visit(
             projection  = image->projection_;
             outlineMasks = image->outline_masks_;
             occlusionGuide = image->occlusion_guide_ ? &*image->occlusion_guide_ : nullptr;
-            borrowContour(*image);
+            borrowLayers(*image);
         }
     }
 
@@ -1599,6 +1608,23 @@ void Compositor::Visit(
         ? PrepareHistory(view, TemporalScope::VIEW, colorEffects, false) : nullptr;
     bool deferred = false;
     if (parentTarget && source) {
+        /*
+         * Each guide reads the centered camera depth, never the depth of an
+         * intermediate filter. Alternate scratch colors without resampling depth
+         * into a private FBO or blending a common axis twice.
+         */
+        const auto compositeCoordinates = [&](unsigned color) {
+            for (auto pass : coordinates) {
+                const auto& input = frame_.targets_[color];
+                pass.source_      = color;
+                pass.depth_       = *source;
+                pass.target_      = AcquireScratch(
+                    frame_, input.size_, input.hdr_, std::array{color, *source});
+                frame_.passes_.emplace_back(pass);
+                color = pass.target_;
+            }
+            return color;
+        };
         if (directSource) {
             // A retained scene image can feed tone mapping directly. Its ownership and publication
             // still follow the normal BeginPaint and Finish path.
@@ -1612,7 +1638,7 @@ void Compositor::Visit(
                         nullptr, preview_effects_);
                 }
             }
-            *directSource = result;
+            *directSource = compositeCoordinates(result);
             frame_.occupied_scratch_.resize(inheritedScratch);
             return;
         }
@@ -1660,6 +1686,12 @@ void Compositor::Visit(
                 }
             }
         }
+        /*
+         * Resolve analytic coverage at the final local pixel grid. The parent
+         * then clips and fades the entire View, including the construction planes.
+         */
+        filtered = compositeCoordinates(filtered);
+
         // A filtered View applies opacity to scene color and contours as one image. Otherwise
         // both layers can blend directly into its parent without another temporary attachment.
         if (contour && (saturation != 1.0f || opacity != 1.0f)) {
@@ -1828,7 +1860,24 @@ void Compositor::AppendContent(
             background ? &*background : nullptr,
             false,
             !inspectDepth && scene->HighQualityShadows(),
-            volumeExtent);
+            volumeExtent,
+            inspectDepth || cube_capture_ ? nullptr : &next.coordinates_);
+
+        /*
+         * A grid-only scene still needs a real far depth clear. When a retained
+         * color first gains a readable depth attachment, isolate that upgrade
+         * under a fresh key until the GPU accepts this paint.
+         */
+        if (!next.coordinates_.empty()) {
+            auto& image = frame_.targets_[target.index_];
+            if (image.initialized_ && !previous.target_.sample_depth_) {
+                image.image_        = std::make_shared<const std::byte>();
+                image.initialized_  = false;
+                next.target_.image_ = image.image_;
+            }
+            image.sample_depth_        = true;
+            next.target_.sample_depth_ = true;
+        }
         auto count             = range.count_;
         auto transmissionStart = range.transmission_start_;
         // Resolve on the submission owner. Other renderers may have different captures

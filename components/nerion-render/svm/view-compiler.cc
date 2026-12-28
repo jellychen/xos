@@ -6,26 +6,39 @@
 #include "view-compiler.h"
 #include "compiled-graph.h"
 #include "nodes/expression.h"
+#include "../scene/ies-profile.h"
 
 #include <glm/geometric.hpp>
 
 #include <algorithm>
 
 namespace XOS::Nerion::Detail {
-namespace {
 
 /**
  * @brief Identify the runtime destination of a ray-dependent signal.
  * @param type Material closure name.
  * @param port Input on that closure.
- * @return Binding slot with matching units.
- * @throws std::domain_error If a texture or a different closure is required.
+ * @return Native response slot or COUNT for an unsupported destination.
  */
-ViewResponse::Slot Destination(std::string_view type, std::string_view port) {
+ViewResponse::Slot ViewCompiler::SlotFor(std::string_view type, std::string_view port) noexcept {
+    if (type == "rayPortal") {
+        if (port == "position") {
+            return ViewResponse::ROUGHNESS;
+        }
+        if (port == "direction") {
+            return ViewResponse::METALNESS;
+        }
+        if (port == "color") {
+            return ViewResponse::BASE;
+        }
+    }
     if (type == "emission" && (port == "color" || port == "strength")) {
         return ViewResponse::EMISSION;
     }
     if (type == "principled") {
+        if (port == "diffuseRoughness") {
+            return ViewResponse::ROUGHNESS;
+        }
         if (port == "baseColor") {
             return ViewResponse::BASE;
         }
@@ -39,25 +52,45 @@ ViewResponse::Slot Destination(std::string_view type, std::string_view port) {
     if (type == "toon" && (port == "size" || port == "smooth")) {
         return port == "size" ? ViewResponse::ROUGHNESS : ViewResponse::METALNESS;
     }
-    if (type == "refraction" && port == "ior") {
+    if ((type == "glass" || type == "refraction") && port == "ior") {
         return ViewResponse::METALNESS;
     }
     if (type == "metallic" && port == "baseColor") {
         return ViewResponse::BASE;
     }
-    if ((type == "glossy" || type == "diffuse" || type == "toon" || type == "translucent" ||
-         type == "glass" || type == "refraction") &&
+    if ((type == "glossy" || type == "diffuse" || type == "toon" || type == "sheen" ||
+         type == "translucent" || type == "glass" || type == "refraction") &&
         port == "color") {
         return ViewResponse::BASE;
     }
     if ((type == "principled" || type == "glass" || type == "refraction" || type == "glossy" ||
-         type == "metallic") &&
+         type == "metallic" || type == "sheen" || type == "diffuse") &&
         port == "roughness") {
         return ViewResponse::ROUGHNESS;
     }
-    throw std::domain_error("view-dependent input " + std::string{type} + "." + std::string{port});
+    return ViewResponse::COUNT;
 }
 
+/**
+ * @brief Select the binding on this edge, independently of the producer's other consumers.
+ * @param type Material closure name.
+ * @param port Input name.
+ * @param source Connected producer.
+ * @return Native slot or COUNT when a pure spatial signal can be sampled.
+ * @throws std::domain_error When genuine path state would be lost during baking.
+ */
+ViewResponse::Slot ViewCompiler::Destination(
+    std::string_view  type,
+    std::string_view  port,
+    const ShaderLink& source) const {
+    const auto slot = SlotFor(type, port);
+    if (slot == ViewResponse::COUNT &&
+        (signals_.empty() || source.second == "generated" || signals_[source.first].hit_ ||
+         !signals_[source.first].live_)) {
+        throw std::domain_error(
+            "view-dependent input " + std::string{type} + "." + std::string{port});
+    }
+    return slot;
 }
 
 /**
@@ -193,11 +226,11 @@ SvmValue ViewCompiler::Scalar(const ShaderLink& link) {
          * Geometry uses named vector sockets. A scalar consumer averages
          * vector components, while a color signal uses linear luminance.
          */
-        const bool vector = link.second == "vector" || link.second == "position" ||
-                            link.second == "location" || link.second == "normal" ||
-                            link.second == "trueNormal" || link.second == "incoming" ||
-                            link.second == "tangent" || link.second == "parametric" ||
-                            link.second == "displacement" || link.second == "uv";
+        const bool vector =
+            link.second == "vector" || link.second == "position" || link.second == "location" ||
+            link.second == "normal" || link.second == "trueNormal" || link.second == "incoming" ||
+            link.second == "tangent" || link.second == "parametric" ||
+            link.second == "displacement" || link.second == "uv" || link.second == "generated";
         const auto weights = vector ? glm::vec3{1.f / 3.f} : glm::vec3{0.2126f, 0.7152f, 0.0722f};
         value              = compiler_.Emit(SvmOp::MULTIPLY, value, weights.x);
         value              = compiler_.Emit(SvmOp::MULTIPLY_ADD, rgb[1], weights.y, value);
@@ -208,31 +241,43 @@ SvmValue ViewCompiler::Scalar(const ShaderLink& link) {
 }
 
 /**
- * @brief Keep UV coordinates live until the ray hit or raster fragment.
- * @param index UV Map producer in dependency order.
+ * @brief Check whether a UV field and a hit signal can be multiplied at the destination.
+ * @param inputs Original expression and its declared operation.
+ * @return True for an unclamped binary product with two connected operands.
+ */
+bool ViewCompiler::SeparableProduct(const Inputs& inputs) {
+    const auto& node = inputs.node_;
+    const auto& type = node.type_;
+    return node.links_.size() == 2 && node.spatial_ && (type == "math" || type == "vectorMath") &&
+           inputs.Property<std::string>("operation", "ADD") == "MULTIPLY" &&
+           !inputs.Property("saturate", false);
+}
+
+/**
+ * @brief Keep the requested coordinate outputs live at the hit or raster fragment.
+ * @param index UV Map or Texture Coordinate producer in dependency order.
  * @throws std::domain_error On an exhausted instruction stream.
  */
 void ViewCompiler::PrimaryUv(std::size_t index) {
     values_[{index, "uv"}] = {
         compiler_.Emit(SvmOp::GEOMETRY, 25.f), compiler_.Emit(SvmOp::GEOMETRY, 26.f), 0.f};
+    if (signals_[index].generated_) {
+        values_[{index, "generated"}] = Generated();
+    }
 }
 
 /**
  * @brief Build a response for each output that depends on a ray.
  * @param index Dense index of the node being visited.
  * @param inputs Resolved uniforms and links into the preceding graph.
- * @param forward True when compiling for rasterization.
  * @param graph Frozen attribute and layer names shared by both compiler passes.
  * @return True if the current node has no fixed UV-space representation.
  * @throws std::domain_error For an unsupported composition or a varying uniform control.
  */
-bool ViewCompiler::Lower(
-    std::size_t          index,
-    const Inputs&        inputs,
-    bool                 forward,
-    const CompiledGraph& graph) {
-    const auto& node = inputs.node_;
-    const auto& type = node.type_;
+bool ViewCompiler::Lower(std::size_t index, const Inputs& inputs, const CompiledGraph& graph) {
+    const bool  forward = forward_;
+    const auto& node    = inputs.node_;
+    const auto& type    = node.type_;
     /*
      * Inspect only links whose producers need the current shading context.
      * The ordinary uniform and texture scheduler handles the remaining nodes.
@@ -240,7 +285,7 @@ bool ViewCompiler::Lower(
     unsigned dynamic = 0;
     for (const auto& [name, source] : node.links_) {
         if (textures_.contains(source) && !(type == "mixSurface" && name == "factor")) {
-            const auto slot = Destination(type, name);
+            const auto slot = Destination(type, name, source);
             if ((source.second == "vector" || source.second == "displacement") &&
                 slot != ViewResponse::BASE && name != "color" && name != "emissionColor") {
                 throw std::domain_error("a vector texture product requires a color destination");
@@ -255,6 +300,37 @@ bool ViewCompiler::Lower(
         }
         return inputs.Scalar(name, fallback);
     };
+    if (dynamic && type == "iesTexture") {
+        /*
+         * A varying gain alone must not turn a constant direction into
+         * an angular lookup. Keep pure UV projections on the bake path.
+         */
+        SvmValue intensity = 100.f;
+        if (node.ies_) {
+            const auto vector = node.links_.find("vector");
+            if (vector != node.links_.end() && Deferred(vector->second)) {
+                intensity = Photometry(*node.ies_, Read(vector->second));
+            } else if (vector != node.links_.end() || node.inputs_.contains("vector")) {
+                intensity = node.ies_->Sample(inputs.Vector("vector", glm::vec3{0}));
+            } else {
+                throw std::domain_error("A mesh IES Texture needs an explicit direction");
+            }
+        }
+        values_[{index, "factor"}].fill(
+            compiler_.Emit(SvmOp::MULTIPLY, intensity, operand("strength", 1.f)));
+        return true;
+    }
+    if (type == "skyTexture") {
+        /*
+         * An unconnected sky reads generated mesh coordinates. Preserve
+         * constant folding and UV baking for explicit nonvarying inputs.
+         */
+        if (!dynamic && (node.inputs_.contains("vector") || node.links_.contains("vector"))) {
+            return false;
+        }
+        values_[{index, "color"}] = SkyTexture(node, forward);
+        return true;
+    }
     if (type == "attribute") {
         Attribute(index, inputs, graph, forward);
         return true;
@@ -335,6 +411,159 @@ bool ViewCompiler::Lower(
         const auto read = [&](float field) { return compiler_.Emit(SvmOp::GEOMETRY, field, slot); };
         values_[{index, "color"}] = {read(21.f), read(22.f), read(23.f)};
         values_[{index, "alpha"}].fill(read(24.f));
+        return true;
+    }
+    if (type == "bevel") {
+        /*
+         * The viewport uses the original world normal, including an explicit
+         * link. Only path transport estimates the same-object neighborhood.
+         * Preserve signed components until the final consuming socket.
+         */
+        const auto  source = node.links_.find("normal");
+        const bool  custom = source != node.links_.end() || node.inputs_.contains("normal");
+        SvmChannels original;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            original[axis] = compiler_.Emit(SvmOp::GEOMETRY, float(3 + axis));
+        }
+        auto target = original;
+        if (custom) {
+            if (source != node.links_.end() && Deferred(source->second)) {
+                target = Read(source->second);
+            } else {
+                const auto value = inputs.Vector("normal", glm::vec3{0});
+                target           = {value.x, value.y, value.z};
+            }
+        }
+        if (!forward) {
+            const auto radius = operand("radius", 0.05f);
+            const auto flags  = kSvmBevel | unsigned(inputs.Property<int>("samples", 4));
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                auto component =
+                    compiler_.Emit(SvmOp::AMBIENT_OCCLUSION, radius, float(flags), float(axis));
+                if (custom) {
+                    /*
+                     * Apply only the neighborhood's deviation from the unmodified
+                     * normal. This preserves an upstream perturbation at zero radius.
+                     */
+                    const auto delta = compiler_.Emit(SvmOp::SUBTRACT, component, original[axis]);
+                    component        = compiler_.Emit(SvmOp::ADD, target[axis], delta);
+                }
+                target[axis] = component;
+            }
+            if (custom) {
+                target = compiler_.Vector("NORMALIZE", target, {}, {}, 0.f);
+            }
+        }
+        values_[{index, "normal"}] = target;
+        return true;
+    }
+    if (type == "raycast") {
+        /*
+         * An omitted origin or direction reads the unperturbed shading point.
+         * Keep explicit zero vectors distinct from these built-in defaults.
+         */
+        const auto vector = [&](std::string_view name, float field) -> SvmChannels {
+            const auto link = node.links_.find(name);
+            if (link != node.links_.end() && Deferred(link->second)) {
+                return Read(link->second);
+            }
+            if (link != node.links_.end() || node.inputs_.contains(name)) {
+                const auto value = inputs.Vector(name, glm::vec3{0});
+                return {value.x, value.y, value.z};
+            }
+            return {
+                compiler_.Emit(SvmOp::GEOMETRY, field),
+                compiler_.Emit(SvmOp::GEOMETRY, field + 1.f),
+                compiler_.Emit(SvmOp::GEOMETRY, field + 2.f)};
+        };
+        const auto              length    = operand("length", 1.f);
+        const auto              position  = vector("position", 0.f);
+        auto                    direction = vector("direction", 3.f);
+        std::optional<unsigned> depth;
+        if (forward) {
+            /*
+             * Screen tracing measures actual world distance. Geometry
+             * traversal instead preserves the supplied parametric scale.
+             */
+            direction = compiler_.Vector("NORMALIZE", direction, {}, {}, 0.f);
+            depth     = RaycastIndex();
+        }
+        const bool local = inputs.Property<bool>("onlyLocal", false);
+        const auto query = [&](unsigned field) {
+            return compiler_.Raycast(position, direction, length, field, local, depth);
+        };
+        /*
+         * All outputs are virtual until liveness analysis. Position uses
+         * the same hit flag and distance as downstream scalar expressions.
+         */
+        const auto hit      = query(0);
+        const auto distance = query(2);
+        values_[{index, "isHit"}].fill(hit);
+        values_[{index, "selfHit"}].fill(query(1));
+        values_[{index, "hitDistance"}].fill(distance);
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            const auto coordinate =
+                compiler_.Emit(SvmOp::MULTIPLY_ADD, direction[axis], distance, position[axis]);
+            values_[{index, "hitPosition"}][axis] =
+                compiler_.Emit(SvmOp::MULTIPLY, coordinate, hit);
+            values_[{index, "hitNormal"}][axis] = query(3 + axis);
+        }
+        return true;
+    }
+    if (type == "ambientOcclusion") {
+        /*
+         * Normal and tint can each come from a previous spatial expression,
+         * an image view or an ordinary literal. Keep the visibility result
+         * in a single virtual register shared by both output sockets.
+         */
+        const auto channels = [&](std::string_view name, glm::vec3 fallback) -> SvmChannels {
+            const auto source = node.links_.find(name);
+            if (source != node.links_.end() && Deferred(source->second)) {
+                return Read(source->second);
+            }
+            const auto value = inputs.Vector(name, fallback);
+            return {value.x, value.y, value.z};
+        };
+        const auto samples = inputs.Property<int>("samples", 16);
+        const auto flags   = samples | (inputs.Property<bool>("inside", false) ? 256 : 0) |
+                           (inputs.Property<bool>("onlyLocal", false) ? 512 : 0);
+        SvmValue axis = forward ? 0.f : -1.f;
+        if (node.inputs_.contains("normal") || node.links_.contains("normal")) {
+            const auto normal = channels("normal", glm::vec3{0});
+            axis              = compiler_.Emit(SvmOp::PACK_NORMAL, normal[0], normal[1], normal[2]);
+        }
+        auto     distance = operand("distance", 1.f);
+        SvmValue visibility;
+        if (forward) {
+            /*
+             * Four radial searches share the requested sample budget. Store
+             * the slice count and inside flag above the two nine-bit normal
+             * coordinates so the complete word remains exact in a float.
+             */
+            const unsigned steps   = (samples + 3) / 4;
+            const unsigned options = (steps - 1) | ((flags & 256) ? 32u : 0u);
+            const auto     code    = compiler_.Emit(SvmOp::ADD, axis, float(options << 18));
+            visibility =
+                compiler_.Emit(SvmOp::AMBIENT_OCCLUSION, ImageIndex(nullptr), distance, code, true);
+        } else {
+            /*
+             * A connected expression evaluating to zero means an empty
+             * interval. Only a literal zero opts into the scene's default.
+             */
+            if (!node.links_.contains("distance") && std::get<float>(distance) == 0.f) {
+                distance =
+                    compiler_.Emit(SvmOp::OBJECT_INPUT, float(ObjectField::OCCLUSION_DISTANCE));
+            }
+            visibility = compiler_.Emit(SvmOp::AMBIENT_OCCLUSION, distance, float(flags), axis);
+        }
+        values_[{index, "ao"}].fill(visibility);
+        if (node.needs_color_) {
+            auto tint = channels("color", glm::vec3{1});
+            for (auto& component : tint) {
+                component = compiler_.Emit(SvmOp::MULTIPLY, component, visibility);
+            }
+            values_[{index, "color"}] = tint;
+        }
         return true;
     }
     if (type == "wireframe") {
@@ -500,17 +729,14 @@ bool ViewCompiler::Lower(
      * Defer any operator reached by a varying socket. Endpoints are compact
      * only when the factor is the sole varying input of an affine mapping.
      */
-    if (!dynamic) {
+    if (!dynamic && !((type == "checker" || type == "gradient") && node.spatial_)) {
         return false;
     }
     /*
      * Products separate exactly across UV and ray domains. Keep one texture
      * in the ordinary material slot so camera motion never invalidates it.
      */
-    if (dynamic == 1 && node.links_.size() == 2 && node.spatial_ &&
-        (type == "math" || type == "vectorMath") &&
-        inputs.Property<std::string>("operation", "ADD") == "MULTIPLY" &&
-        !inputs.Property("saturate", false)) {
+    if (dynamic == 1 && SeparableProduct(inputs)) {
         const bool  vector  = type == "vectorMath";
         const auto& a       = node.links_.at(vector ? "vector" : "value");
         const auto& b       = node.links_.at(vector ? "vectorB" : "b");
@@ -587,8 +813,12 @@ bool ViewCompiler::Lower(
         return true;
     }
     for (const auto& [name, source] : node.links_) {
-        if (Deferred(source)) {
-            (void)Destination(type, name);
+        /*
+         * Normal links have their own signed RGB terminal in Bind and
+         * therefore do not require a scalar or color multiplier slot.
+         */
+        if (name != "normal" && Deferred(source)) {
+            (void)Destination(type, name, source);
         }
     }
     return false;
@@ -677,19 +907,66 @@ std::shared_ptr<const ViewResponse> ViewCompiler::Bind(ShaderNode& node) {
         node.links_.erase(strength);
     }
 
+    /*
+     * Both roughness sockets consume a single vector terminal. Resolve
+     * them together before iterating the map so connection order cannot
+     * overwrite a channel. Keep a uniform or sampled specular input in
+     * its original slot, multiplying it by one at the hit.
+     */
+    if (const auto diffuse = node.links_.find("diffuseRoughness");
+        node.type_ == "principled" && diffuse != node.links_.end() && Deferred(diffuse->second)) {
+        if (!response) {
+            response = std::make_shared<ViewResponse>();
+        }
+        SvmChannels gains{1.f, Scalar(diffuse->second), 1.f};
+        if (const auto specular = node.links_.find("roughness");
+            specular != node.links_.end() && Deferred(specular->second)) {
+            gains[0] = Scalar(specular->second);
+            node.inputs_.insert_or_assign(specular->first, 1.f);
+            node.links_.erase(specular);
+        }
+        response->terms_[ViewResponse::ROUGHNESS][0] = {
+            float(compiler_.Terminal(gains)), 0, 0, ViewResponse::kProgram};
+        response->paired_roughness_ = true;
+        node.inputs_.insert_or_assign(diffuse->first, 1.f);
+        node.links_.erase(diffuse);
+    }
+
     for (auto it = node.links_.begin(); it != node.links_.end();) {
         const auto& source = it->second;
         if (!Deferred(source)) {
             ++it;
             continue;
         }
+        if (it->first == "normal") {
+            /*
+             * A signed world-space normal cannot be expressed by a scalar
+             * material multiplier. Keep its terminal independent of the
+             * color, radiance, roughness and metalness slots.
+             */
+            if (!response) {
+                response = std::make_shared<ViewResponse>();
+            }
+            response->normal_root_ = compiler_.Terminal(Read(source));
+            it                     = node.links_.erase(it);
+            continue;
+        }
+        const auto slot = Destination(node.type_, it->first, source);
+        if (slot == ViewResponse::COUNT) {
+            ++it;
+            continue;
+        }
         if (!response) {
             response = std::make_shared<ViewResponse>();
         }
-        const auto slot      = Destination(node.type_, it->first);
         const bool intensity = it->first == "strength" || it->first == "emissionStrength";
+        /*
+         * Portals have no scalar BRDF parameters. Reuse those records for
+         * complete signed vector programs, without a luminance conversion.
+         */
+        const bool vector = node.type_ == "rayPortal" && slot != ViewResponse::BASE;
         const bool tint =
-            slot == ViewResponse::BASE || (slot == ViewResponse::EMISSION && !intensity);
+            vector || slot == ViewResponse::BASE || (slot == ViewResponse::EMISSION && !intensity);
         auto& term = response->terms_[slot];
         if (const auto compact = terms_.find(source); compact != terms_.end()) {
             term = compact->second;
@@ -715,7 +992,9 @@ std::shared_ptr<const ViewResponse> ViewCompiler::Bind(ShaderNode& node) {
             ++it;
             continue;
         }
-        if (tint) {
+        if (vector) {
+            node.inputs_.insert_or_assign(it->first, glm::vec3{1.f});
+        } else if (tint) {
             node.inputs_.insert_or_assign(it->first, Color{1, 1, 1});
         } else {
             node.inputs_.insert_or_assign(it->first, 1.f);

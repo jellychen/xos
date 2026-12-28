@@ -26,6 +26,7 @@ A render patch with independently indexed seam and pole attributes.
 | `MeshStatus` | `BUDGET` | Refinement would exceed the configured limits. |
 | `MeshStatus` | `PRECISION` | Float positions cannot preserve the requested accuracy. |
 | `MeshStatus` | `TOPOLOGY` | Invalid incidence or winding would be published. |
+| `MeshStatus` | `CANCELLED` | Pending buffers were discarded at a cooperative stop. |
 | `RenderMesh` | `MeshStatus status_ = MeshStatus::INVALID_INPUT` | Completion status and origin of the local float position buffer. |
 | `RenderMesh` | `glm::dvec3 origin_{}` |  |
 | `RenderMesh` | `std::vector<glm::vec3> positions_, normals_` | Parallel GPU streams of positions, unit normals and normalized UVs. |
@@ -37,15 +38,15 @@ A render patch with independently indexed seam and pole attributes.
 
 ## 函数索引
 
-- [`operator bool`](#h88)
+- [`operator bool`](#h92)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h88"></a>
+<a id="h92"></a>
 
 ### `XOS::TS::Solid::RenderMesh::operator bool`
 
-头文件接口 · [render-mesh.h L88](../../../solid/tessellation/render-mesh.h#L88)
+头文件接口 · [render-mesh.h L92](../../../solid/tessellation/render-mesh.h#L92)
 
 ```cpp
 [[nodiscard]] explicit operator bool() const noexcept;

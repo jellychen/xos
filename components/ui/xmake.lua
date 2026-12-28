@@ -33,6 +33,7 @@ local x = "x/"
 local views = {
     activity_indicator = {{basic .. "activity-indicator"}},
     alert = {{x .. "alert"}, {"button", "dialog", "scroll_view", "svg"}},
+    breadcrumb = {{basic .. "breadcrumb"}, {"button", "menu_window"}},
     button = {{basic .. "button", x .. "window-controls"}, {"label"}},
     calendar = {{extension .. "calendar", extension .. "civil-date"}, {"label"}},
     canvas = {{basic .. "canvas"}},
@@ -55,19 +56,23 @@ local views = {
     divider = {{basic .. "divider"}},
     double_spin_box = {{basic .. "double-spin-box"}, {"spin_box"}},
     file_picker = {{x .. "file-picker-window", x .. "file-picker-options",
-        x .. "file-picker-model", x .. "file-picker-row", x .. "file-picker-design"},
+        x .. "file-picker-model", x .. "file-picker-art", x .. "file-picker-row", x .. "file-picker-design"},
         {"button", "check_box", "combo_box", "dialog", "image", "list_view", "scroll_view", "svg", "text_field"}},
     gif = {{basic .. "gif"}},
     image = {{basic .. "image"}},
     label = {{basic .. "label"}},
-    list_view = {{container .. "list-view", container .. "list-view-accessibility"}, {"scroll_bar"}},
+    grid_view = {{container .. "grid-view"}, {"list_view", "label"}},
+    list_view = {{container .. "list-model", container .. "list-view", container .. "list-view-accessibility"}, {"scroll_bar"}},
     lottie = {{extension .. "lottie", extension .. "lottie-animation"}},
     markdown_editor = {{extension .. "markdown-editor"}, {"markdown_view", "sublime_editor"}},
     markdown_view = {{extension .. "markdown-view", extension .. "markdown-parser"}, {"rich_text"}},
+    menu_bar = {{}, {"button", "menu_window"}},
+    tool_bar = {{}, {"button", "menu_window"}},
     menu_window = {{x .. "menu-window", x .. "menu-item", x .. "menu-style"},
         {"label", "popup", "scroll_view"}},
-    message_box = {{x .. "message-box", x .. "message-box-options"}, {"button", "dialog"}},
+    message_box = {{x .. "message-box", x .. "message-box-options"}, {"button", "dialog", "scroll_view"}},
     nerion_view = {{extension .. "nerion-view"}},
+    notification = {{x .. "notification"}, {"toast"}},
     popup = {{x .. "popup"}},
     progress_bar = {{basic .. "progress-bar"}},
     radio_button = {{basic .. "radio-button"}, {"check_box"}},
@@ -75,6 +80,7 @@ local views = {
     rich_text = {{extension .. "rich-text", extension .. "rich-text-layout"}},
     scroll_bar = {{basic .. "scroll-bar"}},
     scroll_view = {{container .. "scroll-view"}, {"scroll_bar"}},
+    segmented_control = {{basic .. "segmented-control"}, {"button"}},
     slider = {{basic .. "slider"}, {"progress_bar"}},
     spin_box = {{basic .. "spin-box", basic .. "spin-box-editor", basic .. "decimal-units"},
         {"text_field"}},
@@ -85,10 +91,14 @@ local views = {
         extension .. "cpp-syntax"}, {"text_field"}},
     svg = {{basic .. "svg"}},
     switch = {{basic .. "switch"}, {"check_box"}},
+    table_view = {{container .. "table-view", container .. "table-paint", container .. "table-input",
+        container .. "table-edit"}, {"label", "text_field", "scroll_bar"}},
     tab_page = {{container .. "tab-page"}},
     tab_view = {{container .. "tab-view"}, {"button", "tab_page"}},
+    toast = {{x .. "toast", x .. "toast-art"}, {"button", "svg", "progress_bar"}},
     text_field = {{basic .. "text-field", basic .. "text-block-layout", basic .. "text-block-preedit",
         basic .. "text-word-navigation"}, {"scroll_bar"}},
+    tree_table_view = {{container .. "tree-table-view"}, {"table_view", "tree_view"}},
     tree_view = {{container .. "tree-view", container .. "tree-model", container .. "tree-visibility",
         container .. "tree-transaction", container .. "tree-selection"}, {"label", "list_view"}},
     video_view = {{basic .. "video-view", basic .. "video-playback-status"}},
@@ -201,7 +211,8 @@ rule_end()
 
 target("ui")
     add_rules("xos.ui.sdk")
-    add_installfiles("README.md", "component-api.md", "commercial-checks.md", "developer-tools.md", "optimization.md",
+    add_installfiles("README.md", "component-api.md", "commercial-checks.md", "product-goals.md",
+        "developer-tools.md", "optimization.md",
         {prefixdir = "share/nxr-ui/docs"})
     add_installfiles("tools/(skia/README.md)", "tools/(skia/windows-d3d12.gn)", "tools/(skia/m159-msvc-14.33.patch)",
         {prefixdir = "share/nxr-ui/docs/tools"})
@@ -319,10 +330,10 @@ target("ui")
     end
 
     add_files("backend/*.cc", "builder/*.cc|rich-text-xml.cc", "builder/xml/*.cc", "intl/*.cc", "view/animation/*.cc",
-        "view/attr/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/base/*.cc",
+        "view/attr/*.cc", "view/model/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/base/*.cc",
         "view/controller/container/sliding-pane.cc")
     add_headerfiles("(ui.h)", "(backend/*.h)", "(builder/*.h)", "(intl/*.h)", "(view/animation/*.h)",
-        "(view/attr/*.h)", "(renderer/*.h)", "(renderer/text/*.h)", "(renderer/tile/*.h)", "(view/views.h)", "(view/base/*.h)",
+        "(view/attr/*.h)", "(view/model/*.h)", "(renderer/*.h)", "(renderer/text/*.h)", "(renderer/tile/*.h)", "(view/views.h)", "(view/base/*.h)",
         "(view/controller/container/sliding-pane.h)",
         {prefixdir = "ui"})
     if enabled.video_view then
@@ -336,6 +347,19 @@ target("ui")
         if os.isfile(path.join(os.scriptdir(), stem .. ".h")) then
             add_headerfiles("(" .. stem .. ".h)", {prefixdir = "ui"})
         end
+    end
+    if enabled.tool_bar or enabled.menu_bar then
+        add_files("view/controller/basic/command-bar.cc")
+        add_headerfiles("(view/controller/basic/command-bar.h)", {prefixdir = "ui"})
+    end
+    if enabled.segmented_control or enabled.breadcrumb then
+        add_headerfiles("(view/controller/basic/choice-items.h)", {prefixdir = "ui"})
+    end
+    if enabled.message_box or enabled.alert then
+        add_headerfiles("(view/x/dialog-panel.h)", {prefixdir = "ui"})
+    end
+    if enabled.dialog or enabled.toast then
+        add_headerfiles("(view/x/dialog-theme.h)", {prefixdir = "ui"})
     end
     if enabled.rich_editor or enabled.rich_text then
         add_files("view/controller/ext/rich-delta.cc", "view/controller/ext/rich-line-style.cc",
@@ -392,6 +416,9 @@ target("ui")
         end
         add_frameworks("AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "CoreVideo",
             "Foundation", "ImageIO", "IOSurface", "Metal", "QuartzCore", {public = true})
+        if enabled.notification then
+            add_frameworks("UserNotifications", {public = true})
+        end
         if enabled.web_view then
             add_files("backend/platform/macos/appkit-web-*.mm")
             add_frameworks("WebKit", {public = true})
@@ -422,6 +449,9 @@ target("ui")
         end
         add_syslinks("user32", "gdi32", "shcore", "imm32", "dxgi", "dwrite", "ole32", "windowscodecs",
             "oleaut32", "uiautomationcore", "opengl32", "dcomp", "dwmapi", "shell32", "advapi32", {public = true})
+        if enabled.notification then
+            add_syslinks("windowsapp", {public = true})
+        end
         if enabled.file_picker then
             add_syslinks("uuid", {public = true})
         end

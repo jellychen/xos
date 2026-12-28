@@ -1,0 +1,10 @@
+{
+  "count": 100000,
+  "fields_per_case": 93,
+  "input": "95565b85cb6d2d2dbdd012519d86954d6f94726e83090ee112041f9b799155f7",
+  "polls_per_case": 12,
+  "reference": "53cba78b8fe8e184d6d822fe4726a368e2e8b8ec7c6352b7c51aa3d8437995f3",
+  "serial": "53cba78b8fe8e184d6d822fe4726a368e2e8b8ec7c6352b7c51aa3d8437995f3",
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "tbb": "53cba78b8fe8e184d6d822fe4726a368e2e8b8ec7c6352b7c51aa3d8437995f3"
+}

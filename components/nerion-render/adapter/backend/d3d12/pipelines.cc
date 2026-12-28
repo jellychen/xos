@@ -3,7 +3,9 @@
  * @brief Material-independent Direct3D 12 pipeline creation and shader bytecode reuse.
  */
 
+#include "shader/closure-occlusion.h"
 #include "shader/closure-program.h"
+#include "shader/closure-raycast.h"
 #include "shader/pbr-shading.h"
 #include "shader/postprocess/post-noise-shading.h"
 #include "shader/punctual-light-shading.h"
@@ -626,7 +628,10 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
                      * recompiling the shader or selecting a different pipeline.
                      */
                     AppendRectArea(source);
-                    source.append(kClosureProgram);
+                    source.append(kClosureBindings)
+                        .append(kClosureOcclusion)
+                        .append(kClosureRaycast)
+                        .append(kClosureProgram);
                 }
                 source.append(kD3D12PbrEnvironmentAlbedo).append(kLitShader);
             }

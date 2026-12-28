@@ -13,15 +13,15 @@
       "tested": 100000
     },
     "bulge_arc": {
-      "bit_equal": 89491,
+      "bit_equal": 100000,
       "errors": 0,
-      "max_scaled": 5.684341886080802e-14,
+      "max_scaled": 0.0,
       "tested": 100000
     },
     "bulged_edge_points": {
-      "bit_equal": 95577,
+      "bit_equal": 100000,
       "errors": 0,
-      "max_scaled": 4.684782229947029e-13,
+      "max_scaled": 0.0,
       "tested": 100000
     },
     "collapsed_coordinate": {
@@ -127,6 +127,6 @@
     "points": 91934
   },
   "input_sha256": "d425614d72d05a24cf72e8b851b527275663e746094b5b146cdc79cca4dc07f0",
-  "native_sha256": "6f8cf02d0db23441739ebe5fa8b7919008319a87a791739d6eb8e8a163ca0592",
+  "native_sha256": "cb74c8c5d721bd03c79bafc294dfa86ff72e71deff167cbe67bf42a290240e22",
   "seed": 621779
 }

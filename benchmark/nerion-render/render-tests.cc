@@ -12,17 +12,18 @@
 #include "../../components/nerion-render/adapter/pipeline-lru.h"
 #include "../../components/nerion-render/tracer/pipeline-cache.h"
 #include "../../components/nerion-render/tracer/mesh-topology.h"
+#include "../../components/nerion-render/svm/compiler.h"
 #include "../../components/nerion-render/svm/geometry-fields.h"
 #include "../../components/nerion-render/svm/object-binding.h"
 #include "../../components/nerion-render/svm/program-key.h"
 #include "../../components/nerion-render/scene/image-sampler.h"
 #include "../../components/nerion-render/tracer/trace-bsdf.h"
+#include "../../components/nerion-render/tracer/trace-closure-scratch.h"
 #include "../../components/nerion-render/tracer/trace-device-scene.h"
 #include "../../components/nerion-render/tracer/trace-emitters.h"
 #include "../../components/nerion-render/svm/closure-set.h"
 #include "../../components/nerion-render/svm/conductor.h"
 #include "../../components/nerion-render/svm/forward/closure-lookup.h"
-#include <glm/gtc/packing.hpp>
 #if defined(NXR_RENDER_HAS_D3D12)
 #include "../../components/nerion-render/adapter/backend/d3d12/lit-material.h"
 #include "../../components/nerion-render/svm/opcode.h"
@@ -30,7 +31,25 @@
 #endif
 #include "forward-ggx.h"
 #include "operators.h"
+#include "dawn-light-tests.h"
 #include "node-audit.h"
+#include "pattern-cases.h"
+#include "reflected-image-tests.h"
+#include "shared-signal-tests.h"
+#include "volume-tests.h"
+#include "scatter-tests.h"
+#include "ao-tests.h"
+#include "bevel-tests.h"
+#include "graph-fuzz.h"
+#include "texture-gallery.h"
+#include "fiber-gallery.h"
+#include "raycast-tests.h"
+#include "portal-grid.h"
+#include "portal-tests.h"
+#include "sky-tests.h"
+#include "trace-edit-tests.h"
+#include "trace-signal-tests.h"
+#include "adjustment-tests.h"
 #include "reference/render.h"
 #include "reference/packet.h"
 #include "../../common/files/temporary-directory.h"
@@ -43,11 +62,13 @@
 #include <cmath>
 #include <complex>
 #include <atomic>
+#include <functional>
 #include <future>
 #include <filesystem>
 #include <fstream>
 #include <latch>
 #include <chrono>
+#include <charconv>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -65,6 +86,37 @@ void Check(bool condition, std::string_view message) {
     if (!condition) {
         throw std::runtime_error(std::string{message});
     }
+}
+
+/**
+ * @brief Compile a wide fan-out without changing the reduction order or duplicating producers.
+ * @throws std::runtime_error If scheduling loses a live output or changes the layout after an edit.
+ */
+void CheckWideProgram() {
+    const auto compile = [](float scale) {
+        Detail::SvmCompiler              compiler;
+        const auto                       base = compiler.Emit(Detail::SvmOp::LIGHT_PATH, 8.f);
+        std::array<Detail::SvmValue, 48> terms;
+        for (unsigned i = 0; i < terms.size(); ++i) {
+            terms[i] =
+                compiler.Emit(Detail::SvmOp::MULTIPLY, base, static_cast<float>(i + 1) * scale);
+        }
+        auto sum = terms.front();
+        for (unsigned i = 1; i < terms.size(); ++i) {
+            sum = compiler.Emit(Detail::SvmOp::ADD, terms[i], sum);
+        }
+        return compiler.Finish(compiler.Terminal({sum, base, terms.front()}));
+    };
+    const auto first  = compile(1.f / 128.f);
+    const auto second = compile(1.f / 64.f);
+    Check(
+        first->Rows().size() == 97 &&
+            first->Evaluate(2.f, 1.f, true) == glm::vec3{18.375f, 2.f, 0.015625f},
+        "wide arithmetic schedule lost a shared input");
+    Check(
+        first->Layout() == second->Layout() &&
+            second->Evaluate(2.f, 1.f, true) == glm::vec3{36.75f, 2.f, 0.03125f},
+        "wide arithmetic schedule depends on uniforms");
 }
 
 /**
@@ -534,6 +586,50 @@ void CheckFalloffBindings() {
 }
 
 /**
+ * @brief Keep planar emitters visible and restore light sampling after receiver edits.
+ * @throws std::runtime_error For a lost emission term or an invalid selection table.
+ */
+void CheckPlanarEmitters() {
+    /*
+     * Compare a camera hit on a texture with the direct-light distribution.
+     * The second quad shares the emitter plane until moved by one float step.
+     */
+    Scene       scene;
+    ShaderGraph graph;
+    const auto  panel    = std::make_shared<PlaneGeometry>(2, 2);
+    const auto  red      = Texture::FromRgba16f({1, 1}, {0x4000, 0, 0, 0x3c00});
+    const auto  emitter  = scene.CreateChild<Mesh>(panel, graph.Emission(graph.ImageTexture(red)));
+    const auto  receiver = scene.CreateChild<Mesh>(panel, graph.Principled(Color{1, 1, 1}));
+    emitter->position_.Set(0, 0, 1);
+    receiver->position_.Set(2, 0, 1);
+    OrthographicCamera camera{-1, 3, 1, -1, 0.1f, 10};
+    camera.position_.Set(0, 0, 4);
+    auto renderer = Host();
+    renderer.SetSize(8, 4);
+    renderer.SetSampling(1, 0);
+    const auto available = [&] {
+        auto capture = Detail::CaptureTraceScene(scene, camera, renderer.options_);
+        Detail::PrepareTraceGeometry(capture, {});
+        return Detail::TraceEmitters{capture, {}}.Available();
+    };
+    Check(!available(), "Coplanar emitters consumed direct light samples");
+    const auto frame = renderer.Render(scene, camera);
+    Check(frame && frame.linear_pixels_.at(10).r_ == 2.f, "Planar camera emission was culled");
+
+    /*
+     * Test both directions of the edit. A volume can sample light away
+     * from its boundary even if all surface triangles share one plane.
+     */
+    receiver->position_.Set(2, 0, std::nextafter(1.f, 2.f));
+    Check(available(), "A nonzero receiver separation was lost");
+    receiver->position_.Set(2, 0, 1);
+    Check(!available(), "Planar emitter distribution survived a receiver edit");
+    ShaderGraph medium;
+    receiver->SetMaterial(medium.VolumeScatter(Color{1, 1, 1}, 0.5f));
+    Check(available(), "A scattering medium lost its emitter sampling table");
+}
+
+/**
  * @brief Check both directions of MIS against analytic triangle densities.
  * @throws std::runtime_error For biased spherical samples or inconsistent PDFs.
  */
@@ -930,7 +1026,7 @@ void CheckLightPath(TraceBackend backend, const std::filesystem::path& executabl
     panel->rotation_.Set(0, 0, 0);
     panel->position_.Set(0.09375f, 0, 0);
     panel->SetMaterial(graph.Emission(output));
-    const auto clear = graph.Compile(graph.Add(NodeKind::TRANSPARENT));
+    const auto clear = graph.Transparent();
     const auto pane  = scene.CreateChild<Mesh>(plane, clear);
     pane->position_.Set(0.03125f, 0, 2);
     verify(camera, "Light Path transparent", {1, 16, 4});
@@ -1493,11 +1589,186 @@ void CheckMetallicEdits(DrawFrame render, BuildCount builds, bool realtime) {
 }
 
 /**
- * @brief Integrate continuous Toon cones under an unoccluded unit environment.
+ * @brief Integrate both single-scatter lobes independently in visible-slope coordinates.
+ * @param roughness Perceptual width of the distribution.
+ * @param eta Transmitted IOR divided by incident IOR.
+ * @param gaussian Select normally distributed slopes instead of GGX slopes.
+ * @return Unit-tint directional albedo at normal incidence.
+ */
+double GlassAlbedo(double roughness, double eta, bool gaussian) {
+    const double alpha = roughness * roughness;
+    /*
+     * At normal incidence all slopes are visible and the azimuth drops out.
+     * Use the analytic Smith integral even for Beckmann, whose runtime
+     * approximation should agree within the finite path-sampling error.
+     */
+    const auto masking = [=](double cosine) {
+        if (cosine <= 0) {
+            return 0.0;
+        }
+        if (cosine >= 1) {
+            return 1.0;
+        }
+        const double slope = alpha * std::sqrt(1 - cosine * cosine) / cosine;
+        if (!gaussian) {
+            return 2 / (1 + std::hypot(1.0, slope));
+        }
+        const double a = 1 / slope;
+        return 2 / (1 + std::erf(a) + std::exp(-a * a) / (std::sqrt(std::numbers::pi) * a));
+    };
+    constexpr unsigned kSteps   = 32768;
+    double             integral = 0;
+    for (unsigned i = 0; i < kSteps; ++i) {
+        const double u         = (i + 0.5) / kSteps;
+        const double r2        = alpha * alpha * (gaussian ? -std::log1p(-u) : u / (1 - u));
+        const double ci        = 1 / std::sqrt(1 + r2);
+        const double sin2      = 1 - ci * ci;
+        const double reflected = masking(1 - 2 * sin2);
+        if (sin2 >= eta * eta) {
+            integral += reflected;
+            continue;
+        }
+        const double ct      = std::sqrt(1 - sin2 / (eta * eta));
+        const double rs      = (ci - eta * ct) / (ci + eta * ct);
+        const double rp      = (eta * ci - ct) / (eta * ci + ct);
+        const double fresnel = 0.5 * (rs * rs + rp * rp);
+        integral += std::lerp(masking(ci * ct + sin2 / eta), reflected, fresnel);
+    }
+    return integral / kSteps;
+}
+
+/**
+ * @brief Measure total directional response to an unobstructed uniform sky.
+ * @param backend Required native integrator. Substitution fails the test.
+ * @param materials Two Toon caps and four fiber snapshots at known roughness values.
+ * @throws std::runtime_error On an incorrect integral, invalid frame or device change.
+ */
+void CheckSurfaceEnergy(TraceBackend backend, const std::array<MeshMaterial, 6>& materials) {
+    /*
+     * A white equirectangular emitter covers the hemisphere. The same
+     * orthographic camera samples every material at normal incidence.
+     */
+    Scene                      scene;
+    const std::array<float, 6> white{1, 1, 1, 1, 1, 1};
+    scene.environment_ = Environment::FromEquirectangular({2, 1}, white);
+    Check(
+        scene.environment_->UniformRadiance() == glm::vec3{1},
+        "Repeated sky texels activated directional importance sampling");
+    const auto mesh =
+        scene.CreateChild<Mesh>(std::make_shared<PlaneGeometry>(8, 8), materials.front());
+    OrthographicCamera camera{-1, 1, 1, -1};
+    camera.position_.Set(0, 0, 3);
+    auto renderer              = Host();
+    renderer.options_.backend_ = backend;
+    renderer.SetSize(16, 16);
+    renderer.SetSampling(128, 1);
+    /*
+     * The first two frames check cap normalization. Microfiber must
+     * integrate to the fitted directional reflectance at the pole.
+     * For velvet with sigma one, substituting t=(1+cos)/(1-cos)
+     * reduces the integral to exp(-t) min(1, 2(t-1)/(t+1)) on [1,inf).
+     */
+    constexpr auto   kPi   = std::numbers::pi_v<float>;
+    const auto       angle = kPi / 8.f;
+    const std::array energies{
+        1.f,
+        (1.f - (std::sin(2 * angle) - std::sin(angle)) / angle) / (1.f - std::cos(2 * angle)),
+        0.34187f,
+        0.195363716f,
+        0.018645f,
+        0.f};
+    constexpr std::array labels{
+        "Toon", "Toon", "Microfiber", "Ashikhmin", "Fiber midpoint", "Fiber zero"};
+    for (std::size_t i = 0; i < materials.size(); ++i) {
+        const auto& material = materials[i];
+        const auto  expected = energies[i];
+        mesh->SetMaterial(material);
+        const auto frame = renderer.Render(scene, camera);
+        Check(bool(frame), frame.error_);
+        Check(
+            frame.backend_ == backend && frame.gpu_integration_ == (backend != TraceBackend::CPU) &&
+                frame.linear_pixels_.size() == 256,
+            "Unexpected surface integration device");
+        glm::dvec3 sum{};
+        for (const auto& pixel : frame.linear_pixels_) {
+            sum += glm::dvec3{pixel.r_, pixel.g_, pixel.b_};
+        }
+        const auto mean = sum / 256.0;
+        std::cout << labels[i] << " unit sky device " << int(backend) << " expected " << expected
+                  << " mean " << mean.x << '\n';
+        Check(
+            glm::all(glm::lessThan(
+                glm::abs(mean - double(expected)),
+                glm::dvec3{
+                    i < 2    ? 0.012
+                    : i == 3 ? 0.006
+                             : 0.0005})),
+            "Surface environment integral mismatch");
+    }
+
+    /*
+     * The sky is sampled exclusively by secondary rays. An incorrect
+     * Fresnel split or a missing refractive lobe changes the measured mean.
+     */
+    ShaderGraph glass;
+    const auto  path  = glass.LightPath();
+    const auto  index = glass.Multiply(path, 1.5f);
+    const auto  pane  = glass.GlassNode({0.8f, 0.5f, 0.25f}, glass.Multiply(path, 0.72f), index);
+    for (const bool gaussian : {false, true}) {
+        const std::string distribution = gaussian ? "BECKMANN" : "GGX";
+        glass.SetProperty(pane, "distribution", distribution);
+        for (const float eta : {1.5f, 1.f / 1.5f, 1.f}) {
+            glass.Set(index, "b", eta);
+            mesh->SetMaterial(glass.Compile(pane));
+            const auto frame = renderer.Render(scene, camera);
+            Check(bool(frame), frame.error_);
+            Check(
+                frame.backend_ == backend &&
+                    frame.gpu_integration_ == (backend != TraceBackend::CPU) &&
+                    frame.linear_pixels_.size() == 256,
+                "Unexpected glass integration device");
+            glm::dvec3 sum{};
+            for (const auto& pixel : frame.linear_pixels_) {
+                sum += glm::dvec3{pixel.r_, pixel.g_, pixel.b_};
+            }
+            const auto   measured = sum / (256.0 * glm::dvec3{0.8, 0.5, 0.25});
+            const double expected = GlassAlbedo(0.72f, eta, gaussian);
+            std::cout << "Glass " << distribution << " ior " << eta << " sky device "
+                      << int(backend) << " expected " << expected << " mean " << measured.x << '\n';
+            Check(
+                glm::all(glm::lessThan(
+                    glm::abs(measured - expected), glm::dvec3{eta == 1.f ? 1.e-5 : 0.006})),
+                "Glass environment integral mismatch");
+        }
+    }
+    /*
+     * Unit IOR leaves the tint as the entire throughput. Negative values
+     * must stop at zero, while a channel above one must remain unclipped.
+     */
+    const auto signedColor = glass.Rgb(glass.Multiply(path, -0.25f), 0.5f, 1.25f);
+    glass.Connect(signedColor, pane, "color");
+    mesh->SetMaterial(glass.Compile(pane));
+    const auto signedFrame = renderer.Render(scene, camera);
+    Check(
+        signedFrame && signedFrame.backend_ == backend && signedFrame.linear_pixels_.size() == 256,
+        "Missing connected glass tint");
+    const auto& firstTint = signedFrame.linear_pixels_.front();
+    std::cout << "Glass tint device " << int(backend) << " RGB " << firstTint.r_ << " "
+              << firstTint.g_ << " " << firstTint.b_ << '\n';
+    for (const auto& pixel : signedFrame.linear_pixels_) {
+        Check(
+            pixel.r_ == 0.f && std::abs(pixel.g_ - 0.5f) < 1.e-5f &&
+                std::abs(pixel.b_ - 1.25f) < 1.e-5f,
+            "Connected glass tint lost its signed or HDR boundary");
+    }
+}
+
+/**
+ * @brief Validate the Toon and Sheen samplers and their runtime material snapshots.
  * @param backend Required path integrator, with no device fallback.
  * @throws std::runtime_error For an incorrect density, axis, throughput or material snapshot.
  */
-void CheckToonSampling(TraceBackend backend) {
+void CheckSurfaceSampling(TraceBackend backend) {
     ShaderGraph graph;
     Reject([&] { (void)graph.ToonNode(1.f, 0.5f, 0.f, "INVALID"); });
     const auto core = graph.ToonNode({1, 1, 1}, 0.25f);
@@ -1542,43 +1813,27 @@ void CheckToonSampling(TraceBackend backend) {
     }
 
     /*
-     * Integrating the linear fade against sin(theta) gives the mean
-     * throughput below. A cosine PDF or a second cosine factor changes
-     * both measurements. The light sampler also participates through MIS.
+     * Freeze both responses at the same graph identity. Replacing the
+     * distribution must update path samples while preserving forward tint.
      */
-    Scene                      scene;
-    const std::array<float, 6> white{1, 1, 1, 1, 1, 1};
-    scene.environment_      = Environment::FromEquirectangular({2, 1}, white);
-    const auto         mesh = scene.CreateChild<Mesh>(std::make_shared<PlaneGeometry>(8, 8), hard);
-    OrthographicCamera camera{-1, 1, 1, -1};
-    camera.position_.Set(0, 0, 3);
-    auto renderer              = Host();
-    renderer.options_.backend_ = backend;
-    renderer.SetSize(16, 16);
-    renderer.SetSampling(128, 1);
-    const auto measure = [&](const MeshMaterial& material, float expected) {
-        mesh->SetMaterial(material);
-        const auto frame = renderer.Render(scene, camera);
-        Check(bool(frame), frame.error_);
-        Check(
-            frame.backend_ == backend && frame.gpu_integration_ == (backend != TraceBackend::CPU) &&
-                frame.linear_pixels_.size() == 256,
-            "Unexpected Toon integration device");
-        glm::dvec3 sum{};
-        for (const auto& pixel : frame.linear_pixels_) {
-            sum += glm::dvec3{pixel.r_, pixel.g_, pixel.b_};
-        }
-        const auto mean = sum / 256.0;
-        std::cout << "Toon unit sky device " << int(backend) << " expected " << expected << " mean "
-                  << mean.x << '\n';
-        Check(
-            glm::all(glm::lessThan(glm::abs(mean - double(expected)), glm::dvec3{0.012})),
-            "Toon environment integral mismatch");
-    };
-    measure(hard, 1.f);
-    measure(
-        soft,
-        (1.f - (std::sin(2 * angle) - std::sin(angle)) / angle) / (1.f - std::cos(2 * angle)));
+    Reject([&] { (void)graph.SheenNode(1.f, 0.5f, "INVALID"); });
+    const auto cloth = graph.SheenNode({1, 1, 1}, 1.f);
+    const auto fiber = graph.Compile(cloth);
+    graph.SetProperty(cloth, "distribution", std::string{"ASHIKHMIN"});
+    const auto velvet = graph.Compile();
+    Check(
+        fiber.Standard()->microfacet_ == MicrofacetModel::MICROFIBER &&
+            velvet.Standard()->microfacet_ == MicrofacetModel::ASHIKHMIN && fiber.ForwardGraph() &&
+            velvet.ForwardGraph() &&
+            fiber.ForwardGraph()->Standard()->microfacet_ == MicrofacetModel::DIFFUSE &&
+            velvet.ForwardGraph()->Standard()->microfacet_ == MicrofacetModel::DIFFUSE,
+        "Sheen distribution edit did not preserve independent snapshots");
+    graph.SetProperty(cloth, "distribution", std::string{"MICROFIBER"});
+    graph.Set(cloth, "roughness", 0.5f);
+    const auto midpoint = graph.Compile();
+    graph.Set(cloth, "roughness", 0.f);
+    const std::array materials{hard, soft, fiber, velvet, midpoint, graph.Compile()};
+    CheckSurfaceEnergy(backend, materials);
 }
 
 /**
@@ -1589,7 +1844,7 @@ void CheckToonSampling(TraceBackend backend) {
  * @throws std::runtime_error On an invalid branch weight, device, sample or render.
  */
 void CheckClosures(TraceBackend backend, const std::filesystem::path& executable = {}) {
-    CheckToonSampling(backend);
+    CheckSurfaceSampling(backend);
     ShaderGraph graph;
     Scene       scene;
     const auto  plane = std::make_shared<PlaneGeometry>(8, 8);
@@ -2418,6 +2673,7 @@ void CheckDawn() {
         brighter.pixels_[0] > 180 && renderer.ForwardPipelineBuildCount() == 1,
         "Dawn material edit lost a parameter or rebuilt the pipeline");
     CheckDawnClosureImages(renderer);
+    CheckDawnLighting(renderer);
     const auto builds     = renderer.ForwardPipelineBuildCount();
     const auto readShadow = [&](const Scene& stage, const Camera& view) {
         const auto pixels = renderer.RenderToImage(stage, view);
@@ -2783,6 +3039,24 @@ void CheckMasks() {
         masked.Transparent() && masked.map_ && masked.map_->GetImage().pixels_[0] == 16 &&
             masked.map_->GetImage().pixels_[3] == 16,
         "Incorrect packed coverage");
+
+    /*
+     * The same live U feeds a sampled coverage edge and a dynamic
+     * roughness expression. Only the latter accepts a response slot.
+     */
+    const auto uv   = graph.Uv();
+    const auto u    = graph.SplitXyz(uv)[0];
+    const auto live = graph.Add(
+        NodeKind::PRINCIPLED,
+        {
+            {"opacity", u},
+            {"roughness", graph.Multiply(u, graph.LightPath())}
+    });
+    const auto surfaceMask = graph.Compile(live);
+    Check(
+        surfaceMask.Transparent() && surfaceMask.map_ &&
+            surfaceMask.map_->GetImage().pixels_[3] == 16 && surfaceMask.Standard()->view_response_,
+        "A shared UV lost either its coverage map or its live response");
 }
 
 /**
@@ -3288,7 +3562,7 @@ void CheckRefractionSampling() {
         const float alpha   = surface.roughness_ * surface.roughness_;
         for (int i = 0; i < 64; ++i) {
             const float u      = (i + 0.5f) / 64;
-            const auto  sample = Detail::SampleTraceDielectric(surface, normal, {u, 1 - u, u});
+            const auto  sample = Detail::SampleTraceDielectric(surface, normal, {u, 1 - u, u}, 0.f);
             const auto  ray    = sample.direction_;
             Check(
                 !sample.delta_ && ray.z < 0 && std::abs(glm::length(ray) - 1) < 1.e-5f,
@@ -3312,10 +3586,1206 @@ void CheckRefractionSampling() {
         }
         surface.front_     = false;
         surface.roughness_ = 0;
-        const auto tir     = Detail::SampleTraceDielectric(surface, {0.8f, 0.f, 0.6f}, {});
+        const auto tir     = Detail::SampleTraceDielectric(surface, {0.8f, 0.f, 0.6f}, {}, 0.f);
         Check(
             tir.direction_ == glm::vec3{}, "Total internal reflection leaked into pure refraction");
     }
+}
+
+/**
+ * @brief Check the glass branch probabilities, direction Jacobians and shared slope samples.
+ * @throws std::runtime_error For a biased density, lost tint or transmitted total reflection.
+ */
+void CheckGlassSampling() {
+    constexpr glm::vec3  kNormal{0, 0, 1};
+    Detail::TraceSurface surface;
+    surface.normal_         = kNormal;
+    surface.geometric_      = kNormal;
+    surface.transmission_   = 1;
+    surface.tint_interface_ = true;
+    surface.ior_            = 1.5f;
+    surface.color_          = {0.8f, 0.5f, 0.1f};
+    for (const auto kind : {MicrofacetModel::GLASS, MicrofacetModel::GLASS_BECKMANN}) {
+        surface.microfacet_ = kind;
+        surface.front_      = true;
+        surface.roughness_  = 0.72f;
+        const float alpha   = surface.roughness_ * surface.roughness_;
+        const float peak    = 1.f / (std::numbers::pi_v<float> * alpha * alpha);
+        /*
+         * At normal incidence F = 0.04. The two solid angle conversions are
+         * 1/4 and (1.5 / (1.5 - 1))^2 for the same visible facet.
+         */
+        for (const bool reflected : {true, false}) {
+            float      pdf{};
+            const auto value = Detail::EvaluateTraceScattering(
+                surface, kNormal, reflected ? kNormal : -kNormal, pdf);
+            const float expected = peak * (reflected ? 0.04f * 0.25f : 0.96f * 9.f);
+            Check(
+                std::abs(pdf - expected) < 1.e-5f * expected &&
+                    glm::length(value / pdf - surface.color_) < 1.e-5f,
+                "Glass probability density or tint differs at normal incidence");
+            for (int i = 0; i < 32; ++i) {
+                const float u      = (i + 0.5f) / 64;
+                const auto  sample = Detail::SampleTraceDielectric(
+                    surface, kNormal, {reflected ? 0.01f : 0.8f, 1.f - u, u}, 0.5f);
+                const auto ray = sample.direction_;
+                Check(
+                    !sample.delta_ && (reflected ? ray.z > 0 : ray.z < 0),
+                    "Glass selected the wrong Fresnel branch");
+                const auto  half = glm::normalize(kNormal + (reflected ? 1.f : surface.ior_) * ray);
+                const float slope = glm::dot(glm::vec2{half}, glm::vec2{half}) / (half.z * half.z);
+                const float quantile =
+                    kind == MicrofacetModel::GLASS ? u / (1.f - u) : -std::log1p(-u);
+                Check(
+                    std::abs(slope - alpha * alpha * quantile) < 1.e-5f,
+                    "Glass branch selection distorted the microfacet distribution");
+            }
+        }
+        surface.front_     = false;
+        surface.roughness_ = 0;
+        const auto tir =
+            Detail::SampleTraceDielectric(surface, {0.8f, 0, 0.6f}, {0.99f, 0, 0}, 0.f);
+        Check(
+            tir.delta_ && tir.direction_.z > 0 && tir.weight_ == surface.color_,
+            "Glass lost tinted total internal reflection");
+    }
+}
+
+/**
+ * @brief Compare direct glass tint and baked roughness after editing the image coordinates.
+ * @throws std::runtime_error If either branch applies a missing or duplicate UV transform.
+ */
+void CheckImageVectorBindings() {
+    /*
+     * The shifted view selects green at the first texel center. An explicit
+     * Vector can select red by overriding that half-width translation.
+     */
+    Image pixels;
+    pixels.size_   = {2, 1};
+    pixels.pixels_ = {255, 0, 0, 255, 0, 255, 0, 255};
+    constexpr TextureSampling kRepeat{.wrap_u_ = TextureSampling::Wrap::REPEAT};
+    const auto                source =
+        std::make_shared<const Texture>(std::move(pixels), TextureColorSpace::LINEAR, kRepeat);
+    /*
+     * A signed closest lookup has a discontinuity at a negative cell
+     * boundary. Probe both adjacent floats, the periodic counterpart,
+     * and a complete negative period without changing raster filtering.
+     */
+    Image strip;
+    strip.size_   = {4, 1};
+    strip.pixels_ = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255};
+    constexpr TextureSampling kClosest{
+        .magnification_ = TextureSampling::Filter::NEAREST,
+        .minification_  = TextureSampling::Filter::NEAREST,
+        .wrap_u_        = TextureSampling::Wrap::REPEAT};
+    const Texture palette{std::move(strip), TextureColorSpace::LINEAR, kClosest};
+    const auto    nearest = [&](float u) {
+        return Detail::SampleMaterialTexture(palette, {u, 0.5f}, true);
+    };
+    constexpr glm::vec4 kBlue{0, 0, 1, 1};
+    constexpr glm::vec4 kYellow{1, 1, 0, 1};
+    Check(
+        nearest(std::nextafter(-0.25f, -1.f)) == kBlue && nearest(-0.25f) == kBlue &&
+            nearest(std::nextafter(-0.25f, 0.f)) == kYellow &&
+            nearest(std::nextafter(0.75f, 0.f)) == kBlue && nearest(0.75f) == kYellow &&
+            nearest(std::nextafter(0.75f, 1.f)) == kYellow && nearest(-1.f) == kYellow &&
+            nearest(-0.f) == glm::vec4{1, 0, 0, 1} &&
+            Detail::SampleMaterialTexture(palette, {-0.25f, 0.5f}) == kYellow,
+        "Signed nearest sampling changed at a repeated texel boundary");
+    TextureCoordinates shifted;
+    shifted.offset_.x_ = 0.5f;
+
+    ShaderGraph graph;
+    graph.SetBakeSize({2, 1});
+    const auto image = graph.ImageTexture(Texture::WithCoordinates(source, shifted));
+    graph.SetSurface(graph.GlassNode(image, graph.SplitRgb(image)[0]));
+    const auto verify = [&](float red) {
+        constexpr glm::vec2 kFirst{0.25f, 0.5f};
+        const auto          material = graph.Compile();
+        const auto&         packed   = material.Standard()->metallic_roughness_map_;
+        Check(
+            material.map_ && packed &&
+                Detail::SampleMaterialTexture(*material.map_, kFirst).r == red &&
+                Detail::SampleMaterialTexture(*packed, kFirst).g == red,
+            "Glass tint and roughness must sample the same image coordinates");
+    };
+    verify(0.f);
+    const auto uv = graph.Uv();
+    graph.Connect(uv, image, "vector");
+    verify(1.f);
+
+    const auto mapping = graph.Add(NodeKind::MAPPING);
+    graph.Set(mapping, "offset", glm::vec3{0.5f, 0, 0});
+    graph.Connect(uv, mapping, "vector");
+    graph.Connect(mapping, "vector", image.first, "vector");
+    verify(0.f);
+    graph.Disconnect(image, "vector");
+    graph.Set(image, "vector", glm::vec3{0.25f, 0.5f, 0});
+    verify(1.f);
+}
+
+/**
+ * @brief Compare per-hit Mix Color with independently compiled literal colors.
+ * @throws std::runtime_error If a live channel, clamp or blend weight is lost.
+ */
+void CheckLiveBlends() {
+    ShaderGraph graph;
+    const auto  u      = graph.SplitXyz(graph.Uv())[0];
+    const auto  ray    = graph.LightPath();
+    const auto  a      = graph.Rgb(0.f, graph.Multiply(ray, 0.54f), 0.72f);
+    const auto  b      = graph.Rgb(0.33f, 0.f, graph.Multiply(ray, 1.25f));
+    const auto  mix    = graph.Mix(a, b, graph.Multiply(u, ray));
+    const auto  output = graph.EmissionNode(mix);
+    Reject([&] { (void)graph.Mix(a, b, u, "INVALID_BLEND"); });
+    /*
+     * Test achromatic denominators, a channel above one and a zero
+     * divisor. Edit the same graph so stale programs fail the next case.
+     */
+    for (const auto* mode : kBlendModes) {
+        graph.Set(mix, "mode", std::string{mode});
+        for (bool clamp : {false, true}) {
+            graph.Set(mix, "saturate", clamp);
+            const auto  material = graph.Compile(output);
+            const auto& response = material.Standard()->view_response_;
+            Check(response && response->HasPrograms(), "Blend lost its live coordinates");
+            for (float weight : {0.f, 0.37f, 0.85f, 1.f}) {
+                ShaderGraph literal;
+                const auto  color =
+                    literal.Mix({0.f, 0.54f, 0.72f}, {0.33f, 0.f, 1.25f}, weight, mode, clamp);
+                const auto           expected = literal.Emission(color).Standard()->emissive_;
+                Detail::ShadingPoint point;
+                point.uv_        = {weight, 0.f};
+                const auto value = response->Evaluate(
+                    Detail::ViewResponse::EMISSION, {0, 0, 1}, {0, 0, 1}, true, 1.f, {}, {}, point);
+                Check(
+                    glm::length(value - glm::vec3{expected.r_, expected.g_, expected.b_}) < 2.e-6f,
+                    std::string{"Dynamic blend differs from literal "} + mode);
+            }
+        }
+    }
+}
+
+/**
+ * @brief Keep primary coordinates available to image, mapping and live optical branches.
+ * @throws std::runtime_error On spatial data loss or premature optical clamping.
+ */
+void CheckOpticalCoordinates() {
+    ShaderGraph graph;
+    graph.SetBakeSize({8, 8});
+    const auto uv    = graph.Uv();
+    const auto u     = graph.SplitXyz(uv)[0];
+    const auto ray   = graph.LightPath();
+    const auto index = graph.Sum(u, ray);
+    const auto image = graph.ImageTexture(std::make_shared<Texture>(
+        Image{
+            {1, 1},
+            {255, 128, 64, 255}
+    },
+        TextureColorSpace::LINEAR));
+    graph.Connect(uv, image, "vector");
+    const auto  field = graph.Multiply(graph.SplitRgb(image)[0], 2.f);
+    const auto  width = graph.Multiply(field, graph.Multiply(ray, 0.25f));
+    const auto  mixed = graph.Glass(image, width, index);
+    const auto& leaf  = *mixed.Standard();
+    Check(
+        mixed.map_ && leaf.metallic_roughness_map_ && leaf.metallic_roughness_map_->IsRgba16f() &&
+            leaf.view_response_,
+        "Image and optical inputs lost shared coordinates");
+    Detail::ShadingPoint point;
+    point.uv_           = {0.25f, 0.25f};
+    const auto evaluate = [&](const MeshStandardParameters& surface,
+                              Detail::ViewResponse::Slot    slot) {
+        Check(bool(surface.view_response_), "UV expression lost its hit program");
+        return surface.view_response_
+            ->Evaluate(slot, {0, 0, 1}, {0, 0, 1}, true, 1.f, {}, {}, point)
+            .x;
+    };
+    const auto sample = Detail::SampleMaterialTexture(*leaf.metallic_roughness_map_, point.uv_);
+    Check(
+        sample.g == 2.f && sample.g * evaluate(leaf, Detail::ViewResponse::ROUGHNESS) == 0.5f &&
+            evaluate(leaf, Detail::ViewResponse::METALNESS) == 1.25f,
+        "Glass parameters were clamped before the ray multiplier");
+
+    const auto tile    = graph.Checker({1, 0, 0}, {0, 1, 0}, 1.f);
+    const auto mapping = graph.Add(NodeKind::MAPPING);
+    graph.Connect(uv.first, "uv", mapping, "vector");
+    graph.Connect(mapping, "vector", tile.first, "vector");
+    const auto screen   = graph.Mix({0.25f, 0, 0}, {0.5f, 0, 0}, u, "SCREEN");
+    const auto boundary = graph.GlassNode(tile, graph.SplitRgb(screen)[0], index);
+    /*
+     * The exact upper boundary retains the first color. Crossing it
+     * on the third axis must swap the colors before restoring the map.
+     * Both the planar descriptor and the full 3D evaluation retain U.
+     */
+    for (float z : {0.f, 1.f, 1.25f, 0.f}) {
+        graph.Set(mapping, "offset", glm::vec3{0, 0, z});
+        const auto  material = graph.Compile(boundary);
+        const auto& surface  = *material.Standard();
+        Check(
+            material.map_ &&
+                Detail::SampleMaterialTexture(*material.map_, point.uv_).r == float(z > 1.f) &&
+                evaluate(surface, Detail::ViewResponse::ROUGHNESS) == 0.34375f &&
+                evaluate(surface, Detail::ViewResponse::METALNESS) == 1.25f,
+            "Mapping parity or the adjacent screen blend changed");
+    }
+}
+
+/**
+ * @brief Exercise primary UV fan-out and checker arithmetic at actual material hits.
+ * @throws std::runtime_error If a sampled field, path signal or closure weight is lost.
+ */
+void CheckSharedOpticalSignals() {
+    /*
+     * Probe the same plane in each graph. A constant UV across the triangle
+     * removes edge interpolation from the test. EvaluateTraceSurface applies
+     * both sampled textures and live programs before we inspect each lobe.
+     */
+    Scene              scene;
+    OrthographicCamera camera{-1, 1, 1, -1, 0.1f, 10};
+    camera.position_.Set(0, 0, 2);
+    const auto mesh =
+        scene.CreateChild<Mesh>(std::make_shared<PlaneGeometry>(2, 2), MeshMaterial{});
+    Detail::TraceClosureScratch scratch;
+    const auto                  probe = [&](const MeshMaterial&    material,
+                           float                  u,
+                           Detail::LightPathState path = {},
+                           glm::vec3              view = {0, 0, 1}) {
+        mesh->SetMaterial(material);
+        auto capture = Detail::CaptureTraceScene(scene, camera, {});
+        Detail::PrepareTraceGeometry(capture, {});
+        Check(!capture.faces_.empty(), "Missing optical probe plane");
+        for (auto& vertex : capture.vertices_) {
+            vertex.uv_[0] = {u, 0.25f};
+        }
+        const Detail::TraceRay ray{
+                             { view,  0.f},
+                             {-view, 10.f}
+        };
+        const Detail::TraceHit hit{1.f, 0.25f, 0.25f, 0};
+        return Detail::EvaluateTraceSurface(capture, ray, hit, path, scratch);
+    };
+
+    /*
+     * The color and alpha of a non-native coordinate field must survive
+     * together until the point-dependent exponent is available.
+     */
+    {
+        ShaderGraph images;
+        images.SetBakeSize({2, 1});
+        Image pixels;
+        pixels.size_   = {2, 1};
+        pixels.pixels_ = {128, 0, 0, 255, 0, 192, 0, 0};
+        const auto first =
+            std::make_shared<const Texture>(std::move(pixels), TextureColorSpace::LINEAR);
+        const auto image = images.ImageTexture(first);
+        const auto alpha = images.Output(image, "alpha");
+        const auto gain  = images.Sum(images.LightPath(), alpha);
+        const auto glow  = images.EmissionNode(images.Gamma(image, gain));
+        images.Set(image, "vector", glm::vec3{0.25f, 0.5f, 0});
+        const auto fixed   = images.Compile(glow);
+        const auto flipped = images.VectorMath("SUBTRACT", glm::vec3{1, 1, 0}, images.Uv());
+        images.Connect(flipped, image, "vector");
+        const auto      mirrored = images.Compile(glow);
+        constexpr float kRed     = 128.f * 128.f / (255.f * 255.f);
+        Check(
+            std::abs(probe(fixed, 0.25f).emission_.r - kRed) < 1.e-5f &&
+                std::abs(probe(mirrored, 0.25f).emission_.g - 192.f / 255.f) < 1.e-5f &&
+                std::abs(probe(mirrored, 0.75f).emission_.r - kRed) < 1.e-5f,
+            "A computed image coordinate lost a color or alpha channel");
+
+        /*
+         * A single UV-only read feeds an exact emission program and a
+         * procedural sibling. The sibling may bake at one texel without
+         * reducing the live signal to the same resolution.
+         */
+        images.SetBakeSize({1, 1});
+        const auto mapped  = images.ImageTexture(first, images.Mapping(flipped));
+        const auto exact   = images.EmissionNode(mapped);
+        const auto field   = images.DiffuseNode(images.Noise(1.5f, 1.f, mapped));
+        const auto sibling = images.Compile(images.AddShader(exact, field));
+        Check(
+            std::abs(probe(sibling, 0.25f).emission_.g - 192.f / 255.f) < 1.e-5f &&
+                std::abs(probe(sibling, 0.75f).emission_.r - 128.f / 255.f) < 1.e-5f,
+            "A shared procedural consumer changed the filter domain of its image source");
+
+        /*
+         * A texture-space transform inverts the offset and scale. With
+         * negative X scale, these UVs reverse the two texel centers.
+         */
+        const auto inverse = images.Mapping(
+            images.Uv(), glm::vec3{1, 0, 0}, glm::vec3{0}, glm::vec3{-1, 1, 1}, "TEXTURE");
+        const auto swapped = images.Emission(images.ImageTexture(first, inverse));
+        Check(
+            std::abs(probe(swapped, 0.25f).emission_.g - 192.f / 255.f) < 1.e-5f &&
+                std::abs(probe(swapped, 0.75f).emission_.r - 128.f / 255.f) < 1.e-5f,
+            "An inverse Mapping was sampled through the bake grid");
+
+        const auto hdr = Texture::FromRgba16f({1, 1}, {0x4000, 0x3800, 0, 0x3c00});
+        images.SetImage(image, hdr);
+        const auto bright = probe(images.Compile(glow), 0.25f);
+        Check(
+            bright.emission_.r == 4.f && bright.emission_.g == 0.25f,
+            "A computed image coordinate clipped HDR before gamma");
+
+        /*
+         * Prune unreachable samples before assigning texture slots.
+         * A later edit must preserve the slot mapping of both snapshots.
+         */
+        const auto primary = images.ImageTexture(first);
+        const auto tint    = images.EmissionNode(images.Gamma(primary, 2.f));
+        const auto flat    = images.DiffuseNode({1, 1, 1});
+        Check(
+            !images.Compile(images.MixShader(flat, tint, 0.f)).Standard()->closures_ &&
+                !images.Compile(images.MixShader(flat, flat, images.Output(primary, "alpha")))
+                     .Standard()
+                     ->closures_,
+            "A discarded image forced a layered material");
+        Image blue;
+        blue.size_   = {1, 1};
+        blue.pixels_ = {0, 0, 255, 255};
+        const auto second =
+            std::make_shared<const Texture>(std::move(blue), TextureColorSpace::LINEAR);
+        const auto other  = images.EmissionNode(images.Gamma(images.ImageTexture(second), 2.f));
+        const auto select = images.MixShader(tint, other, 1.f);
+        const auto right  = images.Compile(select);
+        images.Set(select, "factor", 0.f);
+        const auto  left = images.Compile(select);
+        const auto& a    = left.Standard()->closures_;
+        const auto& b    = right.Standard()->closures_;
+        Check(
+            a && b && a->masks_.size() == 1 && b->masks_.size() == 1 &&
+                a->masks_.front() == first && b->masks_.front() == second &&
+                std::abs(probe(left, 0.25f).emission_.r - kRed) < 1.e-5f &&
+                probe(right, 0.25f).emission_.b == 1.f,
+            "A compacted texture table changed a surviving image");
+    }
+
+    /*
+     * Two reads from the same image switch texels in opposite directions.
+     * The camera sees cyan. A diffuse bounce and a sampled light endpoint
+     * both see red. Neither outcome can be recovered from a one-texel bake.
+     */
+    {
+        ShaderGraph images;
+        images.SetBakeSize({1, 1});
+        Image pixels;
+        pixels.size_   = {2, 1};
+        pixels.pixels_ = {255, 0, 0, 0, 0, 255, 0, 255};
+        const auto texture =
+            std::make_shared<const Texture>(std::move(pixels), TextureColorSpace::LINEAR);
+        const auto ray    = images.LightPath();
+        const auto sample = [&](float scale, float offset) {
+            const auto image = images.ImageTexture(texture);
+            const auto u     = images.Math("MULTIPLY_ADD", ray, scale, offset);
+            images.Connect(images.Xyz(u, 0.5f, 0.f), image, "vector");
+            return image;
+        };
+        const auto  first  = sample(0.5f, 0.25f);
+        const auto  second = sample(-0.5f, 0.75f);
+        const auto  alpha  = images.Output(first, "alpha");
+        const auto  rgb  = images.Rgb(images.SplitRgb(first)[0], images.SplitRgb(second)[0], alpha);
+        const auto  glow = images.EmissionNode(rgb);
+        const auto  light = images.Compile(glow);
+        const auto& set   = light.Standard()->closures_;
+        Detail::LightPathState diffuse;
+        diffuse.Scatter(true, false, false);
+        Check(
+            set && !set->masks_.empty() && set->static_mask_count_ == 0 &&
+                probe(light, 0.25f).emission_ == glm::vec3{0, 1, 1} && scratch.masks_.empty() &&
+                probe(light, 0.75f, diffuse).emission_ == glm::vec3{1, 0, 0} &&
+                scratch.masks_.empty(),
+            "Two computed coordinates shared an incorrect texel or used implicit UVs");
+
+        /*
+         * Use the first sampler's alpha as the second lookup's row.
+         * The explicit vector replaces the inherited half-image offset.
+         * Binary16 texels retain the green half-unit and blue HDR value.
+         */
+        TextureCoordinates shifted;
+        shifted.offset_.y_ = 0.5f;
+        const auto hdr = Texture::FromRgba16f({1, 2}, {0, 0, 0x4000, 0x3c00, 0, 0x3800, 0, 0x3c00});
+        const auto lookup = images.ImageTexture(Texture::WithCoordinates(hdr, shifted));
+        const auto row    = images.Math("MULTIPLY_ADD", alpha, 0.5f, 0.25f);
+        images.Connect(images.Xyz(0.5f, row, 0.f), lookup, "vector");
+        /*
+         * Inspect both hit states after replacing a socket. The first
+         * alpha selects the second color and controls diffuse roughness,
+         * while the previous snapshot keeps its original width program.
+         */
+        const auto width = images.Math("MULTIPLY_ADD", alpha, 0.75f, 0.125f);
+        const auto base  = images.DiffuseNode(lookup, width);
+        const auto lit   = images.Compile(base);
+        const auto leaf  = [&](const MeshMaterial& material, Detail::LightPathState path = {}) {
+            (void)probe(material, 0.25f, path);
+            Check(scratch.lobes_.size() == 1, "Missing texture-driven diffuse lobe");
+            return scratch.lobes_.front().surface_;
+        };
+        const auto primary = leaf(lit);
+        const auto bounce  = leaf(lit, diffuse);
+        Check(
+            primary.color_ == glm::vec3{0, 0.5f, 0} && primary.diffuse_roughness_ == 0.875f &&
+                bounce.color_ == glm::vec3{0, 0, 2} && bounce.diffuse_roughness_ == 0.125f,
+            "A diffuse lobe lost a texture-driven width or its HDR reflectance");
+        images.Set(width, "b", 2.f);
+        const auto edited = images.Compile(base);
+        Check(
+            leaf(edited).diffuse_roughness_ == 1.f && leaf(lit).diffuse_roughness_ == 0.875f,
+            "A live diffuse width was clamped early or mutated the original snapshot");
+
+        const auto nested = images.Emission(lookup);
+        Check(
+            probe(nested, 0.25f).emission_ == glm::vec3{0, 0.5f, 0} &&
+                probe(nested, 0.75f, diffuse).emission_ == glm::vec3{0, 0, 2} &&
+                scratch.masks_.empty(),
+            "A dependent image lookup lost a channel, its explicit UV or its HDR range");
+
+        /*
+         * Emission and glossy reflection compete at the same hit. Both
+         * the mix factor and roughness depend on the first computed UV.
+         * An emitter query must evaluate the factor again on its own path.
+         */
+        const auto gain    = images.Math("MULTIPLY_ADD", alpha, 0.5f, 0.25f);
+        const auto mirror  = images.GlossyNode({1, 1, 1}, gain);
+        const auto layered = images.Compile(images.MixShader(glow, mirror, gain));
+        const auto front   = probe(layered, 0.25f);
+        Check(
+            front.emission_ == glm::vec3{0, 0.25f, 0.25f} && scratch.lobes_.size() == 1 &&
+                scratch.lobes_.front().weight_ == 0.75f &&
+                scratch.lobes_.front().surface_.roughness_ == 0.75f,
+            "A dynamic image input diverged between the closure and its weight");
+        auto captured = Detail::CaptureTraceScene(scene, camera, {});
+        Detail::PrepareTraceGeometry(captured, {});
+        Check(!captured.faces_.empty(), "Missing dynamic image emitter plane");
+        const Detail::TraceHit hit{1.f, 0.25f, 0.25f, 0};
+        const auto emitted = Detail::EvaluateTraceEmission(captured, hit, {0, 0, 1}, {}, scratch);
+        Check(
+            emitted == glm::vec3{0.75f, 0, 0} && scratch.masks_.empty(),
+            "The sampled emitter reused camera UVs or lost its computed weight");
+
+        /*
+         * Adding an implicit consumer of the same image must retain just
+         * one static sample. Switching back must leave the old graph intact.
+         */
+        const auto mask  = images.Output(images.ImageTexture(texture), "alpha");
+        const auto mixed = images.Compile(images.MixShader(glow, mirror, mask));
+        Check(
+            probe(mixed, 0.25f).emission_ == glm::vec3{0, 1, 1} && scratch.masks_.size() == 1 &&
+                probe(mixed, 0.75f).emission_ == glm::vec3{0} && scratch.masks_.size() == 1 &&
+                probe(light, 0.75f).emission_ == glm::vec3{0, 1, 1} && scratch.masks_.empty(),
+            "Implicit and computed reads of one image interfered after a graph change");
+    }
+
+    /*
+     * A single Separate XYZ output drives color, roughness, the optical
+     * index and Mix Shader. The other lobe samples the same UV as a checker.
+     */
+    ShaderGraph graph;
+    graph.SetBakeSize({8, 8});
+    const auto uv   = graph.Uv();
+    const auto u    = graph.SplitXyz(uv)[0];
+    const auto ray  = graph.LightPath();
+    const auto tile = graph.Checker({0.25f, 0, 0}, {0.75f, 0, 0}, 2.f);
+    graph.Connect(uv, tile, "vector");
+    const auto tint     = graph.Mix({0.25f, 0, 0}, {0.5f, 0, 0}, u, "SCREEN");
+    const auto glass    = graph.GlassNode(tint, u, graph.Sum(u, ray));
+    const auto glossy   = graph.GlossyNode({1, 1, 1}, graph.SplitRgb(tile)[0]);
+    const auto combined = graph.Compile(graph.MixShader(glass, glossy, u));
+    for (float x : {0.25f, 0.75f}) {
+        (void)probe(combined, x);
+        Check(scratch.lobes_.size() == 2, "Missing shared UV closure");
+        for (const auto& lobe : scratch.lobes_) {
+            const auto& surface = lobe.surface_;
+            if (IsGlass(surface.microfacet_)) {
+                Check(
+                    lobe.weight_ == 1.f - x && surface.roughness_ == x && surface.ior_ == 1.f + x &&
+                        surface.color_.r == 0.25f + 0.375f * x,
+                    "Shared UV glass channels or weight changed");
+            } else {
+                Check(
+                    surface.microfacet_ == MicrofacetModel::GLOSSY && lobe.weight_ == x &&
+                        surface.roughness_ == 1.f - x,
+                    "Glossy checker width or weight changed");
+            }
+        }
+    }
+
+    const auto weighted = graph.Glass({1, 1, 1}, graph.Luminance(uv));
+    Check(
+        std::abs(probe(weighted, 0.75f).roughness_ - (0.75f * 0.2126f + 0.25f * 0.7152f)) < 2.e-6f,
+        "Explicit RGB to BW used a vector average");
+
+    /*
+     * At normal incidence dielectric F0 is the squared amplitude ratio.
+     * A second, angled ray distinguishes both branches of the facing law.
+     */
+    const auto eta  = graph.Sum(1.25f, u);
+    const auto edge = graph.Fresnel(eta);
+    const auto angular =
+        graph.Glass(graph.Rgb(edge, graph.Facing(u), graph.LayerFresnel(u)), edge, eta);
+    for (float x : {0.25f, 0.75f}) {
+        const auto  front  = probe(angular, x);
+        const auto  tilted = probe(angular, x, {}, {0.6f, 0, 0.8f});
+        const float f      = (0.25f + x) / (2.25f + x);
+        const float layer  = x / (2.f - x);
+        const float facing = 1.f - std::pow(0.8f, x < 0.5f ? 0.5f : 2.f);
+        Check(
+            front.ior_ == 1.25f + x && std::abs(front.roughness_ - f * f) < 2.e-6f &&
+                std::abs(front.color_.r - f * f) < 2.e-6f &&
+                std::abs(front.color_.b - layer * layer) < 2.e-6f &&
+                std::abs(tilted.color_.g - facing) < 2.e-6f,
+            "Fresnel or Layer Weight lost its UV input");
+    }
+
+    /*
+     * Both outputs of the checker participate in the same hit. The color
+     * follows a path-dependent blend, while the factor adds to the index.
+     * Secondary rays must still see the pattern after the camera gain vanishes.
+     */
+    const auto factor   = graph.Output(tile, "value");
+    const auto index    = graph.Sum(1.125f, graph.Multiply(graph.Sum(factor, ray), 0.25f));
+    const auto blend    = graph.Mix(tile, {0.5f, 0, 0}, graph.Multiply(ray, 0.5f));
+    const auto boundary = graph.GlassNode(blend, 0.5f, index);
+    for (bool screen : {false, true}) {
+        graph.Set(blend, "mode", std::string{screen ? "SCREEN" : "MIX"});
+        const auto material = graph.Compile(boundary);
+        for (float x : {0.25f, 0.75f}) {
+            const float            base   = 1.f - x;
+            const float            other  = screen ? 0.5f + 0.5f * base : 0.5f;
+            const float            offset = x > 0.5f ? 0.25f : 0.f;
+            Detail::LightPathState reflected;
+            reflected.flags_ =
+                Detail::LightPathState::kGlossy | Detail::LightPathState::kReflection;
+            const auto primary   = probe(material, x);
+            const auto secondary = probe(material, x, reflected);
+            Check(
+                primary.color_.r == 0.5f * (base + other) && secondary.color_.r == base &&
+                    primary.ior_ == 1.375f + offset && secondary.ior_ == 1.125f + offset,
+                "Checker and ray arithmetic lost a path or spatial operand");
+        }
+    }
+
+    /*
+     * Share the checker between a live glass blend and a separate glossy
+     * roughness field. Probe within half a texel of each discontinuity,
+     * including the repeat seams. A filtered bake would mix both lobes'
+     * neighboring cells at these points.
+     */
+    graph.SetBakeSize({256, 256});
+    const auto      layered = graph.Compile(graph.AddShader(boundary, glossy));
+    constexpr float kDelta  = 1.f / 1024.f;
+    for (float seam : {-0.5f, 0.f, 0.5f, 1.f, 1.5f}) {
+        for (float x : {seam - kDelta, seam, seam + kDelta}) {
+            (void)probe(layered, x);
+            /*
+             * Positive integer boundaries belong to the preceding
+             * checker cell. Keep both neighboring probes unchanged.
+             */
+            const int   cell = int(std::floor(x * 2.f)) - int(x == seam && seam > 0.f);
+            const bool  odd  = cell % 2 != 0;
+            const float base = odd ? 0.25f : 0.75f;
+            Check(scratch.lobes_.size() == 2, "Missing shared checker closure");
+            for (const auto& lobe : scratch.lobes_) {
+                const auto& surface = lobe.surface_;
+                if (IsGlass(surface.microfacet_)) {
+                    Check(
+                        surface.color_.r == base + 0.25f * (1.f - base) &&
+                            surface.ior_ == (odd ? 1.625f : 1.375f),
+                        "Glass checker color and factor disagree at a seam");
+                } else {
+                    Check(
+                        surface.microfacet_ == MicrofacetModel::GLOSSY &&
+                            surface.roughness_ == base,
+                        "Shared glossy checker was filtered across a seam");
+                }
+            }
+        }
+    }
+
+    /*
+     * Compare the sampled noise to the same node at literal texel centers.
+     * Allow half an RGBA8 step in the tint. The UV and ray depth driving
+     * the index must remain independent of the filtered color branch.
+     */
+    graph.SetBakeSize({4, 2});
+    const auto             noise = graph.Output(graph.Noise(3.f, 0.f, uv), "color");
+    const auto             depth = graph.Output(ray, "rayDepth");
+    const auto             ior   = graph.Sum(graph.Sum(1.125f, u), graph.Multiply(depth, 0.125f));
+    const auto             textured = graph.Glass(noise, 0.5f, ior);
+    Detail::LightPathState bounce;
+    bounce.flags_  = Detail::LightPathState::kGlossy | Detail::LightPathState::kReflection;
+    bounce.glossy_ = 2;
+    for (float x : {0.125f, 0.375f, 0.625f, 0.875f}) {
+        ShaderGraph literal;
+        const auto  field = literal.Add(
+            NodeKind::NOISE,
+            {
+                { "scale",                    3.f},
+                {"detail",                    0.f},
+                {"vector", glm::vec3{x, 0.25f, 0}}
+        });
+        const auto      tintAtPoint = literal.Glass(literal.Output(field, "color")).color_;
+        const glm::vec3 expected{tintAtPoint.r_, tintAtPoint.g_, tintAtPoint.b_};
+        const auto      primary   = probe(textured, x);
+        const auto      secondary = probe(textured, x, bounce);
+        Check(
+            glm::all(glm::lessThanEqual(
+                glm::abs(primary.color_ - expected), glm::vec3{0.5f / 255.f + 1.e-6f})) &&
+                secondary.color_ == primary.color_ && primary.ior_ == 1.125f + x &&
+                secondary.ior_ == 1.375f + x,
+            "Shared Noise coordinates displaced the ray-dependent optical index");
+    }
+}
+
+/**
+ * @brief Compare ray-dependent gradient sums and checker products with analytic glass indices.
+ * @throws std::runtime_error On a lost path term, discontinuity or downstream addition.
+ */
+void CheckOpticalGradientArithmetic() {
+    /*
+     * Probe both sides of the radial branch cut, linear clamp, checker edge
+     * and sphere radius. No point lies at the undefined polar origin.
+     */
+    constexpr float                     kStep = 1.f / 1024.f;
+    constexpr std::array<glm::vec2, 10> kSamples{
+        {{-1.f, -kStep},
+         {-1.f, kStep},
+         {-kStep, 0.25f},
+         {kStep, 0.25f},
+         {0.25f, 0.75f},
+         {0.5f - kStep, 0.25f},
+         {0.5f + kStep, 0.25f},
+         {1.f - kStep, 0},
+         {1.f + kStep, 0},
+         {1.25f, 1.5f}}
+    };
+    const auto verify = [&](const MeshMaterial& material, const auto& expected, const char* name) {
+        const auto& surface = *material.Standard();
+        Check(bool(surface.view_response_), "Glass index lost the ray type");
+        constexpr auto kIndex = Detail::ViewResponse::METALNESS;
+        for (const auto& p : kSamples) {
+            Detail::ShadingPoint point;
+            point.uv_   = p;
+            float index = surface.ior_;
+            if (surface.metallic_roughness_map_) {
+                index *= Detail::SampleMaterialTexture(*surface.metallic_roughness_map_, p).b;
+            }
+            for (bool camera : {true, false}) {
+                Detail::LightPathState path;
+                path.flags_ =
+                    camera ? Detail::LightPathState::kCamera : Detail::LightPathState::kDiffuse;
+                const auto gain = surface.view_response_->Evaluate(
+                    kIndex, {0, 0, 1}, {0, 0, 1}, true, 1.f, path, {}, point);
+                Check(
+                    std::abs(index * gain.x - expected(p, camera)) < 3.e-6f,
+                    std::string{"Incorrect ray-dependent glass index for "} + name);
+            }
+        }
+    };
+
+    /*
+     * Keep one editable graph while changing the gradient shape. The
+     * camera contribution is additive and must survive every variant.
+     */
+    ShaderGraph          graph;
+    const auto           uv       = graph.Uv();
+    const auto           ray      = graph.LightPath();
+    const auto           gradient = graph.Gradient("LINEAR", uv);
+    const auto           signal   = graph.Sum(gradient, graph.Multiply(ray, 0.125f));
+    const auto           glass    = graph.GlassNode({1, 1, 1}, 0.5f, graph.Sum(1.125f, signal));
+    constexpr std::array kShapes{
+        "LINEAR", "QUADRATIC", "EASING", "DIAGONAL", "RADIAL", "QUADRATIC_SPHERE", "SPHERICAL"};
+    for (std::size_t i = 0; i < kShapes.size(); ++i) {
+        graph.Set(gradient, "shape", std::string{kShapes[i]});
+        const auto expected = [i](glm::vec2 p, bool camera) {
+            const float      u = std::clamp(p.x, 0.f, 1.f);
+            const float      r = std::max(0.f, 0.999999f - std::hypot(p.x, p.y));
+            const std::array values{
+                u,
+                u * u,
+                u * u * (3.f - 2.f * u),
+                std::clamp((p.x + p.y) * 0.5f, 0.f, 1.f),
+                0.5f + std::atan2(p.y, p.x) / (2.f * std::numbers::pi_v<float>),
+                r * r,
+                r};
+            return 1.125f + values[i] + (camera ? 0.125f : 0.f);
+        };
+        verify(graph.Compile(glass), expected, kShapes[i]);
+    }
+
+    /*
+     * Factoring out the checker as a final multiplier would also scale
+     * the constant offset. On a diffuse ray the baseline must remain.
+     */
+    const auto tile    = graph.Checker({1, 1, 1}, {0, 0, 0}, 2.f, uv);
+    const auto product = graph.Multiply(graph.Output(tile, "value"), ray);
+    graph.Connect(graph.Sum(1.125f, product), glass, "ior");
+    const auto expected = [](glm::vec2 p, bool camera) {
+        const auto cell = [](float x) {
+            return int(std::floor((2.f * x + 0.000001f) * 0.999999f));
+        };
+        const int cells = cell(p.x) + cell(p.y);
+        return camera && cells % 2 != 0 ? 2.125f : 1.125f;
+    };
+    verify(graph.Compile(glass), expected, "Checker");
+}
+
+/**
+ * @brief Compare exact signed cell boundaries with independent Blender probes.
+ * @throws std::runtime_error If the texture, folded constant or hit program selects another cell.
+ */
+void CheckCheckerBoundaries() {
+    /*
+     * Cycles and EEVEE both select these factors at (x, 0.25, 0)
+     * for integer x from -10 through 9. At x=1 the first cell
+     * includes its upper boundary, unlike a plain floor operation.
+     */
+    constexpr std::array expected{0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0};
+    ShaderGraph          graph;
+    const auto           tile  = graph.Checker({1, 1, 1}, {0, 0, 0}, 1.f, graph.Uv());
+    const auto           image = graph.Diffuse(tile);
+    Check(bool(image.map_), "Checker lost its native two-cell sampler");
+    const auto  signal  = graph.Multiply(graph.Output(tile, "value"), graph.LightPath());
+    const auto  live    = graph.Refraction(Color{1, 1, 1}, 0.4f, graph.Sum(1.125f, signal));
+    const auto& surface = *live.Standard();
+    Check(bool(surface.view_response_), "Checker lost its shading program");
+    Detail::LightPathState path;
+    path.flags_ = Detail::LightPathState::kCamera;
+    for (unsigned i = 0; i < expected.size(); ++i) {
+        const float          x      = float(i) - 10.f;
+        const float          target = float(expected[i]);
+        Detail::ShadingPoint point;
+        point.uv_ = {x, 0.25f};
+        for (const bool traced : {false, true}) {
+            const auto texel = Detail::SampleMaterialTexture(*image.map_, point.uv_, traced);
+            Check(texel.r == target, "Checker sampler changed the boundary parity");
+        }
+        const auto gain = surface.view_response_->Evaluate(
+            Detail::ViewResponse::METALNESS, {0, 0, 1}, {0, 0, 1}, true, 1.f, path, {}, point);
+        Check(surface.ior_ * gain.x == 1.125f + target, "Live checker chose a different cell");
+        ShaderGraph literal;
+        const auto  cell   = literal.Checker({1, 1, 1}, {0, 0, 0}, 1.f, literal.Xyz(x, 0.25f, 0.f));
+        const auto  folded = literal.Diffuse(cell);
+        Check(folded.color_.r_ == target, "Constant checker chose a different cell");
+    }
+}
+
+/**
+ * @brief Check separate diffuse fields, signed arithmetic and publication lifetimes.
+ * @throws std::runtime_error If a checker is resampled, clipped, rebound or leaked into preview.
+ */
+void CheckPrincipledWidths() {
+    ShaderGraph graph;
+    graph.SetBakeSize({31, 17});
+    const auto uv       = graph.Uv();
+    const auto tile     = graph.Checker({-0.25f, 0.5f, 0}, {1.25f, 0.75f, 0}, 2.f, uv);
+    const auto channels = graph.SplitRgb(tile);
+    const auto node     = graph.PrincipledNode(Color{0.4f, 0.7f, 0.5f}, channels[1]);
+    graph.Connect(channels[0], node, "diffuseRoughness");
+    const auto  original = graph.Compile(node);
+    const auto& surface  = *original.Standard();
+    const auto& map      = surface.diffuse_roughness_map_;
+    const auto& specular = surface.metallic_roughness_map_;
+    Check(
+        map && map->IsRgba16f() && map->PixelBytes().size() == 32 && specular && map != specular &&
+            original.ForwardGraph() &&
+            !original.ForwardGraph()->Standard()->diffuse_roughness_map_ &&
+            original.ForwardGraph()->Standard()->metallic_roughness_map_ == specular,
+        "Principled widths lost independent texture ownership");
+    const auto sample = [](const auto& field, float u) {
+        return Detail::SampleMaterialTexture(*field, {u, 0.25f});
+    };
+    Check(
+        sample(map, 0.25f).r == 1.25f && sample(map, 0.75f).r == -0.25f &&
+            sample(specular, 0.25f).g == 0.75f && sample(specular, 0.75f).g == 0.5f,
+        "Checker widths lost their native range or channels");
+
+    graph.Connect(graph.Output(tile, "value"), node, "diffuseRoughness");
+    const auto  binary = graph.Compile(node);
+    const auto& mask   = binary.Standard()->diffuse_roughness_map_;
+    Check(
+        mask && mask->PixelBytes().size() == 16 && sample(mask, 0.25f).r == 0.f &&
+            sample(mask, 0.75f).r == 1.f && sample(map, 0.25f).r == 1.25f &&
+            binary.Standard()->metallic_roughness_map_ == specular,
+        "Replacing the diffuse checker invalidated a published field");
+}
+
+/**
+ * @brief Distinguish analytic ramps, a shared two-cell signal and independent spatial inputs.
+ * @throws std::runtime_error If a shortcut discards precision or merges different UV patterns.
+ */
+void CheckRefractionBindings() {
+    CheckOpticalGradientArithmetic();
+    CheckSharedOpticalSignals();
+    CheckLiveBlends();
+    CheckOpticalCoordinates();
+    CheckImageVectorBindings();
+    ShaderGraph graph;
+    graph.SetBakeSize({32, 16});
+    constexpr Color tint{0.6f, 0.8f, 1.f};
+    const auto      uv      = graph.Uv();
+    const auto      u       = graph.SplitXyz(uv)[0];
+    const auto      ramp    = graph.Sum(graph.Multiply(u, 0.35f), 1.25f);
+    const auto      live    = graph.Refraction(tint, 0.62f, ramp);
+    const auto&     surface = *live.Standard();
+    Check(
+        !surface.metallic_roughness_map_ && surface.view_response_ &&
+            surface.view_response_->HasPrograms(),
+        "A continuous optical ramp was quantized to a map");
+    graph.Set(ramp, "b", 1.33f);
+    const auto edited = graph.Compile();
+    Check(!edited.Standard()->metallic_roughness_map_, "Editing the ramp forced a bake");
+
+    const auto tile = graph.Checker({-0.25f, 0.5f, 0}, {0.5f, 0.75f, 0}, 2.f);
+    graph.Connect(uv, tile, "vector");
+    const auto  rgb    = graph.SplitRgb(tile);
+    const auto  index  = graph.Sum(rgb[0], 1.5f);
+    const auto  shared = graph.Refraction(tint, rgb[1], index);
+    const auto& map    = shared.Standard()->metallic_roughness_map_;
+    Check(
+        map && map->IsRgba16f() && map->PixelBytes().size() == 32,
+        "Shared optical channels lost the two-cell representation");
+    const auto even = Detail::SampleMaterialTexture(*map, {0.25f, 0.25f});
+    const auto odd  = Detail::SampleMaterialTexture(*map, {0.75f, 0.25f});
+    Check(
+        even.g == 0.75f && even.b == 2.f && odd.g == 0.5f && odd.b == 1.25f,
+        "Signed optical inputs were clipped before scalar arithmetic");
+
+    /*
+     * A single UV fan-out must retain two representations: exact hit
+     * coordinates for the gradient and a two-cell sampler for the checker.
+     */
+    const auto first  = graph.GlassNode(tint, 0.62f, ramp);
+    const auto second = graph.GlassNode(tint, rgb[1], index);
+    const auto combined =
+        graph.Compile(graph.MixShader(first, second, graph.Output(tile, "value")));
+    const auto& set = combined.Standard()->closures_;
+    Check(set && set->leaves_.size() == 2, "Missing mixed glass closures");
+    std::size_t opticalBytes{};
+    unsigned    programs{};
+    for (const auto& leaf : set->leaves_) {
+        const auto& params = *leaf.material_.Standard();
+        if (params.metallic_roughness_map_) {
+            opticalBytes += params.metallic_roughness_map_->PixelBytes().size();
+        }
+        programs += unsigned(params.view_response_ && params.view_response_->HasPrograms());
+    }
+    Check(opticalBytes == 32 && programs == 1, "A sibling checker forced a full glass ramp bake");
+
+    /*
+     * Compact only standalone integer grids. Check cell ownership across
+     * both repeat seams and the exact transition at the center.
+     */
+    Check(
+        set->masks_.size() == 1 && set->masks_.front()->GetImage().size_ == PixelSize{2, 2},
+        "An aligned checker allocated a full-size mask");
+    const auto& mask = *set->masks_.front();
+    Check(
+        Detail::SampleMaterialTexture(mask, {0.25f, 0.25f}).r == 0.f &&
+            Detail::SampleMaterialTexture(mask, {0.5f, 0.25f}).r == 1.f &&
+            Detail::SampleMaterialTexture(mask, {-0.25f, 1.75f}).r == 0.f &&
+            Detail::SampleMaterialTexture(mask, {1.25f, -0.25f}).r == 1.f,
+        "Compact checker changed the parity of a closure weight");
+
+    const auto other = graph.Checker({0, 0, 0}, {1, 1, 1}, 4.f);
+    graph.Connect(uv, other, "vector");
+    const auto mixed     = graph.MixShader(first, second, graph.Output(other, "value"));
+    const auto checkSize = [&](float scale, PixelSize expected) {
+        graph.Set(other, "scale", scale);
+        const auto  updated = graph.Compile(mixed);
+        const auto& layers  = updated.Standard()->closures_;
+        Check(
+            layers && layers->masks_.size() == 1 &&
+                layers->masks_.front()->GetImage().size_ == expected,
+            "Animated checker lost its aligned weight grid");
+    };
+    checkSize(4.f, {4, 4});
+    checkSize(2.5f, {32, 16});
+    checkSize(3.f, {32, 16});
+    checkSize(4.f, {4, 4});
+    const auto  separate = graph.Refraction(tint, graph.Output(other, "value"), index);
+    const auto& full     = separate.Standard()->metallic_roughness_map_;
+    Check(
+        full && full->IsRgba16f() && full->PixelBytes().size() == 32 * 16 * 8,
+        "Independent checker frequencies were collapsed to a single pattern");
+}
+
+/**
+ * @brief Compare each frame of a two-channel material animation to independent uniform surfaces.
+ * @tparam Render Draw callback returning a top-down RGBA vector for the same plane.
+ * @param render Capture the current material without changing the camera or light.
+ * @param builds Optional raster pipeline counter. Omitted for path tracing.
+ * @param extent Even dimensions centered on the UV origin of the four checker quadrants.
+ * @param glass Enable both Fresnel lobes and change the distribution between frames.
+ * @throws std::runtime_error On interpolation leaks, stale frames or pipeline churn.
+ */
+template <typename Render>
+void CheckBoundaryAnimation(
+    const Render&                         render,
+    const std::function<std::uint64_t()>& builds,
+    PixelSize                             extent,
+    bool                                  glass) {
+    constexpr unsigned kFrames = 24;
+    constexpr Color    tint{0.15f, 0.04f, 0.08f};
+    ShaderGraph        graph;
+    const auto         tile = graph.Checker({1.25f, 0.625f, 0}, {2.f, 0.75f, 0}, 2.f);
+    graph.Connect(graph.Uv(), tile, "vector");
+    const auto fields = graph.SplitRgb(tile);
+    /*
+     * Both distributions use a shared checker and a live Light Path signal.
+     * An independent literal graph supplies the control for each quadrant.
+     */
+    const auto           indexInput = graph.Multiply(fields[0], graph.LightPath());
+    const auto           node       = glass ? graph.GlassNode(tint, fields[1], indexInput)
+                                            : graph.RefractionNode(tint, fields[1], indexInput);
+    constexpr std::array modes{"MULTI_GGX", "BECKMANN", "GGX"};
+    const auto           literal = [&](float width, float ior, unsigned mode) {
+        ShaderGraph control;
+        if (!glass) {
+            return render(control.Refraction(tint, width, ior));
+        }
+        const auto uniform = control.GlassNode(tint, width, ior);
+        control.SetProperty(uniform, "distribution", std::string{modes[mode]});
+        return render(control.Compile(uniform));
+    };
+    std::array<std::vector<glm::vec4>, modes.size()> stable;
+    stable[0]        = literal(0.75f, 2.f, 0);
+    const auto first = graph.Compile(node);
+    const auto ready = render(first);
+    const auto warm  = builds ? builds() : 0;
+    const auto count = static_cast<std::size_t>(extent.width_) * extent.height_;
+    Check(stable[0].size() == count && ready.size() == count, "Invalid optical sequence frame");
+    std::array<std::vector<glm::vec4>, kFrames> history;
+
+    /*
+     * Binary fractions round-trip through half storage. Only the odd cells
+     * move, so an update leaking to the other half of the frame is observable.
+     * A fresh material is published for every step including backwards seeks.
+     */
+    for (unsigned step = 0; step < 2 * kFrames; ++step) {
+        const unsigned frame = step < kFrames ? step : 2 * kFrames - 1 - step;
+        const unsigned mode  = glass ? frame % modes.size() : 0u;
+        if (glass) {
+            graph.SetProperty(node, "distribution", std::string{modes[mode]});
+        }
+        const float index = 1.25f + frame / 32.f;
+        const float width = 0.625f + frame / 256.f;
+        graph.Set(tile, "colorA", Color{index, width, 0});
+        const auto  material = graph.Compile();
+        const auto& map      = material.Standard()->metallic_roughness_map_;
+        Check(
+            map && map->IsRgba16f() && map->PixelBytes().size() == 32 &&
+                map->Sampling().magnification_ == TextureSampling::Filter::NEAREST,
+            "Checker scalar animation generated a filtered bake");
+        auto actual = render(material);
+        Check(actual.size() == count, "Missing animation pixels");
+        if (step >= kFrames) {
+            Check(actual == history[frame], "Seeking changed a material frame");
+            continue;
+        }
+        /*
+         * Delay additional controls until after warmup. Switching the
+         * distribution must reuse the same cached pipeline on every frame.
+         */
+        if (stable[mode].empty()) {
+            stable[mode] = literal(0.75f, 2.f, mode);
+        }
+        const auto& stationary = stable[mode];
+        const auto  moving     = literal(width, index, mode);
+        Check(moving.size() == count && stationary.size() == count, "Missing constant control");
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto x = i % extent.width_;
+            const auto y = i / extent.width_;
+            const bool odd =
+                (x >= unsigned(extent.width_) / 2) != (y >= unsigned(extent.height_) / 2);
+            const auto delta = glm::abs(actual[i] - (odd ? moving[i] : stationary[i]));
+            Check(
+                glm::all(glm::lessThan(delta, glm::vec4{1.e-4f})),
+                "Animated checker differs from its per-pixel control");
+        }
+        history[frame] = std::move(actual);
+    }
+    Check(history.front() != history.back() && render(first) == ready, "Stale optical animation");
+    std::cout << (glass ? "Glass animation, " : "Optical animation, ") << kFrames << " frames, "
+              << kFrames << " reverse seeks";
+    if (builds) {
+        Check(builds() == warm, "Playing the optical animation rebuilt a pipeline");
+        std::cout << ", 0 rebuilds";
+    }
+    std::cout << '\n';
+}
+
+/**
+ * @brief Verify changing scalar maps on pure refraction and glass.
+ * @tparam Render Capture callback accepting an immutable material.
+ * @param render Borrowed synchronous readback callback.
+ * @param builds Optional forward pipeline counter, empty for tracing.
+ * @param extent Even target dimensions for the four quadrants.
+ * @throws std::runtime_error For invalid pixels, unstable seeks or extra builds.
+ */
+template <typename Render>
+void CheckOpticalSequence(
+    const Render&                         render,
+    const std::function<std::uint64_t()>& builds,
+    PixelSize                             extent) {
+    CheckBoundaryAnimation(render, builds, extent, false);
+    CheckBoundaryAnimation(render, builds, extent, true);
+
+    /*
+     * Change the mode on a connected Mix Color, including both nonlinear
+     * denominator modes. The camera flag changes both the red channel
+     * and the weight. Compare every pixel to an independent uniform graph.
+     */
+    ShaderGraph graph;
+    const auto  ray   = graph.LightPath();
+    const auto  base  = graph.Rgb(graph.Multiply(ray, 0.25f), 0.75f, 0.5f);
+    const auto  blend = graph.Mix(base, {0.75f, 0.5f, 0.25f}, graph.Multiply(ray, 0.5f));
+    const auto  glass = graph.GlassNode(blend, 0.625f, 1.5f);
+    for (const auto* mode : kBlendModes) {
+        graph.SetProperty(blend.first, "mode", std::string{mode});
+        const auto  actual = render(graph.Compile(glass));
+        ShaderGraph control;
+        const auto  fixed = control.Mix({0.25f, 0.75f, 0.5f}, {0.75f, 0.5f, 0.25f}, 0.5f);
+        control.SetProperty(fixed.first, "mode", std::string{mode});
+        const auto expected = render(control.Glass(fixed, 0.625f, 1.5f));
+        Check(actual.size() == expected.size() && !actual.empty(), "Missing glass blend pixels");
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            Check(
+                glm::all(glm::lessThan(glm::abs(actual[i] - expected[i]), glm::vec4{1.e-4f})),
+                std::string{"Device blend differs from literal "} + mode);
+        }
+    }
+    std::cout << "Glass Mix Color, " << kBlendModes.size() << " dynamic modes\n";
+}
+
+/**
+ * @brief Exercise both tails of a live hyperbolic tangent on every camera sample.
+ * @return Unit emission independent of UV, with no intermediate texture.
+ */
+MeshMaterial SaturatedEmission() {
+    ShaderGraph graph;
+    const auto  u         = graph.SplitXyz(graph.Uv())[0];
+    const auto  magnitude = graph.Multiply(graph.Sum(u, graph.LightPath()), 128.f);
+    const auto  positive  = graph.Math("TANH", magnitude);
+    const auto  negative  = graph.Math("TANH", graph.Multiply(magnitude, -1.f));
+    const auto  gain      = graph.Multiply(graph.Math("SUBTRACT", positive, negative), 0.5f);
+    return graph.Emission({1, 0.5f, 0.25f}, gain);
+}
+
+/**
+ * @brief Animate an opaque matte in front of an emitter and restore an earlier snapshot.
+ * @param raster Compare premultiplied raster output or straight linear path samples.
+ * @param draw Render the scene and return an interior RGBA sample.
+ * @param builds Count actual forward pipeline creations.
+ * @throws std::runtime_error On stale weight, visible backdrop or excessive PSO builds.
+ */
+template <typename Render, typename Count>
+void CheckHoldoutEdits(bool raster, Render draw, Count builds) {
+    Scene scene;
+    scene.SetHighQualityRendering(true);
+    scene.SetSsaa({.samples_ = 1});
+    OrthographicCamera camera{-1.5f, 1.5f, 1, -1};
+    camera.position_.Set(0, 0, 4);
+    ShaderGraph graph;
+    const auto  plane = std::make_shared<PlaneGeometry>(4, 3);
+    const auto  rear  = scene.CreateChild<Mesh>(plane, graph.Emission({0, 1, 0}));
+    rear->position_.Set(0, 0, -1);
+    const auto cut    = graph.HoldoutNode();
+    const auto glow   = graph.EmissionNode({0.75f, 0, 0.25f});
+    const auto mix    = graph.MixShader(glow, cut, 0.5f);
+    const auto saved  = graph.Compile(mix);
+    const auto front  = scene.CreateChild<Mesh>(plane, graph.Holdout());
+    const auto sample = [&](const MeshMaterial& material, float retained) {
+        front->SetMaterial(material);
+        const auto      pixel = draw(scene, camera);
+        const auto      scale = raster ? retained * retained : float(retained > 0);
+        const glm::vec4 expected{0.75f * scale, 0, 0.25f * scale, retained};
+        const float     tolerance = raster ? 1.f / 255.f : 1e-5f;
+        Check(
+            glm::all(glm::lessThanEqual(glm::abs(pixel - expected), glm::vec4(tolerance))),
+            "Holdout changed emission, coverage or occlusion");
+        return pixel;
+    };
+    const auto full = graph.Holdout();
+    sample(full, 0);
+    scene.background_ = Color{0.07f, 0.11f, 0.15f, 1};
+    sample(full, 0);
+    const auto initial = sample(saved, 0.5f);
+    const auto warm    = builds();
+    for (unsigned step = 1; step < 16; ++step) {
+        const float weight = float(step) / 16;
+        graph.Set(mix, "factor", weight);
+        const auto  current = sample(graph.Compile(mix), 1 - weight);
+        ShaderGraph other;
+        const auto  replacement =
+            other.MixShader(other.HoldoutNode(), other.EmissionNode({0.75f, 0, 0.25f}), 1 - weight);
+        Check(
+            current == sample(other.Compile(replacement), 1 - weight),
+            "Reversed holdout graph changed the image");
+    }
+    sample(full, 0);
+    Check(
+        initial == sample(saved, 0.5f) && builds() == warm,
+        "Holdout replay changed a snapshot or rebuilt a pipeline");
+}
+
+/**
+ * @brief Separate the camera matte, its cast shadow and an unobstructed receiver.
+ * @param backend Required device with no fallback.
+ * @throws std::runtime_error On incorrect visibility or camera coverage.
+ */
+void CheckHoldoutVisibility(TraceBackend backend) {
+    auto renderer = Host();
+    renderer.SetSize(24, 8);
+    renderer.SetSampling(1, 0);
+    renderer.options_.backend_ = backend;
+    const auto capture         = [&](const Scene& scene, const Camera& camera) {
+        auto frame = renderer.Render(scene, camera);
+        Check(bool(frame), frame.error_);
+        Check(
+            frame.backend_ == backend && frame.gpu_integration_ == (backend != TraceBackend::CPU),
+            "Unexpected matte device fallback");
+        return frame;
+    };
+    CheckHoldoutEdits(
+        false,
+        [&](const Scene& scene, const Camera& camera) {
+            const auto pixel = capture(scene, camera).linear_pixels_.at(108);
+            return glm::vec4{pixel.r_, pixel.g_, pixel.b_, pixel.a_};
+        },
+        [] { return 0u; });
+
+    Scene              scene;
+    OrthographicCamera camera{-1.5f, 1.5f, 0.5f, -0.5f};
+    camera.position_.Set(0, 0, 4);
+    ShaderGraph graph;
+    const auto  ground =
+        scene.CreateChild<Mesh>(std::make_shared<PlaneGeometry>(4, 2), graph.Diffuse({1, 1, 1}));
+    const auto matte =
+        scene.CreateChild<Mesh>(std::make_shared<PlaneGeometry>(0.75f, 1.5f), graph.Holdout());
+    matte->position_.Set(1, 0, 1);
+    const auto sun = scene.CreateChild<DirectionalLight>(Color{1, 1, 1}, 2);
+    sun->position_.Set(1, 0, 1);
+    const auto  image  = capture(scene, camera);
+    const auto& lit    = image.linear_pixels_.at(100);
+    const auto& shadow = image.linear_pixels_.at(108);
+    const auto& cut    = image.linear_pixels_.at(116);
+    Check(
+        lit.r_ > 0.1f && lit.a_ == 1 && shadow.r_ == 0 && shadow.a_ == 1 && cut.r_ == 0 &&
+            cut.a_ == 0,
+        "Camera matte leaked through the shadow path");
+    /*
+     * The receiver itself stays opaque when a secondary ray hits a matte.
+     */
+    sun->intensity_ = 0;
+    ground->SetMaterial(graph.Glossy({1, 1, 1}, 0.f));
+    ground->rotation_.Set(0, std::numbers::pi_v<float> / 8.f, 0);
+    renderer.SetSampling(4, 1);
+    const auto indirect = capture(scene, camera).linear_pixels_.at(108);
+    matte->SetMaterial(graph.Emission({1, 1, 1}));
+    const auto reflected = capture(scene, camera).linear_pixels_.at(108);
+    Check(
+        indirect.a_ == 1 && indirect.r_ == 0 && reflected.r_ > 0.5f,
+        "Secondary matte erased the receiver");
 }
 
 /**
@@ -3325,7 +4795,10 @@ void CheckRefractionSampling() {
  * @throws std::runtime_error On a device mismatch or an incorrect scattering response.
  */
 void CheckGgx(TraceBackend backend, const std::filesystem::path& executable) {
+    CheckHoldoutVisibility(backend);
     CheckRefractionSampling();
+    CheckGlassSampling();
+    CheckRefractionBindings();
     CheckAnisotropy(backend, executable);
     /*
      * Orthographic rays and a delta sun give the same response across the whole frame.
@@ -3380,6 +4853,8 @@ void CheckGgx(TraceBackend backend, const std::filesystem::path& executable) {
      * channel. Keep this invariant in tests without an external engine.
      */
     const auto glossy = measure("Glossy multi");
+    mesh->SetMaterial(SaturatedEmission());
+    Check(std::abs(measure("Tanh saturation") - 1.f) < 1.e-4f, "Invalid tanh limits");
     const auto single = graph.Add(
         NodeKind::GLOSSY,
         {
@@ -3519,6 +4994,20 @@ void CheckGgx(TraceBackend backend, const std::filesystem::path& executable) {
     Check(
         observed > 0.01f && std::abs(measure("Refraction map control") - observed) < 1.e-4f,
         "Packed refraction parameters differ from the constant closure");
+    CheckOpticalSequence(
+        [&](const MeshMaterial& material) {
+            mesh->SetMaterial(material);
+            const auto frame = renderer.Render(scene, camera);
+            Check(bool(frame) && frame.backend_ == backend, "Unexpected animation device");
+            std::vector<glm::vec4> pixels;
+            pixels.reserve(frame.linear_pixels_.size());
+            for (const auto& color : frame.linear_pixels_) {
+                pixels.emplace_back(color.r_, color.g_, color.b_, color.a_);
+            }
+            return pixels;
+        },
+        {},
+        {8, 8});
     mesh->SetMaterial(original);
     Check(measure("Refraction restored") == gaussian, "Refraction snapshot changed");
     sun->position_.Set(0.5f, 0.35f, 1);
@@ -3530,9 +5019,7 @@ void CheckGgx(TraceBackend backend, const std::filesystem::path& executable) {
      * Sample both signs of the tangent correlation. A normal-incidence probe
      * cannot distinguish the two branches of the rough diffuse response.
      */
-    if (backend == TraceBackend::CPU || backend == TraceBackend::WEBGPU_COMPUTE ||
-        backend == TraceBackend::METAL_COMPUTE || backend == TraceBackend::METAL_RAY_TRACING ||
-        backend == TraceBackend::VULKAN_COMPUTE || backend == TraceBackend::VULKAN_RAY_TRACING) {
+    {
         const auto diffuse = graph.Add(
             NodeKind::DIFFUSE,
             {
@@ -3546,6 +5033,20 @@ void CheckGgx(TraceBackend backend, const std::filesystem::path& executable) {
         const auto aligned = measure("Rough diffuse aligned");
         sun->position_.Set(-1.8f, 0, 1);
         Check(aligned > measure("Rough diffuse opposed"), "Missing diffuse backscatter");
+        /*
+         * Saturation belongs to the multiple-scattering term. The
+         * incoming HDR weight survives a path-dependent roughness.
+         */
+        const auto width = graph.Multiply(graph.LightPath(), 0.5f);
+        const auto leaf  = graph.DiffuseNode(Color{2.f, 0.5f, 0.125f}, width);
+        mesh->SetMaterial(graph.Compile(leaf));
+        const float hdr = measure("Rough diffuse HDR");
+        graph.Set(leaf, "color", Color{1.f, 0.5f, 0.125f});
+        mesh->SetMaterial(graph.Compile(leaf));
+        const float unit = measure("Rough diffuse unit");
+        Check(
+            unit > 0.f && std::abs(hdr - 2.f * unit) < 1.e-5f,
+            "Rough diffuse clipped the original HDR weight");
     }
 }
 
@@ -3594,9 +5095,14 @@ void CheckGlass(TraceBackend backend) {
 /**
  * @brief Render primary and indirect rays with separate background and environment controls.
  * @param backend Explicit adapter required for this render.
+ * @param requireDenoise Require a successful OIDN pass even if no adapter was advertised.
+ * @throws std::runtime_error If shading, device selection or requested filtering failed.
  */
-void CheckRender(TraceBackend backend) {
+void CheckRender(TraceBackend backend, bool requireDenoise = false) {
     CheckGlass(backend);
+    CheckVolumeTransport(backend);
+    CheckTraceReuse(backend);
+    CheckTraceSignals(backend);
     auto renderer              = Host();
     renderer.options_.backend_ = backend;
     Scene scene;
@@ -3661,7 +5167,7 @@ void CheckRender(TraceBackend backend) {
     Check(
         filtered && (filtered.denoised_ || !filtered.denoise_error_.empty()),
         "Missing OIDN success or failure");
-    if (Tracer::SupportsDenoise(*result.device_)) {
+    if (requireDenoise || Tracer::SupportsDenoise(*result.device_)) {
         Check(filtered.denoised_, filtered.denoise_error_);
     }
     renderer.SetSampling(0, 0);
@@ -3841,11 +5347,200 @@ void CheckLens(TraceBackend backend) {
 }
 
 /**
+ * @brief Connect multiple measured outputs back into other directions and share their image.
+ * @throws std::runtime_error For extra views, missing lookups or an incorrect numeric result.
+ */
+void CheckDependentPhotometry() {
+    const auto profile = IesProfile::Parse(
+        "IESNA:LM-63-2002\nTILT=NONE\n1 -1 1 5 3 1 2 0 0 0\n1 1 20\n"
+        "0 23 70 115 180\n0 31 90\n9 6 3 1 0\n7 8 5 3 0\n6 4 7 2 0\n");
+    ShaderGraph        graph;
+    const auto         xyz    = graph.SplitXyz(graph.Geometry().position_);
+    const auto         fixed  = graph.IesTexture(profile, graph.Xyz(0.25f, 0.5f, -1.f), xyz[0]);
+    constexpr unsigned kDepth = 8;
+    auto               value  = fixed;
+    for (unsigned i = 0; i < kDepth; ++i) {
+        value = graph.IesTexture(profile, graph.Xyz(value, xyz[1], xyz[2]));
+    }
+    const auto  material = graph.Emission(graph.Rgb(value, fixed, value));
+    const auto& set      = material.Standard()->closures_;
+    Check(
+        set && set->masks_.size() == 1 && set->leaves_.size() == 1,
+        "Dependent profile lost table sharing");
+    const auto& response = set->leaves_.front().material_.Standard()->view_response_;
+    Check(response && response->HasPrograms(), "Dependent photometry program missing");
+    const auto& program = response->programs_[Detail::ViewResponse::EMISSION];
+    Check(bool(program), "Expected emission program");
+    const auto lookups = std::ranges::count_if(program->Rows(), [](const glm::vec4& row) {
+        return (unsigned(row.x) & (Detail::kSvmOpMask | Detail::kSvmSaturate)) ==
+               unsigned(Detail::SvmOp::PHOTOMETRY);
+    });
+    Check(lookups == kDepth, "Uniform direction or shared output was evaluated twice");
+    const auto base = profile->Sample({0.25f, 0.5f, -1.f});
+    for (unsigned i = 0; i < 1024; ++i) {
+        Detail::ShadingPoint point;
+        point.position_ = {
+            float(i % 31) / 31.f, float(int(i % 61) - 30) / 31.f, -0.25f - float(i % 37) / 37.f};
+        const auto initial  = base * point.position_.x;
+        float      expected = initial;
+        for (unsigned j = 0; j < kDepth; ++j) {
+            expected = profile->Sample({expected, point.position_.y, point.position_.z});
+        }
+        const auto result = response->Evaluate(
+            Detail::ViewResponse::EMISSION,
+            {0, 0, 1},
+            {0, 0, 1},
+            true,
+            1.f,
+            {},
+            {},
+            point,
+            {},
+            set->masks_);
+        Check(
+            std::abs(result.x - expected) < 2.e-5f && std::abs(result.y - initial) < 2.e-5f &&
+                result.z == result.x,
+            "Incorrect dependent photometry signal");
+    }
+    std::cout << "Dependent IES " << lookups << " lookups, " << program->Rows().size()
+              << " rows, one view, 1024 samples\n";
+}
+
+/**
+ * @brief Compare the live polynomial table with direct CPU stencils on arbitrary rays.
+ * @throws std::runtime_error For stale profile bindings or inaccurate interpolation.
+ */
+void CheckLivePhotometry() {
+    /*
+     * Reuse the type A, B, C and clipped distributions from the independent
+     * Blender audit. Compile only one varying vector per measured profile.
+     */
+    unsigned   probes  = 0;
+    float      maximum = 0.f;
+    const auto verify  = [&](const std::string&                       name,
+                            const std::shared_ptr<const IesProfile>& profile) {
+        ShaderGraph graph;
+        const auto  position = graph.Geometry().position_;
+        const auto  beam     = graph.IesTexture(profile, position);
+        const auto  original = graph.Emission(beam);
+        const auto& prior    = original.Standard()->closures_;
+        Check(prior && prior->masks_.size() == 1, "Expected one angular image view");
+        graph.Set(beam.first, "strength", 0.375f);
+        const auto  edited = graph.Emission(beam);
+        const auto& latest = edited.Standard()->closures_;
+        Check(latest && latest->masks_ == prior->masks_, "Gain edit rebuilt an angular table");
+        const auto replay = [&](const MeshMaterial& material, float gain, bool forward) {
+            const auto& selected =
+                forward && material.ForwardGraph() ? *material.ForwardGraph() : material;
+            const auto& set = *selected.Standard()->closures_;
+            Check(
+                set.masks_ == prior->masks_ && set.static_mask_count_ == 0 &&
+                    set.leaves_.size() == 1,
+                "Angular table not shared across variants");
+            const auto& leaf     = set.leaves_.front();
+            const auto  response = forward && leaf.forward_response_
+                                        ? leaf.forward_response_
+                                        : leaf.material_.Standard()->view_response_;
+            Check(response && response->HasPrograms(), "Missing live IES direction");
+            const auto& program = response->programs_[Detail::ViewResponse::EMISSION];
+            const auto  compact =
+                program && std::ranges::any_of(program->Rows(), [](const glm::vec4& row) {
+                    return (unsigned(row.x) & (Detail::kSvmOpMask | Detail::kSvmSaturate)) ==
+                           unsigned(Detail::SvmOp::PHOTOMETRY);
+                });
+            Check(compact && program->Rows().size() <= 40, "Expected compact photometry program");
+            const auto sample = [&](glm::vec3 direction) {
+                Detail::ShadingPoint point;
+                point.position_      = direction;
+                point.path_sampling_ = !forward;
+                const auto result    = response->Evaluate(
+                    Detail::ViewResponse::EMISSION,
+                    {0, 0, 1},
+                    {0, 0, 1},
+                    true,
+                    1.f,
+                    {},
+                    {},
+                    point,
+                    {},
+                    set.masks_);
+                const auto expected = profile->Sample(direction) * gain;
+                const auto error    = std::abs(result.x - expected);
+                if (!(error <= 2.e-5f && result.x == result.y && result.x == result.z)) {
+                    throw std::runtime_error(
+                        "Live IES " + name + " at " + std::to_string(probes) + " returned " +
+                        std::to_string(result.x) + " instead of " + std::to_string(expected));
+                }
+                maximum = std::max(maximum, error);
+                ++probes;
+            };
+
+            /*
+             * Include the zero vector and both poles before a deterministic
+             * sweep with non-unit lengths spanning eight orders of magnitude.
+             */
+            sample({0, 0, 0});
+            sample({0, 0, 1});
+            sample({0, 0, -1});
+            for (unsigned i = 0; i < 1024; ++i) {
+                const auto z      = (float(i) + 0.5f) / 512.f - 1.f;
+                const auto radius = std::sqrt(1.f - z * z);
+                const auto phi    = 2.39996323f * float(i);
+                const auto scale  = std::scalbn(1.f, int(i % 29) - 14);
+                sample(scale * glm::vec3{radius * std::sin(phi), radius * std::cos(phi), z});
+            }
+        };
+        for (const bool forward : {false, true}) {
+            replay(original, 1.f, forward);
+            replay(edited, 0.375f, forward);
+        }
+    };
+    Test::AddIesCases([&](const std::string& name,
+                          std::size_t        index,
+                          glm::vec3,
+                          ShaderGraph&      source,
+                          const ShaderLink& field) {
+        if (index == 0) {
+            verify(name, source.Get(field.first).ies_);
+        }
+    });
+
+    /*
+     * Test both odd dimensions beyond the exact binary16 integer range.
+     * Smooth, nonconstant signals make a shifted column or band visible.
+     */
+    for (const bool axial : {false, true}) {
+        const unsigned nx = axial ? 1 : 2048, ny = axial ? 1025 : 3;
+        std::string    text = "IESNA:LM-63-2002\nTILT=NONE\n1 -1 1 " + std::to_string(ny) + " " +
+                           std::to_string(nx) + " 1 2 0 0 0\n1 1 20\n";
+        for (unsigned j = 0; j < ny; ++j) {
+            text += std::to_string(180.f * float(j) / float(ny - 1)) + " ";
+        }
+        for (unsigned i = 0; i < nx; ++i) {
+            text += std::to_string(axial ? 0.f : 360.f * float(i) / float(nx - 1)) + " ";
+        }
+        for (unsigned i = 0; i < nx; ++i) {
+            for (unsigned j = 0; j < ny; ++j) {
+                const auto phase =
+                    axial ? 0.089f * float(j)
+                          : float(i) * 2.f * std::numbers::pi_v<float> * 13.f / float(nx - 1);
+                text += std::to_string(6.f + 2.f * std::cos(phase)) + " ";
+            }
+        }
+        verify(axial ? "tall" : "wide", IesProfile::Parse(text));
+    }
+    Check(probes == 12 * 4 * 1027, "Incomplete dynamic photometry grid");
+    std::cout << "Live IES " << probes << " samples, max absolute error " << maximum << '\n';
+}
+
+/**
  * @brief Validate LM-63 parsing, projection, graph rebinding and immutable texture reuse.
  * @throws std::runtime_error On a stale binding, incorrect intensity or wrong texture format.
  * @throws std::system_error If creating the file fixture fails.
  */
 void CheckPhotometry() {
+    CheckLivePhotometry();
+    CheckDependentPhotometry();
     const auto directory = Common::TemporaryDirectory::Create();
     if (!directory) {
         throw std::system_error(directory.GetError());
@@ -3955,6 +5650,19 @@ void CheckPhotometry() {
  * @throws std::system_error If the temporary fixture cannot be created.
  */
 void CheckHdrSource() {
+    /*
+     * Preserve directional variation even if it is smaller than one
+     * step of the half-precision radiance atlas.
+     */
+    std::array<float, 12> panorama{3, 1, 0.25f, 3, 1, 0.25f, 3, 1, 0.25f, 3, 1, 0.25f};
+    const auto            uniform = Environment::FromEquirectangular({2, 2}, panorama);
+    Check(
+        uniform->UniformRadiance() == glm::vec3{3, 1, 0.25f},
+        "Repeated HDR pixels did not use the exact constant environment");
+    panorama.back() = std::nextafter(0.25f, 1.f);
+    Check(
+        !Environment::FromEquirectangular({2, 2}, panorama)->UniformRadiance(),
+        "Small directional variation was discarded");
     const auto directory = Common::TemporaryDirectory::Create();
     if (!directory) {
         throw std::system_error(directory.GetError());
@@ -4225,7 +5933,7 @@ void CheckConductors() {
     const auto& parameters = first.Standard()->metallic_roughness_map_;
     Check(
         parameters && parameters->PixelBytes().size() == 16 &&
-            parameters->Coordinates().scale_.x_ == 5.5f &&
+            parameters->Coordinates().scale_.x_ == 5.5f * 0.999999f &&
             parameters->Sampling().magnification_ == TextureSampling::Filter::NEAREST,
         "A direct checker factor was resampled or lost its UV scale");
     const auto image = editor.Add(NodeKind::IMAGE);
@@ -4242,7 +5950,7 @@ void CheckConductors() {
     const auto active = editor.Compile();
     Check(
         active.shader_program_ != physical.shader_program_ && active.Standard()->conductor_ &&
-            active.Standard()->metallic_roughness_map_->Coordinates().scale_.x_ == 2.5f,
+            active.Standard()->metallic_roughness_map_->Coordinates().scale_.x_ == 2.5f * 0.999999f,
         "A checker shared with a hidden socket lost its live roughness consumer");
     editor.Disconnect(node, "roughness");
     const auto uniform = editor.Compile();
@@ -4253,8 +5961,9 @@ void CheckConductors() {
     editor.SetProperty(node, "fresnelType", "F82");
     const auto restored = editor.Compile();
     Check(
-        restored.map_ && restored.map_->Coordinates().scale_.x_ == 3.5f &&
-            !restored.Standard()->conductor_ && first.map_->Coordinates().scale_.x_ == 5.5f,
+        restored.map_ && restored.map_->Coordinates().scale_.x_ == 3.5f * 0.999999f &&
+            !restored.Standard()->conductor_ &&
+            first.map_->Coordinates().scale_.x_ == 5.5f * 0.999999f,
         "Reactivation lost dormant edits or modified an earlier snapshot");
 }
 
@@ -4981,14 +6690,366 @@ void CheckTransformCapture() {
 }
 
 /**
+ * @brief Edit two views of one texture in place and restore an earlier material snapshot.
+ * @tparam Target Raster device with synchronous linear readback.
+ * @param renderer Borrowed 1280 by 720 device with a warm forward pipeline.
+ * @param scene Scene containing the single emitting plane.
+ * @param camera Orthographic camera looking toward the plane.
+ * @param mesh Three-unit-wide plane at the origin.
+ * @param dependent Use the current frame alpha to shift the second lookup.
+ * @throws std::runtime_error On a stale channel, UV, snapshot or unexpected pipeline build.
+ */
+template <typename Target>
+void CheckImageEdits(
+    Target&             renderer,
+    Scene&              scene,
+    OrthographicCamera& camera,
+    Mesh&               mesh,
+    bool                dependent) {
+    using Pixels = std::array<std::uint8_t, 8>;
+    constexpr Pixels kFirst{128, 64, 192, 255, 32, 240, 80, 0};
+    constexpr Pixels kSecond{64, 192, 32, 0, 192, 32, 128, 255};
+    const auto       picture = [](const Pixels& data) {
+        Image pixels;
+        pixels.size_ = {2, 1};
+        pixels.pixels_.assign(data.begin(), data.end());
+        constexpr TextureSampling kSampling{
+                  .magnification_ = TextureSampling::Filter::NEAREST,
+                  .minification_  = TextureSampling::Filter::NEAREST,
+                  .wrap_u_        = TextureSampling::Wrap::REPEAT};
+        return std::make_shared<const Texture>(
+            std::move(pixels), TextureColorSpace::LINEAR, kSampling);
+    };
+    const auto  base = picture(kFirst);
+    const auto  next = picture(kSecond);
+    ShaderGraph graph;
+    graph.SetBakeSize({1, 1});
+    const auto first       = graph.ImageTexture(base);
+    const auto alpha       = graph.Output(first, "alpha");
+    const auto shiftAmount = dependent ? graph.Multiply(alpha, 0.f) : ShaderLink{};
+    const auto mapped      = dependent ? graph.Mapping(graph.Uv(), graph.Xyz(shiftAmount, 0.f, 0.f))
+                                       : graph.Mapping(graph.Uv());
+    const auto second      = graph.ImageTexture(base, mapped);
+    const auto exponent    = graph.Sum(graph.LightPath(), alpha);
+    const auto tint        = graph.Mix(graph.Gamma(first, exponent), second, 0.25f);
+    const auto original    = graph.Emission(tint);
+    const auto builds      = renderer.ForwardPipelineBuildCount();
+    mesh.rotation_.Set(0, 0, 0);
+    for (unsigned i = 0; i < 16; ++i) {
+        const bool restore = i % 8 == 7;
+        const bool replace = !restore && (i & 2);
+        const bool shift   = !restore && (i & 1);
+        graph.SetImage(first, (i & 2) ? next : base);
+        const float translation = (i & 1) ? 0.5f : 0.f;
+        if (dependent) {
+            graph.Set(shiftAmount, "b", translation);
+        } else {
+            graph.Set(mapped, "offset", glm::vec3{translation, 0, 0});
+        }
+        mesh.SetMaterial(restore ? original : graph.Compile());
+        const auto frame = renderer.RenderToImage(scene, camera);
+        Check(
+            renderer.ForwardPipelineBuildCount() == builds, "Image edit compiled another pipeline");
+        Check(frame.pixels_.size() == 1280 * 720 * 4, "Incomplete image edit frame");
+
+        /*
+         * The plane maps these two pixels near the two texel centers.
+         * Alpha changes the power on the first view only, never opacity.
+         */
+        const auto& pixels = replace ? kSecond : kFirst;
+        for (unsigned x = 0; x < 2; ++x) {
+            const auto*    pixel      = frame.pixels_.data() + 4 * (360 * 1280 + 160 + x * 960);
+            const unsigned offset     = 4 * x;
+            const bool     translated = shift && (!dependent || pixels[offset + 3]);
+            const unsigned other      = 4 * (translated ? 1 - x : x);
+            for (unsigned c = 0; c < 3; ++c) {
+                const float value     = pixels[offset + c];
+                const float corrected = pixels[offset + 3] ? value * value / 255.f : value;
+                const float expected  = 0.75f * corrected + 0.25f * kFirst[other + c];
+                Check(
+                    std::abs(pixel[c] - expected) <= 1.f, "Wrong image, UV or snapshot after edit");
+            }
+            Check(pixel[3] == 255, "Image signal incorrectly changed surface opacity");
+        }
+    }
+    std::cout << "Image edits 16 frames, 2 restores, 0 rebuilds\n";
+}
+
+/**
+ * @brief Change knot counts, edit weights and restore immutable curve snapshots between draws.
+ * @tparam Target Raster device providing synchronous readback and pipeline counters.
+ * @param renderer Warm linear-output device at 1280 by 720.
+ * @param scene Single unlit panel scene.
+ * @param camera Orthographic camera at positive Z.
+ * @param mesh Panel covering the center of the framebuffer.
+ * @throws std::runtime_error For stale lookup data, incorrect interpolation or a new pipeline.
+ */
+template <typename Target>
+void CheckCurveEdits(Target& renderer, Scene& scene, OrthographicCamera& camera, Mesh& mesh) {
+    ShaderGraph          graph;
+    const auto           value = graph.Multiply(graph.NormalDot(graph.Geometry().normal_), 0.5f);
+    constexpr std::array initial{
+        glm::vec2{   0,     0},
+        glm::vec2{0.5f, 0.25f},
+        glm::vec2{   1,     1}
+    };
+    const auto curve    = graph.FloatCurve(value, initial);
+    const auto original = graph.Emission(curve);
+    mesh.rotation_.Set(0, 0, 0);
+    mesh.SetMaterial(original);
+    const auto reference = renderer.RenderToImage(scene, camera);
+    const auto builds    = renderer.ForwardPipelineBuildCount();
+    for (unsigned i = 0; i < 16; ++i) {
+        /*
+         * Keep the live coordinate at the central texel. Varying the
+         * number of knots must never change the forward instruction layout.
+         */
+        const bool             restore = i % 8 == 7;
+        const float            peak    = (i & 2) ? 0.875f : 0.125f;
+        const float            weight  = (i & 1) ? 0.5f : 1.f;
+        const unsigned         steps   = (i & 4) ? 1024 : 2;
+        std::vector<glm::vec2> knots(steps + 1);
+        for (unsigned j = 0; j <= steps; ++j) {
+            const float x = float(j) / float(steps);
+            knots[j]      = {x, peak * (1.f - std::abs(2.f * x - 1.f))};
+        }
+        graph.SetCurve(curve, 0, knots);
+        graph.Set(curve, "factor", weight);
+        mesh.SetMaterial(restore ? original : graph.Compile());
+        const auto frame = renderer.RenderToImage(scene, camera);
+        Check(renderer.ForwardPipelineBuildCount() == builds, "Curve edit rebuilt a pipeline");
+        if (restore) {
+            Check(frame.pixels_ == reference.pixels_, "Curve restore changed earlier pixels");
+        }
+        const float expected = 255.f * (restore ? 0.25f : std::lerp(0.5f, peak, weight));
+        const auto* center   = frame.pixels_.data() + 4 * (360 * 1280 + 640);
+        for (unsigned lane = 0; lane < 3; ++lane) {
+            Check(
+                std::abs(center[lane] - expected) <= 1.f, "Curve edit left stale texels or weight");
+        }
+    }
+    std::cout << "Curve edits 16 frames, 2 restores, 0 rebuilds\n";
+
+    /*
+     * Keep the same operator topology while changing the tangent type and
+     * the endpoint policy. At 0.375 the four Blender 5.1.2 reference values
+     * occupy distinct codes. At 1.125 the right tangent determines the tail.
+     */
+    constexpr std::array shape{
+        glm::vec2{   0.f,  0.125f},
+        glm::vec2{ 0.25f,  0.875f},
+        glm::vec2{0.625f, 0.3125f},
+        glm::vec2{   1.f,  0.625f}
+    };
+    constexpr std::array interior{0.6875f, 0.7764926f, 0.7606104f, 0.83359396f};
+    constexpr std::array exterior{0.7291664f, 0.8529084f, 0.7291666f, 0.7291669f};
+    constexpr std::array mixed{
+        CurveHandle::AUTO, CurveHandle::AUTO_CLAMPED, CurveHandle::VECTOR, CurveHandle::AUTO};
+    graph.Set(curve, "factor", 1.f);
+    for (unsigned i = 0; i < 12; ++i) {
+        const unsigned index      = i % 4;
+        const float    coordinate = i < 4 ? 0.375f : 1.125f;
+        graph.Set(value, "b", coordinate);
+        auto modes = mixed;
+        if (index != 3) {
+            modes.fill(
+                index == 0   ? CurveHandle::VECTOR
+                : index == 1 ? CurveHandle::AUTO
+                             : CurveHandle::AUTO_CLAMPED);
+        }
+        graph.SetCurve(curve, 0, shape, modes);
+        graph.SetCurveExtension(
+            curve, i < 8 ? CurveExtension::EXTRAPOLATED : CurveExtension::HORIZONTAL);
+        mesh.SetMaterial(graph.Compile());
+        const auto  frame    = renderer.RenderToImage(scene, camera);
+        const auto  expected = i < 4 ? interior[index] : i < 8 ? exterior[index] : 0.625f;
+        const auto* center   = frame.pixels_.data() + 4 * (360 * 1280 + 640);
+        Check(
+            renderer.ForwardPipelineBuildCount() == builds, "Curve handle edit rebuilt a pipeline");
+        for (unsigned lane = 0; lane < 3; ++lane) {
+            Check(
+                std::abs(center[lane] - 255.f * expected) <= 1.f,
+                "Incorrect animated curve handle or tail");
+        }
+    }
+    /*
+     * Animate a single knot of the mixed curve without resubmitting the
+     * rest of the polygon. The queried input lands exactly on the moved knot.
+     */
+    graph.Set(value, "b", 0.375f);
+    for (const float height : {0.75f, 0.5f, 0.875f, 0.25f}) {
+        graph.SetCurvePoint(curve, 0, 1, {0.375f, height});
+        mesh.SetMaterial(graph.Compile());
+        const auto  frame  = renderer.RenderToImage(scene, camera);
+        const auto* center = frame.pixels_.data() + 4 * (360 * 1280 + 640);
+        Check(renderer.ForwardPipelineBuildCount() == builds, "Moving one knot rebuilt the PSO");
+        for (unsigned lane = 0; lane < 3; ++lane) {
+            Check(std::abs(center[lane] - 255.f * height) <= 1.f, "Single curve point edit lost");
+        }
+    }
+    std::cout << "Curve point 4 frames, 0 rebuilds\n";
+    mesh.SetMaterial(original);
+    Check(
+        renderer.RenderToImage(scene, camera).pixels_ == reference.pixels_ &&
+            renderer.ForwardPipelineBuildCount() == builds,
+        "Handle edits changed the original snapshot");
+    std::cout << "Curve handles 12 frames, 1 restore, 0 rebuilds\n";
+}
+
+/**
+ * @brief Replace every node on a rotating surface, then seek through the same poses in reverse.
+ * @tparam Target Raster device providing synchronous readback and pipeline counters.
+ * @param renderer Borrowed 1280 by 720 device.
+ * @param matte Enable Holdout over an opaque background for the emission workload.
+ * @param generate Optional factory for an emissive color graph or a lit glass workload.
+ * @throws std::runtime_error On stale output, unstable replay or pipeline churn.
+ */
+template <typename Target>
+void CheckRandomPlayback(Target& renderer, bool matte, MeshMaterial (*generate)(unsigned)) {
+    const bool adjustment     = generate == ColorProgram;
+    const bool imageSignal    = generate == ImageSignalProgram || generate == ImageUvProgram;
+    const bool lit            = generate == ImageLitProgram;
+    const bool glass          = generate && !adjustment && !imageSignal && !lit;
+    using Clock               = std::chrono::steady_clock;
+    constexpr unsigned kWidth = 1280, kHeight = 720, kWarmup = 12, kFrames = 120;
+    constexpr unsigned kStride  = 20;
+    constexpr unsigned kSamples = (kWidth / kStride) * (kHeight / kStride);
+    Scene              scene;
+    scene.SetHighQualityRendering(true);
+    scene.SetSsaa({.samples_ = 1});
+    scene.SetMsaaSamples(1);
+    scene.SetPostEffects({});
+    scene.SetScreenSpaceIndirectLight(std::nullopt);
+    scene.SetScreenSpaceReflections(std::nullopt);
+    scene.SetScreenSpaceAmbientOcclusion(std::nullopt);
+    renderer.UseLinearOutput();
+    OrthographicCamera camera{-1, 1, 0.5625f, -0.5625f};
+    camera.position_.Set(0, 0, 4);
+    ShaderGraph initial;
+    if (lit) {
+        const auto sun = scene.CreateChild<DirectionalLight>(Color{1.f, 1.f, 1.f}, 2.f);
+        sun->position_.Set(0.f, 0.f, 1.f);
+        sun->cast_shadow_      = false;
+        scene.shadows_enabled_ = false;
+    }
+    if (glass) {
+        const auto sun = scene.CreateChild<DirectionalLight>(Color{1, 1, 1}, 2.f);
+        sun->position_.Set(0.22f, 0.05f, 1.f);
+        const auto back = scene.CreateChild<DirectionalLight>(Color{1, 1, 1}, 0.25f);
+        back->position_.Set(0.22f, 0.05f, -1.f);
+    }
+    if (matte) {
+        const auto rear = scene.CreateChild<Mesh>(
+            std::make_shared<PlaneGeometry>(4, 2), initial.Emission({0, 1, 0}));
+        rear->position_.Set(0, 0, -2);
+    }
+    const auto mesh = scene.CreateChild<Mesh>(
+        std::make_shared<PlaneGeometry>(3, 1.5f),
+        generate ? generate(0) : RandomProgram(initial, 0));
+    std::vector<std::array<std::uint8_t, 4 * kSamples>> history(kFrames / 2);
+    std::array<double, kFrames>                         elapsed{}, edits{};
+    std::uint64_t                                       builds{};
+    double                                              first{};
+
+    /*
+     * Only the warmup sees seeds 60 through 71. Every measured program
+     * is new on its first visit, including its pool and node identities.
+     */
+    for (unsigned i = 0; i < kWarmup + kFrames; ++i) {
+        const bool     warm    = i < kWarmup;
+        const unsigned step    = warm ? 0 : i - kWarmup;
+        const bool     reverse = step >= kFrames / 2;
+        const unsigned seed    = warm ? kFrames / 2 + i : reverse ? kFrames - 1 - step : step;
+        const float    weight  = matte ? float(1 + seed) / 80.f : 0.f;
+        const auto     begin   = Clock::now();
+        if (generate) {
+            mesh->SetMaterial(generate(seed));
+        } else {
+            ShaderGraph graph;
+            mesh->SetMaterial(RandomProgram(graph, seed, weight));
+        }
+        const auto published = Clock::now();
+        mesh->rotation_.Set(0, 0.18f + 0.008f * seed, 0);
+        const auto frame = renderer.RenderToImage(scene, camera);
+        const auto end   = Clock::now();
+        Check(frame.pixels_.size() == kWidth * kHeight * 4, "Incomplete random program frame");
+        const double ms = std::chrono::duration<double, std::milli>(end - begin).count();
+        if (i == 0) {
+            first  = ms;
+            builds = renderer.ForwardPipelineBuildCount();
+        }
+        Check(
+            renderer.ForwardPipelineBuildCount() == builds,
+            "Random graph playback compiled another pipeline");
+        if (warm) {
+            continue;
+        }
+        elapsed[step] = ms;
+        edits[step]   = std::chrono::duration<double, std::micro>(published - begin).count();
+
+        /*
+         * Sample the complete viewport outside timing. Preserve every RGBA
+         * byte on a regular grid so a stale or different replay is visible
+         * without retaining sixty full-resolution images.
+         */
+        auto& saved  = history[seed];
+        auto  cursor = saved.begin();
+        for (unsigned y = kStride / 2; y < kHeight; y += kStride) {
+            for (unsigned x = kStride / 2; x < kWidth; x += kStride) {
+                const auto* pixel = frame.pixels_.data() + 4 * (y * kWidth + x);
+                if (matte) {
+                    Check(
+                        std::abs(float(pixel[3]) - 255.f * (1.f - weight)) <= 1.f,
+                        "Random matte replay revealed the background or used stale coverage");
+                }
+                if (reverse) {
+                    Check(
+                        std::equal(pixel, pixel + 4, cursor),
+                        "Random graph replay changed a pixel");
+                } else {
+                    std::copy_n(pixel, 4, cursor);
+                }
+                cursor += 4;
+            }
+        }
+        if (!reverse && seed) {
+            Check(saved != history[seed - 1], "Stale program on a new graph");
+        }
+    }
+    if (imageSignal) {
+        CheckImageEdits(renderer, scene, camera, *mesh, generate == ImageUvProgram);
+    } else if (adjustment) {
+        CheckCurveEdits(renderer, scene, camera, *mesh);
+    }
+    const auto* label = lit                          ? "ImageLit"
+                        : generate == ImageUvProgram ? "ImageUV"
+                        : imageSignal                ? "ImageSignal"
+                        : adjustment                 ? "Adjustment"
+                        : glass                      ? "Glass"
+                        : matte                      ? "Holdout"
+                                                     : "Random";
+    std::cout << label << " 1280x720 warmup " << kWarmup << " first " << first << " builds "
+              << builds << " rebuilds 0\n";
+    for (unsigned i = 0; i < kFrames; ++i) {
+        std::cout << label << " frame " << i << ' ' << elapsed[i] << ' ' << edits[i] << '\n';
+    }
+}
+
+/**
  * @brief Animate a surface and replace its complete graph on a shared mesh.
  * @tparam Target Raster device providing linear readback and pipeline counters.
  * @param renderer Borrowed 1280 by 720 target.
- * @param toon Use a directional light and Toon closures instead of emissive edge bands.
+ * @param operation Wireframe, Toon or Sheen node under live edits.
  * @throws std::runtime_error If the image is stale or the first pipeline is rebuilt.
  */
 template <typename Target>
-void CheckSurfacePlayback(Target& renderer, bool toon) {
+void CheckSurfacePlayback(Target& renderer, NodeKind operation) {
+    /*
+     * Toon and Sheen share the same forward diffuse oracle while retaining
+     * independent angular parameters in the published path material.
+     */
+    const bool sheen          = operation == NodeKind::SHEEN;
+    const bool lit            = operation != NodeKind::WIREFRAME;
     using Clock               = std::chrono::steady_clock;
     constexpr unsigned kWidth = 1280, kHeight = 720, kWarmup = 12, kFrames = 120;
     Scene              scene;
@@ -5008,7 +7069,7 @@ void CheckSurfacePlayback(Target& renderer, bool toon) {
      * publish the same expression with different handles. At normal
      * incidence a sun of intensity pi cancels the diffuse normalization.
      */
-    if (toon) {
+    if (lit) {
         const auto sun =
             scene.CreateChild<DirectionalLight>(Color{1, 1, 1}, std::numbers::pi_v<float>);
         sun->position_.Set(0, 0, 1);
@@ -5020,13 +7081,13 @@ void CheckSurfacePlayback(Target& renderer, bool toon) {
         if (slot) {
             (void)graph.Geometry();
         }
-        if (toon) {
+        if (lit) {
             controls[slot] = graph.Add(NodeKind::NUMBER);
             graph.SetOutput(controls[slot], "value", 0.5f);
             const auto tint =
                 graph.Multiply(ShaderLink{controls[slot], "value"}, graph.LightPath());
-            outputs[slot] =
-                graph.ToonNode(graph.Rgb(tint, graph.Math("SUBTRACT", 1.f, tint), 0.25f));
+            const auto color = graph.Rgb(tint, graph.Math("SUBTRACT", 1.f, tint), 0.25f);
+            outputs[slot]    = sheen ? graph.SheenNode(color) : graph.ToonNode(color);
             continue;
         }
         const auto wire = graph.Wireframe();
@@ -5052,12 +7113,20 @@ void CheckSurfacePlayback(Target& renderer, bool toon) {
         const auto     begin  = Clock::now();
         auto&          graph  = graphs[slot];
         const float    amount = float(1 + i % 15) / 16.f;
-        if (toon) {
+        if (lit) {
             graph.SetOutput(controls[slot], "value", amount);
-            graph.Set(outputs[slot], "size", amount);
-            graph.Set(outputs[slot], "smooth", 1.f - amount);
-            graph.SetProperty(
-                outputs[slot], "component", std::string{pixels ? "GLOSSY" : "DIFFUSE"});
+            if (sheen) {
+                graph.Set(outputs[slot], "roughness", amount);
+                graph.SetProperty(
+                    outputs[slot],
+                    "distribution",
+                    std::string{pixels ? "ASHIKHMIN" : "MICROFIBER"});
+            } else {
+                graph.Set(outputs[slot], "size", amount);
+                graph.Set(outputs[slot], "smooth", 1.f - amount);
+                graph.SetProperty(
+                    outputs[slot], "component", std::string{pixels ? "GLOSSY" : "DIFFUSE"});
+            }
         } else {
             graph.Set(controls[slot], "size", width);
             graph.SetProperty(controls[slot], "usePixelSize", pixels);
@@ -5069,12 +7138,12 @@ void CheckSurfacePlayback(Target& renderer, bool toon) {
         Check(frame.pixels_.size() == kWidth * kHeight * 4, "Incomplete surface playback");
         for (unsigned row = 0; row < 12; ++row) {
             const auto* rgb = frame.pixels_.data() + 4 * (row * kWidth + kWidth / 2);
-            if (toon) {
+            if (lit) {
                 const int red = int(std::lround(255.f * amount));
                 Check(
                     std::abs(int(rgb[0]) - red) <= 1 && std::abs(int(rgb[1]) - (255 - red)) <= 1 &&
                         std::abs(int(rgb[2]) - 64) <= 1,
-                    "Forward Toon did not preserve the animated diffuse color");
+                    "Forward shading did not preserve the animated diffuse color");
                 continue;
             }
             const float center = float(row) + 0.5f;
@@ -5102,11 +7171,16 @@ void CheckSurfacePlayback(Target& renderer, bool toon) {
         }
     }
     Check(renderer.ForwardPipelineBuildCount() == builds, "Surface edit rebuilt the pipeline");
-    std::cout << (toon ? "Toon" : "Wireframe") << " 1280x720 warmup " << kWarmup << " first "
-              << first << " builds " << builds << " rebuilds 0\n";
+    std::cout << (sheen ? "Sheen"
+                  : lit ? "Toon"
+                        : "Wireframe")
+              << " 1280x720 warmup " << kWarmup << " first " << first << " builds " << builds
+              << " rebuilds 0\n";
     for (unsigned i = 0; i < kFrames; ++i) {
-        std::cout << (toon ? "Toon" : "Wire") << " frame " << i << ' ' << elapsed[i] << ' '
-                  << edits[i] << '\n';
+        std::cout << (sheen ? "Sheen"
+                      : lit ? "Toon"
+                            : "Wire")
+                  << " frame " << i << ' ' << elapsed[i] << ' ' << edits[i] << '\n';
     }
 }
 
@@ -6137,6 +8211,19 @@ void CheckGraphChanges(Target& renderer, unsigned limit) {
     Check(draw(firstLive).pixels_ == baseline.pixels_, "Program IOR snapshot changed");
     Check(renderer.ForwardPipelineBuildCount() == compiled, "Program IOR edits built a pipeline");
     std::cout << "Refraction IOR, 8 program edits, 0 rebuilds\n";
+    CheckOpticalSequence(
+        [&](const MeshMaterial& material) {
+            const auto             frame = draw(material);
+            std::vector<glm::vec4> pixels;
+            pixels.reserve(frame.pixels_.size() / 4);
+            for (std::size_t offset = 0; offset < frame.pixels_.size(); offset += 4) {
+                const auto* rgba = frame.pixels_.data() + offset;
+                pixels.emplace_back(rgba[0], rgba[1], rgba[2], rgba[3]);
+            }
+            return pixels;
+        },
+        [&] { return renderer.ForwardPipelineBuildCount(); },
+        {48, 32});
     CheckCameraEdits(renderer, limit == 0);
     CheckGeometryEdits(renderer, limit == 0);
     CheckAttributeEdits(renderer, limit == 0);
@@ -6147,6 +8234,28 @@ void CheckGraphChanges(Target& renderer, unsigned limit) {
     CheckVectorOffsetEdits(renderer, limit == 0);
     CheckNamedAttributeEdits(renderer, limit == 0);
     CheckTangentEdits(renderer, limit == 0);
+
+    ShaderGraph uniform;
+    const auto  saturated = draw(SaturatedEmission());
+    Check(
+        saturated.pixels_ == draw(uniform.Emission({1, 0.5f, 0.25f})).pixels_,
+        "Forward tanh saturation differs from unit emission");
+    if constexpr (requires { renderer.UseLinearOutput(); }) {
+        renderer.UseLinearOutput();
+    }
+    CheckGgxHorizon(renderer);
+    CheckHoldoutEdits(
+        true,
+        [&](const Scene& world, const Camera& lens) {
+            const auto  frame = renderer.RenderToImage(world, lens);
+            const auto* pixel = frame.pixels_.data() + 4 * (16 * 48 + 24);
+            return glm::vec4{pixel[0], pixel[1], pixel[2], pixel[3]} / 255.f;
+        },
+        [&] { return renderer.ForwardPipelineBuildCount(); });
+    if constexpr (requires { renderer.UseDisplayOutput(); }) {
+        renderer.UseDisplayOutput();
+    }
+    std::cout << "Holdout matte, 15 weight edits, 15 replacements, 0 rebuilds\n";
 }
 
 /**
@@ -6859,6 +8968,33 @@ void CheckForwardWeights() {
         byDistance[1].forward_program_->Evaluate(2, 1, true).x == 0.5f &&
             byDistance[1].forward_program_->Evaluate(8, 1, true).x == 1.f,
         "Distance weight was treated as a uniform");
+
+    /*
+     * The same intensity reaches a color terminal and a scalar terminal.
+     * Both retain distance on camera rays, while transport on the next
+     * bounce must still evaluate the authored camera predicate.
+     */
+    const auto  leaf      = graph.GlassNode(graph.Rgb(product, gain, 1.f), product, 1.5f);
+    const auto  mix       = graph.Compile(graph.AddShader(leaf, second));
+    const auto& glass     = weights(mix).front();
+    const auto& transport = glass.material_.Standard()->view_response_;
+    const auto& forward   = glass.forward_response_;
+    Check(
+        forward && transport && forward->TraceRows() < transport->TraceRows(),
+        "A layered material retained its camera-only arithmetic");
+    for (const auto slot : {Detail::ViewResponse::BASE, Detail::ViewResponse::ROUGHNESS}) {
+        const auto channel =
+            [slot](const auto& response, float distance, Detail::LightPathState state) {
+                return response->Evaluate(slot, {0, 0, 1}, {0, 0, 1}, true, distance, state);
+            };
+        for (float distance : {0.5f, 2.f}) {
+            const auto gainAtHit = channel(forward, distance, {});
+            Check(
+                gainAtHit == channel(transport, distance, {}) && gainAtHit.x == distance * 0.25f &&
+                    channel(transport, distance, bounce).x == 0.f,
+                "Camera channel optimization changed distance or transport");
+        }
+    }
 }
 
 /**
@@ -7083,7 +9219,8 @@ void CheckClosurePlayback(
     const auto& tile     = Detail::ClosureLookup();
     Check(
         tile->ColorSpace() == TextureColorSpace::LINEAR && tile->IsRgba16f() &&
-            tile->GetImage().size_ == PixelSize{64, 64} && tile->PixelBytes().size() == 32768,
+            tile->GetImage().size_ == PixelSize{64, 1088} &&
+            tile->PixelBytes().size() == 17 * 32768,
         "Invalid closure rank storage");
     const auto                ranks = tile->PixelBytes();
     std::array<unsigned, 256> histogram{};
@@ -7195,8 +9332,22 @@ int main(int argc, char** argv) {
         const bool             tangentPlayback = command == "--tangent-playback";
         const bool             namedPlayback   = command == "--named-attribute-playback";
         const bool             worldPlayback   = command == "--world-output-playback";
-        const bool             toonPlayback    = command == "--toon-playback";
-        const bool             surfacePlayback = toonPlayback || command == "--wireframe-playback";
+        const bool             mattePlayback   = command == "--holdout-playback";
+        const auto             generator = command == "--image-lit-playback" ? Test::ImageLitProgram
+                                           : command == "--image-uv-playback" ? Test::ImageUvProgram
+                                           : command == "--image-signal-playback" ? Test::ImageSignalProgram
+                                           : command == "--adjustment-playback" ? Test::ColorProgram
+                                           : command == "--glass-playback"      ? Test::RandomGlass
+                                           : command == "--glass-shared-playback" ? Test::SharedGlass
+                                                                                  : nullptr;
+        const bool randomPlayback = generator || mattePlayback || command == "--random-playback";
+        const bool toonPlayback   = command == "--toon-playback";
+        const bool sheenPlayback  = command == "--sheen-playback";
+        const auto surfaceNode    = sheenPlayback  ? NodeKind::SHEEN
+                                    : toonPlayback ? NodeKind::TOON
+                                                   : NodeKind::WIREFRAME;
+        const bool surfacePlayback =
+            randomPlayback || sheenPlayback || toonPlayback || command == "--wireframe-playback";
         const bool displacementPlayback = vectorPlayback || tangentPlayback || namedPlayback ||
                                           command == "--displacement-playback";
         const auto operation = vectorPlayback    ? NodeKind::VECTOR_DISPLACEMENT
@@ -7217,8 +9368,10 @@ int main(int argc, char** argv) {
         if (argc == 3 && (surfacePlayback || worldPlayback || displacementPlayback) &&
             std::string_view{argv[2]} == "dawn") {
             WebGpuRenderer renderer{1280, 720, 1};
-            if (surfacePlayback) {
-                Test::CheckSurfacePlayback(renderer, toonPlayback);
+            if (randomPlayback) {
+                Test::CheckRandomPlayback(renderer, mattePlayback, generator);
+            } else if (surfacePlayback) {
+                Test::CheckSurfacePlayback(renderer, surfaceNode);
             } else if (worldPlayback) {
                 Test::CheckWorldPlayback(renderer);
             } else {
@@ -7311,8 +9464,10 @@ int main(int argc, char** argv) {
                 Test::CheckD3D12Bindings();
             }
 #endif
-            if (surfacePlayback) {
-                Test::CheckSurfacePlayback(renderer, toonPlayback);
+            if (randomPlayback) {
+                Test::CheckRandomPlayback(renderer, mattePlayback, generator);
+            } else if (surfacePlayback) {
+                Test::CheckSurfacePlayback(renderer, surfaceNode);
             } else if (worldPlayback) {
                 Test::CheckWorldPlayback(renderer);
             } else if (displacementPlayback) {
@@ -7322,33 +9477,340 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
+        const auto traceDevice = [](std::string_view kind) {
+            return kind == "metal-rt"         ? TraceBackend::METAL_RAY_TRACING
+                   : kind == "metal-compute"  ? TraceBackend::METAL_COMPUTE
+                   : kind == "webgpu"         ? TraceBackend::WEBGPU_COMPUTE
+                   : kind == "vulkan-compute" ? TraceBackend::VULKAN_COMPUTE
+                   : kind == "vulkan-rt"      ? TraceBackend::VULKAN_RAY_TRACING
+                   : kind == "dx12-compute"   ? TraceBackend::D3D12_COMPUTE
+                   : kind == "dx12-rt"        ? TraceBackend::D3D12_RAY_TRACING
+                   : kind == "cuda"           ? TraceBackend::CUDA
+                   : kind == "cpu"            ? TraceBackend::CPU
+                                   : throw std::invalid_argument("Unknown tracing device");
+        };
+        if ((argc == 2 || argc == 3) && command == "--daylight-world") {
+            Test::MeasureDaylightWorld(argc == 3 ? argv[2] : "");
+            return 0;
+        }
+        if (((argc == 3 || argc == 4) && command == "--daylight") ||
+            ((argc == 4 || argc == 5) && command == "--daylight-frames")) {
+            const bool             exportFrames = command == "--daylight-frames";
+            const auto             deviceIndex  = exportFrames ? 3 : 2;
+            const std::string_view kind{argv[deviceIndex]};
+            const auto             backend = forwardDevice(kind);
+            const bool             dawn    = kind == "dawn";
+            const auto             trace =
+                backend == Backend::AUTOMATIC && !dawn ? traceDevice(kind) : TraceBackend::CPU;
+            Test::CheckDaylightPlayback(
+                backend,
+                trace,
+                dawn,
+                argc > deviceIndex + 1 ? argv[deviceIndex + 1] : "",
+                exportFrames ? argv[2] : "");
+            return 0;
+        }
+        if (argc >= 4 && argc <= 6 &&
+            (command == "--trace-edits" || command == "--trace-edits-clear" ||
+             command == "--trace-edits-export")) {
+            if (argc == 6 && std::string_view{argv[5]} != "hd") {
+                throw std::invalid_argument("Expected hd for 1280 x 720 trace playback");
+            }
+            std::size_t parsed{};
+            const auto  samples = argc >= 5 ? std::stoul(argv[4], &parsed) : 2ul;
+            if (!samples || samples > 65536 ||
+                (argc >= 5 && parsed != std::string_view{argv[4]}.size())) {
+                throw std::invalid_argument("Invalid trace playback sample count");
+            }
+            Test::MeasureTraceEdits(
+                traceDevice(argv[2]),
+                argv[3],
+                command == "--trace-edits-clear",
+                argc == 6 ? PixelSize{1280, 720} : PixelSize{192, 120},
+                static_cast<unsigned>(samples),
+                command == "--trace-edits-export");
+            return 0;
+        }
+        if (argc == 3 && command == "--trace-signals") {
+            Test::CheckTraceSignals(traceDevice(argv[2]));
+            return 0;
+        }
+        if (argc == 3 && command == "--trace-reuse-check") {
+            Test::CheckTraceReuse(traceDevice(argv[2]));
+            return 0;
+        }
+        if (argc == 4 && command == "--coefficient-depth") {
+            Test::WriteEmissionFrames(traceDevice(argv[3]), argv[2]);
+            return 0;
+        }
+        if (argc == 6 && command == "--graph-fuzz") {
+            const auto number = [](std::string_view argument) {
+                unsigned   value{};
+                const auto end    = argument.data() + argument.size();
+                const auto result = std::from_chars(argument.data(), end, value);
+                if (result.ptr != end || result.ec != std::errc{}) {
+                    throw std::invalid_argument("Expected unsigned first seed, count and depth");
+                }
+                return value;
+            };
+            Test::StressGraphPrograms(argv[2], number(argv[3]), number(argv[4]), number(argv[5]));
+            return 0;
+        }
+        if ((argc == 5 || argc == 6) && command == "--random-pairs") {
+            const std::string_view kind{argv[3]};
+            const auto             backend = forwardDevice(kind);
+            const auto  trace = backend == Backend::AUTOMATIC && kind != "dawn" ? traceDevice(kind)
+                                                                                : TraceBackend::CPU;
+            std::size_t parsed{};
+            const auto  batch = std::stoul(argv[4], &parsed);
+            if (parsed != std::string_view{argv[4]}.size() || batch > 19) {
+                throw std::invalid_argument("Expected a random pair batch from 0 through 19");
+            }
+            Test::WriteRandomPairsAudit(
+                argv[2],
+                backend,
+                trace,
+                kind == "dawn",
+                argc == 6 ? argv[5] : "",
+                static_cast<unsigned>(batch));
+            return 0;
+        }
+        if (argc == 3 && command == "--bevel-check") {
+            Test::CheckBevel(traceDevice(argv[2]));
+            return 0;
+        }
+        if (argc == 4 && command == "--texture-grid") {
+            std::ofstream output;
+            output.exceptions(std::ios::failbit | std::ios::badbit);
+            output.open(std::filesystem::path{argv[2]});
+            const auto backend = traceDevice(argv[3]);
+            Test::CheckTraceImages(backend);
+            Test::CheckReflectedImages(backend);
+            Test::CheckImageGrid(backend, &output);
+            output.close();
+            return 0;
+        }
         if ((argc == 4 || argc == 5) &&
-            (command == "--programs" || command == "--group-audit" ||
-             command == "--closure-audit" || command == "--camera-audit" ||
-             command == "--transform-audit" || command == "--displacement-audit" ||
-             command == "--vector-displacement-audit" || command == "--tangent-audit" ||
-             command == "--wireframe-perspective" || command == "--world-output-audit" ||
-             command == "--wireframe-audit" || command == "--named-attribute-audit" ||
-             command == "--object-audit" || command == "--color-audit" ||
-             command == "--attribute-audit" || command == "--geometry-audit" ||
-             command == "--translucent-audit" || command == "--toon-audit" ||
-             command == "--toon-normal-audit" || command == "--toon-shadow-audit" ||
-             command == "--refraction-audit" || command == "--metallic-audit" ||
-             command == "--audit-trace" || command == "--audit")) {
+            (command == "--velvet-gallery" || command == "--hair-gallery")) {
+            unsigned samples = 64;
+            if (argc == 5) {
+                const std::string_view value{argv[4]};
+                const auto             end    = value.data() + value.size();
+                const auto             parsed = std::from_chars(value.data(), end, samples);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || !samples) {
+                    throw std::invalid_argument("Expected a positive sample count");
+                }
+            }
+            Test::WriteFiberGallery(
+                argv[2], traceDevice(argv[3]), command == "--hair-gallery", samples);
+            return 0;
+        }
+        const bool roughGallery = command == "--roughness-gallery";
+        const bool gallery      = command == "--texture-gallery" || roughGallery;
+        if ((argc == 4 || argc == 5 || (argc == 6 && gallery)) &&
+            (command == "--bevel-frames" || gallery)) {
+            const std::string_view kind{argv[3]};
+            const auto             backend = forwardDevice(kind);
+            const bool             dawn    = kind == "dawn";
+            const auto             trace =
+                backend == Backend::AUTOMATIC && !dawn ? traceDevice(kind) : TraceBackend::CPU;
+            const auto* angle = argc == 5 ? argv[4] : "";
+            if (gallery) {
+                /*
+                 * Keep the original short capture as the default. An explicit
+                 * path budget also travels in the independent reference packet.
+                 */
+                unsigned samples = 12;
+                if (argc == 6) {
+                    const std::string_view value{argv[5]};
+                    const auto             end    = value.data() + value.size();
+                    const auto             result = std::from_chars(value.data(), end, samples);
+                    if (dawn || backend != Backend::AUTOMATIC ||
+                        std::string_view{argv[4]} != "--samples" || result.ec != std::errc{} ||
+                        result.ptr != end || !samples) {
+                        throw std::invalid_argument(
+                            "Expected --samples and a positive path budget");
+                    }
+                }
+                Test::WriteTextureGallery(
+                    argv[2], backend, trace, dawn, angle, samples, roughGallery);
+            } else {
+                Test::WriteBevelGrid(backend, trace, dawn, angle, argv[2]);
+            }
+            return 0;
+        }
+        if (argc == 3 && command == "--raycast-check") {
+            Test::CheckRaycast(traceDevice(argv[2]));
+            return 0;
+        }
+        if ((argc == 4 || argc == 5) &&
+            (command == "--raycast-live" || command == "--bevel-live")) {
+            const std::string_view kind{argv[3]};
+            const auto             measure =
+                command == "--raycast-live" ? Test::MeasureRaycast : Test::MeasureBevel;
+            measure(forwardDevice(kind), kind == "dawn", argc == 5 ? argv[4] : "", argv[2]);
+            return 0;
+        }
+        if ((argc == 4 || argc == 5) && command == "--raycast-frames") {
+            const std::string_view kind{argv[3]};
+            const auto             backend = forwardDevice(kind);
+            const bool             dawn    = kind == "dawn";
+            const auto             trace =
+                backend == Backend::AUTOMATIC && !dawn ? traceDevice(kind) : TraceBackend::CPU;
+            Test::WriteRaycastGrid(backend, trace, dawn, argc == 5 ? argv[4] : "", argv[2]);
+            return 0;
+        }
+        if (argc == 3 && command == "--ao-check") {
+            Test::CheckAmbientOcclusion(traceDevice(argv[2]));
+            return 0;
+        }
+        if ((argc == 4 || argc == 5) && command == "--ao-benchmark") {
+            std::size_t parsed{};
+            const auto  samples = argc == 5 ? std::stoul(argv[4], &parsed) : 32ul;
+            if ((argc == 5 && parsed != std::string_view{argv[4]}.size()) || !samples ||
+                samples > 65536) {
+                throw std::invalid_argument("Invalid AO sample count");
+            }
+            Test::WriteOcclusionGrid(
+                Backend::AUTOMATIC,
+                traceDevice(argv[3]),
+                false,
+                "",
+                argv[2],
+                static_cast<unsigned>(samples));
+            return 0;
+        }
+        if ((argc == 4 || argc == 5) && (command == "--ao-frames" || command == "--ao-preview")) {
+            const std::string_view kind{argv[3]};
+            const auto             backend = forwardDevice(kind);
+            const bool             dawn    = kind == "dawn";
+            const auto             trace =
+                backend == Backend::AUTOMATIC && !dawn ? traceDevice(kind) : TraceBackend::CPU;
+            Test::WriteOcclusionGrid(
+                backend,
+                trace,
+                dawn,
+                argc == 5 ? argv[4] : "",
+                argv[2],
+                0,
+                command == "--ao-preview");
+            return 0;
+        }
+        if (argc == 3 && command == "--portal-check") {
+            Test::CheckPortalTransport(traceDevice(argv[2]));
+            return 0;
+        }
+        if ((argc == 4 || argc == 5) && command == "--portal-frames") {
+            const std::string_view kind{argv[3]};
+            const auto             backend = forwardDevice(kind);
+            const bool             dawn    = kind == "dawn";
+            const auto             trace =
+                backend == Backend::AUTOMATIC && !dawn ? traceDevice(kind) : TraceBackend::CPU;
+            Test::WritePortalGrid(backend, trace, dawn, argc == 5 ? argv[4] : "", argv[2], 0);
+            return 0;
+        }
+        if ((argc == 5 || argc == 6) && command == "--portal-benchmark") {
+            if (argc == 6 && std::string_view{argv[5]} != "--interior") {
+                throw std::invalid_argument("Expected --interior for the paired portal control");
+            }
+            std::size_t parsed{};
+            const auto  samples = std::stoul(argv[4], &parsed);
+            if (parsed != std::string_view{argv[4]}.size() || !samples || samples > 65536) {
+                throw std::invalid_argument("Invalid portal sample count");
+            }
+            Test::WritePortalGrid(
+                Backend::AUTOMATIC,
+                traceDevice(argv[3]),
+                false,
+                "",
+                argv[2],
+                static_cast<unsigned>(samples),
+                argc == 6);
+            return 0;
+        }
+        const auto volumeGrid =
+            command.starts_with("--principled-volume-") ? Test::VolumeGrid::PRINCIPLED
+            : command.starts_with("--coefficient-")     ? Test::VolumeGrid::COEFFICIENTS
+            : command.starts_with("--phase-")           ? Test::VolumeGrid::PHASES
+                                                        : Test::VolumeGrid::SCATTER;
+        if (argc == 5 &&
+            (command == "--scatter-benchmark" || command == "--phase-benchmark" ||
+             command == "--coefficient-benchmark" || command == "--principled-volume-benchmark")) {
+            std::size_t parsed{};
+            const auto  samples = std::stoul(argv[4], &parsed);
+            if (!samples || samples > 65536 || parsed != std::string_view{argv[4]}.size()) {
+                throw std::invalid_argument("Invalid volume sample count");
+            }
+            Test::WriteScatterFrames(
+                Backend::AUTOMATIC,
+                traceDevice(argv[3]),
+                false,
+                "",
+                argv[2],
+                static_cast<unsigned>(samples),
+                volumeGrid);
+            return 0;
+        }
+        if ((argc == 4 || argc == 5) &&
+            (command == "--scatter-frames" || command == "--phase-frames" ||
+             command == "--coefficient-frames" || command == "--principled-volume-frames")) {
+            const std::string_view kind{argv[3]};
+            const auto             backend = forwardDevice(kind);
+            const bool             dawn    = kind == "dawn";
+            const auto             trace =
+                backend == Backend::AUTOMATIC && !dawn ? traceDevice(kind) : TraceBackend::CPU;
+            Test::WriteScatterFrames(
+                backend, trace, dawn, argc == 5 ? argv[4] : "", argv[2], 0, volumeGrid);
+            return 0;
+        }
+        if (argc == 3 && command == "--volume-spectrum") {
+            Test::WriteVolumeSpectrum(argv[2]);
+            return 0;
+        }
+        if (argc == 3 && command == "--volume-check") {
+            Test::CheckVolumeTransport(traceDevice(argv[2]));
+            return 0;
+        }
+        if (argc == 3 && command == "--reflected-image-check") {
+            Test::CheckReflectedImages(traceDevice(argv[2]));
+            return 0;
+        }
+        if (argc == 3 && command == "--denoise-check") {
+            Test::CheckRender(traceDevice(argv[2]), true);
+            return 0;
+        }
+        if ((argc == 4 || argc == 5) &&
+            (command == "--programs" || command == "--adjustment-audit" ||
+             command == "--image-lit-audit" || command == "--image-uv-audit" ||
+             command == "--image-signal-audit" || command == "--random-audit" ||
+             command == "--group-audit" || command == "--closure-audit" ||
+             command == "--camera-audit" || command == "--transform-audit" ||
+             command == "--displacement-audit" || command == "--vector-displacement-audit" ||
+             command == "--tangent-audit" || command == "--wireframe-perspective" ||
+             command == "--world-output-audit" || command == "--wireframe-audit" ||
+             command == "--named-attribute-audit" || command == "--object-audit" ||
+             command == "--color-audit" || command == "--attribute-audit" ||
+             command == "--geometry-audit" || command == "--translucent-audit" ||
+             command == "--sheen-audit" || command == "--scatter-audit" ||
+             command == "--volume-audit" || command == "--volume-glass-audit" ||
+             command == "--volume-live" || command == "--volume-glass-live" ||
+             command == "--toon-audit" || command == "--holdout-audit" ||
+             command == "--holdout-lit-audit" || command == "--toon-normal-audit" ||
+             command == "--toon-shadow-audit" || command == "--refraction-audit" ||
+             command == "--optics-audit" || command == "--glass-back-audit" ||
+             command == "--glass-front-audit" || command == "--glass-tilted-audit" ||
+             command == "--glass-random-audit" || command == "--glass-shared-audit" ||
+             command == "--oblique-audit" || command == "--fan-audit" ||
+             command == "--metallic-audit" || command == "--roughness-audit" ||
+             command == "--transmission-width-audit" || command == "--transmission-back-audit" ||
+             command == "--ies-direction-audit" || command == "--ies-direction-live" ||
+             command == "--audit-trace" || command == "--curve-audit" ||
+             command == "--curve-handle-audit" || command == "--audit")) {
             const std::string_view kind{argv[3]};
             const auto             backend = forwardDevice(kind);
             const auto*            angle   = argc == 5 ? argv[4] : "";
-            const auto             device  = kind == "metal-rt" ? TraceBackend::METAL_RAY_TRACING
-                                             : kind == "metal-compute" ? TraceBackend::METAL_COMPUTE
-                                             : kind == "webgpu" ? TraceBackend::WEBGPU_COMPUTE
-                                             : kind == "vulkan-compute" ? TraceBackend::VULKAN_COMPUTE
-                                             : kind == "vulkan-rt" ? TraceBackend::VULKAN_RAY_TRACING
-                                             : kind == "dx12-compute" ? TraceBackend::D3D12_COMPUTE
-                                             : kind == "dx12-rt" ? TraceBackend::D3D12_RAY_TRACING
-                                             : kind == "cuda"    ? TraceBackend::CUDA
-                                             : kind == "cpu" || backend != Backend::AUTOMATIC || kind == "dawn"
-                                                 ? TraceBackend::CPU
-                                                 : throw std::invalid_argument("Unknown program audit device");
+            const auto device = backend != Backend::AUTOMATIC || kind == "dawn" ? TraceBackend::CPU
+                                                                                : traceDevice(kind);
             if (command == "--audit-trace") {
                 if (device == TraceBackend::CPU || argc != 4) {
                     throw std::invalid_argument("Expected a GPU trace backend");
@@ -7359,6 +9821,21 @@ int main(int argc, char** argv) {
                     throw std::invalid_argument("Expected a raster backend");
                 }
                 Test::WriteNodeAudit(argv[2], backend, angle, 1, TraceBackend::CPU, kind == "dawn");
+            } else if (
+                command == "--volume-audit" || command == "--volume-glass-audit" ||
+                command == "--volume-live" || command == "--volume-glass-live") {
+                const bool playback = command.ends_with("-live");
+                if (playback && backend == Backend::AUTOMATIC && kind != "dawn") {
+                    throw std::invalid_argument("Volume playback requires a raster backend");
+                }
+                Test::WriteVolumeAudit(
+                    argv[2],
+                    backend,
+                    device,
+                    kind == "dawn",
+                    angle,
+                    command.starts_with("--volume-glass-"),
+                    playback);
             } else if (command == "--group-audit") {
                 Test::WriteGroupAudit(argv[2], backend, device, kind == "dawn", angle);
             } else if (
@@ -7391,6 +9868,29 @@ int main(int argc, char** argv) {
                 Test::WriteNamedAttributeAudit(argv[2], backend, device, kind == "dawn", angle);
             } else if (command == "--object-audit") {
                 Test::WriteObjectInfoAudit(argv[2], backend, device, kind == "dawn", angle);
+            } else if (
+                command == "--adjustment-audit" || command == "--curve-audit" ||
+                command == "--curve-handle-audit") {
+                /*
+                 * Preserve the same tile schedule and material graph for all
+                 * three control point and handle comparisons.
+                 */
+                const auto fixture = command == "--curve-handle-audit" ? Test::CurveFixture::HANDLES
+                                     : command == "--curve-audit" ? Test::CurveFixture::OFF_GRID
+                                                                  : Test::CurveFixture::ALIGNED;
+                Test::WriteColorAudit(argv[2], backend, device, kind == "dawn", angle, fixture);
+            } else if (
+                command == "--image-signal-audit" || command == "--image-uv-audit" ||
+                command == "--image-lit-audit") {
+                Test::WriteImageSignalAudit(
+                    argv[2],
+                    backend,
+                    device,
+                    kind == "dawn",
+                    angle,
+                    command == "--image-lit-audit"  ? Test::ImageLitProgram
+                    : command == "--image-uv-audit" ? Test::ImageUvProgram
+                                                    : Test::ImageSignalProgram);
             } else if (command == "--color-audit") {
                 Test::WriteVertexColorAudit(argv[2], backend, device, kind == "dawn", angle);
             } else if (command == "--attribute-audit") {
@@ -7399,6 +9899,33 @@ int main(int argc, char** argv) {
                 Test::WriteGeometryAudit(argv[2], backend, device, kind == "dawn", angle);
             } else if (command == "--camera-audit") {
                 Test::WriteCameraAudit(argv[2], backend, device, kind == "dawn", angle);
+            } else if (command == "--holdout-audit" || command == "--holdout-lit-audit") {
+                Test::WriteHoldoutAudit(
+                    argv[2],
+                    backend,
+                    device,
+                    kind == "dawn",
+                    angle,
+                    command == "--holdout-lit-audit");
+            } else if (command == "--ies-direction-audit" || command == "--ies-direction-live") {
+                Test::WritePhotometryAudit(
+                    argv[2], backend, device, kind == "dawn", angle, command.ends_with("-live"));
+            } else if (command == "--sheen-audit" || command == "--scatter-audit") {
+                Test::WriteSheenAudit(
+                    argv[2], backend, device, kind == "dawn", angle, command == "--scatter-audit");
+            } else if (
+                command == "--roughness-audit" || command == "--transmission-width-audit" ||
+                command == "--transmission-back-audit") {
+                Test::CheckPrincipledWidths();
+                Test::WriteRoughnessAudit(
+                    argv[2],
+                    backend,
+                    device,
+                    kind == "dawn",
+                    angle,
+                    command == "--transmission-width-audit"  ? Test::WidthProbe::TRANSMISSION
+                    : command == "--transmission-back-audit" ? Test::WidthProbe::BACKLIT
+                                                             : Test::WidthProbe::OPAQUE);
             } else if (command == "--metallic-audit") {
                 Test::WriteMetallicAudit(argv[2], backend, device, kind == "dawn", angle);
             } else if (
@@ -7412,14 +9939,30 @@ int main(int argc, char** argv) {
                     angle,
                     command != "--toon-normal-audit",
                     command == "--toon-shadow-audit");
-            } else if (command == "--refraction-audit") {
-                Test::WriteRefractionAudit(argv[2], backend, device, kind == "dawn", angle);
+            } else if (
+                command == "--refraction-audit" || command == "--optics-audit" ||
+                command == "--glass-back-audit" || command == "--glass-front-audit" ||
+                command == "--glass-tilted-audit" || command == "--glass-random-audit" ||
+                command == "--glass-shared-audit" || command == "--oblique-audit" ||
+                command == "--fan-audit") {
+                const auto probe =
+                    command == "--glass-front-audit"    ? Test::RefractionProbe::GLASS_FRONT
+                    : command == "--glass-back-audit"   ? Test::RefractionProbe::GLASS_BACK
+                    : command == "--glass-tilted-audit" ? Test::RefractionProbe::GLASS_TILTED
+                    : command == "--glass-random-audit" ? Test::RefractionProbe::GLASS_RANDOM
+                    : command == "--glass-shared-audit" ? Test::RefractionProbe::GLASS_SHARED
+                    : command == "--optics-audit"       ? Test::RefractionProbe::SIGNALS
+                    : command == "--fan-audit"          ? Test::RefractionProbe::FAN
+                    : command == "--oblique-audit"      ? Test::RefractionProbe::OBLIQUE
+                                                        : Test::RefractionProbe::SURFACES;
+                Test::WriteRefractionAudit(argv[2], backend, device, kind == "dawn", angle, probe);
             } else if (command == "--translucent-audit") {
                 Test::WriteTranslucentAudit(argv[2], backend, device, kind == "dawn", angle);
             } else if (command == "--closure-audit") {
                 Test::WriteClosureAudit(argv[2], backend, device, kind == "dawn", angle);
             } else {
-                Test::WriteProgramAudit(argv[2], backend, device, kind == "dawn", angle);
+                Test::WriteProgramAudit(
+                    argv[2], backend, device, kind == "dawn", angle, command == "--random-audit");
             }
             return 0;
         }
@@ -7449,6 +9992,32 @@ int main(int argc, char** argv) {
                     Test::CheckClosures(backend);
                 }
             }
+            return 0;
+        }
+        if (argc == 2 && command == "--curve-tables") {
+            Test::ExportCurveTables();
+            return 0;
+        }
+        if (argc == 2 && command == "--curve-stress") {
+            Test::CheckCurveStress();
+            return 0;
+        }
+        if (argc == 2 && command == "--adjustment-check") {
+            Test::CheckWideProgram();
+            Test::CheckSpatialNodes();
+            Test::CheckColorAdjustments();
+            return 0;
+        }
+        if ((argc == 2 || argc == 3) && command == "--shared-signal-check") {
+            Test::CheckSharedSignals(argc == 3 ? argv[2] : "");
+            return 0;
+        }
+        if (argc == 2 && command == "--glass-check") {
+            Test::CheckHdrSource();
+            Test::CheckGlassSampling();
+            Test::CheckRefractionBindings();
+            Test::CheckGlass(TraceBackend::CPU);
+            Test::CheckSurfaceSampling(TraceBackend::CPU);
             return 0;
         }
         if (argc == 2 && command == "--groups") {
@@ -7489,6 +10058,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc == 3 && command == "--light-path") {
+            Test::CheckPlanarEmitters();
             Test::CheckProjectedEmitter();
             Test::CheckLightPath(TraceBackend::CPU, argv[2]);
             return 0;
@@ -7519,7 +10089,7 @@ int main(int argc, char** argv) {
         }
         std::ofstream         textureReport;
         bool                  devices = false;
-        std::filesystem::path cycles, operatorReport;
+        std::filesystem::path cycles, operatorReport, signalReport;
         for (int i = 1; i < argc; ++i) {
             const std::string_view option{argv[i]};
             if (option == "--devices") {
@@ -7529,6 +10099,8 @@ int main(int argc, char** argv) {
             } else if (option == "--texture-report" && i + 1 < argc) {
                 textureReport.open(std::filesystem::path{argv[++i]});
                 Test::Check(textureReport.is_open(), "Cannot create path texture report");
+            } else if (option == "--signal-report" && i + 1 < argc) {
+                signalReport = argv[++i];
             } else if (option == "--operator-report" && i + 1 < argc) {
                 operatorReport = argv[++i];
             } else {
@@ -7536,6 +10108,9 @@ int main(int argc, char** argv) {
             }
         }
         Test::CheckLayers();
+        Test::CheckWideProgram();
+        Test::CheckSpatialNodes();
+        Test::CheckColorAdjustments();
         Test::CheckMasks();
         Test::CheckSpace();
         Test::CheckObjectCapture();
@@ -7550,12 +10125,16 @@ int main(int argc, char** argv) {
         Test::CheckHdrSource();
         Test::CheckWorld();
         Test::CheckWorldOutputs();
+        Test::CheckDaylight();
         Test::CheckPostGraph();
+        Test::CheckCheckerBoundaries();
+        Test::CheckPrincipledWidths();
         Test::CheckConductors();
         Test::CheckGroupState();
         Test::CheckBakeReuse();
         Test::CheckPipelineLru();
         Test::CheckPipelineSharing();
+        Test::CheckSharedSignals(signalReport);
         Test::CheckRender(TraceBackend::CPU);
         Test::CheckProcedural(TraceBackend::CPU);
         Test::CheckNoise(TraceBackend::CPU);
@@ -7565,10 +10144,12 @@ int main(int argc, char** argv) {
         Test::CheckGraphNormals(TraceBackend::CPU, cycles);
         Test::CheckAngular(TraceBackend::CPU, cycles);
         Test::CheckTraceImages(TraceBackend::CPU);
+        Test::CheckReflectedImages(TraceBackend::CPU);
         auto* textureResults = textureReport.is_open() ? &textureReport : nullptr;
         Test::CheckImageGrid(TraceBackend::CPU, textureResults);
         Test::CheckFalloffBindings();
         Test::CheckFalloff(TraceBackend::CPU, cycles);
+        Test::CheckPlanarEmitters();
         Test::CheckProjectedEmitter();
         Test::CheckLightPath(TraceBackend::CPU, cycles);
         Test::CheckClosures(TraceBackend::CPU, cycles);
@@ -7597,6 +10178,7 @@ int main(int argc, char** argv) {
                     Test::CheckGraphNormals(backend, {});
                     Test::CheckAngular(backend);
                     Test::CheckTraceImages(backend);
+                    Test::CheckReflectedImages(backend);
                     Test::CheckImageGrid(backend, textureResults);
                     Test::CheckFalloff(backend);
                     Test::CheckLightPath(backend);

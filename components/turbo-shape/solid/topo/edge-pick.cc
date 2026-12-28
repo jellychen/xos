@@ -65,9 +65,9 @@ std::optional<EdgePick> NearestEdge(const Body& body, glm::dvec3 target) {
     std::optional<EdgePick> result;
     const auto&             shell = body.Shell();
     for (std::size_t i = 0; i < shell.edges_.size(); ++i) {
-        if (full) {
+        if (full || (shell.geometry_ && shell.geometry_->turn_)) {
             const auto faces = body.EdgeFaces(i);
-            if (!faces || std::min(faces->x, faces->y) >= 2) {
+            if (!faces || faces->x == faces->y || (full && std::min(faces->x, faces->y) >= 2)) {
                 continue;
             }
         }

@@ -6,10 +6,11 @@
 #include "operations.h"
 
 #include "kernel.h"
-#include "base/parallel/parallel.h"
+#include "../stroke/batch.h"
+#include "../stroke/scratch.h"
 
 #include <cmath>
-#include <unordered_map>
+#include <limits>
 
 namespace XOS::TS::Sculpter::Detail {
 
@@ -45,7 +46,7 @@ bool IsCloth(Tool tool) noexcept {
 glm::dvec3 ClothForce(const Input& input) noexcept {
     switch (input.tool_) {
     case Tool::DRAG_CLOTH:            return Grab(input) * 0.6;
-    case Tool::EXPAND_CONTRACT_CLOTH: return input.offset_ * (0.15 * input.strength_);
+    case Tool::EXPAND_CONTRACT_CLOTH: return glm::dvec3(0.);
     case Tool::GRAB_CLOTH:            return Grab(input);
     case Tool::GRAB_PLANAR_CLOTH:
         return (input.drag_ - input.normal_ * glm::dot(input.drag_, input.normal_)) *
@@ -76,53 +77,69 @@ glm::dvec3 ClothForce(const Input& input) noexcept {
 }
 
 /**
- * @brief Relaxes each edge against its rest length in simultaneous Jacobi iterations.
+ * @brief Relax fabric edges against their rest lengths using simultaneous Jacobi iterations.
  * @param source Geometry before external forces.
  * @param footprint Active constraints and in-place velocity-free position corrections.
+ * @param stop Abort between iterations or during the local index build.
+ * @throws std::bad_alloc If the patch workspace cannot be allocated.
  */
-void SolveCloth(const Surface::Mesh& source, Footprint& footprint) {
-    auto&                                          hits = footprint.hits_;
-    std::unordered_map<Surface::IndexType, size_t> indices;
-    indices.reserve(hits.size());
+void SolveCloth(const SculptMesh& source, Footprint& footprint, const std::stop_token& stop) {
+    auto&                       hits   = footprint.hits_;
+    constexpr auto              pinned = std::numeric_limits<Surface::IndexType>::max();
+    Scratch<Surface::IndexType> indices(pinned);
+    indices.Resize(source.VerticesSize());
     for (size_t i = 0; i < hits.size(); ++i) {
-        indices.emplace(hits[i].vertex_.Index(), i);
+        if (stop.stop_requested()) {
+            return;
+        }
+        indices.Touch(hits[i].vertex_.Index()) = static_cast<Surface::IndexType>(i);
     }
 
     /*
-     * Each iteration reads the previous displacement vector only. Neighbors outside
-     * the footprint, including fully masked vertices, are immovable anchors.
+     * Only expand/contract changes rest lengths. Both endpoints must agree on
+     * the target, and a protected endpoint contributes no strain.
      */
-    const auto&             lookup = indices;
-    std::vector<glm::dvec3> next(hits.size());
-    constexpr int           kIterations = 6;
-    for (int iteration = 0; iteration < kIterations; ++iteration) {
-        Base::ParallelFor(hits.size(), 512, [&](size_t i) {
-            const auto& hit = hits[i];
-            glm::dvec3  correction(0.0);
+    const double            strain = footprint.brush_.tool_ == Tool::EXPAND_CONTRACT_CLOTH
+                                         ? .05 * footprint.brush_.strength_ * footprint.sample_.pressure_
+                                         : 0.;
+    std::vector<glm::dvec3> buffer(hits.size());
+    constexpr int           iterations = 6;
+    static_assert(iterations % 2 == 0);
+    for (int round = 0; round < iterations && !stop.stop_requested(); ++round) {
+        /*
+         * Alternate destinations so the final displacements land in the hits.
+         * The worker barrier separates writes from reads in the following pass.
+         */
+        const bool readHits = round % 2 == 0;
+        const auto shift    = [&](size_t i) { return readHits ? hits[i].delta_ : buffer[i]; };
+        SculptFor(hits.size(), 512, [&](size_t i) {
+            if (stop.stop_requested()) {
+                return;
+            }
+            const auto& hit   = hits[i];
+            const auto  delta = shift(i);
+            glm::dvec3  correction(0.);
             unsigned    degree = 0;
             for (auto neighbor : source.Vertices(hit.vertex_)) {
+                const auto   adjacent = indices.Get(neighbor.Index());
+                const bool   fixed    = adjacent == pinned;
                 const auto   original = Position(source, neighbor) - hit.point_;
-                const auto   it       = lookup.find(neighbor.Index());
-                const bool   pinned   = it == lookup.end();
-                const auto   shift    = pinned ? glm::dvec3(0.0) : hits[it->second].delta_;
-                const auto   edge     = original + shift - hit.delta_;
-                const double length   = glm::length(edge);
-                if (length > 0) {
+                const auto   edge   = original + (fixed ? glm::dvec3(0.) : shift(adjacent)) - delta;
+                const double length = glm::length(edge);
+                if (length > 0.) {
                     double rest = glm::length(original);
-                    if (footprint.brush_.tool_ == Tool::EXPAND_CONTRACT_CLOTH) {
-                        const double weight = pinned ? 0.0 : hits[it->second].peak_;
-                        rest *= 1.0 + 0.05 * (hit.peak_ + weight) * footprint.brush_.strength_ *
-                                          footprint.sample_.pressure_;
+                    if (strain != 0.) {
+                        const double weight =
+                            fixed ? 0. : hits[adjacent].peak_ * hits[adjacent].freedom_;
+                        rest *= 1. + strain * (hit.peak_ * hit.freedom_ + weight);
                     }
-                    correction += (pinned ? 1.0 : 0.5) * (1.0 - rest / length) * edge;
+                    correction += (fixed ? 1. : .5) * (1. - rest / length) * edge;
                     ++degree;
                 }
             }
-            next[i] = hit.delta_ + correction * (hit.freedom_ / std::max(1u, degree));
+            auto& result = readHits ? buffer[i] : hits[i].delta_;
+            result       = delta + correction * (hit.freedom_ / std::max(1u, degree));
         });
-        for (size_t i = 0; i < hits.size(); ++i) {
-            hits[i].delta_ = next[i];
-        }
     }
 }
 

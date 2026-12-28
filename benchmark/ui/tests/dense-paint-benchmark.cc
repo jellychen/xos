@@ -1159,7 +1159,8 @@ bool CheckTileBackingReuse(SkCanvas& canvas) {
     if (!visit(7, 7)) return false;
     const auto corner = timing.recycled_tiles_;
     cache.ReleaseBacking();
-    std::vector<SkColor> pixels(768 * 512);
+    // readPixels(N32) returns the Skia build's native byte order, which can be RGBA or BGRA.
+    std::vector<SkPMColor> pixels(768 * 512);
     int step = 0;
     const auto draw = [&](int width, float scale) {
         SkAutoCanvasRestore restore(&output, true);
@@ -1172,10 +1173,10 @@ bool CheckTileBackingReuse(SkCanvas& canvas) {
                 drawing.drawRect(SkRect::MakeWH(sparse ? 220 : width, 512), paint);
             }) || !target->readPixels(info, pixels.data(), info.minRowBytes(), 0, 0)) return false;
         const int painted = static_cast<int>((sparse ? 220 : width) * scale);
+        const auto fill = SkPreMultiplyColor(sparse ? SK_ColorGREEN : SK_ColorRED);
+        const auto empty = SkPreMultiplyColor(SK_ColorBLACK);
         for (int i = 0; i < 768 * 512; ++i) {
-            const auto expected = i % 768 < painted ? (sparse ? SK_ColorGREEN : SK_ColorRED)
-                                                     : SK_ColorBLACK;
-            if (pixels[i] != expected) return false;
+            if (pixels[i] != (i % 768 < painted ? fill : empty)) return false;
         }
         return true;
     };
@@ -1191,7 +1192,7 @@ bool CheckTileBackingReuse(SkCanvas& canvas) {
             drawing.drawColor(SK_ColorBLUE);
         }) || !releasedDuringPaint || cache.GetBackingBytes() || cache.GetResidentTextureCount() ||
         !target->readPixels(info, pixels.data(), info.minRowBytes(), 0, 0) ||
-        pixels[511 * 768 + 765] != SK_ColorBLUE) return false;
+        pixels[511 * 768 + 765] != SkPreMultiplyColor(SK_ColorBLUE)) return false;
     return draw(768, 1) && cache.GetBackingBytes() == 768 * 512 * 4;
 }
 

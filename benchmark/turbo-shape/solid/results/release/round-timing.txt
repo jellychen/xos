@@ -1,0 +1,14 @@
+Release, serial kernel, wall clock for 9,042 requests. Each run checks round-replay.json.
+processes 1 seconds 14.343486 14.070913 15.044122 median 14.343486
+processes 8 seconds 2.898517 3.003079 5.662945 median 3.003079
+processes 10 seconds 2.66439 2.595594 4.88938 median 2.66439
+Release, TBB build, matching replay digests
+rows=9042 jobs=8 elapsed_s=2.896808
+Setback edit time (ms), median of 34 positive accepted rows from each 50-case replay
+sb-old 209.95860449999998
+sb-opt 141.432375
+sb-opt-2 127.2236875
+sb-old-2 199.489729
+sb-opt-3 129.79193750000002
+sb-old-3 234.871125
+Non-timing output SHA256 433abe735538dcf50787026edc6e8c2cd0f9a7649f765b9650ed6c24eb7e09c9

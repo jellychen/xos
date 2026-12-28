@@ -548,23 +548,26 @@ TraceTileRenderer MakeWebGpuPathTracer(
         return {};
     }
     auto device = std::make_shared<WebGpuTraceDevice>(primitives, nodes, index, &packed);
-    return
-        [device = std::move(device),
-         frame =
-             glm::uvec4{
-                 options.size_.width_, options.size_.height_, options.seed_, options.max_bounces_},
-         lights   = packed.light_count_,
-         features = packed.shader_features_](
-            std::size_t      pixel,
-            PixelSize        extent,
-            unsigned         first,
-            unsigned         end,
-            std::span<Color> sums,
-            TraceGpuWork&    work,
-            TraceStopToken   token) {
+    return {
+        .dispatch_ = [device = std::move(device),
+                      frame =
+                          glm::uvec4{
+                              options.size_.width_,
+                              options.size_.height_,
+                              options.seed_,
+                              options.max_bounces_},
+                      lights   = packed.light_count_,
+                      features = packed.shader_features_](
+                         std::size_t      pixel,
+                         PixelSize        extent,
+                         unsigned         first,
+                         unsigned         end,
+                         std::span<Color> sums,
+                         TraceGpuWork&    work,
+                         TraceStopToken   token) {
             device->IntegrateTile(
                 pixel, extent, first, end, sums, frame, lights, features, work, token);
-        };
+        }};
 }
 
 }  // namespace XOS::Nerion::Detail

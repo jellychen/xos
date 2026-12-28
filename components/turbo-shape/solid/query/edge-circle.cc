@@ -60,6 +60,14 @@ double Detail::FaceIndex::PickSize() const {
 }
 
 /**
+ * @brief Shares the index's scale estimate with operations using model-relative tolerances.
+ * @return Positive sample size or zero for an empty query.
+ */
+double BodyQuery::PickSize() const {
+    return index_ ? index_->PickSize() : 0.;
+}
+
+/**
  * @brief Reads a circular edge with its original direction and endpoints.
  * @param edge Native edge number.
  * @return Oriented circle and sweep, absent for a line or unresolved arc.

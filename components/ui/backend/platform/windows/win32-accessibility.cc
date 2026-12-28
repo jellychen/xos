@@ -223,7 +223,8 @@ public:
                 *output = static_cast<IRangeValueProvider*>(this);
             } else if (pattern == UIA_InvokePatternId && CanInvoke(*node)) {
                 *output = static_cast<IInvokeProvider*>(this);
-            } else if (pattern == UIA_ExpandCollapsePatternId && node->role_ == AccessibilityRole::COMBO_BOX) {
+            } else if (pattern == UIA_ExpandCollapsePatternId &&
+                       (node->role_ == AccessibilityRole::COMBO_BOX || node->row_expandable_)) {
                 *output = static_cast<IExpandCollapseProvider*>(this);
             } else if (pattern == UIA_ValuePatternId &&
                        (CanSetValue(*node) || node->role_ == AccessibilityRole::COMBO_BOX)) {
@@ -271,7 +272,9 @@ public:
             switch (property) {
             case UIA_ControlTypePropertyId:
                 output->vt   = VT_I4;
-                output->lVal = ControlType(node->role_);
+                output->lVal = node->row_level_ ? UIA_TreeItemControlTypeId
+                               : node->list_ && node->list_->outline_ ? UIA_TreeControlTypeId
+                                                                     : ControlType(node->role_);
                 break;
             case UIA_NamePropertyId:
                 output->vt = VT_BSTR;
@@ -632,7 +635,7 @@ public:
         return Guard([&]() -> HRESULT {
             const auto node = ReadNode();
             if (!node) return UIA_E_ELEMENTNOTAVAILABLE;
-            if (node->role_ != AccessibilityRole::COMBO_BOX) return UIA_E_NOTSUPPORTED;
+            if (node->role_ != AccessibilityRole::COMBO_BOX && !node->row_expandable_) return UIA_E_NOTSUPPORTED;
             *output = node->expanded_ ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
             return S_OK;
         });

@@ -9,6 +9,8 @@
 #endif
 
 #include "closest.h"
+#include "spline-projection.h"
+#include "curve-values.h"
 
 #include "arc-projection.h"
 #include "curve-partition.h"
@@ -212,6 +214,7 @@ struct ProjectionNode {
 /**
  * @brief Performs one nearest-point traversal, retaining the best single SmSolution.
  */
+template<bool Rational>
 class ProjectionSearch {
 public:
 
@@ -219,8 +222,11 @@ public:
      * @brief Borrows an immutable spline and fixes the Cartesian query.
      * @param curve Curve with positive weights.
      * @param target Finite point.
+     * @param tolerance Spatial distance band.
+     * @param candidates Optional ordered solutions.
      */
-    ProjectionSearch(const Curve& curve, Point target) noexcept : curve_(curve), target_(target) {
+    ProjectionSearch(const Curve& curve, Point target, double tolerance=kTolerance,
+        std::vector<CurvePoint>* candidates=nullptr) noexcept : curve_(curve), target_(target), tolerance_(tolerance), candidates_(candidates) {
     }
 
     /**
@@ -295,30 +301,57 @@ private:
     Point                       target_;
     std::vector<ProjectionNode> nodes_;
     std::optional<CurvePoint>   best_;
+    double tolerance_;
+    std::vector<CurvePoint>* candidates_;
     double                      best_squared_ = 1.e20;
 
     /**
      * @brief Applies the by-value-with-parameter and identical-solution rules.
      * @param hit Successful local projection.
      */
-    void Offer(const CurvePoint& hit) noexcept {
+    void Offer(const CurvePoint& hit) {
         const double distance = hit.distance_, square = distance * distance;
         if (square < best_squared_) {
             best_squared_ = square;
-        } else if (distance > std::sqrt(best_squared_) + kTolerance) {
+        } else if (distance > std::sqrt(best_squared_) + tolerance_) {
             return;
         }
-        if (best_) {
-            const auto   domain = curve_.Space().Range();
-            const double tol    = std::max(
-                (1. + std::abs(hit.parameter_)) * 100. * kZero, .0001 * (domain.y - domain.x));
-            const double gap  = std::abs(distance - best_->distance_);
-            const bool   same = gap <= 1.e-6 && std::abs(best_->parameter_ - hit.parameter_) <= tol;
-            if (same || gap > kZero) {
-                if (distance >= best_->distance_) {
+        const auto domain=curve_.Space().Range();
+        const double tol=std::max((1.+std::abs(hit.parameter_))*100.*kZero,.0001*(domain.y-domain.x));
+        const auto compare=[&](const CurvePoint& stored) {
+            const double gap=std::abs(distance-stored.distance_);
+            if(gap<=1.e-6 && std::abs(stored.parameter_-hit.parameter_)<=tol) {
+                return 0;
+            }
+            const bool before=gap>kZero?distance<stored.distance_:hit.parameter_<stored.parameter_;
+            return before?-1:1;
+        };
+        if(candidates_) {
+            auto& list=*candidates_;
+            auto it=list.begin();
+            for(;it!=list.end();++it) {
+                const auto order=compare(*it);
+                if(!order) {
+                    if(distance<it->distance_) {
+                        *it=hit;
+                    }
+                    best_=list.front();
                     return;
                 }
-            } else if (hit.parameter_ >= best_->parameter_) {
+                if(order<0) {
+                    break;
+                }
+            }
+            list.insert(it,hit);
+            while(list.size()>1 && std::abs(list.front().distance_-list.back().distance_)>tolerance_) {
+                list.pop_back();
+            }
+            best_=list.front();
+            return;
+        }
+        if(best_) {
+            const auto order=compare(*best_);
+            if(order>0 || (!order && distance>=best_->distance_)) {
                 return;
             }
         }
@@ -329,14 +362,14 @@ private:
      * @brief Rejects boxes outside the current distance bound, then visits the nearer center.
      * @param node Borrowed node in the completed tree.
      */
-    void Visit(const ProjectionNode& node) noexcept {
+    void Visit(const ProjectionNode& node) {
         const auto   offset = glm::clamp(target_, node.low_, node.high_) - target_;
         const double lower  = glm::dot(offset, offset);
-        if (lower > best_squared_ && std::sqrt(lower) - kTolerance > std::sqrt(best_squared_)) {
+        if (lower > best_squared_ && std::sqrt(lower) - tolerance_ > std::sqrt(best_squared_)) {
             return;
         }
         if (node.left_ == node.right_) {
-            const double distance = std::max(0., node.oriented_ - kTolerance);
+            const double distance = std::max(0., node.oriented_ - tolerance_);
             if (distance * distance <= best_squared_) {
                 SearchLeaf(node);
             }
@@ -354,16 +387,19 @@ private:
      * @brief Tests the chord seed, midpoint and both endpoints of one leaf.
      * @param node Current Bezier interval.
      */
-    void SearchLeaf(const ProjectionNode& node) noexcept {
+    void SearchLeaf(const ProjectionNode& node) {
         const auto range = node.range_;
-        const auto start = curve_.Jet(range.x, 1, true), end = curve_.Jet(range.y, 1, true);
+        const auto jet=[&](double t){
+            return Detail::CurveDerivatives<Point>(curve_.Space(),curve_.Controls(),t,1,true,Rational);
+        };
+        const auto start=jet(range.x),end=jet(range.y);
         if (!start || !end) {
             return;
         }
         const auto   a = (*start)[0], b = (*end)[0], axis = b - a;
         const double square = glm::dot(axis, axis);
         if (square < 1.e-24) {
-            const auto p = curve_.Point(range.x);
+            const auto p = Detail::CurvePoint<Point>(curve_.Space(),curve_.Controls(),range.x,false,Rational);
             if (p) {
                 Offer({*p, range.x, glm::distance(b, target_)});
             }
@@ -380,8 +416,8 @@ private:
             if (glm::dot(gap, gap) >= 1.e-24) {
                 const double angle =
                     std::abs(Detail::VectorAngle(gap, axis) * 180. / std::numbers::pi - 90.);
-                if (angle * .99 - kZero > node.turn_ && glm::distance(target_, a) >= kTolerance &&
-                    glm::distance(target_, b) >= kTolerance) {
+                if (angle * .99 - kZero > node.turn_ && glm::distance(target_, a) >= tolerance_ &&
+                    glm::distance(target_, b) >= tolerance_) {
                     return;
                 }
             }
@@ -402,7 +438,7 @@ private:
             }
             const double guess = EvaluateFraction(range, guesses[i]);
             const auto   hit =
-                LocalCurvePoint(curve_, target_, guess, CurveExtremumMode::Minimum, range);
+                Rational?LocalCurvePoint(curve_, target_, guess, CurveExtremumMode::Minimum, range):Detail::LocalPolynomialPoint(curve_,target_,guess,range);
             if (!hit) {
                 if (!i) {
                     return;
@@ -464,6 +500,18 @@ private:
 };
 }
 
+CurveProjection Detail::ProjectPolynomialPoint(const Curve& curve,glm::dvec3 target,double tolerance,
+    std::vector<XOS::TS::Solid::CurvePoint>* candidates) {
+    if(candidates) {
+        candidates->clear();
+    }
+    if(!Finite(target) || !(tolerance>0.) || !std::isfinite(tolerance) ||
+        std::ranges::any_of(curve.Controls(),[](const auto& p){return p.w!=1.;})) {
+        return {};
+    }
+    return ProjectionSearch<false>(curve,target,tolerance,candidates).Run();
+}
+
 /**
  * @brief Projects onto a full spline interval with the single-solution SmCurve drop rules.
  * @param curve Continuous positive-weight spline.
@@ -485,7 +533,7 @@ CurveProjection ProjectCurvePoint(const Curve& curve, glm::dvec3 target) {
             return {true, analytic};
         }
     }
-    return ProjectionSearch(curve, target).Run();
+    return ProjectionSearch<true>(curve, target).Run();
 }
 
 /**

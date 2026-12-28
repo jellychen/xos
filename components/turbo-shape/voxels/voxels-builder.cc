@@ -198,4 +198,13 @@ Voxels VoxelsBuilder::Build(float voxelSize, float band) {
     SetVoxelSize(voxelSize);
     return Detail::SampleSurface(*this, voxelSize, band);
 }
+
+/** @brief Sample a solid without relying on triangle adjacency or orientation. */
+Voxels VoxelsBuilder::BuildSolid(float voxelSize, float band) {
+    if (!(voxelSize > 0 && band > 0 && std::isfinite(voxelSize * band))) {
+        return {};
+    }
+    SetVoxelSize(voxelSize);
+    return Detail::SampleSurface(*this, voxelSize, band, true);
+}
 }

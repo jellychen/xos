@@ -4,7 +4,10 @@
  */
 
 #include "view-compiler.h"
+#include "nodes/checker.h"
 #include "scalar-math.h"
+
+#include <numbers>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -22,6 +25,142 @@ SvmValue
 Interpolate(SvmCompiler& compiler, SvmValue left, SvmValue right, SvmValue t, bool clamp = false) {
     const auto span = compiler.Emit(SvmOp::SUBTRACT, right, left);
     return compiler.Emit(SvmOp::MULTIPLY_ADD, t, span, left, clamp);
+}
+
+/**
+ * @brief Blend one channel using the same primitives as scalar Math nodes.
+ * @param compiler Destination instruction stream with constant folding.
+ * @param mode Mix Color operation.
+ * @param a Base channel.
+ * @param b Blend channel.
+ * @param t Clamped color weight or an unrestricted vector weight.
+ * @param clamp Saturate the result after applying the weight.
+ * @return Expression for this channel at the shading point.
+ * @throws std::domain_error If the mode cannot be represented.
+ */
+SvmValue BlendChannel(
+    SvmCompiler&     compiler,
+    std::string_view mode,
+    SvmValue         a,
+    SvmValue         b,
+    SvmValue         t,
+    bool             clamp) {
+    const auto inverse  = [&](SvmValue x) { return compiler.Emit(SvmOp::SUBTRACT, 1.f, x); };
+    const auto multiply = [&](SvmValue x, SvmValue y) {
+        return compiler.Emit(SvmOp::MULTIPLY, x, y);
+    };
+    const auto nonzero = [&](SvmValue x) {
+        return compiler.Emit(SvmOp::ABSOLUTE, compiler.Emit(SvmOp::SIGN, x));
+    };
+    auto target = b;
+    if (mode == "ADD" || mode == "MULTIPLY" || mode == "SUBTRACT") {
+        target = compiler.Emit(MathOpcode(mode), a, b);
+    } else if (mode == "SCREEN") {
+        target = inverse(multiply(inverse(a), inverse(b)));
+    } else if (mode == "DIVIDE") {
+        /*
+         * Scalar division returns zero at a zero divisor. Color division
+         * preserves the base channel there, including signed HDR values.
+         */
+        target = compiler.Emit(SvmOp::DIVIDE, a, b);
+        t      = multiply(t, nonzero(b));
+    } else if (mode == "DIFFERENCE") {
+        target = compiler.Emit(SvmOp::ABSOLUTE, compiler.Emit(SvmOp::SUBTRACT, a, b));
+    } else if (mode == "DARKEN" || mode == "LIGHTEN") {
+        target = compiler.Emit(mode == "DARKEN" ? SvmOp::MINIMUM : SvmOp::MAXIMUM, a, b);
+    } else if (mode == "OVERLAY") {
+        const auto low  = multiply(2.f, multiply(a, b));
+        const auto high = inverse(multiply(2.f, multiply(inverse(a), inverse(b))));
+        target = Interpolate(compiler, high, low, compiler.Emit(SvmOp::LESS_THAN, a, 0.5f));
+    } else if (mode == "DODGE" || mode == "BURN") {
+        /*
+         * Here the weight changes the denominator. Mixing two endpoint
+         * colors would give a different result for intermediate weights.
+         */
+        const bool dodge       = mode == "DODGE";
+        const auto denominator = dodge ? inverse(multiply(t, b)) : Interpolate(compiler, 1.f, b, t);
+        const auto positive    = compiler.Emit(SvmOp::GREATER_THAN, denominator, 0.f);
+        const auto ratio       = compiler.Emit(SvmOp::DIVIDE, dodge ? a : inverse(a), denominator);
+        if (!dodge) {
+            return multiply(positive, compiler.Emit(SvmOp::SUBTRACT, 1.f, ratio, 0.f, true));
+        }
+        const auto limited = compiler.Emit(SvmOp::MINIMUM, ratio, 1.f);
+        const auto value   = Interpolate(compiler, 1.f, limited, positive);
+        return compiler.Emit(SvmOp::MULTIPLY, nonzero(a), value, 0.f, clamp);
+    } else if (mode == "SOFT_LIGHT" || mode == "LINEAR_LIGHT") {
+        const auto shift = compiler.Emit(SvmOp::MULTIPLY_ADD, 2.f, b, -1.f);
+        const auto gain  = mode == "SOFT_LIGHT" ? multiply(a, inverse(a)) : SvmValue{1.f};
+        target           = compiler.Emit(SvmOp::MULTIPLY_ADD, gain, shift, a);
+    } else if (mode == "EXCLUSION") {
+        const auto sum   = compiler.Emit(SvmOp::ADD, a, b);
+        const auto delta = compiler.Emit(SvmOp::MULTIPLY_ADD, -2.f, multiply(a, b), sum);
+        target           = compiler.Emit(SvmOp::MAXIMUM, 0.f, delta);
+    } else if (mode != "MIX") {
+        throw std::domain_error("unsupported dynamic blend " + std::string{mode});
+    }
+    return Interpolate(compiler, a, target, t, clamp);
+}
+
+/**
+ * @brief Combine HSV components without encoding hue as a discontinuous angle.
+ * @param compiler Destination instruction stream.
+ * @param mode Hue, saturation, value or color selection.
+ * @param a Base linear RGB.
+ * @param b Source linear RGB.
+ * @param t Clamped blend factor.
+ * @param clamp Saturate final channels.
+ * @return Three channels sharing peak, chroma and weight expressions.
+ * @throws std::domain_error If instruction storage is exhausted.
+ */
+SvmChannels BlendHsv(
+    SvmCompiler&       compiler,
+    std::string_view   mode,
+    const SvmChannels& a,
+    const SvmChannels& b,
+    SvmValue           t,
+    bool               clamp) {
+    const auto peak = [&](const SvmChannels& rgb, SvmOp op) {
+        return compiler.Emit(op, compiler.Emit(op, rgb[0], rgb[1]), rgb[2]);
+    };
+    const auto saturation = [&](SvmValue high, SvmValue span) {
+        return compiler.Emit(SvmOp::DIVIDE, span, compiler.Emit(SvmOp::MAXIMUM, high, 0.f));
+    };
+    const auto left    = peak(a, SvmOp::MAXIMUM);
+    const auto right   = peak(b, SvmOp::MAXIMUM);
+    const auto first   = compiler.Emit(SvmOp::SUBTRACT, left, peak(a, SvmOp::MINIMUM));
+    const auto second  = compiler.Emit(SvmOp::SUBTRACT, right, peak(b, SvmOp::MINIMUM));
+    const auto base    = saturation(left, first);
+    const auto source  = saturation(right, second);
+    const bool replace = mode == "HUE" || mode == "COLOR";
+    const auto value   = mode == "VALUE" ? Interpolate(compiler, left, right, t) : left;
+    auto       amount  = mode == "COLOR" ? source : base;
+    if (replace || mode == "SATURATION") {
+        /*
+         * A gray source has no hue. A gray base has no hue to saturate.
+         * Disable just that contribution, preserving the remaining channels.
+         */
+        const auto valid = compiler.Emit(SvmOp::GREATER_THAN, replace ? source : base, 0.f);
+        t                = compiler.Emit(SvmOp::MULTIPLY, t, valid);
+        if (!replace) {
+            amount = Interpolate(compiler, base, source, t);
+        }
+    }
+    const auto  chroma = compiler.Emit(SvmOp::MULTIPLY, value, amount);
+    const auto  high   = replace ? right : left;
+    const auto  span   = replace ? second : first;
+    SvmChannels result;
+    /*
+     * Each channel's deficit relative to the peak, divided by the
+     * chroma, is invariant under changes to saturation and value.
+     * Protected division returns zero on the achromatic axis.
+     */
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto delta = compiler.Emit(SvmOp::SUBTRACT, replace ? b[i] : a[i], high);
+        const auto hue   = compiler.Emit(SvmOp::DIVIDE, delta, span);
+        const auto rgb = compiler.Emit(SvmOp::MULTIPLY_ADD, chroma, hue, value, clamp && !replace);
+        result[i]      = replace ? Interpolate(compiler, a[i], rgb, t, clamp) : rgb;
+    }
+    return result;
 }
 
 /**
@@ -43,6 +182,40 @@ SvmValue Shape(SvmCompiler& compiler, SvmValue t, std::string_view mode) {
         return compiler.Emit(SvmOp::MULTIPLY, cube, curve);
     }
     return t;
+}
+
+/**
+ * @brief Compute the common intensity of a Gradient Texture's factor and color.
+ * @param compiler Destination instruction stream with constant folding.
+ * @param position Texture coordinates before projection.
+ * @param shape Gradient profile validated by the node catalog.
+ * @return Unit intensity for all output channels.
+ * @throws std::domain_error If the instruction stream exceeds its address range.
+ */
+SvmValue Gradient(SvmCompiler& compiler, const SvmChannels& position, std::string_view shape) {
+    if (shape == "RADIAL") {
+        const auto angle = compiler.Emit(SvmOp::ARCTAN2, position[1], position[0]);
+        const auto turns = compiler.Emit(SvmOp::DIVIDE, angle, 2.f * std::numbers::pi_v<float>);
+        return compiler.Emit(SvmOp::ADD, turns, 0.5f, 0.f, true);
+    }
+    if (shape == "DIAGONAL") {
+        const auto sum = compiler.Emit(SvmOp::ADD, position[0], position[1]);
+        return compiler.Emit(SvmOp::MULTIPLY, sum, 0.5f, 0.f, true);
+    }
+    if (shape == "SPHERICAL" || shape == "QUADRATIC_SPHERE") {
+        /*
+         * Match the UV evaluator's inward bias so a normalized direction
+         * stays black despite rounding in its reconstructed length.
+         */
+        const auto length = compiler.Vector("LENGTH", position, {}, {}, 0.f)[0];
+        const auto radius = compiler.Emit(SvmOp::SUBTRACT, 0.999999f, length, 0.f, true);
+        return shape == "SPHERICAL" ? radius : compiler.Emit(SvmOp::MULTIPLY, radius, radius);
+    }
+    const auto x = compiler.Emit(SvmOp::ADD, position[0], 0.f, 0.f, true);
+    if (shape == "EASING") {
+        return Shape(compiler, x, "SMOOTH");
+    }
+    return shape == "QUADRATIC" ? compiler.Emit(SvmOp::MULTIPLY, x, x) : x;
 }
 
 }
@@ -138,7 +311,47 @@ bool ViewCompiler::Numeric(
     const auto limit = [&](SvmValue value) {
         return compiler_.Emit(SvmOp::ADD, value, 0.f, 0.f, true);
     };
-    if (type == "math") {
+    const auto coordinates = [&]() -> SvmChannels {
+        if (node.links_.contains("vector") || node.inputs_.contains("vector")) {
+            return channels("vector", 0.f);
+        }
+        return {compiler_.Emit(SvmOp::GEOMETRY, 25.f), compiler_.Emit(SvmOp::GEOMETRY, 26.f), 0.f};
+    };
+    if (type == "gradient") {
+        const auto factor =
+            Gradient(compiler_, coordinates(), inputs.Property<std::string>("shape", "LINEAR"));
+        values_[{index, "value"}].fill(factor);
+        if (node.needs_color_) {
+            values_[{index, "color"}].fill(factor);
+        }
+    } else if (type == "checker") {
+        /*
+         * Share one parity expression between Fac and RGB.
+         * Taking the absolute value keeps parity invariant at negative cells.
+         */
+        const auto vector = coordinates();
+        const auto scale  = scalar("scale", 5.f);
+        const auto cell   = [&](SvmValue x) {
+            const auto scaled = compiler_.Emit(SvmOp::MULTIPLY, x, scale);
+            const auto biased = compiler_.Emit(SvmOp::ADD, scaled, kCheckerBias);
+            return compiler_.Emit(
+                SvmOp::FLOOR, compiler_.Emit(SvmOp::MULTIPLY, biased, kCheckerShrink));
+        };
+        auto total = compiler_.Emit(SvmOp::ADD, cell(vector[0]), cell(vector[1]));
+        if (vector[2] != SvmValue{0.f}) {
+            total = compiler_.Emit(SvmOp::ADD, total, cell(vector[2]));
+        }
+        const auto odd = compiler_.Emit(SvmOp::MODULO, compiler_.Emit(SvmOp::ABSOLUTE, total), 2.f);
+        values_[{index, "value"}].fill(odd);
+        if (node.needs_color_) {
+            const auto a     = channels("colorA", 0.8f);
+            const auto b     = channels("colorB", 0.2f);
+            auto&      color = values_[{index, "color"}];
+            for (unsigned lane = 0; lane < 3; ++lane) {
+                color[lane] = Interpolate(compiler_, b[lane], a[lane], odd);
+            }
+        }
+    } else if (type == "math") {
         const auto op    = MathOpcode(inputs.Property<std::string>("operation", "ADD"));
         const auto arity = MathArity(op);
         const auto a     = scalar("value", 0.5f);
@@ -196,14 +409,12 @@ bool ViewCompiler::Numeric(
         const auto b      = rgb ? channels("colorB") : channels("vectorB", 0.f);
         auto&      result = values_[{index, rgb ? "color" : "vector"}];
         const bool clamp  = rgb && inputs.Property("saturate", false);
-        for (unsigned i = 0; i < 3; ++i) {
-            auto target = b[i];
-            if (mode == "ADD" || mode == "MULTIPLY" || mode == "SUBTRACT") {
-                target = compiler_.Emit(MathOpcode(mode), a[i], b[i]);
-            } else if (mode != "MIX") {
-                throw std::domain_error("unsupported dynamic blend " + mode);
+        if (mode == "HUE" || mode == "SATURATION" || mode == "COLOR" || mode == "VALUE") {
+            result = BlendHsv(compiler_, mode, a, b, factor, clamp);
+        } else {
+            for (unsigned i = 0; i < 3; ++i) {
+                result[i] = BlendChannel(compiler_, mode, a[i], b[i], factor, clamp);
             }
-            result[i] = Interpolate(compiler_, a[i], target, factor, clamp);
         }
     } else if (type == "colorRamp") {
         Ramp(index, inputs, scalar("factor", 0.5f));
@@ -220,7 +431,14 @@ bool ViewCompiler::Numeric(
         values_[{index, rgb ? "green" : "y"}].fill(v[1]);
         values_[{index, rgb ? "blue" : "z"}].fill(v[2]);
     } else if (type == "luminance") {
-        values_[{index, "value"}].fill(Scalar(node.links_.at("color")));
+        /*
+         * RGB to BW receives a color even when its input socket is wired
+         * to a vector. Implicit vector-to-float conversion averages axes.
+         */
+        const auto rgb = channels("color");
+        const auto red = compiler_.Emit(SvmOp::MULTIPLY, rgb[0], 0.2126f);
+        const auto rg  = compiler_.Emit(SvmOp::MULTIPLY_ADD, rgb[1], 0.7152f, red);
+        values_[{index, "value"}].fill(compiler_.Emit(SvmOp::MULTIPLY_ADD, rgb[2], 0.0722f, rg));
     } else if (type == "invert") {
         const auto v      = channels("color");
         const auto t      = limit(scalar("factor", 1.f));
@@ -240,7 +458,7 @@ bool ViewCompiler::Numeric(
             result[i]         = compiler_.Emit(SvmOp::MAXIMUM, scaled, 0.f);
         }
     } else {
-        return false;
+        return ColorAdjustment(index, inputs) || SpatialNodes(index, inputs);
     }
     return true;
 }

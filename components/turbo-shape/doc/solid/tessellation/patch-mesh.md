@@ -14,15 +14,15 @@
 
 ## 函数索引
 
-- [`Trace`](#cc36) · [`BindSide`](#cc90) · [`AppendPatch`](#cc123) · [`ExpandBoundary`](#cc185) · [`AppendPlane`](#cc212) · [`Audit`](#cc299)
+- [`Trace`](#cc37) · [`BindSide`](#cc95) · [`AppendPatch`](#cc135) · [`ExpandBoundary`](#cc198) · [`CompactStraight`](#cc228) · [`AppendPlane`](#cc277)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc36"></a>
+<a id="cc37"></a>
 
 ### `XOS::TS::Solid::Detail::Trace`
 
-文件内部 · [patch-mesh.cc L36](../../../solid/tessellation/patch-mesh.cc#L36)
+文件内部 · [patch-mesh.cc L37](../../../solid/tessellation/patch-mesh.cc#L37)
 
 ```cpp
 bool Trace(const Boundary& shell,
@@ -38,41 +38,47 @@ Evaluates a seam once and uses the exact topological vertices at both ends.
 - **参数**　`seams` Output shared positions and edge indices.
 - **返回**　False for a missing parameter or an unsupported free spline between planes.
 
-**内核调用**　[patch-mesh.cc L373](../../../solid/tessellation/patch-mesh.cc#L373)
+**内核调用**　[patch-mesh.cc L443](../../../solid/tessellation/patch-mesh.cc#L443)
 
 ```cpp
 Trace(shell, tiles, options, seams);
 ```
 
-<a id="cc90"></a>
+<a id="cc95"></a>
 
 ### `XOS::TS::Solid::Detail::BindSide`
 
-文件内部 · [patch-mesh.cc L90](../../../solid/tessellation/patch-mesh.cc#L90)
+文件内部 · [patch-mesh.cc L95](../../../solid/tessellation/patch-mesh.cc#L95)
 
 ```cpp
-bool BindSide(const PatchTile& tile, unsigned side, bool forward, const Indices& edge, Indices& ids);
+bool BindSide(const PatchTile& tile,
+    const TrimGeometry& g,
+    unsigned use,
+    bool forward,
+    const Indices& edge,
+    Indices& ids);
 ```
 
 Maps one complete tensor side to its canonical seam indices.
 - **参数**　`tile` Candidate tensor grid.
-- **参数**　`side` Iso-parametric side.
+- **参数**　`g` Validated parameter maps.
+- **参数**　`use` Directed edge on this side.
 - **参数**　`forward` Whether its parameters increase with the shared edge.
 - **参数**　`edge` Weld IDs of the edge.
 - **参数**　`ids` Source ID of each canonical grid corner.
 - **返回**　True if both ends and every shared station agree.
 
-**内核调用**　[patch-mesh.cc L137](../../../solid/tessellation/patch-mesh.cc#L137)
+**内核调用**　[patch-mesh.cc L149](../../../solid/tessellation/patch-mesh.cc#L149)
 
 ```cpp
-BindSide( tile, g.sides_[use], nodes.back().y > nodes.front().y, seams.edges_[shell.uses_[use].edge_], ids);
+BindSide( tile, g, use, nodes.back().y > nodes.front().y, seams.edges_[shell.uses_[use].edge_], ids);
 ```
 
-<a id="cc123"></a>
+<a id="cc135"></a>
 
 ### `XOS::TS::Solid::Detail::AppendPatch`
 
-文件内部 · [patch-mesh.cc L123](../../../solid/tessellation/patch-mesh.cc#L123)
+文件内部 · [patch-mesh.cc L135](../../../solid/tessellation/patch-mesh.cc#L135)
 
 ```cpp
 bool AppendPatch(const Boundary& shell,
@@ -92,17 +98,17 @@ Appends a tensor tile, reversing normals and triangles together when necessary.
 - **参数**　`next` Next available interior weld index.
 - **返回**　False for incompatible pole connectivity.
 
-**内核调用**　[patch-mesh.cc L394](../../../solid/tessellation/patch-mesh.cc#L394)
+**内核调用**　[patch-mesh.cc L464](../../../solid/tessellation/patch-mesh.cc#L464)
 
 ```cpp
 AppendPatch(shell, i, tiles[i], seams, mesh, next);
 ```
 
-<a id="cc185"></a>
+<a id="cc198"></a>
 
 ### `XOS::TS::Solid::Detail::ExpandBoundary`
 
-文件内部 · [patch-mesh.cc L185](../../../solid/tessellation/patch-mesh.cc#L185)
+文件内部 · [patch-mesh.cc L198](../../../solid/tessellation/patch-mesh.cc#L198)
 
 ```cpp
 void ExpandBoundary(RenderMesh& mesh,
@@ -120,17 +126,44 @@ Each recursive call consumes one original triangle side. At most three sides nee
 - **参数**　`links` Next retained corner and next original vertex along each ring.
 - **参数**　`t` Current triangle in plane-local numbering.
 
-**内核调用**　[patch-mesh.cc L288](../../../solid/tessellation/patch-mesh.cc#L288)
+**内核调用**　[patch-mesh.cc L357](../../../solid/tessellation/patch-mesh.cc#L357)
 
 ```cpp
 ExpandBoundary(mesh, face, base, links, {anchors[t.x], anchors[t.y], anchors[t.z]});
 ```
 
-<a id="cc212"></a>
+<a id="cc228"></a>
+
+### `XOS::TS::Solid::Detail::CompactStraight`
+
+文件内部 · [patch-mesh.cc L228](../../../solid/tessellation/patch-mesh.cc#L228)
+
+```cpp
+bool CompactStraight(std::span<const glm::vec3> positions,
+    std::vector<std::vector<glm::dvec2>>& loops,
+    Indices& anchors,
+    std::span<glm::uvec2> links);
+```
+
+Removes exactly straight packed stations from a failed fill's constraint list.
+A curved trim can round onto the tangent line at the preceding edge. Projection into a rotated UV frame can then produce a spurious narrow ear. Keep all original boundary links so ExpandBoundary restores every station.
+- **参数**　`positions` Packed positions of this plane, in local numbering.
+- **参数**　`loops` Projected rings to compact in place.
+- **参数**　`anchors` Retained corners in ring order.
+- **参数**　`links` Retained and original successor indices.
+- **返回**　True when at least one forward collinear station could be omitted.
+
+**内核调用**　[patch-mesh.cc L342](../../../solid/tessellation/patch-mesh.cc#L342)
+
+```cpp
+CompactStraight(std::span(mesh.positions_).subspan(base), loops, anchors, links);
+```
+
+<a id="cc277"></a>
 
 ### `XOS::TS::Solid::Detail::AppendPlane`
 
-文件内部 · [patch-mesh.cc L212](../../../solid/tessellation/patch-mesh.cc#L212)
+文件内部 · [patch-mesh.cc L277](../../../solid/tessellation/patch-mesh.cc#L277)
 
 ```cpp
 bool AppendPlane(const Boundary& shell, unsigned face, const Seams& seams, RenderMesh& mesh);
@@ -143,29 +176,8 @@ Fills a planar neighbor using the very same edge samples as the incident grids.
 - **参数**　`mesh` Output with provisional weld IDs.
 - **返回**　True for a simple outer loop with separated holes.
 
-**内核调用**　[patch-mesh.cc L393](../../../solid/tessellation/patch-mesh.cc#L393)
+**内核调用**　[patch-mesh.cc L463](../../../solid/tessellation/patch-mesh.cc#L463)
 
 ```cpp
 AppendPlane(shell, i, seams, mesh);
-```
-
-<a id="cc299"></a>
-
-### `XOS::TS::Solid::Detail::Audit`
-
-文件内部 · [patch-mesh.cc L299](../../../solid/tessellation/patch-mesh.cc#L299)
-
-```cpp
-bool Audit(RenderMesh& mesh, unsigned count);
-```
-
-Checks welded vertex fans, connectivity and geometric contacts after float rounding.
-- **参数**　`mesh` Complete provisional buffers. Weld indices become actual vertex indices.
-- **参数**　`count` Number of canonical positions.
-- **返回**　True only for an oriented and embedded packed triangle boundary.
-
-**内核调用**　[patch-mesh.cc L404](../../../solid/tessellation/patch-mesh.cc#L404)
-
-```cpp
-Audit(mesh, next);
 ```

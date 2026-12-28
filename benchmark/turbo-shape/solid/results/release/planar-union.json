@@ -1,0 +1,15 @@
+{
+  "both_refused": 5,
+  "candidate": "09a0ba1b0a0caccf88328de0884a3d9e9d143b9e466a7f20a0f4a284a42b85bf",
+  "close_boundary": 11000,
+  "differences": {},
+  "inputs": "2ebb5ded68fefe8028c1adc835916454def43e60e316fd46efde43f53253cb00",
+  "reference": "89d1feeb30f7f4ea3b08ec4d725ee5905daad5b6cc734a4089864f47c636499f",
+  "reference_pinch_refused": 1000,
+  "same_boundary": 10419,
+  "same_count": 11000,
+  "same_order": 0,
+  "same_points": 8313,
+  "same_triangles": 9419,
+  "samples": 12005
+}

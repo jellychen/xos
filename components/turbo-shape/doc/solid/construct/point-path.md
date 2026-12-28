@@ -40,7 +40,7 @@ Builds a connected path without altering the source data.
 - **参数**　`path` Ordered pieces, with a shared endpoint between successive pieces.
 - **返回**　One curve per segment or supplied span, empty on invalid or disconnected data.
 
-**测试调用**　[solid-test.cc L405](../../../../../benchmark/turbo-shape/solid-test.cc#L405)
+**测试调用**　[solid-path-sheet-test.cc L113](../../../../../benchmark/turbo-shape/solid-path-sheet-test.cc#L113)
 
 ```cpp
 PathCurves(path);

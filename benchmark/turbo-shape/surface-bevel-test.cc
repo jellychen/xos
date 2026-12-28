@@ -25,12 +25,211 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
 using namespace XOS::TS::Surface;
 using namespace XOS::TS::Test;
+
+/** @brief Compare a four-way cut and a repeated interactive offset on a skew pyramid. */
+void CheckPlanarBevel() {
+    auto mesh = std::make_shared<Mesh>();
+    const glm::vec3 tip{1, -1, 5};
+    const std::array<glm::vec3, 4> base{{{-4, -3, 0}, {3, -3, 0}, {5, 4, 0}, {-2, 3, 0}}};
+    for (auto p : base) {
+        mesh->AddVertex(p.x, p.y, p.z);
+    }
+    const auto apex = mesh->AddVertex(tip.x, tip.y, tip.z);
+    mesh->AddFace({Vertex(3), Vertex(2), Vertex(1), Vertex(0)});
+    for (unsigned i = 0; i < 4; ++i) {
+        mesh->AddFace({Vertex(i), Vertex((i + 1) % 4), apex});
+    }
+    // The top and bottom cuts consume different fractions of a sloping edge.
+    // Measure the actual residual span independently of the solver.
+    bool asymmetric = false;
+    for (unsigned i = 0; i < base.size(); ++i) {
+        auto copy = mesh->MakeSnapshot();
+        Chamfer::V::OP shared(copy);
+        shared.AddSelectedVertex(apex);
+        shared.AddSelectedVertex(Vertex(i));
+        RequireSurface(shared.BevelClamped(1000), "Missing shared vertex cap");
+        const float length = glm::distance(base[i], tip);
+        const auto axis = (base[i] - tip) / length;
+        std::vector<float> hits;
+        for (auto v : copy->Vertices()) {
+            const auto delta = ToGLM(copy->GetPosition(v)) - tip;
+            if (glm::length(glm::cross(delta, axis)) < 1e-5f) {
+                hits.push_back(glm::dot(delta, axis));
+            }
+        }
+        RequireSurface(hits.size() == 2, "Shared bevel left the edge");
+        const float gap = std::abs(hits[0] - hits[1]);
+        RequireSurface(gap > 0, "Adjacent bevel collapsed");
+        if (shared.GetContext()->Offset() > length * .501f && gap < .001f * length) {
+            asymmetric = true;
+        }
+    }
+    RequireSurface(asymmetric, "Shared edge stopped at half length despite unequal travel");
+    Chamfer::V::OP edit(mesh);
+    edit.AddSelectedVertex(apex);
+    for (float offset : {1.f, 2.f, .5f}) {
+        if (!edit.Bevel(offset) || edit.InsertedFaces().size() != 1) {
+            throw std::runtime_error("Missing vertex bevel");
+        }
+        std::vector<glm::vec3> points;
+        float farthest = 0;
+        for (auto v : mesh->Vertices(edit.InsertedFaces().front())) {
+            auto p = mesh->GetPosition(v);
+            auto d = points.emplace_back(p[0], p[1], p[2]) - tip;
+            farthest = std::max(farthest, glm::length(d));
+            bool onEdge = false;
+            for (auto b : base) {
+                onEdge |= glm::length(glm::normalize(d) - glm::normalize(b - tip)) < 1e-5f;
+            }
+            if (!onEdge) {
+                throw std::runtime_error("Vertex bevel left source edge");
+            }
+        }
+        if (points.size() != 4 || std::abs(farthest - offset) > 1e-5f) {
+            throw std::runtime_error("Incorrect vertex bevel offset");
+        }
+        auto n = glm::normalize(glm::cross(points[1] - points[0], points[2] - points[0]));
+        if (!(std::abs(glm::dot(n, points[3] - points[0])) < 1e-5f)) {
+            throw std::runtime_error("Warped vertex bevel");
+        }
+    }
+    if (edit.Bevel(100) || edit.GetContext()->Offset() != .5f) {
+        throw std::runtime_error("Invalid bevel changed preview");
+    }
+}
+
+/** @brief Test both ends of a selected edge, including repeated overshoot and reversal. */
+void CheckClampedVertices() {
+    for (unsigned count : {1u, 2u, 8u}) {
+        auto mesh = Shapes::Hexahedron();
+        LabelSurface(*mesh, 42);
+        Chamfer::V::OP edit(mesh);
+        for (unsigned i = 0; i < count; ++i) {
+            edit.AddSelectedVertex(Vertex(i));
+        }
+        RequireSurface(edit.BevelClamped(1e6f), "Vertex overshoot dropped the mesh");
+        const float stop = edit.GetContext()->Offset();
+        const float expected = (count == 1 ? 2.f : 1.f) / std::sqrt(3.f);
+        RequireSurface(stop < expected && stop > expected * .999f, "Wrong vertex stop");
+        const auto saved = SurfaceState(*mesh);
+        RequireSurface(edit.BevelClamped(1e9f) && SurfaceState(*mesh) == saved,
+                       "Vertex stop drifted");
+        RequireSurface(edit.BevelClamped(.1f) && edit.GetContext()->Offset() == .1f &&
+                           edit.BevelClamped(100) && SurfaceState(*mesh) == saved,
+                       "Drag could not return to the vertex stop");
+    }
+}
+
+/** @brief A notch can hit the opposite rail before either adjacent edge disappears. */
+void CheckNotchAndLoopLimits() {
+    using namespace Chamfer::E;
+    auto check = [](const Mesh& mesh, const std::vector<Edge>& edges) {
+        for (unsigned n : {1u, 4u, 8u, 16u}) {
+            BevelOptions options;
+            options.segments_count_ = n;
+            options.smooth_junctions_ = true;
+            for (float width : {.035f, .32f, 1.5f, 100.f}) {
+                options.width_ = width;
+                const auto result = BevelEdges(&mesh, edges, &options);
+                RequireSurface(result && result->VerticesCount() > mesh.VerticesCount() &&
+                                   Doctor::Inspect(*result).IsClean(),
+                               "Bevel crossed a nonincident rim or an interior profile");
+            }
+        }
+    };
+    Mesh notch;
+    const std::array<glm::vec2, 7> outline{{
+        {0, 0}, {5, 0}, {5, 4}, {4, 4}, {3, .4f}, {1, 3}, {0, 3}
+    }};
+    for (float z : {0.f, 2.f}) {
+        for (const auto& p : outline) {
+            notch.AddVertex(p.x, p.y, z);
+        }
+    }
+    std::vector<Vertex> top, bottom;
+    for (unsigned i = 0; i < 7; ++i) {
+        top.emplace_back(7 + i);
+        bottom.emplace_back(6 - i);
+    }
+    notch.AddFace(bottom);
+    notch.AddFace(top);
+    for (unsigned i = 0; i < 7; ++i) {
+        const auto j = (i + 1) % 7;
+        notch.AddQuad(Vertex(i), Vertex(j), Vertex(j + 7), Vertex(i + 7));
+    }
+    std::vector<Edge> selected;
+    for (const auto [a, b] : std::array<std::pair<unsigned, unsigned>, 7>{{
+             {3, 10}, {0, 1}, {7, 13}, {2, 3}, {2, 9}, {5, 12}, {0, 7}}}) {
+        selected.push_back(notch.FindEdge(Vertex(a), Vertex(b)));
+    }
+    check(notch, selected);
+
+    // Two closed loops meet on the outside of a curved tube.
+    for (unsigned count : {12u, 24u}) {
+        const auto torus = Shapes::Torus(8, count, 2.f, .5f);
+        selected.clear();
+        for (unsigned i = 0; i < count; ++i) {
+            selected.push_back(torus->FindEdge(Vertex(i), Vertex((i + 1) % count)));
+        }
+        for (unsigned i = 0; i < 8; ++i) {
+            selected.push_back(torus->FindEdge(Vertex(i * count), Vertex((i + 1) % 8 * count)));
+        }
+        check(*torus, selected);
+    }
+}
+
+/** @brief Guard against visible diagonal folds on flat-shaded junctions. */
+void CheckSmoothJunctions() {
+    auto mesh = Shapes::Hexahedron();
+    std::vector<Edge> edges;
+    for (auto e : mesh->Edges()) {
+        edges.push_back(e);
+    }
+    for (size_t n = 2; n <= 16; ++n) {
+        Chamfer::E::BevelOptions options;
+        options.width_ = .2f;
+        options.segments_count_ = n;
+        const auto original = Chamfer::E::BevelEdges(mesh.get(), edges, &options);
+        options.smooth_junctions_ = true;
+        const auto blended = Chamfer::E::BevelEdges(mesh.get(), edges, &options);
+        RequireSurface(original && blended && Doctor::Inspect(*blended).IsClean() &&
+                           original->VerticesCount() == blended->VerticesCount() &&
+                           original->FacesCount() == blended->FacesCount(),
+                       "Blended junction changed topology");
+        const float inner = 1.f / std::sqrt(3.f) - options.width_;
+        for (auto v : original->Vertices()) {
+            const auto p = glm::abs(ToGLM(original->GetPosition(v)));
+            if (std::min({p.x, p.y, p.z}) < inner + 1e-6f) {
+                RequireSurface(original->GetPosition(v) == blended->GetPosition(v),
+                               "Junction displaced a quadratic rail");
+            }
+        }
+        for (auto f : blended->Faces()) {
+            if (blended->Valence(f) != 4) {
+                continue;
+            }
+            std::array<glm::vec3, 4> p;
+            size_t i = 0;
+            for (auto v : blended->Vertices(f)) {
+                p[i++] = ToGLM(blended->GetPosition(v));
+            }
+            for (size_t j : {0u, 1u}) {
+                const auto diag = p[j + 2] - p[j];
+                const auto a = glm::normalize(glm::cross(p[j + 1] - p[j], diag));
+                const auto b = glm::normalize(glm::cross(diag, p[(j + 3) % 4] - p[j]));
+                RequireSurface(glm::dot(a, b) > std::cos(.36f / n),
+                               "Visible fold inside a bevel quad");
+            }
+        }
+    }
+}
 
 /**
  * @brief Computes oriented volume and checks every face against a point inside the solid.
@@ -281,6 +480,10 @@ size_t CheckCube(bool exhaustive) {
             try {
                 const auto patch  = Chamfer::E::BevelEdges(root.get(), edges, &options);
                 const auto digest = VerifyPatch(root, saved, patch, volume);
+                if (segments > 1) {
+                    options.smooth_junctions_ = true;
+                    VerifyPatch(root, saved, Chamfer::E::BevelEdges(root.get(), edges, &options), volume);
+                }
                 if (exhaustive) {
                     std::printf(
                         "cube,%u,%u,%016llx\n",
@@ -599,6 +802,10 @@ int main(int argc, char** argv) {
     CheckPatchInputs();
     try {
         const bool exhaustive = argc > 1 && std::string_view(argv[1]) == "full";
+        CheckPlanarBevel();
+        CheckClampedVertices();
+        CheckSmoothJunctions();
+        CheckNotchAndLoopLimits();
         CheckRejectedPreviews();
         const auto junctions = CheckJunctions(exhaustive);
         const auto stopped   = CheckStoppedProfiles(exhaustive);

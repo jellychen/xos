@@ -69,6 +69,76 @@ NxrAreaFit NxrSampleAreaFit(NXR_RENDER_AREA_PARAMETERS float roughness, float co
     return fit;
 }
 
+/*
+ * Read the punctual-light matrix from the packed uniform blocks. Keep
+ * the eight fractional bits of each interpolation weight in highp and
+ * round to half only after filtering both axes.
+ */
+highp vec4 NxrSampleDiskFit(highp vec2 position) {
+    highp vec2 texel = roundEven(clamp(position, 0.0, 1.0) * (63.0 * 256.0)) / 256.0;
+    highp ivec2 cell = min(ivec2(texel), ivec2(62));
+    highp int i = cell.y * 64 + cell.x;
+    highp vec2 t = texel - vec2(cell);
+    highp vec4 low = mix(NxrAreaMatrix(i), NxrAreaMatrix(i + 1), t.x);
+    highp vec4 high = mix(NxrAreaMatrix(i + 64), NxrAreaMatrix(i + 65), t.x);
+    highp vec4 m = mix(low, high, t.y);
+    return vec4(unpackHalf2x16(packHalf2x16(m.xy)), unpackHalf2x16(packHalf2x16(m.zw)));
+}
+
+/*
+ * Keep directions and the two refraction ratios in highp even on mobile
+ * implementations that use mediump for the fragment color.
+ */
+highp vec4 NxrSphereTransmission(highp vec3 n, highp vec3 eye, highp float ior, highp float blur,
+                                  out highp vec3 outward, out highp vec3 axis) {
+    if (abs(n.z) < 1.0) {
+        highp vec2 p = n.xy / dot(abs(n), vec3(1));
+        if (n.z < 0.0) {
+            p = (1.0 - abs(p.yx)) * mix(vec2(-1), vec2(1), greaterThanEqual(p, vec2(0)));
+        }
+        highp vec2 xy = roundEven((p + 1.0) * 32767.5) * (2.0 / 65535.0) - 1.0;
+        highp float z = 1.0 - abs(xy.x) - abs(xy.y);
+        n = normalize(vec3(xy - sign(xy) * max(-z, 0.0), z));
+    }
+    highp float smoothness = clamp(1.0 - blur * blur, 0.0, 1.0);
+    highp float amount = smoothness * (sqrt(smoothness) + 1.0 - smoothness);
+    highp vec3 path = mix(-n, refract(-eye, n, 1.0 / max(ior, 1e-5)), amount);
+    path = dot(path, path) > 1e-20 ? normalize(path) : -n;
+    outward = normalize(reflect(n, path));
+    highp vec3 tangent = eye - outward * dot(eye, outward);
+    axis = tangent * inversesqrt(max(1e-12, dot(tangent, tangent)));
+    highp float c = clamp(dot(-n, path), 0.0, 1.0);
+    highp float cosine = sqrt(clamp(1.0 - ior * ior * (1.0 - c*c), 0.0, 1.0));
+    return NxrSampleDiskFit(vec2(blur, sqrt(1.0 - cosine)));
+}
+
+/*
+ * The 64-entry horizon row crosses zero between its central texels.
+ * Reconstruct the two half-precision neighbors for both interfaces so
+ * the projected disk retains partial coverage at grazing angles.
+ */
+highp float NxrDiskResponse(highp vec4 m, highp float x, highp float z) {
+    highp vec2 q = m.xy * x + m.zw * z;
+    highp float inv = inversesqrt(max(dot(q, q) + max(0.0, 1.0 - x * x - z * z), 1e-20));
+    highp float density = abs(m.x * m.w - m.y * m.z) * inv * inv * inv;
+    highp float u = clamp(0.5 + 0.5 * q.y * inv, 0.0, 1.0);
+    u = roundEven(u * (63.0 * 256.0)) / 256.0;
+    highp vec2 values = max((floor(u) + vec2(0, 1)) * (2.0 / 63.0) - 1.0, vec2(0));
+    highp vec2 taps = unpackHalf2x16(packHalf2x16(values));
+    highp float filtered = mix(taps.x, taps.y, fract(u));
+    highp float cosine = unpackHalf2x16(packHalf2x16(vec2(filtered, 0))).x;
+    return 0.318309886 * cosine * density / (1.0 + 1e-6 * density);
+}
+
+/*
+ * Reject lighting below the actual interface even when the tilted
+ * reflection transform maps that direction above its own horizon.
+ */
+highp float NxrVisibleIrradiance(highp vec4 m, highp float x, highp float z) {
+    highp float fade = clamp(1.0 + 10.0 * (z + 0.001), 0.0, 1.0);
+    return fade * NxrDiskResponse(m, x, z);
+}
+
 highp vec2 NxrGgxPair(int i) {
     highp uint bits = dfgTable[64 + i / 4][i & 3];
     return unpackHalf2x16(bits);
@@ -106,15 +176,13 @@ struct NxrBoundary {
     float3 transmission;
 };
 
-NxrBoundary NxrGgxBoundary(NXR_RENDER_AREA_PARAMETERS float2 basis, float horizon,
-                           float roughness, float power, float3 tint, float3 through,
+NxrBoundary NxrGgxBoundary(float2 basis, highp float btdf, float power, float3 tint, float3 through,
                            bool multi) {
     NxrBoundary result;
     power = clamp(power, 0.0, 1.0);
     float3 white = float3(1.0, 1.0, 1.0);
     float3 f0 = clamp(tint * power, white * 0.0, white);
     float grazing = min(1.0, (2.33 / 0.33) * sqrt(power));
-    float btdf = power > 0.0 ? NxrGgxBtdf(NXR_RENDER_AREA_ARGUMENTS power, horizon, roughness) : 1.0;
     result.reflection = f0 * basis.x + grazing * basis.y;
     result.transmission = (white - f0) * through * btdf;
     if (multi && power > 0.0) {
@@ -144,9 +212,55 @@ NxrGraphLight NxrEmptyGraphLight() {
     return result;
 }
 
+/*
+ * Inner-interface response uses critical-angle coordinates. Keep all
+ * address calculations in high precision on OpenGL ES mobile hardware.
+ */
+highp vec4 NxrInterfaceLayers(highp vec2 grid, highp float width) {
+    highp float depth = min(16.0 * width, 15.0);
+    highp float layer = min(floor(depth), 14.0);
+    highp vec2 pos = clamp(grid, 0.0, 1.0) * 63.0 + vec2(0.5, 64.5 + layer * 64.0);
+    highp vec2 atlas = vec2(64, 1088);
+    highp vec4 lower = textureLod(specularColorMap, pos / atlas, 0.0);
+    highp vec4 upper = textureLod(specularColorMap, (pos + vec2(0,64)) / atlas, 0.0);
+    return mix(lower, upper, depth - layer);
+}
+
+highp float NxrInterfaceEnergy(NXR_RENDER_AREA_PARAMETERS highp float power, highp float horizon,
+                               highp float width, bool useGrid) {
+    if (power <= 0.0) return 1.0;
+    if (!useGrid) return NxrGgxBtdf(NXR_RENDER_AREA_ARGUMENTS power, horizon, width);
+    return NxrInterfaceLayers(vec2(sqrt(sqrt(power)), horizon), width).a;
+}
+
+highp vec2 NxrGlassEnergy(highp float ior, highp float r, highp float nv, bool multi) {
+    if (ior == 1.0) return vec2(0, 1);
+    highp float a = abs(ior - 1.0) / (ior + 1.0);
+    highp float horizon = sqrt(max(0.0, 1.0 - nv));
+    highp vec2 grid = vec2(sqrt(a), horizon);
+    if (ior < 1.0) {
+        highp float critical = sqrt(1.0 - ior * ior);
+        highp float offset = nv - critical;
+        highp float span = offset > 0.0 ? 1.0 - critical : critical;
+        grid = vec2(ior * ior, 0.5 * (1.0 + offset / max(span, 1e-8)));
+    }
+    highp vec4 fit = NxrInterfaceLayers(grid, r);
+    highp float edge = 1.0;
+    if (ior > 1.0) {
+        highp vec2 brdf = (vec2(r, horizon) * 63.0 + 0.5) / vec2(64, 1088);
+        fit.xy = textureLod(specularColorMap, brdf, 0.0).xy;
+        fit.z = fit.w;
+        edge = min(1.0, a * (2.33 / 0.33));
+    }
+    highp float f0 = a * a;
+    highp float transmitted = (1.0 - f0) * fit.z;
+    highp float energy = f0 * fit.x + fit.y + transmitted;
+    return vec2(f0 * fit.x + edge * fit.y, transmitted) / (multi ? max(1e-6, energy) : 1.0);
+}
+
 NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, float metal,
                               float roughness, float nv, float power, float level,
-                              float3 tint, float transmission, bool useGrid) {
+                              float3 tint, float transmission, bool useGrid, highp float surfaceIor) {
     NxrGraphLight result = NxrEmptyGraphLight();
     float3 white = float3(1.0, 1.0, 1.0);
     if (code == 9) {
@@ -159,8 +273,15 @@ NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, 
     }
     // Reconstruct RGB10_A2 roughness at the input to the light integral.
     float lightRoughness = roundEven(1023.0 * roughness) * (1.0 / 1023.0);
-    result.transform = NxrSampleAreaFit(NXR_RENDER_AREA_ARGUMENTS lightRoughness, nv).transform;
-    float horizon = sqrt(1.0 - nv);
+    highp float horizon = sqrt(1.0 - nv);
+    result.transform = NxrSampleDiskFit(vec2(lightRoughness, horizon));
+    if (code == 3 || code == 7) {
+        highp vec2 response = NxrGlassEnergy(surfaceIor, roughness, nv, code == 3);
+        result.diffuse = 0.0;
+        result.reflection = max(base, vec3(0)) * response.x;
+        result.transmission = max(base, vec3(0)) * response.y;
+        return result;
+    }
     float2 p = float2(roughness, horizon) * 31.0;
     int2 cell = min(int2(p), int2(30, 30));
     float2 t = p - float2(cell);
@@ -168,7 +289,7 @@ NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, 
     highp vec2 basis;
     highp float edgeTerm = 0.0;
     if (useGrid) {
-        vec2 center = vec2(roughness, horizon) * (63.0 / 64.0) + (0.5 / 64.0);
+        highp vec2 center = (vec2(roughness, horizon) * 63.0 + 0.5) / vec2(64, 1088);
         vec3 sampleValue = textureLod(specularColorMap, center, 0.0).rgb;
         basis = sampleValue.rg;
         edgeTerm = sampleValue.b;
@@ -189,11 +310,6 @@ NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, 
         if (multi) {
             result.reflection /= max(white - loss * rho, white * 1e-6);
         }
-    } else if (model == 3) {
-        NxrBoundary glass = NxrGgxBoundary(NXR_RENDER_AREA_ARGUMENTS basis, horizon,
-            roughness, power, white, white, multi);
-        result.reflection = base * glass.reflection;
-        result.transmission = base * glass.transmission;
     } else {
         if (metal > 0.0) {
             float3 conductor = rho * basis.x + basis.y;
@@ -206,16 +322,28 @@ NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, 
             conductor -= (white - tint) * atPeak * (17.6513846 * edge);
             result.reflection = metal * max(conductor, white * 0.0);
         }
+        /*
+         * Reuse the interface sample unless a specular level adjustment
+         * changes the dielectric coating alone. The reservoir depends on
+         * the relative energy of both dielectric lobes.
+         */
+        highp float paintPower = clamp(power * level, 0.0, 1.0);
+        highp float through = 1.0;
+        if (metal < 1.0 && (transmission > 0.0 || (multi && paintPower == power))) {
+            through = NxrInterfaceEnergy(NXR_RENDER_AREA_ARGUMENTS power, horizon, roughness, useGrid);
+        }
         if (metal < 1.0 && transmission < 1.0) {
-            NxrBoundary paint = NxrGgxBoundary(NXR_RENDER_AREA_ARGUMENTS basis, horizon,
-                roughness, power * level, tint, white * 0.0, multi);
+            highp float reflected = through;
+            if (multi && paintPower != power) {
+                reflected = NxrInterfaceEnergy(NXR_RENDER_AREA_ARGUMENTS paintPower, horizon, roughness, useGrid);
+            }
+            NxrBoundary paint = NxrGgxBoundary(basis, reflected, paintPower, tint, white * 0.0, multi);
             result.reflection += (1.0 - metal) * (1.0 - transmission) * paint.reflection;
             float3 r = paint.reflection;
             result.diffuse = max(0.0, 1.0 - max(max(r.x, r.y), r.z));
         }
         if (metal < 1.0 && transmission > 0.0) {
-            NxrBoundary solid = NxrGgxBoundary(NXR_RENDER_AREA_ARGUMENTS basis, horizon,
-                roughness, power, tint, sqrt(rho), multi);
+            NxrBoundary solid = NxrGgxBoundary(basis, through, power, tint, sqrt(rho), multi);
             result.reflection += (1.0 - metal) * transmission * solid.reflection;
             result.transmission = (1.0 - metal) * solid.transmission;
         }
@@ -246,17 +374,6 @@ vec3 NxrResolveDirect(vec3 color, vec3 light, bool doublePass) {
 
 vec3 NxrResolveDirect(vec3 color, vec3 light) {
     return NxrResolveDirect(color, light, false);
-}
-
-// Differential solid angle under a linearly transformed cosine. Include
-// the cosine here because the transformed horizon need not be the surface horizon.
-float NxrDiskResponse(float4 m, float x, float nl) {
-    float u = m.x * x + m.z * nl;
-    float w = m.y * x + m.w * nl;
-    float length2 = u * u + w * w + max(0.0, 1.0 - x * x - nl * nl);
-    float projected = max(w, 0.0) * abs(m.x * m.w - m.y * m.z);
-    // Limit an unresolved mirror highlight to the solid angle of a 1 mrad disk.
-    return (0.318309886 * projected) / max(1e-20, length2 * length2 + 1e-6 * projected);
 }
 
 float3x3 NxrAreaFrame(float3 normal, float3 view) {

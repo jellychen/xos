@@ -3,6 +3,7 @@
  * @brief Execute batched software or native triangle intersections through Metal.
  */
 
+#include "../../trace-cache.h"
 #include "../../trace-device.h"
 #include "../../trace-device-scene.h"
 #include "../../trace-exception.h"
@@ -166,37 +167,50 @@ constexpr unsigned kDistantLighting = 1u << 4;
 constexpr unsigned kDiffuseOnly     = 1u << 5;
 
 /**
+ * @brief Metal-specific traversal and mesh-light specializations.
+ */
+constexpr unsigned kOpaqueBothSides = 1u << 11;
+constexpr unsigned kMeshEmitters    = 1u << 12;
+
+/**
  * @brief Choose a smaller kernel when lighting, opacity and material data allow it.
  * @param scene Packed records uploaded by this device.
  * @return Pipeline flags including the optional distant-light and diffuse variants.
  */
 unsigned MetalPathFeatures(const TraceDeviceScene& scene) noexcept {
-    const auto flags = scene.shader_features_;
-    if ((flags & (TraceDeviceScene::rect_light_feature_ | TraceDeviceScene::sky_feature_)) ||
-        scene.view_[6] != glm::vec4{0}) {
-        return flags;
+    auto flags = scene.shader_features_;
+    if (scene.view_[9].w > 0) {
+        flags |= kMeshEmitters;
     }
+    bool distant =
+        !(flags & (TraceDeviceScene::rect_light_feature_ | TraceDeviceScene::sky_feature_)) &&
+        scene.view_[6] == glm::vec4{0};
     if (scene.environment_) {
         const auto size = scene.environment_->GetImage().size_;
-        if (size.width_ != 1 || size.height_ != 1) {
-            return flags;
-        }
+        distant &= size.width_ == 1 && size.height_ == 1;
     }
-    for (std::size_t i = 0; i < scene.lighting_.size(); i += 4) {
-        if (!(scene.lighting_[i].w < 0)) {
-            return flags;
-        }
+    for (std::size_t i = 0; distant && i < scene.lighting_.size(); i += 4) {
+        distant &= scene.lighting_[i].w < 0;
     }
-    bool diffuse = true;
-    for (std::size_t i = 0; i < scene.materials_.size(); i += 5) {
+
+    /*
+     * All three classifications are independent. An opaque double-sided mesh
+     * needs no coverage queries even when lit by an HDR environment.
+     */
+    bool       opaqueBothSides = true;
+    bool       diffuse         = true;
+    const auto stride          = flags & TraceDeviceScene::extended_lobes_ ? 7u : 5u;
+    for (std::size_t i = 0; i < scene.materials_.size(); i += stride) {
         const auto properties = scene.materials_[i + 2];
-        if (!(properties.x <= 0) || (static_cast<unsigned>(properties.z) & 8u) ||
-            properties.w == 3 || scene.materials_[i + 4] != glm::vec4{0}) {
-            return flags;
-        }
+        const auto visibility = static_cast<unsigned>(properties.z);
+        const bool opaque     = properties.x <= 0 && !(visibility & 8u);
+        opaqueBothSides &=
+            opaque && (visibility & 3u) == static_cast<unsigned>(MaterialSide::DOUBLE);
+        distant &= opaque && properties.w != 3 && scene.materials_[i + 4] == glm::vec4{0};
         diffuse &= properties.w != 2;
     }
-    return flags | kDistantLighting | (diffuse ? kDiffuseOnly : 0);
+    return flags | (distant ? kDistantLighting : 0) | (diffuse ? kDiffuseOnly : 0) |
+           (opaqueBothSides ? kOpaqueBothSides : 0);
 }
 
 /**
@@ -233,6 +247,13 @@ MetalTracePipeline(id<MTLDevice> device, bool native, std::optional<unsigned> pa
         feature("NXR_PATH_DISTANT", kDistantLighting);
         feature("NXR_PATH_DIFFUSE", kDiffuseOnly);
         feature("NXR_PATH_COLOR_MAP", TraceDeviceScene::color_map_feature_);
+        feature("NXR_PATH_ANISOTROPY", TraceDeviceScene::anisotropy_feature_);
+        feature("NXR_PATH_ROUGH_DIFFUSE", TraceDeviceScene::rough_diffuse_feature_);
+        feature("NXR_PATH_LAYERED_COAT", TraceDeviceScene::layered_coat_feature_);
+        feature("NXR_PATH_STANDARD_MAPS", TraceDeviceScene::standard_maps_feature_);
+        feature("NXR_PATH_EXTENDED", TraceDeviceScene::extended_lobes_);
+        feature("NXR_PATH_OPAQUE_BOTH_SIDES", kOpaqueBothSides);
+        feature("NXR_PATH_MESH_EMITTERS", kMeshEmitters);
         code += kMetalPathSource;
     }
     const auto source  = [NSString stringWithUTF8String:code.c_str()];
@@ -276,6 +297,15 @@ MetalTracePipeline(id<MTLDevice> device, bool native, std::optional<unsigned> pa
 }
 
 /**
+ * @brief Keep a refittable Metal tree and the position buffer used to update it.
+ * @details Both objects are ARC-owned and only accessed by the exclusive document worker.
+ */
+struct MetalTraceGeometry {
+    id<MTLBuffer> positions_;
+    id<MTLAccelerationStructure> tree_;
+};
+
+/**
  * @brief Retain all resources for one Metal query submission stream.
  */
 class MetalTraceDevice final {
@@ -288,6 +318,7 @@ public:
      * @param native Require an accelerated Metal GPU when true.
      * @param deviceIndex Index of the device in the Metal runtime inventory.
      * @param pathFeatures Optional scene features for the device path specialization.
+     * @param cache Exclusive document lease during setup only, or null for uncached renders.
      * @throws std::runtime_error If no eligible device or pipeline can be created.
      */
     MetalTraceDevice(
@@ -295,7 +326,8 @@ public:
         std::span<const TraceNode>      nodes,
         bool                            native,
         unsigned                        deviceIndex,
-        std::optional<unsigned>         pathFeatures = {})
+        std::optional<unsigned>         pathFeatures = {},
+        TraceCache*                     cache        = nullptr)
         : native_(native),
           empty_(primitives.empty()),
           node_count_(static_cast<std::uint32_t>(nodes.size())) {
@@ -319,11 +351,42 @@ public:
         pipeline_ = MetalTracePipeline(device_, native_, pathFeatures);
         const TracePrimitive dummy{};
         const auto geometry = empty_ ? std::span<const TracePrimitive>{&dummy, 1} : primitives;
-        primitives_         = NewSharedBuffer(device_, geometry.size_bytes());
+        if (native_ && cache && cache->metal_) {
+            const auto saved = std::static_pointer_cast<MetalTraceGeometry>(cache->metal_);
+            if (saved->positions_.device == device_ &&
+                saved->positions_.length == geometry.size_bytes()) {
+                if (@available(macOS 11.0, iOS 14.0, tvOS 16.0, visionOS 1.0, *)) {
+                    structure_ = saved->tree_;
+                    if (!cache->dirty_.empty()) {
+                        primitives_ = saved->positions_;
+                        for (const auto& [offset, count] : cache->dirty_) {
+                            const auto changed = geometry.subspan(offset, count);
+                            auto*      dst     = static_cast<std::byte*>(primitives_.contents);
+                            std::memcpy(
+                                dst + offset * sizeof(TracePrimitive),
+                                changed.data(),
+                                changed.size_bytes());
+                        }
+                        BuildAcceleration(geometry.size(), true, true);
+                    }
+                    return;
+                }
+            }
+        }
+        primitives_ = NewSharedBuffer(device_, geometry.size_bytes());
         std::memcpy(primitives_.contents, geometry.data(), geometry.size_bytes());
         if (native_) {
             if (@available(macOS 11.0, iOS 14.0, tvOS 16.0, visionOS 1.0, *)) {
-                BuildAcceleration(geometry.size());
+                // Match intersection precision even when a busy document bypasses the cache.
+                BuildAcceleration(geometry.size(), pathFeatures.has_value(), false);
+                if (cache) {
+                    auto saved          = std::make_shared<MetalTraceGeometry>();
+                    saved->positions_   = primitives_;
+                    saved->tree_        = structure_;
+                    cache->metal_bytes_ = primitives_.allocatedSize + structure_.allocatedSize;
+                    cache->metal_       = std::move(saved);
+                }
+                primitives_ = nil;
             }
         } else {
             nodes_ = NewSharedBuffer(device_, nodes.size_bytes());
@@ -562,11 +625,13 @@ private:
     /**
      * @brief Build a single native triangle acceleration structure in submission order.
      * @param count Number of triangles in the retained position buffer.
+     * @param reusable Enable refit only for documents retaining immutable geometry.
+     * @param refit Update bounds in place without rebuilding the hierarchy.
      * @throws std::runtime_error If resource allocation or the build command fails.
      */
     API_AVAILABLE(macos(11.0), ios(14.0), tvos(16.0), visionos(1.0))
 
-    void BuildAcceleration(std::size_t count) {
+    void BuildAcceleration(std::size_t count, bool reusable, bool refit) {
         const auto geometry    = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
         geometry.vertexBuffer  = primitives_;
         geometry.vertexStride  = 16;
@@ -574,23 +639,36 @@ private:
         geometry.opaque        = YES;
         const auto descriptor  = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
         descriptor.geometryDescriptors = @[ geometry ];
+        if (reusable) {
+            descriptor.usage = MTLAccelerationStructureUsageRefit;
+        }
         const auto sizes = [device_ accelerationStructureSizesWithDescriptor:descriptor];
-        structure_ = [device_ newAccelerationStructureWithSize:sizes.accelerationStructureSize];
-        const auto scratch = [device_ newBufferWithLength:sizes.buildScratchBufferSize
+        if (!refit) {
+            structure_ = [device_ newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+        }
+        const auto bytes   = refit ? sizes.refitScratchBufferSize : sizes.buildScratchBufferSize;
+        const auto scratch = [device_ newBufferWithLength:std::max<NSUInteger>(bytes, 16)
                                                   options:MTLResourceStorageModePrivate];
         const auto command = [queue_ commandBuffer];
         const auto encoder = [command accelerationStructureCommandEncoder];
         if (!structure_ || !scratch || !encoder) {
             throw std::runtime_error("Cannot allocate Metal acceleration structure");
         }
-        [encoder buildAccelerationStructure:structure_
-                                 descriptor:descriptor
-                              scratchBuffer:scratch
-                        scratchBufferOffset:0];
+        if (refit) {
+            [encoder refitAccelerationStructure:structure_
+                                     descriptor:descriptor
+                                    destination:nil
+                                  scratchBuffer:scratch
+                            scratchBufferOffset:0];
+        } else {
+            [encoder buildAccelerationStructure:structure_
+                                     descriptor:descriptor
+                                  scratchBuffer:scratch
+                            scratchBufferOffset:0];
+        }
         [encoder endEncoding];
         [command commit];
         WaitMetalCommand(command);
-        primitives_ = nil;
     }
 
     /**
@@ -663,7 +741,7 @@ TraceTileRenderer MakeMetalPathTracer(
     }
     @autoreleasepool {
         auto renderer = std::make_shared<MetalTraceDevice>(
-            primitives, nodes, native, deviceIndex, MetalPathFeatures(packed));
+            primitives, nodes, native, deviceIndex, MetalPathFeatures(packed), packed.cache_);
         renderer->UploadPathScene(packed, options);
         return [renderer = std::move(renderer)](
                    std::size_t      pixel,

@@ -21,7 +21,8 @@ namespace XOS::UI::Detail {
 
 // Native surfaces use physical coordinates. Inline popups use logical
 // coordinates, so a physical pixel there spans 1 / scale canvas units.
-inline void PaintFrameEdge(SkCanvas& canvas, const SkRRect& outline, float scale, float pixel) {
+inline void PaintFrameEdge(SkCanvas& canvas, const SkRRect& outline, float scale, float pixel,
+                           bool lightFrame = false) {
     const auto rect = outline.rect();
     const auto h = rect.height();
     if (h <= 0) return;
@@ -29,7 +30,8 @@ inline void PaintFrameEdge(SkCanvas& canvas, const SkRRect& outline, float scale
     paint.setAntiAlias(true);
     paint.setStyle(SkPaint::kStroke_Style);
     paint.setStrokeWidth(pixel);
-    paint.setColor(0x360B101A);
+    // Keep a light silver keyline on pale windows, including partially covered corner pixels.
+    paint.setColor(lightFrame ? 0x528491A7 : 0x360B101A);
     SkRRect stroke;
     outline.inset(.5f * pixel, .5f * pixel, &stroke);
     canvas.drawRRect(stroke, paint);

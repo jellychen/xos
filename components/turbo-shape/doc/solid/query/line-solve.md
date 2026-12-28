@@ -24,6 +24,7 @@ Tracks the transition from intersection to distance equations near tangency.
 | `LineSolve` | `glm::dvec3 origin_, direction_` |  |
 | `LineSolve` | `glm::dvec3 low_, high_` | Lower and upper TUV corners and permitted model-space error. |
 | `LineSolve` | `double tolerance_` |  |
+| `LineSolve` | `const RollChart* chart_ = nullptr` | Optional cylindrical position map for a compatible fillet tensor. |
 | `Equations` | `const LineSolve& problem_` | 文件内部　 |
 | `Equations` | `double scale_` | 文件内部　 |
 | `Equations` | `Point unit_` | 文件内部　 |
@@ -34,16 +35,37 @@ Tracks the transition from intersection to distance equations near tangency.
 
 ## 函数索引
 
-- [`Seeds`](#h37) · [`Intersect`](#h43) · [`From`](#h50) · [`Sum`](#cc38) · [`Normal`](#cc47) · [`Perpendicular`](#cc75)
-- [`Equations`](#cc95) · [`Evaluate`](#cc109) · [`Newton`](#cc183)
+- [`Evaluate` 1](#h44) · [`Seeds`](#h51) · [`Intersect`](#h57) · [`From`](#h64) · [`Sum`](#cc38) · [`Normal`](#cc47)
+- [`Perpendicular`](#cc75) · [`Equations`](#cc95) · [`Evaluate` 2](#cc109) · [`Newton`](#cc183)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h37"></a>
+<a id="h44"></a>
+
+### `XOS::TS::Solid::Detail::LineSolve::Evaluate`
+
+实现细节 · [line-solve.cc L293](../../../solid/query/line-solve.cc#L293) · [line-solve.h L44](../../../solid/query/line-solve.h#L44)
+
+```cpp
+[[nodiscard]] std::optional<SurfaceJet> Evaluate(glm::dvec2 uv, bool second) const noexcept;
+```
+
+Evaluates the support using analytic positions when available.
+- **参数**　`uv` Native surface coordinates.
+- **参数**　`second` Include second derivatives in the tensor evaluation.
+- **返回**　Position and tensor derivatives, or no value outside the patch.
+
+**内核调用**　[line-solve.cc L112](../../../solid/query/line-solve.cc#L112)
+
+```cpp
+decltype(auto) result = problem_.Evaluate({x.y, x.z}, second);
+```
+
+<a id="h51"></a>
 
 ### `XOS::TS::Solid::Detail::LineSolve::Seeds`
 
-实现细节 · [line-solve.cc L350](../../../solid/query/line-solve.cc#L350) · [line-solve.h L37](../../../solid/query/line-solve.h#L37)
+实现细节 · [line-solve.cc L374](../../../solid/query/line-solve.cc#L374) · [line-solve.h L51](../../../solid/query/line-solve.h#L51)
 
 ```cpp
 [[nodiscard]] unsigned Seeds(std::array<glm::dvec3, 4>& values) const noexcept;
@@ -53,17 +75,17 @@ Computes the projected guess and any center restarts for this rectangle.
 - **参数**　`values` Caller-owned TUV seed buffer.
 - **返回**　Number of active entries in evaluation order.
 
-**内核调用**　[surface-line.cc L478](../../../solid/query/surface-line.cc#L478)
+**内核调用**　[surface-line.cc L484](../../../solid/query/surface-line.cc#L484)
 
 ```cpp
 decltype(auto) result = local.Seeds(seeds);
 ```
 
-<a id="h43"></a>
+<a id="h57"></a>
 
 ### `XOS::TS::Solid::Detail::LineSolve::Intersect`
 
-实现细节 · [line-solve.cc L334](../../../solid/query/line-solve.cc#L334) · [line-solve.h L43](../../../solid/query/line-solve.h#L43)
+实现细节 · [line-solve.cc L358](../../../solid/query/line-solve.cc#L358) · [line-solve.h L57](../../../solid/query/line-solve.h#L57)
 
 ```cpp
 [[nodiscard]] std::optional<LineHit> Intersect() const noexcept;
@@ -72,17 +94,17 @@ decltype(auto) result = local.Seeds(seeds);
 Projects seeds onto the tangent plane and solves the bounded three-variable system.
 - **返回**　A meeting within tolerance or no value when the local search fails.
 
-**测试调用**　[solid-patch-test.cc L5930](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5930)
+**测试调用**　[solid-patch-test.cc L5956](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5956)
 
 ```cpp
 decltype(auto) result = solver.Intersect();
 ```
 
-<a id="h50"></a>
+<a id="h64"></a>
 
 ### `XOS::TS::Solid::Detail::LineSolve::From`
 
-实现细节 · [line-solve.cc L292](../../../solid/query/line-solve.cc#L292) · [line-solve.h L50](../../../solid/query/line-solve.h#L50)
+实现细节 · [line-solve.cc L309](../../../solid/query/line-solve.cc#L309) · [line-solve.h L64](../../../solid/query/line-solve.h#L64)
 
 ```cpp
 [[nodiscard]] std::optional<LineHit> From(glm::dvec3 seed) const noexcept;
@@ -92,7 +114,7 @@ Starts a local intersection at a specific parameter triple.
 - **参数**　`seed` Signed line distance and native surface parameters.
 - **返回**　Best verified local meeting or no value.
 
-**测试调用**　[solid-patch-test.cc L5930](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5930)
+**测试调用**　[solid-patch-test.cc L5956](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5956)
 
 ```cpp
 decltype(auto) result = solver.From(seed);
@@ -132,7 +154,7 @@ Evaluates the regular branches of SmSurface::EvaluateNormal.
 - **参数**　`jet` Position and first derivatives.
 - **返回**　Native cross-product normal or no value at a singularity.
 
-**内核调用**　[line-solve.cc L312](../../../solid/query/line-solve.cc#L312)
+**内核调用**　[line-solve.cc L332](../../../solid/query/line-solve.cc#L332)
 
 ```cpp
 Normal(*j);
@@ -218,7 +240,7 @@ Runs bounded Newton iterations and restores the best acceptable iterate.
 - **参数**　`normal` Enable the unit-tangent distance equations.
 - **返回**　A converged or sufficiently close triple.
 
-**内核调用**　[line-solve.cc L314](../../../solid/query/line-solve.cc#L314)
+**内核调用**　[line-solve.cc L334](../../../solid/query/line-solve.cc#L334)
 
 ```cpp
 Newton(*this, x, true);

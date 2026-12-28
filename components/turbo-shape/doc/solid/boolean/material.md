@@ -28,7 +28,7 @@ Unites coplanar polygonal material before evaluating contacts between islands.
 - **参数**　`regions` Nonempty set of sketches, each in its own coplanar frame.
 - **返回**　Disjoint components in the first frame, or no value for an unsafe boundary.
 
-**测试调用**　[solid-patch-test.cc L3868](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3868)
+**测试调用**　[solid-patch-test.cc L3888](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3888)
 
 ```cpp
 RegionUnion(pinch);
@@ -52,7 +52,7 @@ Extrudes the union of all coplanar sketches between two signed levels.
 - **参数**　`end` Upper level, strictly above start.
 - **返回**　All connected solids in canonical order, or no value if any component fails.
 
-**测试调用**　[solid-patch-test.cc L3868](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3868)
+**测试调用**　[solid-patch-test.cc L3888](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3888)
 
 ```cpp
 ExtrudeMaterial(pinch, 0., 1.);
@@ -74,7 +74,7 @@ Tests reflection symmetry of the combined material of several solids.
 - **参数**　`normal` Finite nonzero plane normal.
 - **返回**　True for equal material, false for a proven difference, or no value if indeterminate.
 
-**测试调用**　[solid-patch-test.cc L3857](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3857)
+**测试调用**　[solid-patch-test.cc L3877](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3877)
 
 ```cpp
 MirrorSymmetric(*star, {}, x);
@@ -96,7 +96,7 @@ Tests reflection symmetry of one solid.
 - **参数**　`normal` Finite nonzero plane normal.
 - **返回**　True for equal material, false for a proven difference, or no value if indeterminate.
 
-**测试调用**　[solid-patch-test.cc L3890](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3890)
+**测试调用**　[solid-patch-test.cc L3910](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3910)
 
 ```cpp
 MirrorSymmetric(off, {}, x);

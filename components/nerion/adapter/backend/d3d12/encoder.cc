@@ -379,7 +379,7 @@ UINT Encoder::CheckPlan(const Frame& frame, DXGI_FORMAT outputFormat, bool expor
                         materialImages.insert(Texture::ImageSource(basic.ao_map_).get());
                     }
                 } else if (UsesForwardSurface(material) && !material.Shadow()) {
-                    usesLighting |= !material.Matcap() && !material.Toon() && !hasCube;
+                    usesLighting |= !material.ViewShaded() && !material.Toon() && !hasCube;
                     auto maps = SurfaceMaps(material, activeCube);
                     if (HasSubstrateMaps(material.Standard())) {
                         /*
@@ -434,7 +434,8 @@ UINT Encoder::CheckPlan(const Frame& frame, DXGI_FORMAT outputFormat, bool expor
         } else if (const auto* lut = std::get_if<LutPass>(&pass)) {
             ++images;
             lookups.insert(lut->lookup_.get());
-        } else if (std::holds_alternative<BokehPass>(pass)) {
+        } else if (std::holds_alternative<BokehPass>(pass) ||
+                   std::holds_alternative<CoordinatePass>(pass)) {
             images += 2;
         } else if (std::holds_alternative<DepthPreviewPass>(pass)) {
             ++images;
@@ -919,6 +920,17 @@ Target* Encoder::Record(
                            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE}
             };
             DrawFullscreen(target, viewport, viewport, Program::LUT, 0, lut->Controls(), inputs);
+        } else if (const auto* grid = std::get_if<CoordinatePass>(&entry)) {
+            /*
+             * The 32-word grid block uses the frame slot's b1 upload. The
+             * fullscreen encoder transitions and restores both SRVs together.
+             */
+            auto&            source   = get(grid->source_);
+            auto&            target   = get(grid->target_);
+            const auto       viewport = Full(target.size_);
+            const std::array inputs{ImageInput{source.color_.Get()}, depthInput(grid->depth_)};
+            DrawFullscreen(target, viewport, viewport, Program::COORDINATE, 0,
+                           grid->controls_, inputs);
         } else if (const auto* bokeh = std::get_if<BokehPass>(&entry)) {
             auto&            source   = get(bokeh->source_);
             auto&            target   = get(bokeh->target_);
@@ -2302,7 +2314,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
     const auto bindRaster = [&](bool normalView = false) {
         if (!rasterBound || (normalView && !normalViewBound && !lightingBound)) {
             /*
-             * Unlit programs read the raster prefix. Normal and Matcap also read the view
+             * Unlit programs read the raster prefix. Normal, Inspect and Matcap read the view
              * matrix at its regular offset, leaving the intervening light arrays unstaged.
              */
             constexpr auto kViewOffset = offsetof(SceneLighting, world_to_view_);
@@ -2312,6 +2324,13 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
             std::memcpy(raster.data_, &viewLighting.raster_, sizeof(viewLighting.raster_));
             setRasterOrientation(raster.data_);
             if (normalView) {
+                /*
+                 * Inspect needs the orthographic flag immediately before the view matrix.
+                 * Upload both even when no draw has requested the scene light arrays.
+                 */
+                constexpr auto kEyeOffset = offsetof(SceneLighting, eye_direction_);
+                std::memcpy(
+                    raster.data_ + kEyeOffset, &viewLighting.eye_direction_, sizeof(glm::vec4));
                 std::memcpy(raster.data_ + kViewOffset, &viewLighting.world_to_view_, sizeof(Matrix));
             }
             list->SetGraphicsRootConstantBufferView(5, raster.Address());
@@ -2515,9 +2534,9 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
         const bool  reflected   = planarCapture != nullptr;
         const bool  receiver    = !reflected && material.Shadow() != nullptr;
         const auto* standard    = reflected ? nullptr : material.Standard();
-        const bool  matcap      = !reflected && material.Matcap();
+        const bool  viewShaded  = !reflected && material.ViewShaded();
         const bool  toon        = !reflected && material.Toon();
-        const bool  forward     = !reflected && (material.Lit() || matcap || receiver);
+        const bool  forward     = !reflected && (material.Lit() || viewShaded || receiver);
         const bool  mapped      = material.map_ && !receiver;
         const auto* coat        = reflected ? nullptr : ActiveClearcoat(material);
         const auto* normal      = reflected ? nullptr : material.Normal();
@@ -2545,7 +2564,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
             program = spriteAlpha ? Program::SPRITE_ALPHA
                       : mapped    ? Program::SPRITE_MAPPED
                                   : Program::SPRITE;
-        } else if (matcap) {
+        } else if (viewShaded) {
             program = mapped ? Program::MATCAP_MAPPED : Program::MATCAP;
         } else if (toon) {
             program = mapped ? Program::TOON_MAPPED : Program::TOON;
@@ -2629,10 +2648,10 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
         }
         if (forward) {
             /*
-             * Matcap reads the camera normal projection and fog. Scene-lit surfaces
+             * Inspect and Matcap read the camera basis and fog. Scene-lit surfaces
              * and shadow receivers additionally need the full light and shadow blocks.
              */
-            if (matcap) {
+            if (viewShaded) {
                 bindRaster(true);
             } else if (!lightingBound) {
                 static_assert(sizeof(SceneRasterUniforms) == 13 * 16);
@@ -2668,7 +2687,7 @@ void Encoder::DrawScene(const Frame& frame, const DrawPass& pass) {
                 if (classicCube) {
                     bindMaterialCube(
                         material.EnvironmentAtlas(), activeCube ? draw.cube_target_ : std::nullopt);
-                } else if (!matcap && !toon) {
+                } else if (!viewShaded && !toon) {
                     /*
                      * Restore scene radiance after an intervening explicit cube. The GGX
                      * integration table is independent and binds only once per View.

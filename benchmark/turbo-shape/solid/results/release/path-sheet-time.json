@@ -1,0 +1,30 @@
+{
+  "follow": {
+    "parallel": {
+      "exact": 48353,
+      "median_ns": 5791
+    },
+    "serial": {
+      "exact": 48353,
+      "median_ns": 5584
+    },
+    "smlib": {
+      "exact": 48353,
+      "median_ns": 114334
+    }
+  },
+  "translate": {
+    "parallel": {
+      "exact": 48905,
+      "median_ns": 5542
+    },
+    "serial": {
+      "exact": 48905,
+      "median_ns": 5458
+    },
+    "smlib": {
+      "exact": 48905,
+      "median_ns": 177500
+    }
+  }
+}

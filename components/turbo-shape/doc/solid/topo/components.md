@@ -42,7 +42,7 @@ Separates disconnected components and validates each compacted shell.
 - **参数**　`maps` Optional source indices, one map per output shell.
 - **返回**　True only for a nonempty family of closed solids.
 
-**内核调用**　[boolean.cc L256](../../../solid/boolean/boolean.cc#L256)
+**内核调用**　[boolean.cc L257](../../../solid/boolean/boolean.cc#L257)
 
 ```cpp
 Detail::BuildComponents(points, faces, result);

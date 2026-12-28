@@ -47,7 +47,7 @@ Develops positive-weight splines with homogeneous controls (uw, vw, 0, w).
 - **参数**　`error` Optional diagnostic on rejection.
 - **返回**　All edges in input order or no result on any failure.
 
-**测试调用**　[solid-patch-test.cc L1485](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1485)
+**测试调用**　[solid-patch-test.cc L1505](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1505)
 
 ```cpp
 FlattenCurves(chart, {&invalid, 1}, .01);

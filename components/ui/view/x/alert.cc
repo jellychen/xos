@@ -5,207 +5,157 @@
 
 #include "alert.h"
 #include "dialog.h"
-#include "backend/window.h"
+#include "dialog-panel.h"
+#include "backend/application.h"
 #include "builder/layout-builder.h"
-#include "view/attr/desktop-theme.h"
-#include "view/base/element-group.h"
-#include "view/controller/basic/button.h"
+#include "intl/localization-manager.h"
 #include "view/controller/basic/svg.h"
 
 #include "common/functional/scope-exit.h"
 
-#include <algorithm>
-#include <cmath>
 #include <utility>
 
 namespace XOS::UI {
 namespace {
 
-/**
- * @brief Keep the actions outside the scrolling copy. Only static space is draggable.
- */
-constexpr auto kLayout = R"(
-<Flex padding="20" gap="18" window-drag="true">
-    <Flex flex-direction="row" gap="14" flex-grow="1" min-height="0">
-        <SvgView id="symbol" width="40" height="40" flex-shrink="0"/>
-        <ScrollView flex-grow="1" flex-shrink="1" min-width="0">
-            <Flex id="copy" gap="5" flex-shrink="0" padding-right="8">
-                <Label id="title" font-size="17" font-weight="650" wrap="true"/>
-                <Label id="message" font-size="14" wrap="true"/>
-            </Flex>
-        </ScrollView>
+// Fixed gutters keep the symbol and decisions in place while the user scrolls long copy.
+constexpr auto kAlertLayout = R"xml(
+<Flex background="@color/stage" window-drag="true">
+  <Flex flex-direction="row" flex-grow="1" flex-basis="0" min-height="0"
+        padding-horizontal="19" padding-vertical="18" gap="13">
+    <SvgView id="symbol" width="36" height="36" flex-shrink="0"/>
+    <ScrollView flex-basis="0" flex-grow="1" min-width="0" scrollbar-track-color="transparent"
+                scrollbar-thumb-color="@color/scroll-thumb">
+      <Flex id="copy" gap="5" flex-shrink="0" padding-right="10">
+        <Label id="title" font-size="16" font-weight="600" wrap="true"/>
+        <Label id="message" font-size="13" text-color="@color/muted" wrap="true"/>
+      </Flex>
+    </ScrollView>
+  </Flex>
+  <Element height="1" background="@color/rule"/>
+  <Flex background="@color/chrome" padding-horizontal="16" padding-vertical="10">
+    <Flex id="actions" flex-direction="row" align-items="center" flex-wrap="wrap"
+          justify-content="end" gap="8" padding-vertical="2">
+      <Button id="alternative" style="DialogQuiet" height="32" text-color="@color/mark"
+              max-width="100%" padding-horizontal="6"/>
+      <Element flex-grow="1"/>
+      <Button id="cancel" style="DialogButton" min-width="84" max-width="100%"
+              icon="close" icon-size="12" icon-gap="5"/>
+      <Button id="primary" style="DialogPrimary" min-width="88" max-width="100%"
+              icon="check" icon-size="12" icon-gap="5"/>
     </Flex>
-    <Flex flex-direction="row" gap="8" align-items="center">
-        <Button id="alternative" style="DesktopQuiet" borderless="true" height="32" padding-horizontal="6"/>
-        <Flex flex-grow="1"/>
-        <Button id="cancel" style="DesktopButton" min-width="70" height="32" corner-radius="8" border-width="1px" raised="false" focus-ring-width="1"/>
-        <Button id="primary" style="DesktopPrimary" min-width="74" height="32" corner-radius="8" raised="false" focus-ring-width="1"/>
-    </Flex>
-</Flex>)";
+  </Flex>
+</Flex>)xml";
 
-/**
- * @brief Return a small self-contained vector glyph for the message role.
- * @param kind Alert semantic role.
- * @return Static SVG markup, or empty for an unknown kind.
- */
+/** The status also has a distinct silhouette when colors are hard to distinguish. */
 std::string_view Symbol(AlertKind kind) {
     switch (kind) {
     case AlertKind::INFO:
-        return R"(<svg width="40" height="40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="20" fill="#d5e6ff"/><circle cx="20" cy="12" r="2.2" fill="#116bee"/><path d="M20 18V29" stroke="#116bee" stroke-width="3.6" stroke-linecap="round"/></svg>)";
+        return R"(<svg width="36" height="36" xmlns="http://www.w3.org/2000/svg"><circle cx="18" cy="18" r="18" fill="#3978ED" fill-opacity=".14"/><circle cx="18" cy="18" r="10" fill="none" stroke="#3978ED" stroke-width="1.8"/><circle cx="18" cy="13.5" r="1.25" fill="#3978ED"/><path d="M18 17v6" stroke="#3978ED" stroke-width="2.1" stroke-linecap="round"/></svg>)";
     case AlertKind::SUCCESS:
-        return R"(<svg width="40" height="40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="20" fill="#c9f6e9"/><path d="M11 20L17 26L29 13" stroke="#069978" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>)";
+        return R"(<svg width="36" height="36" xmlns="http://www.w3.org/2000/svg"><circle cx="18" cy="18" r="18" fill="#3978ED" fill-opacity=".14"/><circle cx="18" cy="18" r="10" fill="#306BEA"/><path d="M13 18l3.4 3.4L23 14.8" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>)";
     case AlertKind::WARNING:
-        return R"(<svg width="40" height="40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="20" fill="#ffedcb"/><path d="M20 9L31 29H9ZM20 16V21" fill="none" stroke="#e68a00" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2"/><circle cx="20" cy="25" r="1.4" fill="#e68a00"/></svg>)";
+        return R"(<svg width="36" height="36" xmlns="http://www.w3.org/2000/svg"><circle cx="18" cy="18" r="18" fill="#F59D1A" fill-opacity=".16"/><path d="M16.3 9.8a2 2 0 0 1 3.4 0l8.1 13.8a1.8 1.8 0 0 1-1.6 2.7H9.8a1.8 1.8 0 0 1-1.6-2.7ZM18 15v4.5" stroke="#DB8610" stroke-width="1.9" stroke-linecap="round" fill="none"/><circle cx="18" cy="23" r="1.1" fill="#DB8610"/></svg>)";
     case AlertKind::DANGER:
-        return R"(<svg width="40" height="40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="20" fill="#f86565"/><path d="M10 13H30M16 13V9H24V13M13 13L14 30H26L27 13M18 17V26M22 17V26" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" fill="none"/></svg>)";
+        return R"(<svg width="36" height="36" xmlns="http://www.w3.org/2000/svg"><circle cx="18" cy="18" r="18" fill="#E44A55" fill-opacity=".14"/><path d="M9 12.5H27M15 12V9.5H21V12M11.5 13l1.1 12q.2 1.5 2 1.5h6.8q1.8 0 2-1.5l1.1-12M16 16.5v6m4-6v6" stroke="#E44A55" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" fill="none"/></svg>)";
     }
     return {};
 }
 
+Detail::DialogPanel BuildAlert(const AlertOptions& options, WindowAppearance look) {
+    Detail::DialogPanel panel;
+    if (options.dark_ && !look.increased_contrast_) look.dark_ = *options.dark_;
+    const bool danger = options.kind_ == AlertKind::DANGER;
+    panel.InitializeTheme(look, danger);
+    std::string error;
+    auto root = std::dynamic_pointer_cast<ElementGroup>(
+        BuildLayoutXml(kAlertLayout, {.theme_session_ = panel.session_}, error));
+    if (!root) return {};
+    const auto symbol = std::dynamic_pointer_cast<SvgView>(root->FindViewById("symbol"));
+    const auto title = std::dynamic_pointer_cast<Label>(root->FindViewById("title"));
+    const auto message = std::dynamic_pointer_cast<Label>(root->FindViewById("message"));
+    const auto primary = std::dynamic_pointer_cast<Button>(root->FindViewById("primary"));
+    const auto cancel = std::dynamic_pointer_cast<Button>(root->FindViewById("cancel"));
+    const auto other = std::dynamic_pointer_cast<Button>(root->FindViewById("alternative"));
+    if (!symbol || !title || !message || !primary || !cancel || !other ||
+        !symbol->SetSvg(Symbol(options.kind_))) return {};
+    const auto& strings = LocalizationManager::GetInstance();
+    const auto locale = strings.GetLocale();
+    const bool chinese = locale.empty() || locale.starts_with("zh");
+    title->SetText(options.title_);
+    message->SetVisible(!options.message_.empty());
+    message->SetText(options.message_);
+    primary->SetText(options.primary_.empty()
+        ? strings.Format("ui.alert.ok").value_or(chinese ? "确定" : "OK") : options.primary_);
+    cancel->SetText(options.cancel_.empty()
+        ? strings.Format("ui.alert.cancel").value_or(chinese ? "取消" : "Cancel") : options.cancel_);
+    cancel->SetVisible(danger || !options.cancel_.empty());
+    other->SetText(options.alternative_);
+    other->SetVisible(!options.alternative_.empty());
+    if (danger) {
+        // An irreversible operation is never marked with an affirmative check or focused first.
+        primary->SetAttribute("icon", "none");
+    }
+    panel.root_ = root;
+    panel.initial_ = danger ? cancel : primary;
+    panel.Measure(392, 138, 396, 57);
+    return panel;
 }
 
-/**
- * @brief Show a one-button notification with inherited appearance.
- * @param app Borrowed desktop application.
- * @param owner Current parent window.
- * @param title Plain heading.
- * @param completed Optional asynchronous receiver.
- * @return Opened dialog or null.
- */
+}
+
 std::shared_ptr<Window> Alert::Show(
-    Application&                   app,
-    const std::shared_ptr<Window>& owner,
-    std::string                    title,
-    Completion                     completed) {
+    Application& app, const std::shared_ptr<Window>& owner, std::string title, Completion completed) {
     return Show(app, owner, AlertOptions{.title_ = std::move(title)}, std::move(completed));
 }
 
-/**
- * @brief Present a decision without blocking the application event loop.
- * @param app Borrowed desktop application.
- * @param owner Current parent window.
- * @param options Alert copy and actions.
- * @param completed Optional receiver invoked once after modal teardown.
- * @return Opened dialog or null.
- */
 std::shared_ptr<Window> Alert::Show(
-    Application&                   app,
-    const std::shared_ptr<Window>& owner,
-    const AlertOptions&            options,
-    Completion                     completed) {
-    if (!owner || owner->IsClosed() || owner->IsInputBlocked() || options.title_.empty()) {
-        return {};
-    }
+    Application& app, const std::shared_ptr<Window>& owner,
+    const AlertOptions& options, Completion completed) {
+    if (!owner || owner->IsClosed() || owner->IsInputBlocked() || options.title_.empty()) return {};
+    auto panel = BuildAlert(options, owner->GetAppearance());
+    if (!panel.root_) return {};
 
-    /*
-     * Resolve appearance once. User text never passes through the XML parser.
-     */
-    auto appearance   = owner->GetAppearance();
-    appearance.dark_  = options.dark_.value_or(appearance.dark_);
-    const bool dark   = appearance.dark_;
-    const bool danger = options.kind_ == AlertKind::DANGER;
-    Theme      theme;
-    InstallDesktopTheme(theme, appearance);
-    std::string error;
-    auto        root =
-        std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(kLayout, {.theme_ = &theme}, error));
-    if (!root) {
-        return {};
-    }
-    auto symbol      = std::dynamic_pointer_cast<SvgView>(root->FindViewById("symbol"));
-    auto title       = std::dynamic_pointer_cast<Label>(root->FindViewById("title"));
-    auto message     = std::dynamic_pointer_cast<Label>(root->FindViewById("message"));
-    auto primary     = std::dynamic_pointer_cast<Button>(root->FindViewById("primary"));
-    auto cancel      = std::dynamic_pointer_cast<Button>(root->FindViewById("cancel"));
-    auto alternative = std::dynamic_pointer_cast<Button>(root->FindViewById("alternative"));
-    auto copy        = root->FindViewById("copy");
-    if (!symbol || !title || !message || !primary || !cancel || !alternative || !copy ||
-        !symbol->SetSvg(Symbol(options.kind_))) {
-        return {};
-    }
-    root->SetBackground(dark ? 0xff2b2e35 : 0xfff7f8fb);
-    title->SetText(options.title_);
-    title->SetTextColor(dark ? 0xfff8f9fc : 0xff14151a);
-    message->SetVisible(!options.message_.empty());
-    message->SetText(options.message_);
-    message->SetTextColor(dark ? 0xffd1d4da : 0xff464b54);
-    primary->SetText(options.primary_.empty() ? "\u786e\u5b9a" : options.primary_);
-    cancel->SetText(options.cancel_.empty() ? "\u53d6\u6d88" : options.cancel_);
-    cancel->SetVisible(danger || !options.cancel_.empty());
-    alternative->SetText(options.alternative_);
-    alternative->SetVisible(!options.alternative_.empty());
-    alternative->SetTextColor(dark ? 0xff82b6ff : 0xff1265da);
-    if (danger) {
-        primary->SetAttribute("button-color", "#d93642");
-        primary->SetAttribute("hover-background", "#eb4350");
-        primary->SetAttribute("pressed-color", "#ba2734");
-        primary->SetPhysicalBorder(1, 0xffc83540);
-        primary->SetTextColor(SK_ColorWHITE);
-    }
-
-    /*
-     * Grow for longer translations up to a bounded reading area. Scrolling
-     * never moves the choices or leaves the default button off screen.
-     */
-    constexpr int kWidth = 392;
-    root->Layout({kWidth, 164});
-    const int height =
-        std::clamp(static_cast<int>(std::ceil(copy->GetBounds().height())) + 94, 164, 396);
-    WindowOptions windowOptions{
-        .title_       = options.title_,
-        .width_       = kWidth,
-        .height_      = height,
-        .resizable_   = false,
-        .borderless_  = true,
+    // Keep AppKit's native shadow and corners. The client heading doubles as the drag region.
+    const bool mac = app.GetBackend() == BackendKind::APPKIT;
+    WindowOptions frame{
+        .title_ = options.title_,
+        .width_ = panel.width_,
+        .height_ = panel.height_,
+        .resizable_ = false,
+        .borderless_ = !mac,
         .minimizable_ = false,
         .maximizable_ = false,
-        .owner_       = owner,
-        .render_mode_ =
-            owner->GetRequestedRenderMode() == RenderMode::CPU ? RenderMode::CPU : RenderMode::GPU};
-
-    /*
-     * Keep only the decision alive until teardown. No handler owns the dialog.
-     */
+        .owner_ = owner,
+        .render_mode_ = owner->GetRequestedRenderMode() == RenderMode::CPU ? RenderMode::CPU : RenderMode::GPU,
+        .extend_content_into_titlebar_ = mac,
+        .hide_titlebar_buttons_ = mac,
+        .frame_dark_ = options.dark_};
     auto result = std::make_shared<Result>(Result::CANCEL);
-    auto window = Dialog::Open(app, windowOptions, root, [result, callback = std::move(completed)] {
-        if (callback) {
-            callback(*result);
-        }
+    auto window = Dialog::Open(app, frame, panel.root_, [result, callback = std::move(completed)] {
+        if (callback) callback(*result);
     });
-    if (!window) {
-        return {};
-    }
+    if (!window) return {};
     XOS::Common::ScopeExit cleanup([&]() noexcept { window->Close(); });
-    const auto             finish = [weak = std::weak_ptr(window), result](Result value) {
+    const auto finish = [weak = std::weak_ptr(window), result](Result value) {
         if (auto live = weak.lock(); live && !live->IsClosed()) {
             *result = value;
             live->Close();
         }
     };
-    primary->SetOnClick([finish] { finish(Result::PRIMARY); });
-    cancel->SetOnClick([finish] { finish(Result::CANCEL); });
-    alternative->SetOnClick([finish] { finish(Result::ALTERNATIVE); });
-
-    /*
-     * Escape always dismisses. Let focused buttons handle their own Enter,
-     * and use the safe default only when the root itself receives the key.
-     */
-    const auto keys = [finish, danger](ViewEvent& event) {
-        const auto* command = std::get_if<TextCommand>(&event.GetValue());
-        if (command && *command == TextCommand::ESCAPE) {
-            event.PreventDefault();
-            finish(Result::CANCEL);
-        } else if (
-            command && *command == TextCommand::ENTER && event.GetPhase() == EventPhase::TARGET) {
-            event.PreventDefault();
-            finish(danger ? Result::CANCEL : Result::PRIMARY);
-        }
+    const auto bind = [&](const char* id, Result value) {
+        std::static_pointer_cast<Button>(panel.root_->FindViewById(id))->SetOnClick(
+            [finish, value] { finish(value); });
     };
-    root->AddEventListener("key-command", EventPhase::CAPTURE, keys);
-    root->AddEventListener("key-command", EventPhase::TARGET, keys);
-    root->Layout(SkSize::Make(kWidth, height));
-    static_cast<void>((danger ? cancel : primary)->RequestFocus());
+    bind("primary", Result::PRIMARY);
+    bind("cancel", Result::CANCEL);
+    bind("alternative", Result::ALTERNATIVE);
+    panel.BindKeys([finish, danger = options.kind_ == AlertKind::DANGER](bool escape) {
+        finish(escape || danger ? Result::CANCEL : Result::PRIMARY);
+    });
+    panel.Attach(*window, options.dark_);
     cleanup.Release();
     return window;
 }
+
 }

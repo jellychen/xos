@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="195" height="130" viewBox="0 0 195 130">
+  <defs>
+    <clipPath id="edges"><rect width="195" height="130" rx="15.6"/></clipPath>
+    <path id="star" d="M0-4 .9-1.24 3.8-1.24 1.45.47 2.35 3.24 0 1.53-2.35 3.24-1.45.47-3.8-1.24-.9-1.24Z"/>
+    <g id="five">
+      <use xlink:href="#star" x="13"/><use xlink:href="#star" x="26"/>
+      <use xlink:href="#star" x="39"/><use xlink:href="#star" x="52"/>
+      <use xlink:href="#star" x="65"/>
+    </g>
+    <g id="six"><use xlink:href="#five" x="-6.5"/><use xlink:href="#star" x="71.5"/></g>
+  </defs>
+  <g clip-path="url(#edges)">
+    <rect width="195" height="130" fill="#FFFFFF"/>
+    <path d="M0 5H195M0 25H195M0 45H195M0 65H195M0 85H195M0 105H195M0 125H195" stroke="#B31942" stroke-width="10"/>
+    <rect width="78" height="70" fill="#0A3161"/>
+    <g fill="#FFFFFF">
+      <use xlink:href="#six" y="7"/><use xlink:href="#five" y="14"/>
+      <use xlink:href="#six" y="21"/><use xlink:href="#five" y="28"/>
+      <use xlink:href="#six" y="35"/><use xlink:href="#five" y="42"/>
+      <use xlink:href="#six" y="49"/><use xlink:href="#five" y="56"/>
+      <use xlink:href="#six" y="63"/>
+    </g>
+  </g>
+</svg>

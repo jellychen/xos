@@ -105,7 +105,7 @@ static_assert(!std::is_copy_assignable_v<Session>);
 
 ### `XOS::TS::Sculpter::Session::VoxelRemesh`
 
-头文件接口 · [sculpter.h L58](../../sculpter/sculpter.h#L58) · [voxel-remesh.cc L182](../../sculpter/voxel-remesh.cc#L182)
+头文件接口 · [sculpter.h L58](../../sculpter/sculpter.h#L58) · [voxel-remesh.cc L182](../../sculpter/adapter/voxel-remesh.cc#L182)
 
 ```cpp
 [[nodiscard]] bool VoxelRemesh(float voxelSize);
@@ -147,7 +147,7 @@ decltype(auto) result = session.Apply(brush, hit);
 
 ### `XOS::TS::Sculpter::Session::Raycast`
 
-头文件接口 · [raycast.cc L22](../../sculpter/raycast.cc#L22) · [sculpter.h L75](../../sculpter/sculpter.h#L75)
+头文件接口 · [raycast.cc L22](../../sculpter/spatial/raycast.cc#L22) · [sculpter.h L75](../../sculpter/sculpter.h#L75)
 
 ```cpp
 [[nodiscard]] std::optional<RayHit> Raycast(const glm::dvec3& origin, const glm::dvec3& direction) const;
@@ -510,7 +510,7 @@ decltype(auto) result = session.RedoCount();
 Checks live storage identities before publishing or restoring a version.
 - **返回**　False after any external write to a retained mesh column.
 
-**内核调用**　[raycast.cc L24](../../sculpter/raycast.cc#L24)
+**内核调用**　[raycast.cc L24](../../sculpter/spatial/raycast.cc#L24)
 
 ```cpp
 decltype(auto) result = IsCurrent();
@@ -553,7 +553,7 @@ Stores a new version in the live mesh and records its predecessor.
 - **参数**　`mode` Optional new mask rule, including mode-only history steps.
 - **返回**　True after an atomic publish.
 
-**内核调用**　[voxel-remesh.cc L215](../../sculpter/voxel-remesh.cc#L215)
+**内核调用**　[voxel-remesh.cc L215](../../sculpter/adapter/voxel-remesh.cc#L215)
 
 ```cpp
 decltype(auto) valueFromCall = Publish(result, false);

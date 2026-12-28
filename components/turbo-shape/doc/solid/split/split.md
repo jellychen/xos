@@ -31,7 +31,7 @@ Cuts a closed solid by an infinite plane and closes all resulting components.
 - **参数**　`tool` Plane whose ordered axes define the positive normal.
 - **返回**　Owned parts or no result for misses, contact alone or unsupported or unsafe cuts.
 
-**测试调用**　[solid-patch-test.cc L4506](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4506)
+**测试调用**　[solid-patch-test.cc L4532](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4532)
 
 ```cpp
 SplitBody(cube, {});
@@ -52,7 +52,7 @@ Cuts a planar solid using a bounded planar sheet without extending its edges.
 - **参数**　`sheet` Oriented polygon, optionally with holes, in an orthonormal plane.
 - **返回**　Closed components only when the sheet strictly covers every required cap.
 
-**测试调用**　[solid-patch-test.cc L4419](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4419)
+**测试调用**　[solid-patch-test.cc L4445](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4445)
 
 ```cpp
 SplitBodyBySheet(cube, sheet);
@@ -76,7 +76,7 @@ Trims a planar sheet by an infinite plane, keeping every piece on one side.
 - **参数**　`keep` World point strictly on the side to retain.
 - **返回**　Independent regions in the original frame or no result for a miss or unsafe trim.
 
-**测试调用**　[solid-patch-test.cc L4436](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4436)
+**测试调用**　[solid-patch-test.cc L4462](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4462)
 
 ```cpp
 TrimKeep(plate.Profile(), {}, {});
@@ -100,7 +100,7 @@ Imprints an infinite plane on selected planar faces without separating the solid
 - **参数**　`tool` Plane spanning all selected faces.
 - **返回**　Owned result or no value for invalid requests, no new seam or an unsafe edit.
 
-**测试调用**　[solid-patch-test.cc L4508](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4508)
+**测试调用**　[solid-patch-test.cc L4534](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4534)
 
 ```cpp
 SplitFaces(cube, {}, mid);

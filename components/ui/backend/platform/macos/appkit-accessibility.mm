@@ -156,7 +156,10 @@ bool CanSetText(AccessibilityRole role) {
  * @return Native role matched to the component's current semantic role.
  */
 - (NSAccessibilityRole)accessibilityRole {
-    switch ([self ReadNode].value_or(AccessibilityNode{}).role_) {
+    const auto node = [self ReadNode];
+    if (!node) return NSAccessibilityUnknownRole;
+    if (node->list_ && node->list_->outline_) return NSAccessibilityOutlineRole;
+    switch (node->role_) {
     case AccessibilityRole::COMBO_BOX:      return NSAccessibilityPopUpButtonRole;
     case AccessibilityRole::IMAGE:          return NSAccessibilityImageRole;
     case AccessibilityRole::SCROLL_BAR:     return NSAccessibilityScrollBarRole;
@@ -612,15 +615,33 @@ bool CanSetText(AccessibilityRole role) {
 
 - (BOOL)isAccessibilityExpanded {
     const auto node = [self ReadNode];
-    return node && node->role_ == AccessibilityRole::COMBO_BOX && node->expanded_;
+    return node && (node->role_ == AccessibilityRole::COMBO_BOX || node->row_expandable_) &&
+           node->expanded_;
+}
+
+- (NSInteger)accessibilityDisclosureLevel {
+    const auto node = [self ReadNode];
+    return node ? node->row_level_.value_or(0) : 0;
+}
+
+- (BOOL)isAccessibilityDisclosed {
+    const auto node = [self ReadNode];
+    return node && node->row_expandable_ && node->expanded_;
+}
+
+- (void)setAccessibilityDisclosed:(BOOL)disclosed {
+    if (row_) [self setAccessibilityExpanded:disclosed];
 }
 
 - (void)setAccessibilityExpanded:(BOOL)expanded {
     const auto window = window_.lock();
     const auto element = element_.lock();
-    if (window && element && !row_) {
-        static_cast<void>(window->PerformAccessibilityAction(*element, expanded
-            ? AccessibilityAction::EXPAND : AccessibilityAction::COLLAPSE));
+    if (!window || !element) return;
+    const auto action = expanded ? AccessibilityAction::EXPAND : AccessibilityAction::COLLAPSE;
+    if (row_) {
+        static_cast<void>(window->PerformAccessibilityRowAction(*element, *row_, action));
+    } else {
+        static_cast<void>(window->PerformAccessibilityAction(*element, action));
     }
 }
 
@@ -632,8 +653,15 @@ bool CanSetText(AccessibilityRole role) {
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
     if (selector == @selector(isAccessibilityExpanded) || selector == @selector(setAccessibilityExpanded:)) {
         const auto node = [self ReadNode];
-        return node && node->role_ == AccessibilityRole::COMBO_BOX &&
+        return node && (node->role_ == AccessibilityRole::COMBO_BOX || node->row_expandable_) &&
                (selector == @selector(isAccessibilityExpanded) || node->enabled_);
+    }
+    if (selector == @selector(accessibilityDisclosureLevel) ||
+        selector == @selector(isAccessibilityDisclosed) || selector == @selector(setAccessibilityDisclosed:)) {
+        const auto node = [self ReadNode];
+        if (!node || !node->row_level_) return NO;
+        return selector == @selector(accessibilityDisclosureLevel) ||
+            (node->row_expandable_ && (selector == @selector(isAccessibilityDisclosed) || node->enabled_));
     }
     if (selector == @selector(setAccessibilityValue:)) {
         const auto node = [self ReadNode];

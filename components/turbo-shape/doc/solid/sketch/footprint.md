@@ -39,7 +39,7 @@ Checks whether a polyline passes through material, including a wall thinner than
 - **参数**　`margin` Nonnegative clearance and path closure tolerance.
 - **返回**　True for an interior witness or a complete thin-wall crossing.
 
-**测试调用**　[solid-patch-test.cc L1957](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1957)
+**测试调用**　[solid-patch-test.cc L1977](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1977)
 
 ```cpp
 PathRunsInside(seam, profile, .01);

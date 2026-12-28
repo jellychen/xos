@@ -124,6 +124,7 @@ static void ExpiredBootTimer(void) {
 
 void MeasureResources(void (*measure)(const char*, void (*)(void)));
 void MeasureResourceUpdates(void (*measure)(const char*, void (*)(void)));
+void MeasureIdentity(void (*measure)(const char*, void (*)(void)));
 void MeasureDetach(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureSync(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
 void MeasureSignals(void (*measure)(const char*, void (*)(void), unsigned, unsigned));
@@ -1189,6 +1190,7 @@ static int Run(void) {
     MeasureTerminal(MeasureBatches);
     MeasureResources(Measure);
     MeasureResourceUpdates(Measure);
+    MeasureIdentity(Measure);
     MeasureDetach(MeasureBatches);
     MeasureSync(MeasureBatches);
     MeasureFork(MeasureBatches);

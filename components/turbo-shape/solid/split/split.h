@@ -17,6 +17,12 @@ namespace XOS::TS::Solid {
 
 /**
  * @brief Cuts a closed solid by an infinite plane and closes all resulting components.
+ * @details A box with one full-length quarter roll permits coordinate cuts through
+ * the arc, along either tangency line, or transverse to the complete profile.
+ * Oblique cuts may separate the tangent rails along the generators or cross the
+ * full profile between caps when all projected rim poles lie strictly inside.
+ * A reopened prism with one rational ruled wall supports transverse recuts
+ * when every generator crosses strictly between the two planar caps.
  * @param body Immutable planar shell or supported round primitive.
  * @param tool Plane whose ordered axes define the positive normal.
  * @return Owned parts or no result for misses, contact alone or unsupported or unsafe cuts.

@@ -181,6 +181,7 @@ def main():
         + literal(vulkan, "vulkanLitFragmentInputs")
         + uv
         + literal(shading, "kVulkanLitNormalFunctions")
+        + literal((backend / "closure-raycast.h").read_text(), "kVulkanClosureRaycast")
         + literal((backend / "closure-program.h").read_text(), "kVulkanClosureProgram")
         + material_data_sampling
         + literal(pbr, "kVulkanPbrShadingFunctions")

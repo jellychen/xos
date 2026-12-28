@@ -1,0 +1,138 @@
+MiniOS native C++20 probes / QEMU TCG
+ARM, AArch64, PC and Malta QEMU 11.1.4. RV64 QEMU 10.2.0.
+Apple Clang 17 for Arm and PC. Zig 0.17.0 clang for Malta and RV64.
+8 MiB. 1 CPU on ARMv6, 1/4/8 elsewhere. Each PASS array is wall time in ns.
+The cycle arrays give the in-guest ns/op within each run. Timing includes value checks.
+Run from components/minios. All timings are emulator observations.
+
+Default. python3 ../../benchmark/minios/thread-life.py --program resources --repeat 5
+armv6 SMP=1 resources-cycle ns/op [6625, 8093, 10031, 7843, 8343]
+armv6 SMP=1 resources PASS ns [23705250, 13675083, 12169334, 53779875, 54210000]
+armv7 SMP=1 resources-cycle ns/op [18906, 9875, 16406, 8562, 4437]
+armv7 SMP=1 resources PASS ns [28421084, 26406125, 14668792, 59102209, 53818833]
+armv7 SMP=4 resources-cycle ns/op [15594, 24187, 7156, 11125, 9875]
+armv7 SMP=4 resources PASS ns [17888292, 19689750, 16267000, 13583666, 120638417]
+armv7 SMP=8 resources-cycle ns/op [8062, 6843, 15468, 24719, 19281]
+armv7 SMP=8 resources PASS ns [36934875, 36731209, 89745833, 112939416, 27715083]
+armv7-thumb SMP=1 resources-cycle ns/op [7125, 4344, 12843, 5125, 4843]
+armv7-thumb SMP=1 resources PASS ns [22431709, 8969625, 10674917, 11900833, 11185834]
+armv7-thumb SMP=4 resources-cycle ns/op [15219, 10187, 5187, 13375, 5937]
+armv7-thumb SMP=4 resources PASS ns [28418792, 15190666, 13973792, 18036959, 9885708]
+armv7-thumb SMP=8 resources-cycle ns/op [7469, 5594, 9718, 23187, 4969]
+armv7-thumb SMP=8 resources PASS ns [33370625, 24836417, 139455375, 68796916, 60787083]
+arm64 SMP=1 resources-cycle ns/op [21468, 8719, 8125, 28031, 27406]
+arm64 SMP=1 resources PASS ns [49131458, 11151792, 15004833, 107583458, 42759334]
+arm64 SMP=4 resources-cycle ns/op [22125, 37031, 95687, 43562, 21468]
+arm64 SMP=4 resources PASS ns [31485916, 83627875, 149282708, 128940375, 45702500]
+arm64 SMP=8 resources-cycle ns/op [31000, 16625, 10375, 21625, 14062]
+arm64 SMP=8 resources PASS ns [37661458, 21158042, 233253500, 164115334, 120566708]
+x86 SMP=1 resources-cycle ns/op [23125, 9968, 4281, 5031, 4687]
+x86 SMP=1 resources PASS ns [176290334, 12542000, 9743375, 85395792, 177434750]
+x86 SMP=4 resources-cycle ns/op [17000, 13593, 10750, 12281, 14968]
+x86 SMP=4 resources PASS ns [307826791, 38973000, 17675500, 98094875, 199831000]
+x86 SMP=8 resources-cycle ns/op [20187, 10093, 6625, 9187, 5093]
+x86 SMP=8 resources PASS ns [159224916, 218643166, 141589041, 118504583, 221288583]
+x64 SMP=1 resources-cycle ns/op [12781, 7968, 8750, 15875, 390281]
+x64 SMP=1 resources PASS ns [210210958, 10771959, 104112708, 50140416, 92691833]
+x64 SMP=4 resources-cycle ns/op [13656, 7750, 4531, 3937, 8218]
+x64 SMP=4 resources PASS ns [86932583, 137413000, 44933959, 16136250, 17906209]
+x64 SMP=8 resources-cycle ns/op [121750, 7437, 8312, 13500, 9187]
+x64 SMP=8 resources PASS ns [181615208, 129593000, 137590541, 130264875, 131657208]
+mips SMP=1 resources-cycle ns/op [6312, 3593, 9843, 3562, 3687]
+mips SMP=1 resources PASS ns [26784250, 12028917, 14905542, 10868125, 11082500]
+mips SMP=4 resources-cycle ns/op [12468, 4500, 4031, 3593, 8250]
+mips SMP=4 resources PASS ns [29630458, 11618000, 9289208, 9570042, 12320959]
+mips SMP=8 resources-cycle ns/op [12187, 8500, 3656, 3687, 7656]
+mips SMP=8 resources PASS ns [25654292, 15332375, 10880042, 9487709, 14651375]
+mipsel SMP=1 resources-cycle ns/op [12218, 7343, 8656, 3375, 3500]
+mipsel SMP=1 resources PASS ns [37336792, 14308250, 12858125, 8434250, 9331292]
+mipsel SMP=4 resources-cycle ns/op [14250, 7375, 10656, 8031, 149250]
+mipsel SMP=4 resources PASS ns [45695959, 15709125, 15303333, 14838667, 77737875]
+mipsel SMP=8 resources-cycle ns/op [12218, 8781, 7843, 7437, 4625]
+mipsel SMP=8 resources PASS ns [29863000, 17370250, 15517666, 12102458, 11716125]
+riscv64 SMP=1 resources-cycle ns/op [13406, 11312, 10156, 11343, 4625]
+riscv64 SMP=1 resources PASS ns [18248375, 11480750, 13341958, 13270459, 14443167]
+riscv64 SMP=4 resources-cycle ns/op [7843, 10625, 11750, 11906, 10218]
+riscv64 SMP=4 resources PASS ns [16595375, 14687125, 15086125, 18053000, 17736917]
+riscv64 SMP=8 resources-cycle ns/op [13562, 5000, 11281, 5062, 10500]
+riscv64 SMP=8 resources PASS ns [27845416, 16174875, 26364375, 55817709, 56412666]
+
+All groups disabled. In a copy of xmake.config.lua change all nine group
+fields named enabled to false. The test ELF is added separately.
+MODULE_CONFIG=/path/to/all-off.lua python3 ../../benchmark/minios/thread-life.py --program resources --repeat 2
+armv6 SMP=1 resources-cycle ns/op [5937, 3375]
+armv6 SMP=1 resources PASS ns [11495500, 5204041]
+armv7 SMP=1 resources-cycle ns/op [7250, 8843]
+armv7 SMP=1 resources PASS ns [12474625, 7292125]
+armv7 SMP=4 resources-cycle ns/op [6844, 4156]
+armv7 SMP=4 resources PASS ns [12200375, 8572209]
+armv7 SMP=8 resources-cycle ns/op [6844, 4312]
+armv7 SMP=8 resources PASS ns [13532167, 12579958]
+armv7-thumb SMP=1 resources-cycle ns/op [8000, 4093]
+armv7-thumb SMP=1 resources PASS ns [11156625, 5867333]
+armv7-thumb SMP=4 resources-cycle ns/op [7062, 4250]
+armv7-thumb SMP=4 resources PASS ns [12221041, 7992125]
+armv7-thumb SMP=8 resources-cycle ns/op [7375, 4250]
+armv7-thumb SMP=8 resources PASS ns [13154000, 11044583]
+arm64 SMP=1 resources-cycle ns/op [8406, 7718]
+arm64 SMP=1 resources PASS ns [13445125, 5245584]
+arm64 SMP=4 resources-cycle ns/op [9250, 8218]
+arm64 SMP=4 resources PASS ns [14153209, 7701667]
+arm64 SMP=8 resources-cycle ns/op [9281, 8406]
+arm64 SMP=8 resources PASS ns [15467208, 11526333]
+x86 SMP=1 resources-cycle ns/op [15906, 11093]
+x86 SMP=1 resources PASS ns [22864792, 12730541]
+x86 SMP=4 resources-cycle ns/op [16062, 11031]
+x86 SMP=4 resources PASS ns [39469708, 20663042]
+x86 SMP=8 resources-cycle ns/op [18656, 12156]
+x86 SMP=8 resources PASS ns [30321667, 27403667]
+x64 SMP=1 resources-cycle ns/op [14843, 8718]
+x64 SMP=1 resources PASS ns [23416041, 11274625]
+x64 SMP=4 resources-cycle ns/op [15218, 9718]
+x64 SMP=4 resources PASS ns [30825500, 15086791]
+x64 SMP=8 resources-cycle ns/op [15156, 7968]
+x64 SMP=8 resources PASS ns [30208250, 56505125]
+mips SMP=1 resources-cycle ns/op [11718, 3531]
+mips SMP=1 resources PASS ns [26791166, 6225375]
+mips SMP=4 resources-cycle ns/op [8281, 8000]
+mips SMP=4 resources PASS ns [42374083, 13364917]
+mips SMP=8 resources-cycle ns/op [6218, 8625]
+mips SMP=8 resources PASS ns [26235125, 15886125]
+mipsel SMP=1 resources-cycle ns/op [10718, 7343]
+mipsel SMP=1 resources PASS ns [26831292, 10923875]
+mipsel SMP=4 resources-cycle ns/op [12187, 8000]
+mipsel SMP=4 resources PASS ns [38081500, 18375083]
+mipsel SMP=8 resources-cycle ns/op [12000, 7375]
+mipsel SMP=8 resources PASS ns [26747500, 14616625]
+riscv64 SMP=1 resources-cycle ns/op [5937, 4375]
+riscv64 SMP=1 resources PASS ns [12120625, 5584416]
+riscv64 SMP=4 resources-cycle ns/op [7281, 5093]
+riscv64 SMP=4 resources PASS ns [22361750, 11339666]
+riscv64 SMP=8 resources-cycle ns/op [5937, 4843]
+riscv64 SMP=8 resources PASS ns [12864541, 14911959]
+
+Default boot images in bytes (separate from probe volumes)
+armv6            1100180 bytes
+armv7            1111752 bytes
+armv7-thumb      1020780 bytes
+arm64            2634624 bytes
+x86               383033 bytes
+x64               409041 bytes
+mips             1137164 bytes
+mipsel           1135160 bytes
+riscv64          1220488 bytes
+armv6-192k        131328 bytes
+Packaged zip SHA256 52567ecf79b6f86b1be280e90690abb7f230c7433327838fbd7d51d79eb9477f
+e323cee5cf13ef5ab120727c40f9205dfab9124edddcd1a3bf44a593a3249897  README.txt
+0fd9fce520148c8e2251140706fef7f65b9380e4384c6fe8c2a696f2a8d81194  images/arm64/minios.elf
+e865a8b4f6818bc330a5ac878c67a3d97a229634b36cff13cc5039cf18bed8ac  images/arm64/system.img
+593927f5fa943da48abffe7ae67413e8a9d22c79cb631b0983fdbf614221b34c  images/armv6-192k/minios.elf
+2df4b90de2a4ac3117cf22b0b73c684d82666ebef2b84008611c07905a92dabc  images/armv6/minios.elf
+9363cc2ab65e14354eefc8f39c396485b44be3cffba53d1ae608e899ca1bd6bc  images/armv7-thumb/minios.elf
+73a478a197a6c236f372d6b06eaeefbf35baf75c1f8aff5da6adf3ca23ded10f  images/armv7/minios.elf
+d042dc834facf72a127fd6e81ac88d495381225666a989fcccdfda2b13d0f86c  images/mips/minios.elf
+9b6bd1da68729cdbf9bd14dfdd61a6969fc9a6325e70fcdfad5e94209074a05a  images/mipsel/minios.elf
+26c522c74bbd6baec1e896f20c4f2f703321b185227494943a30534c294b67c1  images/riscv64/minios.elf
+09c7fb8fc2094670c979be6cc77f41bec5feccbde4ea6e5cc0168bb78743ec59  images/x64/minios.bin
+20680daeec8c809b49486a95ae6d46d6beaf320a8216f42d1810dd8c33b78f65  images/x86/minios.bin
+7e5a5f45d88e7414ce1c98c2c42dbeb1fd5352c571da752c9d5f3a068d6f3c21  run.sh

@@ -46,6 +46,9 @@ public:
         EMAIL,
     };
 
+    /** @brief Single-line overflow. Filename keeps a short extension after the ellipsis. */
+    enum class TextOverflow : unsigned char { CLIP, ELLIPSIS, FILENAME };
+
     /**
      * @brief Construct a label with the default desktop font.
      * @param text Initial UTF-8 text.
@@ -108,6 +111,9 @@ public:
      */
     void SetTextEllipsis(bool enabled) noexcept;
 
+    /** @brief Set the single-line overflow policy without changing the stored or accessible text. */
+    void SetTextOverflow(TextOverflow overflow) noexcept;
+
     /**
      * @brief Set display-only, browser link or email link behavior.
      * @param mode Interaction mode.
@@ -140,6 +146,17 @@ public:
     bool OpenLink();
 
 protected:
+    void SetDisabledInk(SkColor color) {
+        if (disabled_text_color_ == color) return;
+        disabled_text_color_ = color;
+        InvalidateAppearance();
+    }
+
+    /** Keep built-in control marks legible on the same disabled fill as their caption. */
+    [[nodiscard]] SkColor DisabledInk(SkColor fallback) const noexcept {
+        return disabled_text_color_.value_or(fallback);
+    }
+
     /** Initial ink before XML, theme or caller overrides. */
     void SetDefaultTextColor(SkColor color) noexcept { text_color_ = color; }
     [[nodiscard]] SkColor GetTextColor() const noexcept;
@@ -329,10 +346,12 @@ private:
      */
     bool wrap_ = false;
 
-    /**
-     * @brief True to ellipsize the single-line display without changing its intrinsic width.
-     */
-    bool text_ellipsis_ = true;
+    /** @brief Optional optical alignment for short, single-line control captions. */
+    bool ink_center_ = false;
+    mutable std::optional<float> ink_midpoint_;
+
+    /** @brief How the single line fits the available width at paint time. */
+    TextOverflow overflow_ = TextOverflow::ELLIPSIS;
 
     /**
      * @brief Current link behavior, defaulting to passive text.

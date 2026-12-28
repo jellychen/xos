@@ -49,7 +49,7 @@ Reflects one space and optionally checks support before allocating new controls.
 - **参数**　`checked` Require distinct spans and consistent endpoint evaluation on both sides.
 - **返回**　Reflected basis or no value on invalid or unsafe output.
 
-**内核调用**　[curve.cc L436](../../../solid/curve/curve.cc#L436)
+**内核调用**　[curve.cc L469](../../../solid/curve/curve.cc#L469)
 
 ```cpp
 Detail::ReverseBasis(basis_, true);

@@ -239,6 +239,31 @@ public:
     }
 
     /**
+     * @brief Enable physics with a box fitted to this node when registered.
+     * @param options Optional per-node mass, motion, material and filtering settings.
+     */
+    void SetPhysics(const RigidBodyOptions& options = {});
+
+    /**
+     * @brief Enable a fixed automatic collider for a floor, wall or other obstacle.
+     */
+    void SetStaticPhysics();
+
+    /**
+     * @brief Toggle participation without deleting this node's physics settings.
+     * @param enabled True restores the saved collider or creates a default dynamic box.
+     */
+    virtual void SetPhysicsEnabled(bool enabled);
+
+    /**
+     * @brief Query local participation independently of parent and sibling nodes.
+     * @return True if the node has an enabled scene-managed body description.
+     */
+    [[nodiscard]] virtual bool IsPhysicsEnabled() const noexcept {
+        return physics_ && physics_->enabled_;
+    }
+
+    /**
      * @brief Author a centered collider and body settings for this node.
      * @details A Scene-owned world reconciles edits before stepping or querying. With a standalone
      * world, call PhysicsWorld::SyncScene after editing properties or scene membership.
@@ -248,7 +273,7 @@ public:
     void SetPhysics(const Collider& collider, const RigidBodyOptions& options = {});
 
     /**
-     * @brief Remove the authored body. The next SyncScene detaches it from Bullet.
+     * @brief Remove the authored body. The next SyncScene detaches it from Jolt.
      */
     void ClearPhysics() noexcept;
 

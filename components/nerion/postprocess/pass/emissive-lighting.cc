@@ -40,6 +40,9 @@ constexpr std::size_t kMaxVisibilityTriangles = 4096, kDenseLeafTriangles = 8;
  */
 constexpr std::size_t maxDiffusePatches = 24;
 
+/** @brief Reserve half the gather at most per approximated emitter. */
+constexpr std::size_t kDenseSamples = maxEmitters / 2;
+
 /**
  * @brief Lower and upper corners with the first triangle and inclusive count in W.
  */
@@ -254,6 +257,64 @@ std::array<glm::vec3, 3> WorldTriangle(
         points[corner] = WorldPosition<Deformed>(draw, vertex, morphs, palette);
     }
     return points;
+}
+
+/**
+ * @brief Use a fixed set of equal-area samples for rigid lights larger than the exact budget.
+ * @details Each sample lies on an original triangle. Fit a tangent disk as an equal-area
+ * triangle so the gather keeps the original radiance and total area. Neither the displayed
+ * mesh nor the ray tracer uses these records. Stratification is independent of the camera.
+ * @param draw One opaque emitter whose complete range fits the visibility budget.
+ * @param radiance Linear radiance of the uniform surface.
+ * @param output Complete light records. No partial changes on invalid geometry.
+ * @return Whether the light is represented and should be excluded from screen sampling.
+ */
+bool SampleDenseEmitter(const Draw& draw, glm::vec3 radiance, std::vector<glm::vec4>& output) {
+    constexpr std::size_t samples = kDenseSamples;
+    const auto            count   = TriangleCount(draw);
+    if (count <= maxEmitters || count > kMaxVisibilityTriangles ||
+        output.size() / 4 + samples > maxEmitters) {
+        return false;
+    }
+    // Use world areas so a non-uniform object transform does not bias the distribution.
+    std::array<double, kMaxVisibilityTriangles> cumulative;
+    double                                      area = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto p = WorldTriangle(draw, i);
+        area += 0.5 * glm::length(glm::cross(p[1] - p[0], p[2] - p[0]));
+        cumulative[i] = area;
+    }
+    if (!(area > 0) || !std::isfinite(area)) {
+        return false;
+    }
+    const bool reverse = (glm::determinant(glm::mat3{draw.model_}) < 0) !=
+                         (draw.Material().Side() == MaterialSide::BACK);
+    const float radius = float(std::sqrt(4 * area / (3 * std::sqrt(3.) * samples)));
+    const auto  first  = output.size();
+    for (std::size_t i = 0; i < samples; ++i) {
+        // Vary the position inside each stratum to avoid locking to mesh rows.
+        const double fraction = std::fmod(.5 + i * .618033988749895, 1.);
+        const double target   = (i + fraction) * area / samples;
+        const auto found = std::upper_bound(cumulative.begin(), cumulative.begin() + count, target);
+        if (found == cumulative.begin() + count) {
+            output.resize(first);
+            return false;
+        }
+        const auto p      = WorldTriangle(draw, std::size_t(found - cumulative.begin()));
+        const auto center = (p[0] + p[1] + p[2]) / 3.f;
+        const auto normal = glm::normalize(glm::cross(p[1] - p[0], p[2] - p[0]));
+        const auto u      = glm::normalize(p[1] - p[0]) * radius;
+        const auto v      = glm::cross(normal, u) * (reverse ? -.8660254f : .8660254f);
+        if (!std::isfinite(glm::dot(center, center) + glm::dot(v, v))) {
+            output.resize(first);
+            return false;
+        }
+        output.emplace_back(center + u, draw.Material().DoubleSided() ? 1.f : 0.f);
+        output.emplace_back(center - .5f * u + v, 0.f);
+        output.emplace_back(center - .5f * u - v, 0.f);
+        output.emplace_back(radiance, 0.f);
+    }
+    return true;
 }
 
 /**
@@ -794,6 +855,16 @@ EmissiveLighting::EmissiveLighting(
     const ScreenSpaceIndirectLightOptions* indirect,
     const WorldReflectionLighting&         reflections) {
     std::vector<glm::vec4> emission;
+
+    // Remember a bounded number of dense candidates in the same traversal as the
+    // exact emitters. Exact lights take priority regardless of scene order.
+    struct Candidate {
+        std::size_t index_;
+        glm::vec3   radiance_;
+    };
+
+    std::array<Candidate, maxEmitters / kDenseSamples> candidates;
+    std::size_t                                        candidateCount = 0;
     // Keep all triangles of each selected emitter together. Partially registering a mesh would
     // arbitrarily remove some of its light.
     for (std::size_t index = 0; (indirect || reflections.include_emitters_) &&
@@ -803,6 +874,14 @@ EmissiveLighting::EmissiveLighting(
         const auto* surface  = EmitterSurface(material);
         const auto  radiance = EmitterRadiance(material, surface);
         const auto  count    = TriangleCount(draw);
+        if (indirect && indirect->sample_dense_emitters_ && radiance && count > maxEmitters &&
+            count <= kMaxVisibilityTriangles && candidateCount < candidates.size() &&
+            emission.size() / 4 + kDenseSamples <= maxEmitters && RigidOpaque(draw, surface) &&
+            HasOpaqueVisibilityCoverage(draw)) {
+            candidates[candidateCount++] = {index, *radiance};
+            ++index;
+            continue;
+        }
         if (!radiance || count == 0 || count > maxEmitters - emission.size() / 4 ||
             !RigidOpaque(draw, surface)) {
             // A certified rigid range shares material, topology and pose eligibility. If its
@@ -844,6 +923,14 @@ EmissiveLighting::EmissiveLighting(
         emission.size() == maxEmitters * 4 && emitter_draws_.size() == maxEmitters / 12 &&
         emitter_draws_.back() + 1 < opaque.size()) {
         CompactEmitters(opaque, emission, emitter_draws_);
+    }
+    for (std::size_t i = 0; i < candidateCount; ++i) {
+        const auto& [index, radiance] = candidates[i];
+        if (SampleDenseEmitter(opaque[index], radiance, emission)) {
+            // Source tagging walks draw IDs in order, independently of GPU record order.
+            const auto at = std::ranges::lower_bound(emitter_draws_, index);
+            emitter_draws_.insert(at, index);
+        }
     }
     // Relays keep their existing diffuse budget. Specular-only records are appended once
     // they can share the same visibility hierarchy without entering the diffuse integral.

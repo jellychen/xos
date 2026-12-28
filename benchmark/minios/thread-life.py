@@ -20,6 +20,22 @@ EXIT_MARKERS = {
     "cancel": 43,
     "policy": 44,
     "resources": 71,
+    "identity": 72,
+    "numbers": 73,
+    "scan": 74,
+    "floating": 75,
+    "locale": 76,
+    "codec": 77,
+    "wide": 78,
+    "utfout": 79,
+    "utfscan": 80,
+    "wideio": 81,
+    "memoryio": 82,
+    "widemem": 83,
+    "cthread": 84,
+    "cwait": 85,
+    "tlocal": 86,
+    "assertion": 87,
     "pipe": 45,
     "exec": 46,
     "inet": 47,
@@ -47,14 +63,15 @@ EXIT_MARKERS = {
 }
 
 
-def check(build, arch, cores, program, wrap=False, repeat=5, shell=True):
-    """Require complete runs, checking the program-specific exit marker."""
-    lifecycle = program == "lifecycle"
-    executable = "thread-life.elf" if lifecycle else f"thread-{program}.elf"
-    marker = EXIT_MARKERS[program]
-    folder = build / arch
-    settings = (f"ARCH={arch}", f"BUILD={build}", f"SMP={cores}", "MEMORY=8M")
-    make(*settings, "all", "thread-probe")
+TIMED_PROGRAMS = {"gate", "paths", "streams", "format", "links", "messages", "sockets",
+                  "terminal", "resources", "identity", "numbers", "scan", "floating",
+                  "locale", "codec", "wide", "utfout", "utfscan",
+                  "wideio", "memoryio", "widemem", "cthread", "cwait", "tlocal", "assertion"}
+
+
+def prepare(settings, folder, program, direct):
+    """Package one test ELF, keeping the exact image for each CPU count."""
+    executable = "thread-life.elf" if program == "lifecycle" else f"thread-{program}.elf"
     image = folder / "threads.img"
     fixture = folder / "record"
     fixture.write_bytes(b"directory fixture")
@@ -63,13 +80,20 @@ def check(build, arch, cores, program, wrap=False, repeat=5, shell=True):
         entries.extend(["--elf", "receiver", folder / "exec-receiver.elf"])
     # Without the shell, let the monitor load the probe directly from the
     # unused /bin/sh slot in this test image. Keep the normal exit checks.
-    direct = arch == "arm64" and not shell
     name = "sh" if direct else program
     subprocess.run([sys.executable, MINIOS / "tools/pack-system.py", image, "--base",
                     folder / "system.img", "--elf", name, folder / executable, *entries],
                    check=True)
     settings = (*settings, f"SYSTEM_IMAGE={image}")
     make(*settings, "all")
+    return settings
+
+
+def check(settings, arch, cores, program, wrap, repeat, direct):
+    """Boot a fresh machine for this topology and check the program-specific exit marker."""
+    settings = (*settings, f"SMP={cores}")
+    lifecycle = program == "lifecycle"
+    marker = EXIT_MARKERS[program]
     samples = []
     timings = []
     failures = []
@@ -113,7 +137,7 @@ def check(build, arch, cores, program, wrap=False, repeat=5, shell=True):
                     if not pid.isdigit() or not int(pid):
                         raise AssertionError((access, pid))
             result = console.line()
-            if program in ("gate", "paths", "streams", "format", "links", "messages", "sockets", "terminal", "resources") and result.startswith(program.encode() + b" "):
+            if program in TIMED_PROGRAMS and result.startswith(program.encode() + b" "):
                 measurement = int(result[len(program) + 1:], 16)
                 if measurement <= 0:
                     raise AssertionError(result)
@@ -136,7 +160,7 @@ def check(build, arch, cores, program, wrap=False, repeat=5, shell=True):
 
     while len(samples) + len(failures) < repeat:
         boot(settings, "run-command", 15, verify)
-    if program in ("gate", "paths", "streams", "format", "links", "messages", "sockets", "terminal", "resources") and not failures:
+    if program in TIMED_PROGRAMS and not failures:
         if len(timings) != repeat:
             raise AssertionError((arch, cores, f"missing {program} samples", timings))
         print(f"{arch} SMP={cores} {program}-cycle ns/op {timings}", flush=True)
@@ -167,6 +191,18 @@ if __name__ == "__main__":
     modules = set(make("list-modules", capture=True).split())
     programs = [args.program] if args.program else list(EXIT_MARKERS)
     for name, option in (("named", "named_memory"), ("truncate", "named_memory"),
+                         ("numbers", "arithmetic"), ("numbers", "inttypes"),
+                         ("floating", "float_input"),
+                         ("locale", "locale"), ("locale", "langinfo"),
+                         ("codec", "multibyte"), ("wide", "wide"),
+                         ("cthread", "c_threads"), ("cwait", "c_threads"),
+                         ("tlocal", "c_threads"), ("assertion", "assertions"),
+                         ("wideio", "wide_io"), ("memoryio", "memstream"),
+                         ("widemem", "wide_io"), ("widemem", "memstream"),
+                         ("utfout", "utf8"), ("utfout", "stdio"),
+                         ("utfscan", "utf8"), ("utfscan", "scanf"), ("utfscan", "stdio"),
+                         ("scan", "scanf"), ("scan", "inttypes"),
+                         ("identity", "libgen"), ("identity", "identity"), ("identity", "endian"),
                          ("terminal", "pty"),
                          ("sockets", "local_sockets"),
                          ("messages", "mqueue"),
@@ -183,8 +219,14 @@ if __name__ == "__main__":
             available = (1,) if args.wrap or target == "armv6" else (1, 4, 8)
             if args.cores and available == (1,) and args.cores != 1:
                 parser.error(f"{target} does not support this topology")
-            for count in ((args.cores,) if args.cores else available):
-                for program in programs:
-                    success &= check((args.build or Path(root)).resolve(), target, count,
-                                     program, args.wrap, args.repeat, shell="shell" in modules)
+            build = (args.build or Path(root)).resolve()
+            settings = (f"ARCH={target}", f"BUILD={build}", "MEMORY=8M")
+            direct = target == "arm64" and "shell" not in modules
+            # SMP sets the emulator topology. Build all probes once, and only
+            # relink the foreground kernel when its embedded volume changes.
+            make(*settings, "all", "thread-probe")
+            for program in programs:
+                launch = prepare(settings, build / target, program, direct)
+                for count in ((args.cores,) if args.cores else available):
+                    success &= check(launch, target, count, program, args.wrap, args.repeat, direct)
         raise SystemExit(0 if success else 1)

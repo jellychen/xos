@@ -14,7 +14,6 @@ Constructs the strips of one wire with a shared target enclosure.
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
-| `Detail` | `using Pole = glm::dvec4` |  |
 | `WireSweep` | `Point axis_, low_, high_` | Unit sweep direction and expanded world bounds. |
 
 ## 函数索引

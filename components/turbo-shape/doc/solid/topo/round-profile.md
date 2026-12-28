@@ -22,7 +22,7 @@ Returned by ReadRoundProfile. Keep the source snapshot alive while reading them.
 
 ## 函数索引
 
-- [`ReadRoundProfile`](#h31)
+- [`ReadRoundProfile`](#h31) · [`ReadCompleteRoundProfile`](#h40) · [`RoundRim`](#h48)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -30,7 +30,7 @@ Returned by ReadRoundProfile. Keep the source snapshot alive while reading them.
 
 ### `XOS::TS::Solid::Detail::ReadRoundProfile`
 
-实现细节 · [round-profile.cc L16](../../../solid/topo/round-profile.cc#L16) · [round-profile.h L31](../../../solid/topo/round-profile.h#L31)
+实现细节 · [round-profile.cc L20](../../../solid/topo/round-profile.cc#L20) · [round-profile.h L31](../../../solid/topo/round-profile.h#L31)
 
 ```cpp
 std::optional<RoundProfile> ReadRoundProfile(const Body& body) noexcept;
@@ -40,8 +40,50 @@ Recognizes two regular half-turn charts on every wall with planar end caps.
 - **参数**　`body` Input snapshot whose surfaces own the returned support records.
 - **返回**　Borrowed radius laws or no value for an unsupported chart arrangement.
 
+**内核调用**　[round-profile.cc L71](../../../solid/topo/round-profile.cc#L71)
+
+```cpp
+ReadRoundProfile(body);
+```
+
+<a id="h40"></a>
+
+### `XOS::TS::Solid::Detail::ReadCompleteRoundProfile`
+
+实现细节 · [round-profile.cc L67](../../../solid/topo/round-profile.cc#L67) · [round-profile.h L40](../../../solid/topo/round-profile.h#L40)
+
+```cpp
+std::optional<RoundProfile> ReadCompleteRoundProfile(const Body& body) noexcept;
+```
+
+Reads split linear profiles and canonical periodic cylinders or straight tubes.
+Periodic shells use bottom, exterior, top, optional bore face order. Calls that require two half walls must continue to use ReadRoundProfile.
+- **参数**　`body` Solid retaining any returned support records.
+- **返回**　Borrowed support pair or no value on unsupported incidence or geometry.
+
 **内核调用**　[round.cc L47](../../../solid/boolean/round.cc#L47)
 
 ```cpp
-ReadRoundProfile(a);
+ReadCompleteRoundProfile(a);
+```
+
+<a id="h48"></a>
+
+### `XOS::TS::Solid::Detail::RoundRim`
+
+实现细节 · [round-profile.cc L117](../../../solid/topo/round-profile.cc#L117) · [round-profile.h L48](../../../solid/topo/round-profile.h#L48)
+
+```cpp
+unsigned RoundRim(const Body& body, std::size_t edge) noexcept;
+```
+
+Identifies a physical cap junction on a recognized straight round wall.
+- **参数**　`body` Complete turn verified by ReadCompleteRoundProfile.
+- **参数**　`edge` Edge index in this snapshot.
+- **返回**　Inner base, outer base, outer top or inner top as 0 to 3. Seams return 4.
+
+**测试调用**　[solid-mesh-fit-compare.cc L277](../../../../../benchmark/turbo-shape/solid-mesh-fit-compare.cc#L277)
+
+```cpp
+Detail::RoundRim(body, i);
 ```

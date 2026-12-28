@@ -103,7 +103,7 @@ Samples a narrow-band signed distance field from the surface.
 - **参数**　`band` Half-width of the narrow band in voxels.
 - **返回**　Shared result, or null when the input cannot be converted.
 
-**内核调用**　[voxel-remesh.cc L188](../../sculpter/voxel-remesh.cc#L188)
+**内核调用**　[voxel-remesh.cc L189](../../sculpter/adapter/voxel-remesh.cc#L189)
 
 ```cpp
 Convert::SurfaceMesh::ToVoxel(current_.get(), voxelSize, 2);

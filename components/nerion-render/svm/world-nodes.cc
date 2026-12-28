@@ -8,6 +8,7 @@
 #include "world-cache.h"
 #include "group-state.h"
 #include "nodes/expression.h"
+#include "nodes/preetham-sky.h"
 #include "../core/parallel-work.h"
 #include "../scene/ibl/environment.h"
 #include "../scene/image-sampler.h"
@@ -136,6 +137,7 @@ bool UsesCameraRay(std::span<const ShaderNode> nodes) {
         if (node.type_ == "geometry" || node.type_ == "vertexColor" || node.type_ == "objectInfo" ||
             node.type_ == "vectorTransform" || node.type_ == "displacement" ||
             node.type_ == "wireframe" || node.type_ == "tangent" || node.type_ == "attribute" ||
+            node.type_ == "ambientOcclusion" || node.type_ == "raycast" || node.type_ == "bevel" ||
             node.type_ == "vectorDisplacement" || node.type_ == "cameraData" ||
             node.type_ == "fresnel" || node.type_ == "layerWeight") {
             throw std::domain_error(node.type_ + " requires a surface hit");
@@ -254,6 +256,23 @@ std::shared_ptr<const Environment> BakeWorld(
         output.links_.contains("color")) {
         const auto& link  = output.links_.at("color");
         const auto& image = nodes[link.first];
+        if (image.sky_ && link.second == "color" && !image.inputs_.contains("vector")) {
+            /*
+             * Unmapped daylight has one elevation per row and one azimuth
+             * per column. Keep the full graph when either the direction
+             * or the background multiplier needs per-texel evaluation.
+             */
+            const auto vector = image.links_.find("vector");
+            const auto gain   = output.links_.find("strength");
+            const bool direct = vector == image.links_.end() ||
+                                (vector->second.second == "generated" &&
+                                 nodes[vector->second.first].type_ == "coordinates");
+            if (direct && (gain == output.links_.end() || !varying[gain->second.first])) {
+                const auto strength = Detail::Inputs{output, constants}.Scalar("strength", 1.f);
+                const auto radiance = image.sky_->Panorama(size, strength);
+                return Environment::FromEquirectangular(size, radiance);
+            }
+        }
         if (image.type_ == "environmentTexture" && image.image_ && image.properties_.empty() &&
             link.second == "color" && !image.links_.contains("vector") &&
             !image.inputs_.contains("vector") && !output.links_.contains("strength")) {
@@ -316,6 +335,29 @@ std::shared_ptr<const Environment> BakeWorld(
 }  // namespace
 
 /**
+ * @brief Create a Preetham daylight node for a background or a surface material.
+ * @param sunDirection Direction to the sun in the node's Z-up frame. Normalized on publication.
+ * @param turbidity Atmospheric haze, clamped to the model's range from 1 to 10.
+ * @param direction Optional vector output in the same frame. Defaults to Generated().
+ * @return Linear HDR color. The world maps scene axes (x, y, z) to (x, -z, y).
+ * @throws std::invalid_argument For a zero sun vector, nonfinite input or incompatible link.
+ * @throws std::out_of_range For a stale direction producer.
+ */
+ShaderLink
+ShaderGraph::SkyTexture(glm::vec3 sunDirection, float turbidity, const ShaderLink& direction) {
+    const auto id = direction.first
+                        ? Add(NodeKind::SKY_TEXTURE,
+                              {
+                                  {"sunDirection", sunDirection},
+                                  {   "turbidity",    turbidity},
+                                  {      "vector",    direction}
+    })
+                        : Add(NodeKind::SKY_TEXTURE,
+                              {{"sunDirection", sunDirection}, {"turbidity", turbidity}});
+    return {id, "color"};
+}
+
+/**
  * @brief Bind a projected image and optionally connect an authored direction.
  * @param image Retained image, or null for the missing-image color.
  * @param direction Explicit vector output, or an empty link for world directions.
@@ -342,7 +384,12 @@ ShaderLink ShaderGraph::EnvironmentTexture(
  * @throws std::out_of_range For an unknown handle.
  */
 ShaderLink ShaderGraph::ClosureLink(ShaderNodeId node) const {
-    return {node, Get(node).type_ == "background" ? "background" : "surface"};
+    const auto& type = Get(node).type_;
+    if (type == "volumeAbsorption" || type == "volumeScatter" || type == "volumeCoefficients" ||
+        type == "principledVolume") {
+        return {node, "volume"};
+    }
+    return {node, type == "background" ? "background" : "surface"};
 }
 
 /**

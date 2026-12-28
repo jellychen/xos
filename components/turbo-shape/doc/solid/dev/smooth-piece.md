@@ -48,7 +48,7 @@ Owns the local data for one smooth parameter interval.
 Returns the supported parameter interval.
 - **返回**　Inclusive native limits.
 
-**测试调用**　[solid-patch-test.cc L1445](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1445)
+**测试调用**　[solid-patch-test.cc L1465](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1465)
 
 ```cpp
 decltype(auto) result = piece.Span();
@@ -67,7 +67,7 @@ decltype(auto) result = piece.Span();
 Returns bounds for derivative orders one through four.
 - **返回**　Derivative norm bounds.
 
-**测试调用**　[solid-patch-test.cc L1456](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1456)
+**测试调用**　[solid-patch-test.cc L1476](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1476)
 
 ```cpp
 decltype(auto) result = piece.Rates();
@@ -86,7 +86,7 @@ decltype(auto) result = piece.Rates();
 Reports the positional allowance for extraction and evaluation.
 - **返回**　Absolute distance in model units.
 
-**测试调用**　[solid-patch-test.cc L1451](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1451)
+**测试调用**　[solid-patch-test.cc L1471](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1471)
 
 ```cpp
 decltype(auto) result = piece.Slack();
@@ -106,7 +106,7 @@ Evaluates the point and native first derivative on this piece.
 - **参数**　`t` Parameter within the interval.
 - **返回**　Position and derivative or no value on invalid input.
 
-**测试调用**　[solid-patch-test.cc L1449](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1449)
+**测试调用**　[solid-patch-test.cc L1469](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1469)
 
 ```cpp
 decltype(auto) result = piece.At(t);
@@ -144,7 +144,7 @@ Allows the decomposition routine to set the bounds and local controls.
 - **参数**　`source` Input curve.
 - **参数**　`span` Requested subinterval.
 
-**测试调用**　[solid-patch-test.cc L1484](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1484)
+**测试调用**　[solid-patch-test.cc L1504](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1504)
 
 ```cpp
 SmoothPieces(std::cref(invalid), {0., 1.});

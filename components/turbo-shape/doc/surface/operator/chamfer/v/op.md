@@ -113,7 +113,7 @@ item.AddSelectedVertex(v);
 
 ### `XOS::TS::Surface::Chamfer::V::OP::Clear`
 
-头文件接口 · [op.cc L71](../../../../../surface/operator/chamfer/v/op.cc#L71) · [op.h L52](../../../../../surface/operator/chamfer/v/op.h#L52)
+头文件接口 · [op.cc L74](../../../../../surface/operator/chamfer/v/op.cc#L74) · [op.h L52](../../../../../surface/operator/chamfer/v/op.h#L52)
 
 ```cpp
 void Clear();
@@ -131,14 +131,16 @@ item.Clear();
 
 ### `XOS::TS::Surface::Chamfer::V::OP::Bevel`
 
-头文件接口 · [op.cc L86](../../../../../surface/operator/chamfer/v/op.cc#L86) · [op.h L59](../../../../../surface/operator/chamfer/v/op.h#L59)
+头文件接口 · [op.cc L221](../../../../../surface/operator/chamfer/v/op.cc#L221) · [op.h L59](../../../../../surface/operator/chamfer/v/op.h#L59)
 
 ```cpp
 bool Bevel(float offset);
 ```
 
-Creates a bevel along the selected geometry.
-- **参数**　`offset` Displacement or starting offset.
+对选择的顶点倒角。四价及以上顶点在切分之前求共同截平面，各条边按交点分别退让。连续调整沿用相同的方向和比例。当鞍点不存在向前相交的有效截面时，操作会在修改网格前返回失败。
+- **参数**　`offset` 沿原边的最大退距。相邻顶点同时选中时，用边长除以两端沿边退让速率之和得到碰撞距离。只有两端均按单位速度退让时才是边长的一半。
+
+交互拖动使用 `BevelClamped(offset)`。它保留碰撞距离的万分之一作为间隙，反向拖动从原始坐标计算。`Bevel(offset)` 保持严格拒绝越界的行为。这个限制只覆盖相邻边，无法排除与远处面的自交。
 - **返回**　True if the requested operation succeeds.
 
 **测试调用**　[surface-operator-audit.cc L2050](../../../../../../../benchmark/turbo-shape/surface-operator-audit.cc#L2050)
@@ -151,7 +153,7 @@ op.Bevel(.05f);
 
 ### `XOS::TS::Surface::Chamfer::V::OP::GetContext`
 
-头文件接口 · [op.cc L154](../../../../../surface/operator/chamfer/v/op.cc#L154) · [op.h L65](../../../../../surface/operator/chamfer/v/op.h#L65)
+头文件接口 · [op.cc L325](../../../../../surface/operator/chamfer/v/op.cc#L325) · [op.h L68](../../../../../surface/operator/chamfer/v/op.h#L68)
 
 ```cpp
 std::shared_ptr<OPBevelContext> GetContext() const;
@@ -170,7 +172,7 @@ op.GetContext();
 
 ### `XOS::TS::Surface::Chamfer::V::OP::InsertedFaces`
 
-头文件接口 · [op.cc L162](../../../../../surface/operator/chamfer/v/op.cc#L162) · [op.h L71](../../../../../surface/operator/chamfer/v/op.h#L71)
+头文件接口 · [op.cc L333](../../../../../surface/operator/chamfer/v/op.cc#L333) · [op.h L74](../../../../../surface/operator/chamfer/v/op.h#L74)
 
 ```cpp
 const std::vector<Face>& InsertedFaces() const;
@@ -189,19 +191,20 @@ points.InsertedFaces();
 
 ### `XOS::TS::Surface::Chamfer::V::OP::BevelVertex`
 
-私有 · [op.cc L173](../../../../../surface/operator/chamfer/v/op.cc#L173) · [op.h L81](../../../../../surface/operator/chamfer/v/op.h#L81)
+私有 · [op.cc L345](../../../../../surface/operator/chamfer/v/op.cc#L345) · [op.h L87](../../../../../surface/operator/chamfer/v/op.h#L87)
 
 ```cpp
-bool BevelVertex(const Vertex& vertex, float offset);
+bool BevelVertex(const Vertex& vertex, float offset, const glm::vec3* travel);
 ```
 
 Applies the bevel vertex operation to the current selection.
+- **参数**　`travel` 多边形截面每条边的单位退距向量。二价和三价顶点传入空指针。
 - **参数**　`vertex` Vertex handle in the active mesh.
 - **参数**　`offset` Displacement or starting offset.
 - **返回**　True if the requested operation succeeds.
 
-**内核调用**　[op.cc L141](../../../../../surface/operator/chamfer/v/op.cc#L141)
+**内核调用**　[op.cc L312](../../../../../surface/operator/chamfer/v/op.cc#L312)
 
 ```cpp
-BevelVertex(vertex, offset);
+BevelVertex(vertex, offset, travel);
 ```

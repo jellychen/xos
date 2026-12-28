@@ -20,6 +20,40 @@
 
 namespace XOS::Nerion::Detail {
 
+#if defined(_WIN32)
+/**
+ * @brief Apply the source multiplier after fog and output conversion on ANGLE.
+ * @param fragment Native fragment source with an optional material block.
+ * @return Adjusted source, or an empty string when no blend wrapper is needed.
+ */
+inline std::string GlesBlendSource(const char* fragment) {
+    /*
+     * ANGLE rejects constant color and constant alpha in the same RGB equation.
+     * Only material programs declare the uniform needed by the wrapper.
+     */
+    std::string adjusted;
+    const std::string_view text{fragment};
+    constexpr std::string_view block = "NxrRasterMaterial rasterMaterial;";
+    if (const auto pos = text.find(block); pos != text.npos &&
+        text.find("out vec4 outputColor;") != text.npos) {
+        adjusted = text;
+        adjusted.insert(pos + block.size(), " vec4 nxrBlendScale;");
+        constexpr std::string_view entry = "void main()";
+        adjusted.replace(adjusted.rfind(entry), entry.size(), "void NxrDrawSource()");
+        adjusted.append(R"glsl(
+void main() {
+    NxrDrawSource();
+    if (nxrBlendScale.w != 0.0) {
+        vec3 rgb = nxrBlendScale.w > 0.0 ? clamp(outputColor.rgb, 0.0, 1.0) : outputColor.rgb;
+        outputColor.rgb = rgb * nxrBlendScale.rgb;
+    }
+}
+)glsl");
+    }
+    return adjusted;
+}
+#endif
+
 /**
  * @brief Provide the SceneLighting prefix to an unlit fragment stage.
  * @param source GLSL declaring high precision before its uniforms and entry point.

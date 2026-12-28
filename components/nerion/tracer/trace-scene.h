@@ -109,6 +109,12 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
  */
 void PrepareTraceGeometry(TraceScene& scene, TraceStopToken stop);
 
+/**
+ * @brief Refresh material-dependent lighting tables even when geometry is unchanged.
+ * @param scene Worker-owned draw snapshot.
+ */
+void PrepareTraceTables(TraceScene& scene);
+
 }  // namespace Detail
 }  // namespace XOS::Nerion
 

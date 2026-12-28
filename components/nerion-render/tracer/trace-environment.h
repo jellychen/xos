@@ -8,6 +8,7 @@
 
 #include "trace-scene.h"
 
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -25,7 +26,7 @@ public:
     TraceEnvironment() = default;
 
     /**
-     * @brief Build the sampling distribution once per render so bright sky pixels get more rays.
+     * @brief Use cached importance weights or build the distribution for a new radiance field.
      * @param scene Captured IBL inputs and rotation.
      * @param stop Render cancellation token.
      */
@@ -50,7 +51,7 @@ public:
      * @return True when Sample can be called.
      */
     [[nodiscard]] bool Available() const noexcept {
-        return uniform_ || !cdf_.empty();
+        return uniform_ || bool(cdf_);
     }
 
     /**
@@ -62,10 +63,10 @@ public:
     }
 
     /**
-     * @brief Transfer the equal-area importance distribution to a GPU scene.
-     * @return Row-major cumulative weight with longitude changing fastest.
+     * @brief Share the equal-area importance distribution with the frame cache or device.
+     * @return Cumulative weight in row order, null when the sampler needs no table.
      */
-    [[nodiscard]] std::vector<float> TakeDistribution() && noexcept {
+    [[nodiscard]] std::shared_ptr<const std::vector<float>> TakeDistribution() && noexcept {
         return std::move(cdf_);
     }
 
@@ -74,7 +75,7 @@ private:
     /**
      * @brief Inclusive cumulative weights in latitude-major order.
      */
-    std::vector<float> cdf_;
+    std::shared_ptr<const std::vector<float>> cdf_;
 
     /**
      * @brief Constant non-disabled radiance represented by a uniform sphere PDF.

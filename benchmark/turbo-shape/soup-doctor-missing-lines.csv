@@ -1,0 +1,24 @@
+source,line,code
+assist/analysis.cc,62,return;
+assist/analysis.cc,63,}
+diagonal.cc,127,return false;
+diagonal.cc,128,}
+exterior.cc,51,return {};
+exterior.cc,52,}
+fan-clearance.cc,80,return false;
+fan-clearance.cc,81,}
+folds.cc,319,continue;
+folds.cc,320,}
+pipeline.cc,427,return RepairError::VALIDATION;
+pipeline.cc,428,}
+pipeline.cc,446,return RepairError::VALIDATION;
+pipeline.cc,447,}
+polygon-map.cc,587,"report.details_.flipped_faces_ = std::ranges::count(reverse, 1);"
+seal.cc,333,return 0;
+seal.cc,334,}
+seal.cc,742,return false;
+seal.cc,743,}
+triangle-repair.cc,178,return false;
+triangle-repair.cc,179,}
+triangle-repair.cc,966,return false;
+triangle-repair.cc,967,}

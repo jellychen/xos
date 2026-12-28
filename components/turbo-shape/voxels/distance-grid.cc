@@ -133,7 +133,7 @@ void DistanceGrid::Trim() {
 }
 
 /**
- * @brief Visits connected samples starting at the seed.
+ * @brief Refresh interior spans from the signed narrow band.
  */
 void DistanceGrid::FloodFill() {
     /*

@@ -24,7 +24,7 @@ struct RepairDetails {
     Stage triangulation_;
 
     /**
-     * @brief Incidence, fan splitting, local orientation and degenerate element cleanup.
+     * @brief Incidence, fan splitting and local orientation.
      */
     Stage manifold_;
 
@@ -209,6 +209,16 @@ struct RepairDetails {
      * @brief Largest change of an axis-aligned outer support plane in model units.
      */
     double support_deviation_ = 0.;
+
+    /**
+     * @brief Local normalization before closure. Import and conversion retain their own timing.
+     */
+    Stage degeneracies_;
+
+    /**
+     * @brief Original faces removed on a retry after verifying their surviving edge support.
+     */
+    std::vector<uint32_t> supported_slivers_;
 };
 
 }

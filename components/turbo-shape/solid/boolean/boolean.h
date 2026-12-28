@@ -34,12 +34,19 @@ enum class BoolOp {
  * @param a First solid, borrowed for the call.
  * @param b Second solid, borrowed for the call.
  * @param op Set operation on the material interiors.
- * @return Owned components, an empty vector for no material, or no value on failure.
+ * @return Checked components, an empty vector for no material, or no value on failure or stop.
  * @details Supports planar solids, coaxial linear walls and round tools crossing entire disks
  * on planar seats. An edge-only or point-only union,
  * a cavity requiring nested shells or an unresolved intersection cannot be published.
  */
 [[nodiscard]] std::optional<std::vector<Body>> Boolean(const Body& a, const Body& b, BoolOp op);
+
+/**
+ * @brief Reduces a nonempty family of closed solids in deterministic spatial order.
+ * @param bodies Immutable operands in source order.
+ * @return One checked body per component or no value on failure or cancellation.
+ */
+[[nodiscard]] std::optional<std::vector<Body>> UnionAll(std::span<const Body> bodies);
 
 /**
  * @brief Combines coplanar straight-edged regions, including holes and separate islands.

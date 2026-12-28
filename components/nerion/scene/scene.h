@@ -69,6 +69,13 @@ public:
     bool local_clipping_enabled_{};
 
     /**
+     * @brief Enable shared depth testing and writes between editor guides.
+     * @details Use on a transparent, separate SceneView after the document view.
+     * Ordinary scenes retain their depth-independent editor controls.
+     */
+    bool guide_depth_{};
+
+    /**
      * @brief Render meshes, native lines and sprites with a shared camera material.
      * @details Set with std::make_shared<MeshMaterial>(MeshNormalMaterial{}), for example.
      * Materials with allow_override_ disabled keep their authored surface. Reset the pointer
@@ -99,7 +106,7 @@ public:
      * @brief Start a fresh, scene-owned physics world and register the authored descendants.
      * @param options Initial gravity, fixed step, substep limit and enabled state.
      * @return World owned by this Scene until replaced or disabled.
-     * @throws std::logic_error If Bullet is unavailable in the build.
+     * @throws std::logic_error If Jolt is unavailable in the build.
      */
     PhysicsWorld& EnablePhysics(const PhysicsWorldOptions& options = {});
 
@@ -107,6 +114,18 @@ public:
      * @brief Detach scene bodies and release their world. Use PhysicsWorld::SetEnabled to pause.
      */
     void DisablePhysics() noexcept;
+
+    /**
+     * @brief Start, pause or resume the simulation without discarding body velocities.
+     * @param enabled True creates the world on first use and resumes it afterwards.
+     */
+    void SetPhysicsEnabled(bool enabled) override;
+
+    /**
+     * @brief Query whether this scene is actively simulating its descendants.
+     * @return False before startup, while paused or after DisablePhysics().
+     */
+    [[nodiscard]] bool IsPhysicsEnabled() const noexcept override;
 
     /**
      * @brief Borrow the configured world after reconciling pending edits, or return nullptr.
@@ -506,7 +525,7 @@ private:
     std::vector<PostEffect> effects_;
 
     /**
-     * @brief Optional Bullet world with an incomplete type in the public Scene header.
+     * @brief Optional Jolt world with an incomplete type in the public Scene header.
      */
     std::shared_ptr<PhysicsWorld> physics_world_;
 

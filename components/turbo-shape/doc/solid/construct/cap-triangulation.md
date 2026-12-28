@@ -30,17 +30,18 @@ Boundary insertion, constraint recovery and component classification follow soli
 
 ## 函数索引
 
-- [`PlanarFill`](#cc47) · [`Run`](#cc59) · [`Side`](#cc109) · [`Next`](#cc118) · [`Start`](#cc127) · [`Pair`](#cc137)
-- [`Link`](#cc150) · [`Spoke`](#cc166) · [`Extend`](#cc179) · [`Insert`](#cc193) · [`Flip`](#cc266) · [`Legalize`](#cc279)
-- [`Constrain`](#cc315) · [`Inside`](#cc390) · [`Collect`](#cc412) · [`Turn`](#cc462) · [`Verify`](#cc472)
+- [`PlanarFill`](#cc48) · [`Run`](#cc60) · [`RunArrangement`](#cc82) · [`InsertAll`](#cc117) · [`Side`](#cc157) · [`Next`](#cc166)
+- [`Start`](#cc175) · [`Pair`](#cc185) · [`Link`](#cc198) · [`Spoke`](#cc214) · [`Extend`](#cc227) · [`Insert`](#cc241)
+- [`Flip`](#cc314) · [`Legalize`](#cc327) · [`Constrain`](#cc363) · [`Inside`](#cc438) · [`Collect`](#cc463) · [`Turn`](#cc516)
+- [`Verify`](#cc526)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc47"></a>
+<a id="cc48"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::PlanarFill`
 
-文件内部 · [cap-triangulation.cc L47](../../../solid/construct/cap-triangulation.cc#L47)
+文件内部 · [cap-triangulation.cc L48](../../../solid/construct/cap-triangulation.cc#L48)
 
 ```cpp
 explicit PlanarFill(const Section& section);
@@ -49,17 +50,17 @@ explicit PlanarFill(const Section& section);
 Attaches to a validated boundary for one triangulation.
 - **参数**　`section` Normalized simple profiles.
 
-**内核调用**　[cap-triangulation.cc L532](../../../solid/construct/cap-triangulation.cc#L532)
+**内核调用**　[cap-triangulation.cc L577](../../../solid/construct/cap-triangulation.cc#L577)
 
 ```cpp
 auto instance = PlanarFill(section);
 ```
 
-<a id="cc59"></a>
+<a id="cc60"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Run`
 
-文件内部 · [cap-triangulation.cc L59](../../../solid/construct/cap-triangulation.cc#L59)
+文件内部 · [cap-triangulation.cc L60](../../../solid/construct/cap-triangulation.cc#L60)
 
 ```cpp
 bool Run(std::vector<glm::uvec3>& triangles);
@@ -69,17 +70,60 @@ Inserts the points and recovers each boundary segment in input order.
 - **参数**　`triangles` Interior counterclockwise triangles.
 - **返回**　False if constraints could not be recovered within the work limit.
 
-**内核调用**　[cap-triangulation.cc L532](../../../solid/construct/cap-triangulation.cc#L532)
+**内核调用**　[cap-triangulation.cc L601](../../../solid/construct/cap-triangulation.cc#L601)
 
 ```cpp
 PlanarFill(section).Run(section.fill_);
 ```
 
-<a id="cc109"></a>
+<a id="cc82"></a>
+
+### `XOS::TS::Solid::Detail::PlanarFill::RunArrangement`
+
+文件内部 · [cap-triangulation.cc L82](../../../solid/construct/cap-triangulation.cc#L82)
+
+```cpp
+bool RunArrangement(std::span<const glm::uvec2> segments,
+    const std::function<bool(Point)>& inside,
+    std::vector<glm::uvec3>& triangles);
+```
+
+Recovers pre-split constraint chains before the union flood.
+- **参数**　`segments` Directed constraint pairs.
+- **参数**　`inside` Cell classification in the original regions.
+- **参数**　`triangles` Output material triangles.
+- **返回**　True on successful recovery.
+
+**内核调用**　[cap-triangulation.cc L577](../../../solid/construct/cap-triangulation.cc#L577)
+
+```cpp
+PlanarFill(section).RunArrangement(segments, inside, section.fill_);
+```
+
+<a id="cc117"></a>
+
+### `XOS::TS::Solid::Detail::PlanarFill::InsertAll`
+
+文件内部 · [cap-triangulation.cc L117](../../../solid/construct/cap-triangulation.cc#L117)
+
+```cpp
+bool InsertAll();
+```
+
+Inserts the unique input vertices in order.
+- **返回**　True for a noncollinear Delaunay triangulation.
+
+**内核调用**　[cap-triangulation.cc L61](../../../solid/construct/cap-triangulation.cc#L61)
+
+```cpp
+InsertAll();
+```
+
+<a id="cc157"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Side`
 
-文件内部 · [cap-triangulation.cc L109](../../../solid/construct/cap-triangulation.cc#L109)
+文件内部 · [cap-triangulation.cc L157](../../../solid/construct/cap-triangulation.cc#L157)
 
 ```cpp
 double Side(Index a, Index b, Index v) const noexcept;
@@ -91,17 +135,17 @@ Tests the side of a directed line using filtered orientation.
 - **参数**　`v` Query vertex.
 - **返回**　Signed orientation.
 
-**内核调用**　[cap-triangulation.cc L68](../../../solid/construct/cap-triangulation.cc#L68)
+**内核调用**　[cap-triangulation.cc L126](../../../solid/construct/cap-triangulation.cc#L126)
 
 ```cpp
 Side(0, 1, 2);
 ```
 
-<a id="cc118"></a>
+<a id="cc166"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Next`
 
-文件内部 · [cap-triangulation.cc L118](../../../solid/construct/cap-triangulation.cc#L118)
+文件内部 · [cap-triangulation.cc L166](../../../solid/construct/cap-triangulation.cc#L166)
 
 ```cpp
 Index Next(Index h) const noexcept;
@@ -111,17 +155,17 @@ Reads a triangle successor.
 - **参数**　`h` Arc with an incident triangle.
 - **返回**　Next counterclockwise arc.
 
-**内核调用**　[cap-triangulation.cc L196](../../../solid/construct/cap-triangulation.cc#L196)
+**内核调用**　[cap-triangulation.cc L244](../../../solid/construct/cap-triangulation.cc#L244)
 
 ```cpp
 Next(h);
 ```
 
-<a id="cc127"></a>
+<a id="cc175"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Start`
 
-文件内部 · [cap-triangulation.cc L127](../../../solid/construct/cap-triangulation.cc#L127)
+文件内部 · [cap-triangulation.cc L175](../../../solid/construct/cap-triangulation.cc#L175)
 
 ```cpp
 Index Start(Index h) const noexcept;
@@ -131,17 +175,17 @@ Reads the initial vertex.
 - **参数**　`h` Directed arc.
 - **返回**　Dense vertex index.
 
-**内核调用**　[cap-triangulation.cc L154](../../../solid/construct/cap-triangulation.cc#L154)
+**内核调用**　[cap-triangulation.cc L101](../../../solid/construct/cap-triangulation.cc#L101)
 
 ```cpp
-Start(a);
+Start(h);
 ```
 
-<a id="cc137"></a>
+<a id="cc185"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Pair`
 
-文件内部 · [cap-triangulation.cc L137](../../../solid/construct/cap-triangulation.cc#L137)
+文件内部 · [cap-triangulation.cc L185](../../../solid/construct/cap-triangulation.cc#L185)
 
 ```cpp
 Index Pair(Index a, Index b);
@@ -152,17 +196,17 @@ Creates a reciprocal pair without assigning faces.
 - **参数**　`b` Second endpoint.
 - **返回**　Arc from a to b.
 
-**内核调用**　[cap-triangulation.cc L68](../../../solid/construct/cap-triangulation.cc#L68)
+**内核调用**　[cap-triangulation.cc L126](../../../solid/construct/cap-triangulation.cc#L126)
 
 ```cpp
 Pair(0, 1);
 ```
 
-<a id="cc150"></a>
+<a id="cc198"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Link`
 
-文件内部 · [cap-triangulation.cc L150](../../../solid/construct/cap-triangulation.cc#L150)
+文件内部 · [cap-triangulation.cc L198](../../../solid/construct/cap-triangulation.cc#L198)
 
 ```cpp
 void Link(Index a, Index b, Index c) noexcept;
@@ -173,17 +217,17 @@ Connects three directed arcs in counterclockwise order.
 - **参数**　`b` Second arc.
 - **参数**　`c` Closing arc.
 
-**内核调用**　[cap-triangulation.cc L270](../../../solid/construct/cap-triangulation.cc#L270)
+**内核调用**　[cap-triangulation.cc L318](../../../solid/construct/cap-triangulation.cc#L318)
 
 ```cpp
 Link(h, d, a);
 ```
 
-<a id="cc166"></a>
+<a id="cc214"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Spoke`
 
-文件内部 · [cap-triangulation.cc L166](../../../solid/construct/cap-triangulation.cc#L166)
+文件内部 · [cap-triangulation.cc L214](../../../solid/construct/cap-triangulation.cc#L214)
 
 ```cpp
 Index Spoke(Index v, Index point);
@@ -194,17 +238,17 @@ Shares a radial edge between two triangles of the current insertion.
 - **参数**　`point` New vertex.
 - **返回**　Arc from the existing vertex towards the new one.
 
-**内核调用**　[cap-triangulation.cc L181](../../../solid/construct/cap-triangulation.cc#L181)
+**内核调用**　[cap-triangulation.cc L229](../../../solid/construct/cap-triangulation.cc#L229)
 
 ```cpp
 Spoke(b, point);
 ```
 
-<a id="cc179"></a>
+<a id="cc227"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Extend`
 
-文件内部 · [cap-triangulation.cc L179](../../../solid/construct/cap-triangulation.cc#L179)
+文件内部 · [cap-triangulation.cc L227](../../../solid/construct/cap-triangulation.cc#L227)
 
 ```cpp
 void Extend(Index h, Index point);
@@ -214,17 +258,17 @@ Constructs a triangle on a cavity rim and schedules the rim edge for testing.
 - **参数**　`h` Rim arc.
 - **参数**　`point` Inserted point on its left.
 
-**内核调用**　[cap-triangulation.cc L69](../../../solid/construct/cap-triangulation.cc#L69)
+**内核调用**　[cap-triangulation.cc L127](../../../solid/construct/cap-triangulation.cc#L127)
 
 ```cpp
 Extend(h, 2);
 ```
 
-<a id="cc193"></a>
+<a id="cc241"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Insert`
 
-文件内部 · [cap-triangulation.cc L193](../../../solid/construct/cap-triangulation.cc#L193)
+文件内部 · [cap-triangulation.cc L241](../../../solid/construct/cap-triangulation.cc#L241)
 
 ```cpp
 bool Insert(Index point);
@@ -234,17 +278,17 @@ Locates the new vertex by walking from the previous insertion.
 - **参数**　`point` New vertex.
 - **返回**　True for a complete interior split or visible hull extension.
 
-**内核调用**　[cap-triangulation.cc L85](../../../solid/construct/cap-triangulation.cc#L85)
+**内核调用**　[cap-triangulation.cc L143](../../../solid/construct/cap-triangulation.cc#L143)
 
 ```cpp
 Insert(i);
 ```
 
-<a id="cc266"></a>
+<a id="cc314"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Flip`
 
-文件内部 · [cap-triangulation.cc L266](../../../solid/construct/cap-triangulation.cc#L266)
+文件内部 · [cap-triangulation.cc L314](../../../solid/construct/cap-triangulation.cc#L314)
 
 ```cpp
 void Flip(Index h) noexcept;
@@ -253,17 +297,17 @@ void Flip(Index h) noexcept;
 Exchanges a diagonal while keeping the four rim handles stable.
 - **参数**　`h` Interior diagonal handle.
 
-**内核调用**　[cap-triangulation.cc L302](../../../solid/construct/cap-triangulation.cc#L302)
+**内核调用**　[cap-triangulation.cc L350](../../../solid/construct/cap-triangulation.cc#L350)
 
 ```cpp
 Flip(h);
 ```
 
-<a id="cc279"></a>
+<a id="cc327"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Legalize`
 
-文件内部 · [cap-triangulation.cc L279](../../../solid/construct/cap-triangulation.cc#L279)
+文件内部 · [cap-triangulation.cc L327](../../../solid/construct/cap-triangulation.cc#L327)
 
 ```cpp
 bool Legalize(bool local);
@@ -273,17 +317,17 @@ Restores the empty circumcircle condition without flipping fixed segments.
 - **参数**　`local` Restrict repairs to the strip crossed by a new constraint.
 - **返回**　True if all eligible edges settle within the work budget.
 
-**内核调用**　[cap-triangulation.cc L376](../../../solid/construct/cap-triangulation.cc#L376)
+**内核调用**　[cap-triangulation.cc L424](../../../solid/construct/cap-triangulation.cc#L424)
 
 ```cpp
 Legalize(true);
 ```
 
-<a id="cc315"></a>
+<a id="cc363"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Constrain`
 
-文件内部 · [cap-triangulation.cc L315](../../../solid/construct/cap-triangulation.cc#L315)
+文件内部 · [cap-triangulation.cc L363](../../../solid/construct/cap-triangulation.cc#L363)
 
 ```cpp
 bool Constrain(Index a, Index b);
@@ -294,17 +338,17 @@ Follows a segment through the incident triangles, then rotates its crossed diago
 - **参数**　`b` End of the required edge.
 - **返回**　True if the edge is present and the local Delaunay condition holds.
 
-**内核调用**　[cap-triangulation.cc L92](../../../solid/construct/cap-triangulation.cc#L92)
+**内核调用**　[cap-triangulation.cc L90](../../../solid/construct/cap-triangulation.cc#L90)
 
 ```cpp
-Constrain(i, i + 1 == end ? first : i + 1);
+Constrain(edge.x, edge.y);
 ```
 
-<a id="cc390"></a>
+<a id="cc438"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Inside`
 
-文件内部 · [cap-triangulation.cc L390](../../../solid/construct/cap-triangulation.cc#L390)
+文件内部 · [cap-triangulation.cc L438](../../../solid/construct/cap-triangulation.cc#L438)
 
 ```cpp
 bool Inside(Point q) const noexcept;
@@ -314,37 +358,40 @@ Classifies a component by the centroid of one triangle.
 - **参数**　`q` Probe in the interior of a triangle.
 - **返回**　True inside the exterior and outside every hole.
 
-**内核调用**　[cap-triangulation.cc L418](../../../solid/construct/cap-triangulation.cc#L418)
+**内核调用**　[cap-triangulation.cc L72](../../../solid/construct/cap-triangulation.cc#L72)
 
 ```cpp
-Inside(center);
+Inside(p);
 ```
 
-<a id="cc412"></a>
+<a id="cc463"></a>
 
 ### `XOS::TS::Solid::Detail::PlanarFill::Collect`
 
-文件内部 · [cap-triangulation.cc L412](../../../solid/construct/cap-triangulation.cc#L412)
+文件内部 · [cap-triangulation.cc L463](../../../solid/construct/cap-triangulation.cc#L463)
 
 ```cpp
-bool Collect(std::vector<glm::uvec3>& triangles);
+template <bool MarkMaterial = false> bool Collect(std::vector<glm::uvec3>& triangles,
+    const auto& contains);
 ```
 
 Floods each unconstrained triangle component without crossing trim edges.
+- **模板参数**　`MarkMaterial` Whether to retain directed interior flags for a boundary fan check.
 - **参数**　`triangles` Material triangles in the source vertex indices.
+- **参数**　`contains` Test for a point within the component.
 - **返回**　True when all retained faces are positively oriented.
 
-**内核调用**　[cap-triangulation.cc L97](../../../solid/construct/cap-triangulation.cc#L97)
+**内核调用**　[cap-triangulation.cc L94](../../../solid/construct/cap-triangulation.cc#L94)
 
 ```cpp
-Collect(triangles);
+Collect<true>(triangles, inside);
 ```
 
-<a id="cc462"></a>
+<a id="cc516"></a>
 
 ### `XOS::TS::Solid::Detail::Turn`
 
-文件内部 · [cap-triangulation.cc L462](../../../solid/construct/cap-triangulation.cc#L462)
+文件内部 · [cap-triangulation.cc L516](../../../solid/construct/cap-triangulation.cc#L516)
 
 ```cpp
 double Turn(Point a, Point b, Point c) noexcept;
@@ -356,17 +403,17 @@ Evaluates an oriented area in local coordinates.
 - **参数**　`c` Third point.
 - **返回**　Signed double area.
 
-**内核调用**　[cap-triangulation.cc L485](../../../solid/construct/cap-triangulation.cc#L485)
+**内核调用**　[cap-triangulation.cc L539](../../../solid/construct/cap-triangulation.cc#L539)
 
 ```cpp
 Turn(a, b, c);
 ```
 
-<a id="cc472"></a>
+<a id="cc526"></a>
 
 ### `XOS::TS::Solid::Detail::Verify`
 
-文件内部 · [cap-triangulation.cc L472](../../../solid/construct/cap-triangulation.cc#L472)
+文件内部 · [cap-triangulation.cc L526](../../../solid/construct/cap-triangulation.cc#L526)
 
 ```cpp
 bool Verify(Section& s);
@@ -376,7 +423,7 @@ Requires a positive triangulation covering the signed area and every boundary ed
 - **参数**　`s` Completed profile and triangles.
 - **返回**　True for paired diagonals and one use per oriented boundary segment.
 
-**内核调用**　[cap-triangulation.cc L535](../../../solid/construct/cap-triangulation.cc#L535)
+**内核调用**　[cap-triangulation.cc L604](../../../solid/construct/cap-triangulation.cc#L604)
 
 ```cpp
 Verify(section);

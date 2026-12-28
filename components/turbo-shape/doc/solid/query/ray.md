@@ -29,7 +29,7 @@ Solves a cone or cylinder in a frame translated along the ray.
 - **参数**　`emit` Receives each distinct solution on the extended support.
 - **返回**　False if the coefficients cannot be represented.
 
-**内核调用**　[ray.cc L244](../../../solid/query/ray.cc#L244)
+**内核调用**　[ray.cc L245](../../../solid/query/ray.cc#L245)
 
 ```cpp
 IntersectWall(*wall, origin, d, emit);
@@ -59,7 +59,7 @@ Visits isolated meetings without allocating for a nearest-only analytic query.
 - **参数**　`emit` Accepts a signed parameter and the corresponding point.
 - **返回**　False for invalid arithmetic, unresolved trim or a coincident plane.
 
-**内核调用**　[ray.cc L304](../../../solid/query/ray.cc#L304)
+**内核调用**　[ray.cc L305](../../../solid/query/ray.cc#L305)
 
 ```cpp
 AnalyticLine(*this, *index_, face, through, *d, emit);

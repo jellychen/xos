@@ -20,6 +20,7 @@
 #include "shader/postprocess/output-fragment-spirv.h"
 #include "shader/postprocess/depth-fragment-spirv.h"
 #include "shader/postprocess/bokeh-fragment-spirv.h"
+#include "shader/postprocess/coordinate-fragment-spirv.h"
 #include "shader/postprocess/occlusion-fragment-spirv.h"
 #include "shader/postprocess/render-pixelated-fragment-spirv.h"
 #include "shader/postprocess/outline-fragment-spirv.h"
@@ -106,7 +107,8 @@ VulkanCompositePipeline::VulkanCompositePipeline(VkDevice device, Mode mode)
         };
         CheckVulkan(
             vkCreateSampler(device_, &sampler, nullptr, &sampler_), "Creating Vulkan view sampler");
-        const bool depthInput = mode == Mode::BOKEH || mode == Mode::OCCLUSION;
+        const bool depthInput = mode == Mode::BOKEH || mode == Mode::COORDINATE ||
+                                mode == Mode::OCCLUSION;
         if (depthInput) {
             // Native depth attachments need not support linear sampling.
             sampler.magFilter = VK_FILTER_NEAREST;
@@ -176,7 +178,7 @@ VulkanCompositePipeline::VulkanCompositePipeline(VkDevice device, Mode mode)
             mode == Mode::OUTPUT || mode == Mode::TRANSITION || mode == Mode::PIXELATED ||
             mode == Mode::COMPOSITE || mode == Mode::ACCUMULATE;
         auto floats = twoVectors ? 8u : (oneVector ? 4u : 2u);
-        if (mode == Mode::CUSTOM_SHADER) {
+        if (mode == Mode::CUSTOM_SHADER || mode == Mode::COORDINATE) {
             floats = 32u;
         } else if (mode == Mode::OCCLUSION) {
             floats = std::tuple_size_v<decltype(OcclusionPass::controls_)>;
@@ -264,6 +266,8 @@ VkRenderPass VulkanCompositePipeline::PrepareRaster(
             fragment = kDepthFragmentSpirv;
         } else if (mode_ == Mode::BOKEH) {
             fragment = kBokehFragmentSpirv;
+        } else if (mode_ == Mode::COORDINATE) {
+            fragment = kCoordinateFragmentSpirv;
         } else if (mode_ == Mode::OCCLUSION) {
             fragment = kOcclusionFragmentSpirv;
         } else if (mode_ == Mode::PIXELATED) {
@@ -780,6 +784,7 @@ unsigned VulkanCompositePipeline::SampledImageCount() const noexcept {
         return 4;
     case Mode::COLOR_EFFECT:
     case Mode::BOKEH:
+    case Mode::COORDINATE:
     case Mode::SMAA_WEIGHTS:
     case Mode::LUT:
     case Mode::HALFTONE_PASS:

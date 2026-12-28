@@ -37,7 +37,7 @@ Proves strict separation by refining overlapping rational hulls.
 - **参数**　`work` Remaining projection budget.
 - **返回**　True only if all pairs of subpatches have a separating plane.
 
-**内核调用**　[patch-audit.cc L691](../../../solid/topo/patch-audit.cc#L691)
+**内核调用**　[patch-audit.cc L735](../../../solid/topo/patch-audit.cc#L735)
 
 ```cpp
 SeparateRuled(g.surfaces_[i], g.surfaces_[j], 4. * (epsilon + g.gap_), work);

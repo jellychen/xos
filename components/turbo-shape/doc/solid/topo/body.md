@@ -33,25 +33,27 @@ Keep a snapshot alive while using borrowed data. Editing never mutates the sourc
 | `BodyStatus` | `NOT_EXTRUSION` | A signed height edit requires a recognized perpendicular extrusion. |
 | `Body` | `std::shared_ptr<const Detail::BodyData> data_` | 私有　Published data and diagnostic for empty handles. |
 | `Body` | `BodyStatus failure_ = BodyStatus::INVALID_PROFILE` | 私有　 |
+| `Body` | `double placement_zone_ = 0.` | 私有　Optional SMLib model zone after a scale-aware boundary placement. |
 
 ## 函数索引
 
-- [`Body` 1](#h92) · [`FromFaces`](#h100) · [`FromPatches`](#h111) · [`WithSurface`](#h122) · [`operator bool`](#h128) · [`Status`](#h136)
-- [`Shell`](#h144) · [`Counts`](#h150) · [`FaceLoops`](#h157) · [`EdgeVertices`](#h164) · [`ExactFace`](#h171) · [`EdgeTolerance`](#h178)
-- [`PlanarEdgesTolerance`](#h184) · [`EdgeCurve`](#h191) · [`DatumOfEdge`](#h198) · [`EdgeFaces`](#h205) · [`LoopEdges`](#h212) · [`FaceEdges`](#h219)
-- [`FaceEdgeIndices`](#h226) · [`FaceNeighbours`](#h233) · [`CylinderAngleInV`](#h240) · [`CylinderAxialExtent`](#h248) · [`ExactCylinderFace`](#h258) · [`Check`](#h269)
-- [`IsExtrusion`](#h280) · [`SketchFace`](#h286) · [`Height`](#h292) · [`Volume`](#h298) · [`Area`](#h304) · [`FaceArea`](#h311)
-- [`CentralMoments`](#h317) · [`Inertia`](#h324) · [`Centroid`](#h330) · [`Bounds`](#h339) · [`Profile`](#h347) · [`WithHeight`](#h354)
-- [`Triangles`](#h360) · [`TriangleFaces`](#h366) · [`Triangulate` 1](#h372) · [`Triangulate` 2](#h380) · [`Body` 2](#h388) · [`Body` 3](#h395)
-- [`Extrude`](#h429) · [`Box`](#h437) · [`Ball`](#h447) · [`Cylinder`](#h456) · [`Frustum`](#h467) · [`Tube`](#h478)
+- [`Body` 1](#h94) · [`FromFaces`](#h102) · [`FromPatches`](#h113) · [`WithSurface`](#h124) · [`operator bool`](#h130) · [`Status`](#h138)
+- [`Shell`](#h146) · [`Counts`](#h152) · [`FaceLoops`](#h159) · [`EdgeVertices`](#h166) · [`ExactFace`](#h173) · [`EdgeTolerance`](#h180)
+- [`PlanarEdgesTolerance`](#h186) · [`EdgeCurve`](#h193) · [`DatumOfEdge`](#h200) · [`EdgeFaces`](#h207) · [`LoopEdges`](#h214) · [`FaceEdges`](#h221)
+- [`FaceEdgeIndices`](#h228) · [`FaceNeighbours`](#h235) · [`CylinderAngleInV`](#h242) · [`CylinderAxialExtent`](#h250) · [`ExactCylinderFace`](#h260) · [`Check`](#h271)
+- [`IsExtrusion`](#h282) · [`SketchFace`](#h288) · [`Height`](#h294) · [`Volume`](#h300) · [`Area`](#h306) · [`FaceArea`](#h313)
+- [`CentralMoments`](#h319) · [`Inertia`](#h326) · [`Centroid`](#h332) · [`Bounds`](#h341) · [`Profile`](#h349) · [`WithHeight`](#h356)
+- [`Triangles`](#h362) · [`TriangleFaces`](#h368) · [`Triangulate` 1](#h374) · [`Triangulate` 2](#h382) · [`BuildFaces`](#h399) · [`Body` 2](#h409)
+- [`Body` 3](#h416) · [`Extrude`](#h459) · [`Box`](#h467) · [`Ball`](#h477) · [`Cylinder`](#h486) · [`Frustum`](#h497)
+- [`Tube`](#h508)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h92"></a>
+<a id="h94"></a>
 
 ### `XOS::TS::Solid::Body::Body`
 
-头文件接口 · [body.h L92](../../../solid/topo/body.h#L92)
+头文件接口 · [body.h L94](../../../solid/topo/body.h#L94)
 
 ```cpp
 Body() noexcept = default;
@@ -65,11 +67,11 @@ Creates an empty handle.
 Body instance{};
 ```
 
-<a id="h100"></a>
+<a id="h102"></a>
 
 ### `XOS::TS::Solid::Body::FromFaces`
 
-头文件接口 · [body.h L100](../../../solid/topo/body.h#L100) · [planar-shell.cc L208](../../../solid/topo/planar-shell.cc#L208)
+头文件接口 · [body.h L102](../../../solid/topo/body.h#L102) · [planar-shell.cc L238](../../../solid/topo/planar-shell.cc#L238)
 
 ```cpp
 [[nodiscard]] static Body FromFaces(std::span<const glm::dvec3> vertices,
@@ -81,17 +83,17 @@ Builds a closed, oriented single shell from planar faces and shared vertices.
 - **参数**　`faces` Outward trims, with at most 4096 corners and 64 holes per face.
 - **返回**　Immutable solid after planarity, incidence, orientation and intersection checks.
 
-**测试调用**　[solid-step-test.cc L167](../../../../../benchmark/turbo-shape/solid-step-test.cc#L167)
+**测试调用**　[solid-taper-compare.cc L73](../../../../../benchmark/turbo-shape/solid-taper-compare.cc#L73)
 
 ```cpp
-decltype(auto) result = Body::FromFaces(tips, faces);
+decltype(auto) result = Body::FromFaces(pts, faces);
 ```
 
-<a id="h111"></a>
+<a id="h113"></a>
 
 ### `XOS::TS::Solid::Body::FromPatches`
 
-头文件接口 · [body.h L111](../../../solid/topo/body.h#L111) · [patch-shell.cc L428](../../../solid/topo/patch-shell.cc#L428)
+头文件接口 · [body.h L113](../../../solid/topo/body.h#L113) · [patch-shell.cc L431](../../../solid/topo/patch-shell.cc#L431)
 
 ```cpp
 [[nodiscard]] static Body FromPatches(std::span<const glm::dvec3> vertices,
@@ -105,17 +107,17 @@ Builds a solid from planar, tensor and trimmed linear axial supports.
 - **参数**　`curves` Spatial edges in their own parameter direction, omitted for straight lines.
 - **返回**　Verified immutable body, or a failure without partial geometry.
 
-**测试调用**　[solid-edit-test.cc L262](../../../../../benchmark/turbo-shape/solid-edit-test.cc#L262)
+**测试调用**　[solid-partition-test.cc L148](../../../../../benchmark/turbo-shape/solid-partition-test.cc#L148)
 
 ```cpp
-decltype(auto) result = Body::FromPatches(p, faces);
+decltype(auto) result = Body::FromPatches(pts, f);
 ```
 
-<a id="h122"></a>
+<a id="h124"></a>
 
 ### `XOS::TS::Solid::Body::WithSurface`
 
-头文件接口 · [body.h L122](../../../solid/topo/body.h#L122) · [patch-shell.cc L620](../../../solid/topo/patch-shell.cc#L620)
+头文件接口 · [body.h L124](../../../solid/topo/body.h#L124) · [patch-shell.cc L651](../../../solid/topo/patch-shell.cc#L651)
 
 ```cpp
 [[nodiscard]] Body WithSurface(std::size_t face, const Surface& surface) const;
@@ -126,17 +128,17 @@ Replaces one tensor support while retaining all spatial edges and face identitie
 - **参数**　`surface` New support meeting the same oriented boundary.
 - **返回**　New snapshot after full revalidation, or a failed handle.
 
-**测试调用**　[solid-patch-test.cc L5343](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5343)
+**测试调用**　[solid-patch-test.cc L5369](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5369)
 
 ```cpp
 decltype(auto) result = body.WithSurface(0, roof);
 ```
 
-<a id="h128"></a>
+<a id="h130"></a>
 
 ### `XOS::TS::Solid::Body::operator bool`
 
-头文件接口 · [body.h L128](../../../solid/topo/body.h#L128)
+头文件接口 · [body.h L130](../../../solid/topo/body.h#L130)
 
 ```cpp
 [[nodiscard]] explicit operator bool() const noexcept;
@@ -151,11 +153,11 @@ Tests whether construction produced a complete solid.
 auto converted = self.operator bool();
 ```
 
-<a id="h136"></a>
+<a id="h138"></a>
 
 ### `XOS::TS::Solid::Body::Status`
 
-头文件接口 · [body.h L136](../../../solid/topo/body.h#L136)
+头文件接口 · [body.h L138](../../../solid/topo/body.h#L138)
 
 ```cpp
 [[nodiscard]] BodyStatus Status() const noexcept;
@@ -164,17 +166,17 @@ auto converted = self.operator bool();
 Reports the construction outcome.
 - **返回**　Failure reason or success for a live snapshot.
 
-**测试调用**　[solid-body-test.cc L968](../../../../../benchmark/turbo-shape/solid-body-test.cc#L968)
+**测试调用**　[solid-variable-compare.cc L502](../../../../../benchmark/turbo-shape/solid-variable-compare.cc#L502)
 
 ```cpp
-decltype(auto) result = fail.Status();
+decltype(auto) result = out.Status();
 ```
 
-<a id="h144"></a>
+<a id="h146"></a>
 
 ### `XOS::TS::Solid::Body::Shell`
 
-头文件接口 · [body.cc L16](../../../solid/topo/body.cc#L16) · [body.h L144](../../../solid/topo/body.h#L144)
+头文件接口 · [body.cc L16](../../../solid/topo/body.cc#L16) · [body.h L146](../../../solid/topo/body.h#L146)
 
 ```cpp
 [[nodiscard]] const Boundary& Shell() const noexcept;
@@ -183,17 +185,17 @@ decltype(auto) result = fail.Status();
 Accesses the exact outward boundary. Imported faces retain their input ordering.
 - **返回**　Borrowed shell or an empty shell on failure.
 
-**测试调用**　[solid-ball-compare.cc L358](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L358)
+**测试调用**　[solid-ball-compare.cc L362](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L362)
 
 ```cpp
 decltype(auto) result = a.Shell();
 ```
 
-<a id="h150"></a>
+<a id="h152"></a>
 
 ### `XOS::TS::Solid::Body::Counts`
 
-头文件接口 · [adjacency.cc L17](../../../solid/topo/adjacency.cc#L17) · [body.h L150](../../../solid/topo/body.h#L150)
+头文件接口 · [adjacency.cc L17](../../../solid/topo/adjacency.cc#L17) · [body.h L152](../../../solid/topo/body.h#L152)
 
 ```cpp
 [[nodiscard]] TopologyCounts Counts() const noexcept;
@@ -202,17 +204,17 @@ decltype(auto) result = a.Shell();
 Queries the exact sizes of the face, edge and vertex tables.
 - **返回**　All zero for a failed or empty body.
 
-**测试调用**　[solid-ball-compare.cc L229](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L229)
+**测试调用**　[solid-operation-compare.cc L219](../../../../../benchmark/turbo-shape/solid-operation-compare.cc#L219)
 
 ```cpp
-decltype(auto) result = body.Counts();
+decltype(auto) result = b.Counts();
 ```
 
-<a id="h157"></a>
+<a id="h159"></a>
 
 ### `XOS::TS::Solid::Body::FaceLoops`
 
-头文件接口 · [adjacency.cc L27](../../../solid/topo/adjacency.cc#L27) · [body.h L157](../../../solid/topo/body.h#L157)
+头文件接口 · [adjacency.cc L27](../../../solid/topo/adjacency.cc#L27) · [body.h L159](../../../solid/topo/body.h#L159)
 
 ```cpp
 [[nodiscard]] std::span<const Loop> FaceLoops(std::size_t face) const noexcept;
@@ -222,17 +224,17 @@ Borrows a face's loops in storage order, with the exterior first.
 - **参数**　`face` Zero-based face index.
 - **返回**　Span valid while this snapshot is held, empty if out of range.
 
-**测试调用**　[solid-body-test.cc L634](../../../../../benchmark/turbo-shape/solid-body-test.cc#L634)
+**测试调用**　[solid-held-compare.cc L81](../../../../../benchmark/turbo-shape/solid-held-compare.cc#L81)
 
 ```cpp
-decltype(auto) result = body.FaceLoops(f);
+decltype(auto) result = a.FaceLoops(i);
 ```
 
-<a id="h164"></a>
+<a id="h166"></a>
 
 ### `XOS::TS::Solid::Body::EdgeVertices`
 
-头文件接口 · [adjacency.cc L41](../../../solid/topo/adjacency.cc#L41) · [body.h L164](../../../solid/topo/body.h#L164)
+头文件接口 · [adjacency.cc L41](../../../solid/topo/adjacency.cc#L41) · [body.h L166](../../../solid/topo/body.h#L166)
 
 ```cpp
 [[nodiscard]] std::optional<glm::uvec2> EdgeVertices(std::size_t edge) const noexcept;
@@ -242,17 +244,17 @@ Finds the initial and final vertex of a shared edge.
 - **参数**　`edge` Zero-based edge index.
 - **返回**　Ordered vertex pair or no value for an unknown edge.
 
-**测试调用**　[solid-ball-compare.cc L233](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L233)
+**测试调用**　[solid-held-compare.cc L88](../../../../../benchmark/turbo-shape/solid-held-compare.cc#L88)
 
 ```cpp
-decltype(auto) result = body.EdgeVertices(0);
+decltype(auto) result = a.EdgeVertices(i);
 ```
 
-<a id="h171"></a>
+<a id="h173"></a>
 
 ### `XOS::TS::Solid::Body::ExactFace`
 
-头文件接口 · [body.h L171](../../../solid/topo/body.h#L171) · [support.cc L68](../../../solid/topo/support.cc#L68)
+头文件接口 · [body.h L173](../../../solid/topo/body.h#L173) · [support.cc L68](../../../solid/topo/support.cc#L68)
 
 ```cpp
 [[nodiscard]] std::optional<FaceExact> ExactFace(std::size_t face) const;
@@ -268,11 +270,11 @@ Retains the exact face description and its original UV chart.
 decltype(auto) result = body.ExactFace(2);
 ```
 
-<a id="h178"></a>
+<a id="h180"></a>
 
 ### `XOS::TS::Solid::Body::EdgeTolerance`
 
-头文件接口 · [body.h L178](../../../solid/topo/body.h#L178) · [support.cc L95](../../../solid/topo/support.cc#L95)
+头文件接口 · [body.h L180](../../../solid/topo/body.h#L180) · [support.cc L95](../../../solid/topo/support.cc#L95)
 
 ```cpp
 [[nodiscard]] std::optional<double> EdgeTolerance(std::size_t edge) const noexcept;
@@ -282,17 +284,17 @@ Reads the edge tolerance used by geometric inspection.
 - **参数**　`edge` Native edge index.
 - **返回**　Allowed gap in model units or no value for a missing edge.
 
-**测试调用**　[solid-ball-compare.cc L332](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L332)
+**测试调用**　[solid-ball-compare.cc L336](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L336)
 
 ```cpp
 decltype(auto) result = body.EdgeTolerance(0);
 ```
 
-<a id="h184"></a>
+<a id="h186"></a>
 
 ### `XOS::TS::Solid::Body::PlanarEdgesTolerance`
 
-头文件接口 · [body.h L184](../../../solid/topo/body.h#L184) · [support.cc L107](../../../solid/topo/support.cc#L107)
+头文件接口 · [body.h L186](../../../solid/topo/body.h#L186) · [support.cc L113](../../../solid/topo/support.cc#L113)
 
 ```cpp
 [[nodiscard]] std::optional<double> PlanarEdgesTolerance() const noexcept;
@@ -307,11 +309,11 @@ Measures the tolerance used for planar edge projection at this body size.
 decltype(auto) result = block.PlanarEdgesTolerance();
 ```
 
-<a id="h191"></a>
+<a id="h193"></a>
 
 ### `XOS::TS::Solid::Body::EdgeCurve`
 
-头文件接口 · [body.h L191](../../../solid/topo/body.h#L191) · [held-curve.cc L26](../../../solid/topo/held-curve.cc#L26)
+头文件接口 · [body.h L193](../../../solid/topo/body.h#L193) · [held-curve.cc L26](../../../solid/topo/held-curve.cc#L26)
 
 ```cpp
 [[nodiscard]] std::optional<HeldCurve> EdgeCurve(std::size_t edge) const noexcept;
@@ -327,11 +329,11 @@ Retains the exact supporting edge curve without constructing a face index.
 decltype(auto) result = body.EdgeCurve(n);
 ```
 
-<a id="h198"></a>
+<a id="h200"></a>
 
 ### `XOS::TS::Solid::Body::DatumOfEdge`
 
-头文件接口 · [body.h L198](../../../solid/topo/body.h#L198) · [held-curve.cc L46](../../../solid/topo/held-curve.cc#L46)
+头文件接口 · [body.h L200](../../../solid/topo/body.h#L200) · [held-curve.cc L53](../../../solid/topo/held-curve.cc#L53)
 
 ```cpp
 [[nodiscard]] std::optional<EdgeDatum> DatumOfEdge(std::size_t edge) const noexcept;
@@ -347,11 +349,11 @@ Queries line and circle datums in the edge's increasing direction.
 decltype(auto) result = body.DatumOfEdge(n);
 ```
 
-<a id="h205"></a>
+<a id="h207"></a>
 
 ### `XOS::TS::Solid::Body::EdgeFaces`
 
-头文件接口 · [adjacency.cc L55](../../../solid/topo/adjacency.cc#L55) · [body.h L205](../../../solid/topo/body.h#L205)
+头文件接口 · [adjacency.cc L55](../../../solid/topo/adjacency.cc#L55) · [body.h L207](../../../solid/topo/body.h#L207)
 
 ```cpp
 [[nodiscard]] std::optional<glm::uvec2> EdgeFaces(std::size_t edge) const noexcept;
@@ -361,17 +363,17 @@ Finds the two adjacent faces using an edge in opposite directions.
 - **参数**　`edge` Zero-based edge index.
 - **返回**　Face indices in use order or no value for an unknown edge.
 
-**测试调用**　[solid-ball-compare.cc L233](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L233)
+**测试调用**　[solid-ball-compare.cc L237](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L237)
 
 ```cpp
 decltype(auto) result = body.EdgeFaces(0);
 ```
 
-<a id="h212"></a>
+<a id="h214"></a>
 
 ### `XOS::TS::Solid::Body::LoopEdges`
 
-头文件接口 · [adjacency.cc L71](../../../solid/topo/adjacency.cc#L71) · [body.h L212](../../../solid/topo/body.h#L212)
+头文件接口 · [adjacency.cc L71](../../../solid/topo/adjacency.cc#L71) · [body.h L214](../../../solid/topo/body.h#L214)
 
 ```cpp
 [[nodiscard]] std::span<const EdgeUse> LoopEdges(std::size_t loop) const noexcept;
@@ -381,17 +383,17 @@ Borrows one loop's directed edges from the current snapshot.
 - **参数**　`loop` Zero-based loop index in the shell.
 - **返回**　Span valid while this snapshot is held, empty if out of range.
 
-**测试调用**　[solid-step-test.cc L315](../../../../../benchmark/turbo-shape/solid-step-test.cc#L315)
+**测试调用**　[solid-proof-compare.cc L216](../../../../../benchmark/turbo-shape/solid-proof-compare.cc#L216)
 
 ```cpp
-decltype(auto) result = body.LoopEdges(0);
+decltype(auto) result = body.LoopEdges(i);
 ```
 
-<a id="h219"></a>
+<a id="h221"></a>
 
 ### `XOS::TS::Solid::Body::FaceEdges`
 
-头文件接口 · [adjacency.cc L87](../../../solid/topo/adjacency.cc#L87) · [body.h L219](../../../solid/topo/body.h#L219)
+头文件接口 · [adjacency.cc L87](../../../solid/topo/adjacency.cc#L87) · [body.h L221](../../../solid/topo/body.h#L221)
 
 ```cpp
 [[nodiscard]] std::span<const EdgeUse> FaceEdges(std::size_t face) const noexcept;
@@ -401,17 +403,17 @@ Borrows the unique edges of a face in loop order.
 - **参数**　`face` Zero-based face index.
 - **返回**　Directed uses carrying edge indices, empty for an unknown face.
 
-**测试调用**　[solid-division-test.cc L329](../../../../../benchmark/turbo-shape/solid-division-test.cc#L329)
+**测试调用**　[solid-corner-compare.cc L315](../../../../../benchmark/turbo-shape/solid-corner-compare.cc#L315)
 
 ```cpp
-decltype(auto) result = body.FaceEdges(i);
+decltype(auto) result = body.FaceEdges(f);
 ```
 
-<a id="h226"></a>
+<a id="h228"></a>
 
 ### `XOS::TS::Solid::Body::FaceEdgeIndices`
 
-头文件接口 · [adjacency.cc L102](../../../solid/topo/adjacency.cc#L102) · [body.h L226](../../../solid/topo/body.h#L226)
+头文件接口 · [adjacency.cc L102](../../../solid/topo/adjacency.cc#L102) · [body.h L228](../../../solid/topo/body.h#L228)
 
 ```cpp
 [[nodiscard]] std::vector<std::uint32_t> FaceEdgeIndices(std::size_t face) const;
@@ -421,17 +423,17 @@ Lists the distinct record edges of a face in ascending index order.
 - **参数**　`face` Native face number.
 - **返回**　Sorted indices including holes, empty for a missing face.
 
-**测试调用**　[solid-ball-compare.cc L232](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L232)
+**测试调用**　[solid-ball-compare.cc L236](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L236)
 
 ```cpp
 decltype(auto) result = body.FaceEdgeIndices(0);
 ```
 
-<a id="h233"></a>
+<a id="h235"></a>
 
 ### `XOS::TS::Solid::Body::FaceNeighbours`
 
-头文件接口 · [adjacency.cc L119](../../../solid/topo/adjacency.cc#L119) · [body.h L233](../../../solid/topo/body.h#L233)
+头文件接口 · [adjacency.cc L119](../../../solid/topo/adjacency.cc#L119) · [body.h L235](../../../solid/topo/body.h#L235)
 
 ```cpp
 [[nodiscard]] std::vector<std::uint32_t> FaceNeighbours(std::size_t face) const;
@@ -441,17 +443,17 @@ Lists distinct adjacent faces across every outer and inner edge.
 - **参数**　`face` Native face index.
 - **返回**　Increasing native face indices, empty for a missing face.
 
-**测试调用**　[solid-ball-compare.cc L231](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L231)
+**测试调用**　[solid-ball-compare.cc L235](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L235)
 
 ```cpp
 decltype(auto) result = body.FaceNeighbours(0);
 ```
 
-<a id="h240"></a>
+<a id="h242"></a>
 
 ### `XOS::TS::Solid::Body::CylinderAngleInV`
 
-头文件接口 · [body.h L240](../../../solid/topo/body.h#L240) · [cylinder-query.cc L240](../../../solid/topo/cylinder-query.cc#L240)
+头文件接口 · [body.h L242](../../../solid/topo/body.h#L242) · [cylinder-query.cc L240](../../../solid/topo/cylinder-query.cc#L240)
 
 ```cpp
 [[nodiscard]] std::optional<bool> CylinderAngleInV(std::size_t face) const noexcept;
@@ -461,17 +463,17 @@ Determines which chart coordinate turns around the cylinder axis.
 - **参数**　`face` Face index in this snapshot.
 - **返回**　True for V, false for U, empty for a noncylindrical or unreadable face.
 
-**测试调用**　[solid-patch-test.cc L4807](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4807)
+**测试调用**　[solid-patch-test.cc L4833](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4833)
 
 ```cpp
 decltype(auto) result = body.CylinderAngleInV(1);
 ```
 
-<a id="h248"></a>
+<a id="h250"></a>
 
 ### `XOS::TS::Solid::Body::CylinderAxialExtent`
 
-头文件接口 · [body.h L248](../../../solid/topo/body.h#L248) · [cylinder-query.cc L291](../../../solid/topo/cylinder-query.cc#L291)
+头文件接口 · [body.h L250](../../../solid/topo/body.h#L250) · [cylinder-query.cc L291](../../../solid/topo/cylinder-query.cc#L291)
 
 ```cpp
 [[nodiscard]] std::optional<AxialExtent> CylinderAxialExtent(std::size_t face,
@@ -483,17 +485,17 @@ Measures the axial extrema of the exact boundary curves.
 - **参数**　`tolerance` Positive absolute tolerance in model units.
 - **返回**　Measured limits and certification flag, empty for invalid geometry or input.
 
-**测试调用**　[solid-patch-test.cc L4808](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4808)
+**测试调用**　[solid-patch-test.cc L4834](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4834)
 
 ```cpp
 decltype(auto) result = body.CylinderAxialExtent(0);
 ```
 
-<a id="h258"></a>
+<a id="h260"></a>
 
 ### `XOS::TS::Solid::Body::ExactCylinderFace`
 
-头文件接口 · [body.h L258](../../../solid/topo/body.h#L258) · [cylinder-query.cc L334](../../../solid/topo/cylinder-query.cc#L334)
+头文件接口 · [body.h L260](../../../solid/topo/body.h#L260) · [cylinder-query.cc L334](../../../solid/topo/cylinder-query.cc#L334)
 
 ```cpp
 [[nodiscard]] std::optional<CylinderFace> ExactCylinderFace(std::size_t face,
@@ -505,17 +507,17 @@ Resolves a cylinder's frame, radius, certified limits and material side.
 - **参数**　`tolerance` Positive absolute tolerance in model units.
 - **返回**　Exact face information or no result when the boundary cannot be certified.
 
-**测试调用**　[solid-patch-test.cc L5850](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5850)
+**测试调用**　[solid-patch-test.cc L5876](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5876)
 
 ```cpp
 decltype(auto) result = body.ExactCylinderFace(0);
 ```
 
-<a id="h269"></a>
+<a id="h271"></a>
 
 ### `XOS::TS::Solid::Body::Check`
 
-头文件接口 · [body.h L269](../../../solid/topo/body.h#L269)
+头文件接口 · [body.h L271](../../../solid/topo/body.h#L271)
 
 ```cpp
 [[nodiscard]] Inspection Check(CheckLevel level = CheckLevel::ALL,
@@ -535,11 +537,11 @@ Inspects the exact body and returns diagnostic edge and use indices.
 decltype(auto) result = a.Check();
 ```
 
-<a id="h280"></a>
+<a id="h282"></a>
 
 ### `XOS::TS::Solid::Body::IsExtrusion`
 
-头文件接口 · [body.cc L25](../../../solid/topo/body.cc#L25) · [body.h L280](../../../solid/topo/body.h#L280)
+头文件接口 · [body.cc L25](../../../solid/topo/body.cc#L25) · [body.h L282](../../../solid/topo/body.h#L282)
 
 ```cpp
 [[nodiscard]] bool IsExtrusion() const noexcept;
@@ -548,17 +550,17 @@ decltype(auto) result = a.Check();
 Tests whether the body has a perpendicular sketch and an editable height.
 - **返回**　True for constructed or geometrically recognized prisms.
 
-**测试调用**　[solid-patch-test.cc L4201](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4201)
+**测试调用**　[solid-patch-test.cc L4227](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4227)
 
 ```cpp
 decltype(auto) result = hole.IsExtrusion();
 ```
 
-<a id="h286"></a>
+<a id="h288"></a>
 
 ### `XOS::TS::Solid::Body::SketchFace`
 
-头文件接口 · [body.cc L33](../../../solid/topo/body.cc#L33) · [body.h L286](../../../solid/topo/body.h#L286)
+头文件接口 · [body.cc L33](../../../solid/topo/body.cc#L33) · [body.h L288](../../../solid/topo/body.h#L288)
 
 ```cpp
 [[nodiscard]] std::optional<std::uint32_t> SketchFace() const noexcept;
@@ -573,11 +575,11 @@ Locates the stationary face of an editable extrusion.
 decltype(auto) result = tetra.SketchFace();
 ```
 
-<a id="h292"></a>
+<a id="h294"></a>
 
 ### `XOS::TS::Solid::Body::Height`
 
-头文件接口 · [body.cc L41](../../../solid/topo/body.cc#L41) · [body.h L292](../../../solid/topo/body.h#L292)
+头文件接口 · [body.cc L41](../../../solid/topo/body.cc#L41) · [body.h L294](../../../solid/topo/body.h#L294)
 
 ```cpp
 [[nodiscard]] double Height() const noexcept;
@@ -586,17 +588,17 @@ decltype(auto) result = tetra.SketchFace();
 Returns the signed displacement from the sketch plane.
 - **返回**　Height in model units or zero without an extrusion.
 
-**测试调用**　[solid-patch-test.cc L4201](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4201)
+**测试调用**　[solid-patch-test.cc L4227](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4227)
 
 ```cpp
 decltype(auto) result = hole.Height();
 ```
 
-<a id="h298"></a>
+<a id="h300"></a>
 
 ### `XOS::TS::Solid::Body::Volume`
 
-头文件接口 · [body.cc L49](../../../solid/topo/body.cc#L49) · [body.h L298](../../../solid/topo/body.h#L298)
+头文件接口 · [body.cc L49](../../../solid/topo/body.cc#L49) · [body.h L300](../../../solid/topo/body.h#L300)
 
 ```cpp
 [[nodiscard]] double Volume() const noexcept;
@@ -605,17 +607,17 @@ decltype(auto) result = hole.Height();
 Measures the volume excluding holes.
 - **返回**　Cubic model units or zero for an invalid body.
 
-**测试调用**　[solid-body-test.cc L884](../../../../../benchmark/turbo-shape/solid-body-test.cc#L884)
+**测试调用**　[solid-carry-compare.cc L161](../../../../../benchmark/turbo-shape/solid-carry-compare.cc#L161)
 
 ```cpp
-decltype(auto) result = two.Volume();
+decltype(auto) result = b.Volume();
 ```
 
-<a id="h304"></a>
+<a id="h306"></a>
 
 ### `XOS::TS::Solid::Body::Area`
 
-头文件接口 · [body.cc L57](../../../solid/topo/body.cc#L57) · [body.h L304](../../../solid/topo/body.h#L304)
+头文件接口 · [body.cc L57](../../../solid/topo/body.cc#L57) · [body.h L306](../../../solid/topo/body.h#L306)
 
 ```cpp
 [[nodiscard]] double Area() const noexcept;
@@ -624,17 +626,17 @@ decltype(auto) result = two.Volume();
 Measures the total area of the trimmed boundary.
 - **返回**　Square model units or zero for an invalid body.
 
-**测试调用**　[solid-ball-compare.cc L234](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L234)
+**测试调用**　[solid-held-compare.cc L76](../../../../../benchmark/turbo-shape/solid-held-compare.cc#L76)
 
 ```cpp
-decltype(auto) result = body.Area();
+decltype(auto) result = a.Area();
 ```
 
-<a id="h311"></a>
+<a id="h313"></a>
 
 ### `XOS::TS::Solid::Body::FaceArea`
 
-头文件接口 · [body.h L311](../../../solid/topo/body.h#L311) · [inertia.cc L55](../../../solid/topo/inertia.cc#L55)
+头文件接口 · [body.h L313](../../../solid/topo/body.h#L313) · [inertia.cc L55](../../../solid/topo/inertia.cc#L55)
 
 ```cpp
 [[nodiscard]] std::optional<double> FaceArea(std::size_t face) const noexcept;
@@ -644,17 +646,17 @@ Measures a single face, subtracting the contributions of its hole loops.
 - **参数**　`face` Index in this snapshot.
 - **返回**　Square model units, empty for an invalid face or body.
 
-**测试调用**　[solid-ball-compare.cc L234](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L234)
+**测试调用**　[solid-ball-compare.cc L238](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L238)
 
 ```cpp
 decltype(auto) result = body.FaceArea(0);
 ```
 
-<a id="h317"></a>
+<a id="h319"></a>
 
 ### `XOS::TS::Solid::Body::CentralMoments`
 
-头文件接口 · [body.h L317](../../../solid/topo/body.h#L317) · [inertia.cc L83](../../../solid/topo/inertia.cc#L83)
+头文件接口 · [body.h L319](../../../solid/topo/body.h#L319) · [inertia.cc L83](../../../solid/topo/inertia.cc#L83)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dmat3> CentralMoments() const noexcept;
@@ -663,17 +665,17 @@ decltype(auto) result = body.FaceArea(0);
 Integrates the outer product of centroid-relative coordinates over the solid.
 - **返回**　Central volume moments in model units to the fifth power or no value on failure.
 
-**测试调用**　[solid-ball-compare.cc L234](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L234)
+**测试调用**　[solid-ball-compare.cc L238](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L238)
 
 ```cpp
 decltype(auto) result = body.CentralMoments();
 ```
 
-<a id="h324"></a>
+<a id="h326"></a>
 
 ### `XOS::TS::Solid::Body::Inertia`
 
-头文件接口 · [body.h L324](../../../solid/topo/body.h#L324) · [inertia.cc L111](../../../solid/topo/inertia.cc#L111)
+头文件接口 · [body.h L326](../../../solid/topo/body.h#L326) · [inertia.cc L111](../../../solid/topo/inertia.cc#L111)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dmat3> Inertia() const noexcept;
@@ -689,11 +691,11 @@ Off-diagonal components are the negative products of inertia.
 decltype(auto) result = body.Inertia();
 ```
 
-<a id="h330"></a>
+<a id="h332"></a>
 
 ### `XOS::TS::Solid::Body::Centroid`
 
-头文件接口 · [body.cc L65](../../../solid/topo/body.cc#L65) · [body.h L330](../../../solid/topo/body.h#L330)
+头文件接口 · [body.cc L65](../../../solid/topo/body.cc#L65) · [body.h L332](../../../solid/topo/body.h#L332)
 
 ```cpp
 [[nodiscard]] glm::dvec3 Centroid() const noexcept;
@@ -702,17 +704,17 @@ decltype(auto) result = body.Inertia();
 Evaluates the center of mass for uniform density.
 - **返回**　World coordinates or zero for an invalid body.
 
-**测试调用**　[solid-ball-compare.cc L354](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L354)
+**测试调用**　[solid-ball-compare.cc L358](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L358)
 
 ```cpp
 decltype(auto) result = b.Centroid();
 ```
 
-<a id="h339"></a>
+<a id="h341"></a>
 
 ### `XOS::TS::Solid::Body::Bounds`
 
-头文件接口 · [body.h L339](../../../solid/topo/body.h#L339) · [bounds.cc L231](../../../solid/topo/bounds.cc#L231)
+头文件接口 · [body.h L341](../../../solid/topo/body.h#L341) · [bounds.cc L231](../../../solid/topo/bounds.cc#L231)
 
 ```cpp
 [[nodiscard]] std::optional<std::pair<glm::dvec3, glm::dvec3>> Bounds(double tolerance = 1e-9,
@@ -724,17 +726,17 @@ Bounds vertices, spatial curves and supporting surfaces in world coordinates.
 - **参数**　`includeSupports` Include the natural rims of ruled supports. Set false for the tight solid box, which takes ruled extrema from the shared spatial edges.
 - **返回**　Minimum and maximum corners or no result for invalid input or an exhausted budget.
 
-**测试调用**　[solid-ball-compare.cc L227](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L227)
+**测试调用**　[solid-carry-compare.cc L227](../../../../../benchmark/turbo-shape/solid-carry-compare.cc#L227)
 
 ```cpp
-decltype(auto) result = body.Bounds();
+decltype(auto) result = b.Bounds();
 ```
 
-<a id="h347"></a>
+<a id="h349"></a>
 
 ### `XOS::TS::Solid::Body::Profile`
 
-头文件接口 · [body.cc L73](../../../solid/topo/body.cc#L73) · [body.h L347](../../../solid/topo/body.h#L347)
+头文件接口 · [body.cc L73](../../../solid/topo/body.cc#L73) · [body.h L349](../../../solid/topo/body.h#L349)
 
 ```cpp
 [[nodiscard]] Region Profile() const;
@@ -743,17 +745,17 @@ decltype(auto) result = body.Bounds();
 Reconstructs an independently editable sketch from the normalized rings.
 - **返回**　Owned profile, or an empty profile without an extrusion.
 
-**测试调用**　[solid-patch-test.cc L4464](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4464)
+**测试调用**　[solid-patch-test.cc L4490](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4490)
 
 ```cpp
 decltype(auto) result = fork.Profile();
 ```
 
-<a id="h354"></a>
+<a id="h356"></a>
 
 ### `XOS::TS::Solid::Body::WithHeight`
 
-头文件接口 · [body.cc L93](../../../solid/topo/body.cc#L93) · [body.h L354](../../../solid/topo/body.h#L354)
+头文件接口 · [body.cc L93](../../../solid/topo/body.cc#L93) · [body.h L356](../../../solid/topo/body.h#L356)
 
 ```cpp
 [[nodiscard]] Body WithHeight(double height) const;
@@ -769,11 +771,11 @@ Changes the signed height while sharing the validated sketch and cap triangulati
 decltype(auto) result = body.WithHeight(5.);
 ```
 
-<a id="h360"></a>
+<a id="h362"></a>
 
 ### `XOS::TS::Solid::Body::Triangles`
 
-头文件接口 · [body.cc L110](../../../solid/topo/body.cc#L110) · [body.h L360](../../../solid/topo/body.h#L360)
+头文件接口 · [body.cc L110](../../../solid/topo/body.cc#L110) · [body.h L362](../../../solid/topo/body.h#L362)
 
 ```cpp
 [[nodiscard]] std::span<const glm::uvec3> Triangles() const noexcept;
@@ -782,17 +784,17 @@ decltype(auto) result = body.WithHeight(5.);
 Accesses oriented triangles indexed directly into the shell vertices.
 - **返回**　Planar connectivity only. Curved bodies need tolerance-dependent Triangulate().
 
-**测试调用**　[solid-body-test.cc L969](../../../../../benchmark/turbo-shape/solid-body-test.cc#L969)
+**测试调用**　[solid-body-test.cc L1014](../../../../../benchmark/turbo-shape/solid-body-test.cc#L1014)
 
 ```cpp
 decltype(auto) result = fail.Triangles();
 ```
 
-<a id="h366"></a>
+<a id="h368"></a>
 
 ### `XOS::TS::Solid::Body::TriangleFaces`
 
-头文件接口 · [body.cc L118](../../../solid/topo/body.cc#L118) · [body.h L366](../../../solid/topo/body.h#L366)
+头文件接口 · [body.cc L118](../../../solid/topo/body.cc#L118) · [body.h L368](../../../solid/topo/body.h#L368)
 
 ```cpp
 [[nodiscard]] std::span<const std::uint32_t> TriangleFaces() const noexcept;
@@ -801,17 +803,17 @@ decltype(auto) result = fail.Triangles();
 Maps display and welded triangles to exact source faces in matching order.
 - **返回**　Borrowed planar labels. Curved meshes carry their labels in RenderMesh.
 
-**测试调用**　[solid-body-test.cc L1105](../../../../../benchmark/turbo-shape/solid-body-test.cc#L1105)
+**测试调用**　[solid-body-test.cc L1150](../../../../../benchmark/turbo-shape/solid-body-test.cc#L1150)
 
 ```cpp
 decltype(auto) result = body.TriangleFaces();
 ```
 
-<a id="h372"></a>
+<a id="h374"></a>
 
 ### `XOS::TS::Solid::Body::Triangulate`
 
-头文件接口 · [body-mesh.cc L35](../../../solid/tessellation/body-mesh.cc#L35) · [body.h L372](../../../solid/topo/body.h#L372)
+头文件接口 · [body-mesh.cc L37](../../../solid/tessellation/body-mesh.cc#L37) · [body.h L374](../../../solid/topo/body.h#L374)
 
 ```cpp
 [[nodiscard]] RenderMesh Triangulate() const;
@@ -820,17 +822,17 @@ decltype(auto) result = body.TriangleFaces();
 Builds a preview using 0.01 mm or three times the certified seam gap.
 - **返回**　Welded render mesh or a failure with empty streams.
 
-**测试调用**　[solid-body-test.cc L1031](../../../../../benchmark/turbo-shape/solid-body-test.cc#L1031)
+**测试调用**　[solid-body-test.cc L1076](../../../../../benchmark/turbo-shape/solid-body-test.cc#L1076)
 
 ```cpp
 decltype(auto) result = far.Triangulate();
 ```
 
-<a id="h380"></a>
+<a id="h382"></a>
 
 ### `XOS::TS::Solid::Body::Triangulate`
 
-头文件接口 · [body-mesh.cc L46](../../../solid/tessellation/body-mesh.cc#L46) · [body.h L380](../../../solid/topo/body.h#L380)
+头文件接口 · [body-mesh.cc L48](../../../solid/tessellation/body-mesh.cc#L48) · [body.h L382](../../../solid/topo/body.h#L382)
 
 ```cpp
 [[nodiscard]] RenderMesh Triangulate(double tolerance, const glm::dvec3& origin = {}) const;
@@ -841,17 +843,43 @@ Creates separate render corners for sharp edges, retaining weld correspondence.
 - **参数**　`origin` Origin subtracted from positions before float packing.
 - **返回**　Completed render mesh or a failure with empty streams.
 
-**测试调用**　[solid-ball-compare.cc L353](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L353)
+**测试调用**　[solid-partition-test.cc L182](../../../../../benchmark/turbo-shape/solid-partition-test.cc#L182)
 
 ```cpp
-decltype(auto) result = b.Triangulate(.001);
+decltype(auto) result = b.Triangulate(.01);
 ```
 
-<a id="h388"></a>
+<a id="h399"></a>
+
+### `XOS::TS::Solid::Body::BuildFaces`
+
+私有 · [body.h L399](../../../solid/topo/body.h#L399) · [planar-shell.cc L250](../../../solid/topo/planar-shell.cc#L250)
+
+```cpp
+[[nodiscard]] static Body BuildFaces(std::span<const glm::dvec3> vertices,
+    std::span<const PlanarFace> faces,
+    std::span<const glm::uvec2> order,
+    std::shared_ptr<const Detail::PlanarSeams> seams = {});
+```
+
+Builds a planar shell with an optional source ordering of paired edge uses.
+- **参数**　`vertices` Transformed positions in the source order.
+- **参数**　`faces` Oriented face loops.
+- **参数**　`order` Source edge pairs expressed in destination use indices.
+- **参数**　`seams` Optional original planar trim positions before sewing.
+- **返回**　Fully checked candidate or a failure handle.
+
+**内核调用**　[stitch-record.cc L128](../../../solid/held/stitch-record.cc#L128)
+
+```cpp
+decltype(auto) result = Body::BuildFaces(points_, faces_, {}, seams);
+```
+
+<a id="h409"></a>
 
 ### `XOS::TS::Solid::Body::Body`
 
-私有 · [body.h L388](../../../solid/topo/body.h#L388)
+私有 · [body.h L409](../../../solid/topo/body.h#L409)
 
 ```cpp
 explicit Body(BodyStatus failure) noexcept;
@@ -866,11 +894,11 @@ Records a failure without retaining incomplete data.
 auto instance = Body(status);
 ```
 
-<a id="h395"></a>
+<a id="h416"></a>
 
 ### `XOS::TS::Solid::Body::Body`
 
-私有 · [body.h L395](../../../solid/topo/body.h#L395)
+私有 · [body.h L416](../../../solid/topo/body.h#L416)
 
 ```cpp
 explicit Body(std::shared_ptr<const Detail::BodyData>&& data) noexcept;
@@ -879,26 +907,26 @@ explicit Body(std::shared_ptr<const Detail::BodyData>&& data) noexcept;
 Publishes a fully verified candidate.
 - **参数**　`data` Immutable owned data.
 
-**内核调用**　[ball.cc L393](../../../solid/construct/ball.cc#L393)
+**内核调用**　[ball.cc L452](../../../solid/construct/ball.cc#L452)
 
 ```cpp
 auto instance = Body(std::move(data));
 ```
 
-<a id="h429"></a>
+<a id="h459"></a>
 
 ### `XOS::TS::Solid::Extrude`
 
-头文件接口 · [prism.cc L203](../../../solid/construct/prism.cc#L203) · [body.h L405](../../../solid/topo/body.h#L405) · [body.h L429](../../../solid/topo/body.h#L429)
+头文件接口 · [prism.cc L203](../../../solid/construct/prism.cc#L203) · [body.h L427](../../../solid/topo/body.h#L427) · [body.h L459](../../../solid/topo/body.h#L459)
 
 ```cpp
 Body Extrude(const Region& region, double height);
 ```
 
-Constructs a body from an independently validated region.
-- **参数**　`region` Polygon sketch.
-- **参数**　`height` Signed displacement along its normal.
-- **返回**　Complete body or failure handle.
+Extrudes an outer ring and its holes into a closed solid.
+- **参数**　`region` Sketch with up to 4096 corners and 64 holes.
+- **参数**　`height` Signed nonzero displacement along the sketch normal.
+- **返回**　Validated solid or an empty handle with the construction status.
 
 **测试调用**　[solid-flush-compare.cc L72](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L72)
 
@@ -906,11 +934,11 @@ Constructs a body from an independently validated region.
 Extrude(r, h);
 ```
 
-<a id="h437"></a>
+<a id="h467"></a>
 
 ### `XOS::TS::Solid::Box`
 
-头文件接口 · [prism.cc L224](../../../solid/construct/prism.cc#L224) · [body.h L437](../../../solid/topo/body.h#L437)
+头文件接口 · [prism.cc L224](../../../solid/construct/prism.cc#L224) · [body.h L467](../../../solid/topo/body.h#L467)
 
 ```cpp
 Body Box(const glm::dvec3& size, const glm::dvec3& origin = {});
@@ -921,17 +949,17 @@ Builds an axis-aligned solid in the positive coordinate directions.
 - **参数**　`origin` Corner at the minimum coordinates.
 - **返回**　Validated six-face solid or a failure handle.
 
-**测试调用**　[solid-crossing-compare.cc L114](../../../../../benchmark/turbo-shape/solid-crossing-compare.cc#L114)
+**测试调用**　[solid-capabilities.cc L281](../../../../../benchmark/turbo-shape/solid-capabilities.cc#L281)
 
 ```cpp
 Box(size);
 ```
 
-<a id="h447"></a>
+<a id="h477"></a>
 
 ### `XOS::TS::Solid::Ball`
 
-头文件接口 · [ball.cc L321](../../../solid/construct/ball.cc#L321) · [body.h L414](../../../solid/topo/body.h#L414) · [body.h L447](../../../solid/topo/body.h#L447)
+头文件接口 · [ball.cc L374](../../../solid/construct/ball.cc#L374) · [body.h L436](../../../solid/topo/body.h#L436) · [body.h L477](../../../solid/topo/body.h#L477)
 
 ```cpp
 Body Ball(const glm::dvec3& center, double radius, const glm::dmat4& place = glm::dmat4(1.));
@@ -940,7 +968,7 @@ Body Ball(const glm::dvec3& center, double radius, const glm::dmat4& place = glm
 Creates a closed one-face sphere with one shared meridian and two poles.
 - **参数**　`center` Center before placement, in model units.
 - **参数**　`radius` Positive radius above the primitive tolerance.
-- **参数**　`place` Right-handed orthogonal axes with optional positive scales and translation.
+- **参数**　`place` Finite nonsingular affine placement, including mirrors and shear.
 - **返回**　Verified solid or a failure handle for invalid or unresolved geometry.
 
 **测试调用**　[solid-axis-test.cc L107](../../../../../benchmark/turbo-shape/solid-axis-test.cc#L107)
@@ -949,11 +977,11 @@ Creates a closed one-face sphere with one shared meridian and two poles.
 Ball(p, r);
 ```
 
-<a id="h456"></a>
+<a id="h486"></a>
 
 ### `XOS::TS::Solid::Cylinder`
 
-头文件接口 · [cylinder.cc L117](../../../solid/construct/cylinder.cc#L117) · [body.h L456](../../../solid/topo/body.h#L456)
+头文件接口 · [cylinder.cc L117](../../../solid/construct/cylinder.cc#L117) · [body.h L486](../../../solid/topo/body.h#L486)
 
 ```cpp
 Body Cylinder(double radius, double height, const PlaneForm& base = {});
@@ -965,17 +993,17 @@ Builds a capped circular cylinder with two regular rational wall charts.
 - **参数**　`base` Orthonormal base frame, centered at the lower cap.
 - **返回**　Closed exact body with two distinct edges per cap or a failure handle.
 
-**测试调用**　[solid-patch-test.cc L4859](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4859)
+**测试调用**　[solid-flat-test.cc L122](../../../../../benchmark/turbo-shape/solid-flat-test.cc#L122)
 
 ```cpp
-Cylinder(r, -h);
+Cylinder(a, h);
 ```
 
-<a id="h467"></a>
+<a id="h497"></a>
 
 ### `XOS::TS::Solid::Frustum`
 
-头文件接口 · [cylinder.cc L129](../../../solid/construct/cylinder.cc#L129) · [body.h L467](../../../solid/topo/body.h#L467)
+头文件接口 · [cylinder.cc L129](../../../solid/construct/cylinder.cc#L129) · [body.h L497](../../../solid/topo/body.h#L497)
 
 ```cpp
 Body Frustum(double radius, double topRadius, double height, const PlaneForm& base = {});
@@ -988,17 +1016,17 @@ Builds a circular frustum between parallel planar caps.
 - **参数**　`base` Orthonormal frame centered at the base.
 - **返回**　Closed body with two half-turn walls, or failure.
 
-**测试调用**　[solid-patch-test.cc L4723](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4723)
+**测试调用**　[solid-flat-test.cc L122](../../../../../benchmark/turbo-shape/solid-flat-test.cc#L122)
 
 ```cpp
-Frustum(a, b, -h);
+Frustum(a, b, h);
 ```
 
-<a id="h478"></a>
+<a id="h508"></a>
 
 ### `XOS::TS::Solid::Tube`
 
-头文件接口 · [cylinder.cc L141](../../../solid/construct/cylinder.cc#L141) · [body.h L478](../../../solid/topo/body.h#L478)
+头文件接口 · [cylinder.cc L141](../../../solid/construct/cylinder.cc#L141) · [body.h L508](../../../solid/topo/body.h#L508)
 
 ```cpp
 Body Tube(double outerRadius, double innerRadius, double height, const PlaneForm& base = {});

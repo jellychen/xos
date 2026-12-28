@@ -605,7 +605,7 @@ TraceInitialization InitializeTraceDevice(const TraceOptions& options, TraceStop
                 }
                 TraceGpuWork work{probeOptions};
                 Color        pixel{0, 0, 0, 0};
-                render(0, {1, 1}, 0, 1, std::span{&pixel, 1}, work, stop);
+                render.dispatch_(0, {1, 1}, 0, 1, std::span{&pixel, 1}, work, stop);
                 if (!stop.stop_requested() &&
                     !(std::abs(pixel.r_ - expected.x) <= 1e-4f &&
                       std::abs(pixel.g_ - expected.y) <= 1e-4f &&
@@ -676,7 +676,7 @@ TraceResult RenderCaptured(
         if (cpu && options.require_gpu_integration_) {
             return;
         }
-        PrepareTraceGeometry(scene, stop);
+        PrepareTraceGeometry(scene, stop, CapturedNormal::OCTAHEDRAL);
         std::string_view                unsupported;
         std::optional<TraceDeviceScene> packed;
         if (!cpu) {
@@ -695,21 +695,27 @@ TraceResult RenderCaptured(
             return;
         }
         /*
-         * The device callback owns its acceleration structure. Reuse it only for
-         * identical uploads. CUDA contexts are bound to their creating thread.
+         * Only completed synchronous frames can lend an idle worker. A busy
+         * renderer or an asynchronous job always receives independent storage.
          */
-        const bool        reusable = cache && !cpu && device.backend_ != TraceBackend::CUDA;
-        TraceTileRenderer renderTile;
-        if (reusable) {
-            renderTile = cache->Take(device, options, scene.primitives_, *packed);
-        }
-        const auto native = BackendTier(device.backend_) == 0 || bool(renderTile);
-        const auto nodes =
-            native ? std::vector<TraceNode>{} : BuildTraceBvh(scene.primitives_, stop);
-        if (stop.stop_requested()) {
-            return;
-        }
+        TraceTileRenderer      renderTile;
+        std::vector<TraceNode> nodes;
         try {
+            bool reused = false;
+            if (cache) {
+                if (cpu) {
+                    reused = cache->TakeCpu(scene.primitives_, nodes);
+                } else {
+                    renderTile = cache->Take(device, options, scene.primitives_, *packed);
+                    reused     = bool(renderTile);
+                }
+            }
+            if (!reused && BackendTier(device.backend_) != 0) {
+                nodes = BuildTraceBvh(scene.primitives_, stop);
+            }
+            if (stop.stop_requested()) {
+                return;
+            }
             if (!cpu && !renderTile) {
                 renderTile = CreateTraceTileRenderer(
                     device, scene.primitives_, *packed, options, nodes, stop);
@@ -726,6 +732,7 @@ TraceResult RenderCaptured(
                 scene,
                 options,
                 cpu ? CreateCpuQueries(scene, nodes) : TraceQueries{},
+                nodes,
                 cpu,
                 NeedsTraceGuides(options, device),
                 stop,
@@ -751,9 +758,14 @@ TraceResult RenderCaptured(
             if (packed && *result) {
                 result->bindless_texture_count_ = static_cast<unsigned>(packed->images_.size());
             }
-            if (reusable && *result && !stop.stop_requested()) {
-                cache->Store(
-                    std::move(scene.primitives_), std::move(*packed), std::move(renderTile));
+            if (cache && *result && !stop.stop_requested()) {
+                result->acceleration_reused_ = reused && !scene.primitives_.empty();
+                if (cpu) {
+                    cache->StoreCpu(std::move(scene.primitives_), std::move(nodes));
+                } else {
+                    cache->Store(
+                        std::move(scene.primitives_), std::move(*packed), std::move(renderTile));
+                }
             }
             return;
         } catch (const std::exception&) {
@@ -835,7 +847,7 @@ private:
                         throw TraceException{
                             TraceError::BACKEND_UNAVAILABLE, "No compatible GPU is available"};
                     }
-                    PrepareTraceGeometry(*capture_, stop_);
+                    PrepareTraceGeometry(*capture_, stop_, CapturedNormal::OCTAHEDRAL);
                     if (devices_.front().backend_ != TraceBackend::CPU) {
                         std::string_view unsupported;
                         packed_ = PackTraceDeviceScene(
@@ -880,6 +892,7 @@ private:
                             *capture_,
                             options_,
                             gpu ? TraceQueries{} : CreateCpuQueries(*capture_, bvh_),
+                            bvh_,
                             device.backend_ == TraceBackend::CPU,
                             NeedsTraceGuides(options_, device),
                             stop_,
@@ -999,9 +1012,10 @@ TraceResult Detail::RenderTraceFrame(
     options.exposure_ += camera.ExposureStops();
     try {
         auto captured = CaptureNativeFrame(scene, camera, options);
-        if (cache && options.backend_ != TraceBackend::CPU) {
+        if (cache) {
             std::unique_lock lock{cache->mutex_, std::try_to_lock};
             if (lock) {
+                cache->PrepareEnvironment(captured);
                 return RenderCaptured(captured, options, {}, {}, cache);
             }
         }

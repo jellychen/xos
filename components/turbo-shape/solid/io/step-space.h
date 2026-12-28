@@ -68,10 +68,15 @@ public:
      * @param surface Require a surface when true, a spatial curve otherwise.
      * @param budget Remaining control point budget, shared across all roots.
      * @param result Private workspace receiving exactly one spline on success.
+     * @param parameter Require two unscaled parameter coordinates per control.
      * @return False on malformed references, incompatible types or excess data.
      */
-    [[nodiscard]] bool
-    SplineEntity(unsigned id, bool surface, std::size_t& budget, Geometry& result) const;
+    [[nodiscard]] bool SplineEntity(
+        unsigned     id,
+        bool         surface,
+        std::size_t& budget,
+        Geometry&    result,
+        bool         parameter = false) const;
 
     /**
      * @brief Resolves a full analytic circle with its own placement and units.

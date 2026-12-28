@@ -10,6 +10,8 @@
 
 #include "dxf-geometry.h"
 
+#include "solid/curve/drawing-angle.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -292,7 +294,7 @@ DxfGeometry::BulgeArc(glm::dvec2 from, glm::dvec2 to, double bulge) noexcept {
         return {};
     }
     const auto   chord  = to - from;
-    const double length = std::hypot(chord.x, chord.y);
+    const double length = Detail::DrawingLength(chord);
     if (!(length > 0. && std::isfinite(length))) {
         return {};
     }
@@ -305,7 +307,7 @@ DxfGeometry::BulgeArc(glm::dvec2 from, glm::dvec2 to, double bulge) noexcept {
         !Finite(center + glm::dvec2(radius)) || !Finite(radial) || radial == glm::dvec2(0.)) {
         return {};
     }
-    return CircularArc{center, radius, std::atan2(radial.y, radial.x), 4. * std::atan(bulge)};
+    return CircularArc{center, radius, Detail::DrawingAngle(radial), Detail::DrawingSweep(bulge)};
 }
 
 /**

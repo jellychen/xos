@@ -1,0 +1,22 @@
+{
+  "degrees": 0.5,
+  "fixtures": 1024,
+  "input_sha256": "2ce94e0a13be13a305529ed92b68ffb400c648840fcc09d584d3c77049c9f1b1",
+  "replays": 2,
+  "seed": 347291,
+  "shuffle_seed": 916438,
+  "smlib": {
+    "expanded": 11946,
+    "longest": 8,
+    "max_endpoint_error": 1.0800249583553523e-12,
+    "oriented_uses": 82096,
+    "queries": 19968
+  },
+  "solidcore": {
+    "expanded": 11946,
+    "longest": 8,
+    "max_endpoint_error": 1.7763568394002505e-15,
+    "queries": 19968,
+    "same_order": 15975
+  }
+}

@@ -12,9 +12,12 @@ GROUPS = {
     "devices": ("desktop", "entropy", "usb_storage", "driver_modules"),
     "io": ("pty", "local_sockets", "mqueue", "select", "epoll", "kqueue", "io_uring", "splice", "file_locks", "named_memory", "named_semaphore"),
     "debug": ("diagnostics", "profile"),
-    "runtime": ("loader", "python", "micropython", "stdio", "fnmatch", "glob"),
-    "commands": ("shell", "hello", "utilities", "echo", "cat", "wc", "ls", "env",
-                 "pwd", "mkdir", "mv", "box", "cp", "rm", "rmdir", "head", "tail", "tee", "printf"),
+    "runtime": ("loader", "python", "micropython", "stdio", "scanf", "float_input", "arithmetic", "inttypes",
+                "locale", "langinfo", "multibyte", "utf8", "wide", "wide_io", "memstream", "c_threads", "assertions",
+                "fnmatch", "glob", "libgen", "endian", "identity"),
+    "commands": ("shell", "hello", "foreground_tools", "utilities", "echo", "cat", "wc", "ls", "env",
+                 "pwd", "mkdir", "mv", "box", "cp", "rm", "rmdir", "head", "tail", "tee", "printf",
+                 "basename", "dirname", "uname"),
 }
 KEYS = {key for members in GROUPS.values() for key in members}
 ENTRY = re.compile(r"([a-z_][a-z_0-9]*)\s*=\s*(true|false|\{[^{}]*\})\s*(?:,\s*|$)")
@@ -34,7 +37,9 @@ def entries(source, expected, scope):
         fields[key] = value
         remaining = remaining[match.end():]
     # Old board descriptions retain their previous runtime and opt-in services.
-    for key in ("pty", "local_sockets", "mqueue", "symlinks", "named_memory", "named_semaphore", "fnmatch", "glob", "stdio", "cp", "rm", "rmdir", "head", "tail", "tee", "printf"):
+    for key in ("pty", "local_sockets", "mqueue", "symlinks", "named_memory", "named_semaphore", "fnmatch", "glob", "stdio", "cp", "rm", "rmdir", "head", "tail", "tee", "printf",
+                "scanf", "float_input", "arithmetic", "inttypes",
+                "locale", "langinfo", "multibyte", "utf8", "wide", "wide_io", "memstream", "c_threads", "assertions", "libgen", "endian", "identity", "basename", "dirname", "uname", "foreground_tools"):
         if key in expected:
             fields.setdefault(key, "true")
     for key in ("fat12", "fat16", "usb_storage", "driver_modules", "nfs", "nfs_write"):
@@ -95,10 +100,23 @@ def resolve(flags, disabled):
     if not flags["nfs"]:
         flags["nfs_write"] = False
     if not flags["stdio"]:
+        flags["wide_io"] = flags["memstream"] = False
+        flags["scanf"] = False
         flags["tail"] = False
         flags["printf"] = False
+    if not flags["scanf"]:
+        flags["float_input"] = False
+    if not flags["locale"]:
+        flags["langinfo"] = False
+    if not flags["locale"] or not flags["multibyte"]:
+        flags["utf8"] = False
+    if not flags["libgen"]:
+        flags["basename"] = flags["dirname"] = False
+    if not flags["identity"]:
+        flags["uname"] = False
     if not flags["utilities"]:
-        for key in GROUPS["commands"][3:]:
+        commands = GROUPS["commands"]
+        for key in commands[commands.index("utilities") + 1:]:
             flags[key] = False
     if not flags["network"]:
         flags["host"] = False

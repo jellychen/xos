@@ -1,11 +1,24 @@
 /**
  * @file physics-world.cc
- * @brief Owns the Bullet world, simulates fixed steps, and synchronizes scene nodes.
+ * @brief Owns the Jolt world, simulates fixed steps, and synchronizes scene nodes.
  */
 
 #include "physics-world.h"
 #include "rigid-body-state.h"
 #include "../scene/object-transform.h"
+
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/RegisterTypes.h>
 
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -39,7 +52,7 @@ struct Pose {
      */
     glm::quat rotation_;
     /**
-     * @brief Visual scale used independently of Bullet collision dimensions.
+     * @brief Visual scale used independently of Jolt collision dimensions.
      */
     glm::vec3 scale_;
     /**
@@ -49,7 +62,7 @@ struct Pose {
 };
 
 /**
- * @brief Separate a valid affine matrix into the rotation and translation Bullet can simulate.
+ * @brief Separate a valid affine matrix into the rotation and translation Jolt can simulate.
  * @param matrix Transform matrix to decompose.
  * @return Rigid translation and rotation extracted from the transform.
  */
@@ -73,33 +86,103 @@ Pose Decompose(const glm::mat4& matrix) {
 }
 
 /**
- * @brief Convert only the rigid component of the current scene matrix to a Bullet pose.
- * @param pose Rigid translation and rotation sent to the physics backend.
- * @return Bullet transform built from the renderer pose.
+ * @brief Register shared types once, without replacing a host-owned Jolt runtime.
  */
-btTransform ToTransform(const Pose& pose) {
-    const auto& q = pose.rotation_;
-    const auto& t = pose.translation_;
-    return btTransform{
-        btQuaternion{q.x, q.y, q.z, q.w},
-        btVector3{t.x, t.y, t.z}
-    };
-}
+class JoltRuntime final {
+public:
+
+    /**
+     * @brief Initialize Jolt before constructing any native solver or shape.
+     * @throws std::logic_error If the headers and linked library disagree.
+     */
+    JoltRuntime() {
+        if (!JPH::VerifyJoltVersionID()) {
+            throw std::logic_error("Jolt library and headers have incompatible build options");
+        }
+        if (!JPH::Factory::sInstance) {
+            JPH::RegisterDefaultAllocator();
+            factory_                = std::make_unique<JPH::Factory>();
+            JPH::Factory::sInstance = factory_.get();
+            JPH::RegisterTypes();
+        }
+    }
+
+    /**
+     * @brief Release only the type registrations installed by Nerion.
+     */
+    ~JoltRuntime() {
+        if (factory_ && JPH::Factory::sInstance == factory_.get()) {
+            JPH::UnregisterTypes();
+            JPH::Factory::sInstance = nullptr;
+        }
+    }
+
+private:
+
+    /**
+     * @brief Owned only when no host-managed factory was present.
+     */
+    std::unique_ptr<JPH::Factory> factory_;
+};
+
+/**
+ * @brief Keep all 16 bits of both group and mask independently of Jolt object layer width.
+ */
+class GroupFilter final : public JPH::GroupFilter {
+public:
+
+    /**
+     * @brief Require mutual permission for a contact.
+     * @param a First body's group and mask.
+     * @param b Second body's group and mask.
+     * @return True when each mask accepts at least one group of its counterpart.
+     */
+    bool CanCollide(const JPH::CollisionGroup& a, const JPH::CollisionGroup& b) const override {
+        return (a.GetGroupID() & b.GetSubGroupID()) && (b.GetGroupID() & a.GetSubGroupID());
+    }
+};
+
+/**
+ * @brief Reject unwanted groups before selecting the nearest hit.
+ */
+class RayFilter final : public JPH::BodyFilter {
+public:
+
+    /**
+     * @brief Select ray-visible groups.
+     * @param mask Group bits accepted by this query.
+     */
+    explicit RayFilter(std::uint16_t mask) : mask_(mask) {
+    }
+
+    /**
+     * @brief Filter a candidate while Jolt holds its read lock.
+     * @param body Candidate in the broad phase.
+     * @return True if the ray accepts the candidate's group.
+     */
+    bool ShouldCollideLocked(const JPH::Body& body) const override {
+        return (body.GetCollisionGroup().GetGroupID() & mask_) != 0;
+    }
+
+private:
+
+    /**
+     * @brief Bit mask supplied by the caller.
+     */
+    std::uint16_t mask_;
+};
 
 /**
  * @brief Convert simulated rigid motion to local coordinates and retain visual scale and shear.
- * @param state Current state used or updated while executing the operation.
+ * @param state Attached dynamic body whose node is updated.
  */
 void Publish(Detail::RigidBodyState& state) {
-    const auto& transform  = state.native_->getWorldTransform();
-    const auto  origin     = Detail::FromBullet(transform.getOrigin());
-    const auto  quaternion = transform.getRotation();
-    glm::mat4   world      = glm::mat4_cast(
-        glm::quat{
-            static_cast<float>(quaternion.w()),
-            static_cast<float>(quaternion.x()),
-            static_cast<float>(quaternion.y()),
-            static_cast<float>(quaternion.z())});
+    JPH::RVec3 position;
+    JPH::Quat  rotation;
+    state.bodies_->GetPositionAndRotation(state.id_, position, rotation);
+    const auto origin = Detail::FromJolt(position);
+    auto       world  = glm::mat4_cast(
+        glm::quat{rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()});
     world[3] = {origin.x_, origin.y_, origin.z_, 1};
     world *= glm::mat4{state.visual_stretch_};
     const auto* parent = state.node_->Parent();
@@ -132,28 +215,46 @@ unsigned Depth(const Object3D& node) noexcept {
 }
 
 /**
- * @brief Allocate a Bullet collision primitive with the exact requested dimensions.
- * @param collider Shape description and dimensions for the new body.
- * @return The owned Bullet collision shape for the collider description.
+ * @brief Convert a primitive or fit the node's own geometry in its rigid coordinate frame.
+ * @param state Validated visual stretch and authored collision description.
+ * @return Shape whose local origin coincides with the scene node pivot.
  */
-std::unique_ptr<btCollisionShape> MakeShape(const Collider& collider) {
-    const auto size = collider.Dimensions();
+JPH::ShapeRefC MakeShape(const Detail::RigidBodyState& state) {
+    const auto& collider = state.properties_.collider_;
+    const auto  size     = collider.Dimensions();
     switch (collider.Shape()) {
-    case Collider::Kind::BOX:
-        return std::make_unique<btBoxShape>(
-            btVector3{size.x_ * 0.5f, size.y_ * 0.5f, size.z_ * 0.5f});
-    case Collider::Kind::SPHERE:  return std::make_unique<btSphereShape>(size.x_);
-    case Collider::Kind::CAPSULE: return std::make_unique<btCapsuleShape>(size.x_, size.y_);
+    case Collider::Kind::BOX:      return new JPH::BoxShape(Detail::ToJolt(size) * 0.5f);
+    case Collider::Kind::SPHERE:   return new JPH::SphereShape(size.x_);
+    case Collider::Kind::CAPSULE:  return new JPH::CapsuleShape(size.y_ * 0.5f, size.x_);
+    case Collider::Kind::AUTO_BOX: {
+        const auto bounds = Detail::ObjectBounds(*state.node_, glm::mat4{state.visual_stretch_});
+        if (!bounds) {
+            return new JPH::BoxShape(JPH::Vec3::sReplicate(0.5f));
+        }
+        const auto lo     = Detail::ToJolt(bounds->minimum_);
+        const auto hi     = Detail::ToJolt(bounds->maximum_);
+        const auto center = (hi + lo) * 0.5f;
+        /*
+         * A plane or line still needs a positive contact thickness. Keep a displaced
+         * geometry center separate from the pivot used by the transform gizmo.
+         */
+        const auto     half = JPH::Vec3::sMax((hi - lo) * 0.5f, JPH::Vec3::sReplicate(0.001f));
+        JPH::ShapeRefC box  = new JPH::BoxShape(half);
+        if (!center.IsNearZero()) {
+            return new JPH::RotatedTranslatedShape(center, JPH::Quat::sIdentity(), box);
+        }
+        return box;
+    }
     }
     throw std::invalid_argument("Unknown physics collider");
 }
 
 /**
- * @brief Prepare a native body at the scene pose without changing the world.
- * @param node Scene or imported asset node being processed.
- * @param properties Mass, collision and motion properties for the new rigid body.
- * @param sceneManaged Whether the body is owned by the scene integration.
- * @return The owning native rigid body prepared for registration.
+ * @brief Prepare shape and pose before changing any live registration.
+ * @param node Owner of the authored world transform.
+ * @param properties Validated shape and motion options.
+ * @param sceneManaged Whether SyncScene controls membership.
+ * @return Pending native settings owned by the new handle state.
  */
 std::unique_ptr<Detail::RigidBodyState> PrepareBody(
     const std::shared_ptr<Object3D>& node,
@@ -165,113 +266,114 @@ std::unique_ptr<Detail::RigidBodyState> PrepareBody(
     state->matrix_authored_ = node->matrix_.has_value();
     state->visual_stretch_ =
         glm::transpose(glm::mat3_cast(scenePose.rotation_)) * glm::mat3{worldMatrix};
-    state->shape_        = MakeShape(properties.collider_);
-    state->motion_state_ = std::make_unique<btDefaultMotionState>(ToTransform(scenePose));
 
     const auto& options = properties.options_;
-    const bool  dynamic = options.motion_ == RigidBodyOptions::Motion::DYNAMIC;
-    const float mass    = dynamic ? options.mass_ : 0.0f;
-    btVector3   inertia{0, 0, 0};
-    if (dynamic) {
-        state->shape_->calculateLocalInertia(mass, inertia);
-    }
-    btRigidBody::btRigidBodyConstructionInfo info{
-        mass, state->motion_state_.get(), state->shape_.get(), inertia};
-    info.m_friction       = options.friction_;
-    info.m_restitution    = options.restitution_;
-    info.m_linearDamping  = options.linear_damping_;
-    info.m_angularDamping = options.angular_damping_;
-    state->native_        = std::make_unique<btRigidBody>(info);
-    if (dynamic && options.ccd_motion_threshold_ > 0) {
-        // Bullet sweeps its inner sphere ahead of a fast convex body before committing the step.
-        state->native_->setCcdMotionThreshold(options.ccd_motion_threshold_);
-        state->native_->setCcdSweptSphereRadius(options.ccd_swept_sphere_radius_);
-    }
-    if (options.motion_ == RigidBodyOptions::Motion::KINEMATIC) {
-        state->native_->setCollisionFlags(
-            (state->native_->getCollisionFlags() & ~btCollisionObject::CF_STATIC_OBJECT) |
-            btCollisionObject::CF_KINEMATIC_OBJECT);
-        state->native_->setActivationState(DISABLE_DEACTIVATION);
+    const auto& t       = scenePose.translation_;
+    const auto& q       = scenePose.rotation_;
+    const auto type = options.motion_ == RigidBodyOptions::Motion::STATIC ? JPH::EMotionType::Static
+                      : options.motion_ == RigidBodyOptions::Motion::KINEMATIC
+                          ? JPH::EMotionType::Kinematic
+                          : JPH::EMotionType::Dynamic;
+    state->pending_ = std::make_unique<JPH::BodyCreationSettings>(
+        MakeShape(*state), JPH::RVec3{t.x, t.y, t.z}, JPH::Quat{q.x, q.y, q.z, q.w}, type, 0);
+    auto& info              = *state->pending_;
+    info.mUserData          = reinterpret_cast<std::uintptr_t>(node.get());
+    info.mFriction          = options.friction_;
+    info.mRestitution       = options.restitution_;
+    info.mMaxLinearVelocity = 1.0e6f;
+    if (type == JPH::EMotionType::Dynamic) {
+        info.mOverrideMassProperties       = JPH::EOverrideMassProperties::CalculateInertia;
+        info.mMassPropertiesOverride.mMass = options.mass_;
     }
     return state;
 }
 
 /**
- * @brief Register broadphase membership using the body's authored collision filters.
- * @param world World transform applicable to the object or scene.
- * @param state Current state used or updated while executing the operation.
- * @param handle Backend or scene handle for the selected resource.
+ * @brief Snapshot readable properties before giving Jolt its body slot back.
+ * @param state Attached handle whose registration ends here.
  */
-void AttachBody(btDiscreteDynamicsWorld& world, Detail::RigidBodyState& state, RigidBody& handle) {
-    auto&       native  = *state.native_;
-    const auto& options = state.properties_.options_;
-    native.setUserPointer(&handle);
-    try {
-        world.addRigidBody(&native, options.collision_group_, options.collision_mask_);
-        state.attached_ = true;
-    } catch (...) {
-        world.removeRigidBody(&native);
-        throw;
-    }
-}
-
-/**
- * @brief Remove a native body while preserving the detached handle's read-only pose.
- * @param world World transform applicable to the object or scene.
- * @param state Current state used or updated while executing the operation.
- */
-void DetachBody(btDiscreteDynamicsWorld& world, Detail::RigidBodyState& state) noexcept {
-    world.removeRigidBody(state.native_.get());
-    state.attached_ = false;
+void DetachBody(Detail::RigidBodyState& state) noexcept {
+    auto& bodies    = *state.bodies_;
+    state.position_ = Detail::FromJolt(bodies.GetPosition(state.id_));
+    state.velocity_ = Detail::FromJolt(bodies.GetLinearVelocity(state.id_));
+    bodies.RemoveBody(state.id_);
+    bodies.DestroyBody(state.id_);
+    state.bodies_ = nullptr;
+    state.id_     = JPH::BodyID{};
 }
 
 }  // namespace
 
 /**
- * @brief Own Bullet's world components in dependency order.
+ * @brief Own the world and its borrowed dependencies in destruction-safe order.
  */
 class PhysicsWorld::Impl final {
 public:
 
     /**
-     * @brief Create a collision dispatcher and sequential impulse world.
-     * @param settings Platform or device settings for the operation.
+     * @brief Prepare an independent solver for the host's editing thread.
+     * @param settings Validated timing and gravity.
      */
-    explicit Impl(PhysicsWorldOptions settings)
-        : options_(settings),
-          dispatcher_(&configuration_),
-          world_(&dispatcher_, &broadphase_, &solver_, &configuration_) {
+    explicit Impl(PhysicsWorldOptions settings) : options_(settings) {
+        world_.Init(65536, 0, 65536, 16384, layers_, broad_filter_, pairs_);
+        auto physics             = world_.GetPhysicsSettings();
+        physics.mPenetrationSlop = 0.002f;
+        physics.mMinVelocityForRestitution = settings.min_bounce_speed_;
+        physics.mPointVelocitySleepThreshold = settings.sleep_speed_;
+        world_.SetPhysicsSettings(physics);
     }
 
     /**
-     * @brief Immutable step interval and per-call work limit.
+     * @brief Publish prepared settings and remember the world-owned ID.
+     * @param state New or replacement body with a validated pose.
+     * @throws std::runtime_error When no body slot is available.
+     */
+    void Attach(Detail::RigidBodyState& state) {
+        const auto& options = state.properties_.options_;
+        auto&       info    = *state.pending_;
+        info.mCollisionGroup =
+            JPH::CollisionGroup(filter_, options.collision_group_, options.collision_mask_);
+        /*
+         * Nerion exposes loss per second. Jolt multiplies by (1 - damping * dt)
+         * on each solver tick, so convert the authored fraction once at registration.
+         */
+        const auto damping = [step = options_.fixed_step_](float loss) {
+            return loss == 1 ? 1.0f / step : -std::expm1(step * std::log1p(-loss)) / step;
+        };
+        info.mLinearDamping   = damping(options.linear_damping_);
+        info.mAngularDamping  = damping(options.angular_damping_);
+        auto&      bodies     = world_.GetBodyInterface();
+        const auto activation = info.mMotionType == JPH::EMotionType::Static
+                                    ? JPH::EActivation::DontActivate
+                                    : JPH::EActivation::Activate;
+        state.id_             = bodies.CreateAndAddBody(info, activation);
+        if (state.id_.IsInvalid()) {
+            throw std::runtime_error("Jolt rigid body capacity exceeded");
+        }
+        state.bodies_ = &bodies;
+        state.pending_.reset();
+    }
+
+    /**
+     * @brief Fixed solver timing and fractional time carried into the next host update.
      */
     PhysicsWorldOptions options_;
+    double              remainder_{};
 
     /**
-     * @brief Bullet collision algorithm configuration, retained by the dispatcher.
+     * @brief One broad-phase layer, with full group filtering on each body pair.
      */
-    btDefaultCollisionConfiguration configuration_;
+    JPH::BroadPhaseLayerInterfaceTable layers_{1, 1};
+    JPH::ObjectVsBroadPhaseLayerFilter broad_filter_;
+    JPH::ObjectLayerPairFilter         pairs_;
+    JPH::Ref<JPH::GroupFilter>         filter_{new GroupFilter};
 
     /**
-     * @brief Narrow-phase dispatcher used by the world.
+     * @brief Reusable scratch with heap fallback and a synchronous host-thread scheduler.
      */
-    btCollisionDispatcher dispatcher_;
-
-    /**
-     * @brief Bounding-volume tree for overlap candidates and ray queries.
-     */
-    btDbvtBroadphase broadphase_;
-
-    /**
-     * @brief Contact and rigid-body constraint solver.
-     */
-    btSequentialImpulseConstraintSolver solver_;
-
-    /**
-     * @brief Dynamics world borrowing the collision and solver components.
-     */
-    btDiscreteDynamicsWorld world_;
+    JPH::TempAllocatorImplWithMallocFallback scratch_{4 * 1024 * 1024};
+    JPH::JobSystemSingleThreaded             jobs_{JPH::cMaxPhysicsJobs};
+    JPH::PhysicsSystem                       world_;
 
     /**
      * @brief Strong ownership of registered handles and a unique mapping from scene nodes.
@@ -293,9 +395,16 @@ PhysicsWorld::PhysicsWorld(PhysicsWorldOptions options) {
         options.fixed_step_ > 1 || options.max_substeps_ == 0 || options.max_substeps_ > 256) {
         throw std::invalid_argument("Invalid physics fixed step or substep count");
     }
-    const auto gravity = Detail::ToBullet(options.gravity_);
-    impl_              = std::make_unique<Impl>(options);
-    impl_->world_.setGravity(gravity);
+    if (!std::isfinite(options.min_bounce_speed_) || options.min_bounce_speed_ < 0) {
+        throw std::invalid_argument("Invalid minimum bounce speed");
+    }
+    if (!std::isfinite(options.sleep_speed_) || options.sleep_speed_ <= 0) {
+        throw std::invalid_argument("Invalid physics sleep speed");
+    }
+    static JoltRuntime runtime;
+    const auto         gravity = Detail::ToJolt(options.gravity_);
+    impl_                      = std::make_unique<Impl>(options);
+    impl_->world_.SetGravity(gravity);
 }
 
 /**
@@ -303,7 +412,7 @@ PhysicsWorld::PhysicsWorld(PhysicsWorldOptions options) {
  */
 PhysicsWorld::~PhysicsWorld() {
     for (const auto& [node, body] : impl_->bodies_) {
-        DetachBody(impl_->world_, *body->state_);
+        DetachBody(*body->state_);
     }
 }
 
@@ -335,7 +444,7 @@ std::shared_ptr<RigidBody> PhysicsWorld::RegisterBody(
     auto       result       = std::shared_ptr<RigidBody>(new RigidBody(std::move(state)));
     const auto registration = impl_->bodies_.emplace(result->Node().get(), result).first;
     try {
-        AttachBody(impl_->world_, *result->state_, *result);
+        impl_->Attach(*result->state_);
     } catch (...) {
         impl_->bodies_.erase(registration);
         throw;
@@ -382,7 +491,7 @@ void PhysicsWorld::SyncNodes(std::span<const std::shared_ptr<Object3D>> roots) {
     std::vector<std::unique_ptr<Detail::RigidBodyState>> prepared;
     const auto collect = [&](const auto& self, const std::shared_ptr<Object3D>& node) -> void {
         // A manually registered body takes precedence over authored properties on the same node.
-        if (const auto* properties = node->GetPhysics()) {
+        if (const auto* properties = node->GetPhysics(); properties && properties->enabled_) {
             const auto existing = impl_->bodies_.find(node.get());
             if (existing == impl_->bodies_.end() || existing->second->state_->scene_managed_) {
                 authored.insert(node.get());
@@ -411,12 +520,12 @@ void PhysicsWorld::SyncNodes(std::span<const std::shared_ptr<Object3D>> roots) {
         auto& previous = *handle.state_;
         if (state->properties_.options_.motion_ == RigidBodyOptions::Motion::DYNAMIC &&
             previous.properties_.options_.motion_ == RigidBodyOptions::Motion::DYNAMIC) {
-            state->native_->setLinearVelocity(previous.native_->getLinearVelocity());
-            state->native_->setAngularVelocity(previous.native_->getAngularVelocity());
+            previous.bodies_->GetLinearAndAngularVelocity(
+                previous.id_, state->pending_->mLinearVelocity, state->pending_->mAngularVelocity);
         }
-        // The old registration remains valid if Bullet cannot attach the new shape or filter.
-        AttachBody(impl_->world_, *state, handle);
-        DetachBody(impl_->world_, previous);
+        // The old registration remains valid if Jolt cannot attach the new shape or filter.
+        impl_->Attach(*state);
+        DetachBody(previous);
         // Preserve references returned by RigidBody::Node as well as the handle itself.
         std::swap(previous, *state);
     }
@@ -427,7 +536,7 @@ void PhysicsWorld::SyncNodes(std::span<const std::shared_ptr<Object3D>> roots) {
         if (!state.scene_managed_ || authored.contains(entry.first)) {
             return false;
         }
-        DetachBody(impl_->world_, state);
+        DetachBody(state);
         return true;
     });
 }
@@ -442,7 +551,7 @@ bool PhysicsWorld::RemoveBody(const RigidBody& body) noexcept {
     if (registered == impl_->bodies_.end() || registered->second.get() != &body) {
         return false;
     }
-    DetachBody(impl_->world_, *body.state_);
+    DetachBody(*body.state_);
     impl_->bodies_.erase(registered);
     return true;
 }
@@ -461,26 +570,53 @@ unsigned PhysicsWorld::Step(float seconds) {
     if (seconds == 0 || !IsEnabled()) {
         return 0;
     }
-    // Collect dynamic outputs separately while publishing edited kinematic inputs before the solver
-    // reads them.
+    const double   fixed   = impl_->options_.fixed_step_;
+    const unsigned limit   = impl_->options_.max_substeps_;
+    const double   elapsed = impl_->remainder_ + std::min<double>(seconds, fixed * limit);
+    const auto     steps   = std::min(static_cast<unsigned>(elapsed / fixed), limit);
+    if (steps == 0) {
+        impl_->remainder_ = elapsed;
+        return 0;
+    }
+
     auto& dynamic = impl_->dynamic_;
     dynamic.clear();
     for (const auto& [node, body] : impl_->bodies_) {
-        auto& state = *body->state_;
-        if (state.properties_.options_.motion_ == RigidBodyOptions::Motion::KINEMATIC) {
-            state.motion_state_->setWorldTransform(
-                ToTransform(Decompose(Detail::WorldTransform(*node))));
-        } else if (state.properties_.options_.motion_ == RigidBodyOptions::Motion::DYNAMIC) {
+        auto&      state  = *body->state_;
+        const auto motion = state.properties_.options_.motion_;
+        if (motion == RigidBodyOptions::Motion::KINEMATIC) {
+            const auto  pose = Decompose(Detail::WorldTransform(*node));
+            const auto& t    = pose.translation_;
+            const auto& q    = pose.rotation_;
+            state.bodies_->MoveKinematic(
+                state.id_,
+                {t.x, t.y, t.z},
+                {q.x, q.y, q.z, q.w},
+                static_cast<float>(steps * fixed));
+        } else if (motion == RigidBodyOptions::Motion::DYNAMIC) {
             dynamic.emplace_back(Depth(*node), &state);
         }
     }
-    const auto fixed = impl_->options_.fixed_step_;
-    const auto limit = impl_->options_.max_substeps_;
-    // Cap catch-up work after a stalled host frame so a long pause cannot saturate subsequent
-    // ticks.
-    const auto steps = impl_->world_.stepSimulation(
-        std::min(seconds, fixed * limit), static_cast<int>(limit), fixed);
-    if (steps > 0) {
+
+    impl_->remainder_ = elapsed - steps * fixed;
+    for (unsigned step = 0; step < steps; ++step) {
+        for (const auto& entry : dynamic) {
+            auto&       state     = *entry.second;
+            const float threshold = state.properties_.options_.ccd_motion_threshold_;
+            if (threshold > 0) {
+                const auto speed = state.bodies_->GetLinearVelocity(state.id_).Length();
+                state.bodies_->SetMotionQuality(
+                    state.id_,
+                    speed * fixed >= threshold ? JPH::EMotionQuality::LinearCast
+                                               : JPH::EMotionQuality::Discrete);
+            }
+        }
+        if (impl_->world_.Update(impl_->options_.fixed_step_, 1, &impl_->scratch_, &impl_->jobs_) !=
+            JPH::EPhysicsUpdateError::None) {
+            throw std::runtime_error("Jolt contact or body pair capacity exceeded");
+        }
+    }
+    {
         // Publish ancestors first because a child's local pose is derived from the current parent
         // world transform.
         std::ranges::sort(dynamic, {}, &std::pair<unsigned, Detail::RigidBodyState*>::first);
@@ -488,7 +624,7 @@ unsigned PhysicsWorld::Step(float seconds) {
             Publish(*state);
         }
     }
-    return std::min(static_cast<unsigned>(steps), limit);
+    return steps;
 }
 
 /**
@@ -521,20 +657,18 @@ void PhysicsWorld::SyncFromScene(RigidBody& body, bool resetVelocity) {
     const auto worldMatrix = Detail::WorldTransform(*state.node_);
     const auto pose        = Decompose(worldMatrix);
     state.visual_stretch_ = glm::transpose(glm::mat3_cast(pose.rotation_)) * glm::mat3{worldMatrix};
-    const auto transform  = ToTransform(pose);
-    state.native_->setCenterOfMassTransform(transform);
-    state.native_->setInterpolationWorldTransform(transform);
-    state.motion_state_->setWorldTransform(transform);
-    if (resetVelocity) {
-        const btVector3 zero{0, 0, 0};
-        state.native_->clearForces();
-        state.native_->setLinearVelocity(zero);
-        state.native_->setAngularVelocity(zero);
-        state.native_->setInterpolationLinearVelocity(zero);
-        state.native_->setInterpolationAngularVelocity(zero);
+    const auto& t         = pose.translation_;
+    const auto& q         = pose.rotation_;
+    const bool  fixed     = state.properties_.options_.motion_ == RigidBodyOptions::Motion::STATIC;
+    state.bodies_->SetPositionAndRotation(
+        state.id_,
+        {t.x, t.y, t.z},
+        {q.x, q.y, q.z, q.w},
+        fixed ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+    if (resetVelocity && !fixed) {
+        state.bodies_->SetLinearAndAngularVelocity(
+            state.id_, JPH::Vec3::sZero(), JPH::Vec3::sZero());
     }
-    state.native_->activate(true);
-    impl_->world_.updateSingleAabb(state.native_.get());
 }
 
 /**
@@ -545,25 +679,23 @@ void PhysicsWorld::SyncFromScene(RigidBody& body, bool resetVelocity) {
  * @return Closest matching hit, or an empty result when the segment misses.
  */
 std::optional<RayHit> PhysicsWorld::Raycast(Vec3 from, Vec3 to, std::uint16_t mask) const {
-    const auto start = Detail::ToBullet(from);
-    const auto end   = Detail::ToBullet(to);
-    if ((end - start).length2() == 0) {
+    const auto start = Detail::ToJolt(from);
+    const auto end   = Detail::ToJolt(to);
+    if ((end - start).LengthSq() == 0 || !mask) {
         return std::nullopt;
     }
-    btCollisionWorld::ClosestRayResultCallback hit{start, end};
-    // A query matches any body's declared group selected by mask.
-    hit.m_collisionFilterGroup = 0xffff;
-    hit.m_collisionFilterMask  = mask;
-    impl_->world_.rayTest(start, end, hit);
-    if (!hit.hasHit()) {
+    const JPH::RRayCast ray{start, end - start};
+    JPH::RayCastResult  hit;
+    if (!impl_->world_.GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, RayFilter{mask})) {
         return std::nullopt;
     }
-    const auto* body = static_cast<const RigidBody*>(hit.m_collisionObject->getUserPointer());
+    const auto& bodies = impl_->world_.GetBodyInterface();
+    const auto* node   = reinterpret_cast<const Object3D*>(bodies.GetUserData(hit.mBodyID));
+    const auto  point  = ray.GetPointOnRay(hit.mFraction);
+    const auto  normal =
+        bodies.GetTransformedShape(hit.mBodyID).GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, point);
     return RayHit{
-        impl_->bodies_.at(body->Node().get()),
-        Detail::FromBullet(hit.m_hitPointWorld),
-        Detail::FromBullet(hit.m_hitNormalWorld),
-        static_cast<float>(hit.m_closestHitFraction)};
+        impl_->bodies_.at(node), Detail::FromJolt(point), Detail::FromJolt(normal), hit.mFraction};
 }
 
 }  // namespace XOS::Nerion

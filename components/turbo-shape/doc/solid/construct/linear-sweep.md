@@ -42,7 +42,7 @@ Joins section stations with exact ruled walls and a pair of planar caps.
 - **参数**　`curves` Optional oriented spatial curves indexed by the outgoing section edge.
 - **返回**　Validated single solid or a failure handle.
 
-**内核调用**　[extrude.cc L142](../../../solid/construct/extrude.cc#L142)
+**内核调用**　[extrude.cc L155](../../../solid/construct/extrude.cc#L155)
 
 ```cpp
 Detail::LinearSweep(section, travel, offset, 0.);

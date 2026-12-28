@@ -18,6 +18,6 @@ Stores a sketch control spline together with its original degree request.
 | --- | --- | --- |
 | `ProjectedSpline` | `std::vector<glm::dvec2> points_` | Cartesian poles in target coordinates. |
 | `ProjectedSpline` | `std::vector<double> knots_, weights_` | Full evaluation knot vector and optional original weights. |
-| `ProjectedSpline` | `unsigned degree_` | Requested degree, potentially larger than the available uniform degree. |
-| `ProjectedSpline` | `bool implicit_` | True if the source had implicit clamped uniform knots. |
-| `Solid` | `using SketchProjection = std::variant<glm::dvec2, PlanarLine, ProjectedSpline, ProjectedConic, ProjectedEllipse>` | Complete planar image classified by its exact geometric representation. |
+| `ProjectedSpline` | `unsigned degree_ = 0` | Requested degree, potentially larger than the available uniform degree. |
+| `ProjectedSpline` | `bool implicit_ = false` | True if the source had implicit clamped uniform knots. |
+| `Solid` | `using SketchProjection = std:: variant<glm::dvec2, PlanarLine, ProjectedSpline, ProjectedConic, ProjectedEllipse, CircularArc>` | Complete planar image classified by its exact geometric representation. |

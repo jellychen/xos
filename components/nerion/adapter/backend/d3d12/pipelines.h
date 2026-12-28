@@ -88,13 +88,13 @@ private:
      */
     std::array<
         ComPtr<ID3D12PipelineState>,
-        3 * kColorFormatCount*(unsigned(Program::OUTPUT_COPY) + 1)>
+        3 * kColorFormatCount*(unsigned(Program::COORDINATE) + 1)>
         utility_;
 
     /**
      * @brief Bytecode shared by fixed-state variants, indexed by entry, coverage and height layout.
      */
-    std::array<std::array<ComPtr<ID3DBlob>, 48>, 127> shaders_;
+    std::array<std::array<ComPtr<ID3DBlob>, 48>, 128> shaders_;
 
     /**
      * @brief Compile MRT pixel variants only for materials drawn into the requested guides.

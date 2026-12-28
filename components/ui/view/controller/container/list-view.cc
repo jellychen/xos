@@ -4,6 +4,7 @@
  */
 
 #include "list-view.h"
+#include "list-grid.h"
 
 #include "view/attr/attributes.h"
 #include "view/controller/basic/scroll-bar.h"
@@ -77,6 +78,7 @@ ListView::ListView() : ElementGroup(true), scrollbar_(std::make_shared<ScrollBar
  * @brief Break the scrollbar callback's borrowed reference to the container.
  */
 ListView::~ListView() {
+    if (binding_) CancelRowDrag();
     scrollbar_->SetOnScroll({});
 }
 
@@ -87,6 +89,20 @@ ListView::~ListView() {
  * @return True when recognized and applied.
  */
 bool ListView::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "multi-select") {
+        const auto flag = Detail::ParseBoolean(value);
+        if (!flag) return false;
+        SetMultiSelect(*flag);
+        return true;
+    }
+    if (name == "row-text-color" || name == "row-hover-color" || name == "row-selection-color") {
+        const auto color = Detail::ParseColor(value);
+        if (!color) return false;
+        auto& slot = name == "row-text-color" ? row_ink_ :
+                     name == "row-hover-color" ? row_hover_ : row_selection_;
+        if (std::exchange(slot, *color) != *color && binding_) RefreshBoundRows();
+        return true;
+    }
     if (name == kSmoothScrollingAttribute) {
         if (const auto enabled = Detail::ParseBoolean(value)) {
             SetSmoothScrolling(*enabled);
@@ -166,7 +182,7 @@ bool ListView::SetItems(std::size_t count, CreateRow create, BindRow bind) {
  */
 bool ListView::SetUniformItemCount(
     std::size_t count, std::size_t dropped, RetainedRowBinding binding) {
-    if (!model_ || model_ != realized_model_ || !model_->heights_.IsEmpty() ||
+    if (binding_ || !model_ || model_ != realized_model_ || !model_->heights_.IsEmpty() ||
         dropped > model_->count_ || count > kMaxRows || reconciling_) {
         return false;
     }
@@ -175,7 +191,13 @@ bool ListView::SetUniformItemCount(
             ++accessibility_generation_;
         }
         if (dropped != 0) {
-            const auto displacement = static_cast<double>(dropped) * row_height_;
+            const auto top = grid_ ? grid_->Range(offset_, GetBounds().height(), model_->count_).first : 0;
+            const auto displacement = grid_ ? grid_->Top(top) - grid_->Top(top > dropped ? top - dropped : 0)
+                                            : static_cast<double>(dropped) * row_height_;
+            if (grid_) {
+                grid_->anchor_.reset();
+                laid_out_row_height_ = 0;
+            }
             requested_offset_       = std::max(0.0, offset_ - displacement);
             scroll_motion_.Translate(requested_offset_ - offset_);
             ShiftRealizedRows(dropped);
@@ -223,6 +245,7 @@ void ListView::ReplaceUniformProjection(
  * @return True when a new model was installed.
  */
 bool ListView::SetSizedItems(std::span<const float> heights, CreateRow create, BindRow bind) {
+    if (grid_) return false;
     if (heights.empty()) {
         return SetItems(0, {}, {});
     }
@@ -247,6 +270,7 @@ bool ListView::SetSizedItems(std::span<const float> heights, CreateRow create, B
  * @return True when the estimate and callbacks are valid.
  */
 bool ListView::SetMeasuredItems(std::size_t count, float estimate, CreateRow create, BindRow bind) {
+    if (grid_) return false;
     if (count == 0) {
         return SetItems(0, {}, {});
     }
@@ -266,7 +290,13 @@ bool ListView::SetMeasuredItems(std::size_t count, float estimate, CreateRow cre
  * @brief Commit a new data source and request its initial realization.
  * @param model New data source, or null when empty.
  */
-void ListView::SetModel(std::shared_ptr<Model> model) {
+void ListView::SetModel(std::shared_ptr<Model> model, std::shared_ptr<DataBinding> binding) {
+    if (grid_) {
+        grid_->anchor_.reset();
+        grid_->pending_index_.reset();
+    }
+    if (binding_) UnbindData();
+    binding_ = std::move(binding);
     scroll_motion_.Cancel();
     ++accessibility_generation_;
     model_ = std::move(model);
@@ -483,6 +513,10 @@ void ListView::ApplyScrollOffset(double offset) {
     if (!std::isfinite(offset)) {
         return;
     }
+    if (grid_) {
+        grid_->pending_index_.reset();
+        grid_->anchor_.reset();
+    }
     const auto requested = std::max(0.0, offset);
     if (requested == requested_offset_) {
         return;
@@ -500,6 +534,16 @@ void ListView::ApplyScrollOffset(double offset) {
  * @param index Item index.
  */
 void ListView::ScrollToIndex(std::size_t index) {
+    if (grid_ && model_ && model_->count_) {
+        index = std::min(index, model_->count_ - 1);
+        if (GetBounds().width() <= 0 || GetBounds().height() <= 0) {
+            grid_->pending_index_ = index;
+            return;
+        }
+        ScrollTo(grid_->Top(index));
+        grid_->anchor_ = index;
+        return;
+    }
     ScrollTo(model_ ? GetRowTop(*model_, std::min(index, model_->count_)) : 0);
 }
 
@@ -535,6 +579,7 @@ bool ListView::SetEndInset(float inset) {
  * @return Logical distance from the start of the list.
  */
 double ListView::GetRowTop(const Model& model, std::size_t index) const noexcept {
+    if (grid_) return index == model.count_ ? grid_->Extent(index) : grid_->Top(index);
     return model.heights_.IsEmpty() ? static_cast<double>(index) * row_height_
                                     : model.heights_.GetTop(index);
 }
@@ -547,6 +592,18 @@ double ListView::GetRowTop(const Model& model, std::size_t index) const noexcept
  * @param bar Whether to reserve vertical scrollbar space.
  */
 void ListView::ApplyRowStyle(Element& row, const Model& model, std::size_t index, bool bar) {
+    if (grid_) {
+        const auto width = grid_->Cell(index, 0).width();
+        const auto height = static_cast<float>(grid_->height_);
+        row.EditLayout([width, height](YGNodeRef node) {
+            YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
+            YGNodeStyleSetPosition(node, YGEdgeLeft, 0);
+            YGNodeStyleSetPosition(node, YGEdgeTop, 0);
+            YGNodeStyleSetWidth(node, width);
+            YGNodeStyleSetHeight(node, height);
+        });
+        return;
+    }
     const auto height    = model.heights_.IsEmpty() ? row_height_ : model.heights_.GetHeight(index);
     const bool estimated = model.heights_.IsEstimated();
     row.EditLayout([bar, height, estimated](YGNodeRef node) {
@@ -680,7 +737,7 @@ bool ListView::OnPointer(const PointerEvent& event) {
         if (event.type_ == PointerEvent::Type::DOWN || event.type_ == PointerEvent::Type::CANCEL) {
             scroll_motion_.Cancel();
         }
-        return false;
+        return binding_ && HandleRowPointer(event);
     }
     const auto limit = GetScrollLimit();
     const auto target = scroll_motion_.Handle(
@@ -727,6 +784,7 @@ bool ListView::IsScrollAnimating() const noexcept {
  * @return True while damped scrolling needs another display tick.
  */
 bool ListView::OnFrame(Window::Clock::time_point timestamp) {
+    const bool dragging = binding_ && ResumeBinding(timestamp);
     if (reconcile_pending_) {
         ReconcileRows();
     }
@@ -741,7 +799,7 @@ bool ListView::OnFrame(Window::Clock::time_point timestamp) {
             }
         }
     }
-    return scroll_motion_.IsActive();
+    return dragging || scroll_motion_.IsActive();
 }
 
 /**
@@ -753,6 +811,10 @@ SkPoint ListView::GetChildOffset(const Element& child) const noexcept {
     const auto row = row_indices_.find(&child);
     if (row == row_indices_.end()) {
         return SkPoint::Make(0, 0);
+    }
+    if (grid_) {
+        const auto rect = grid_->Cell(row->second, offset_);
+        return SkPoint::Make(rect.left(), rect.top());
     }
     const auto top = GetRowTop(*realized_model_, row->second) - offset_;
     return SkPoint::Make(0, static_cast<float>(top));
@@ -789,6 +851,18 @@ void ListView::ReconcileVisibleRows() {
     const auto model    = realized_model_;
     const auto count    = model ? model->count_ : 0;
     const auto viewport = static_cast<double>(std::max(0.f, GetBounds().height()));
+    bool gridChanged = false;
+    if (grid_) {
+        const auto requested = requested_offset_;
+        const auto bounds = GetBounds();
+        gridChanged = grid_->Resolve(SkSize::Make(bounds.width(), bounds.height()), GetLayoutScale(),
+                                     GetWritingDirection() == YGDirectionRTL, count, row_height_,
+                                     end_inset_, show_scrollbar_, stable_scrollbar_gutter_,
+                                     offset_, requested_offset_);
+        if (requested != requested_offset_) {
+            scroll_motion_.Translate(requested_offset_ - offset_);
+        }
+    }
     const auto rowsEnd  = model ? GetRowTop(*model, count) : 0;
     const auto content  = rowsEnd + end_inset_;
     offset_             = std::clamp(requested_offset_, 0.0, std::max(0.0, content - viewport));
@@ -797,7 +871,7 @@ void ListView::ReconcileVisibleRows() {
     scrollbar_->SetVisible(bar);
     scrollbar_->SetMetrics(content, viewport, offset_);
 
-    if (viewport <= 0 || count == 0) {
+    if (viewport <= 0 || count == 0 || (grid_ && grid_->width_ <= 0)) {
         DiscardRows();
         return;
     }
@@ -807,13 +881,14 @@ void ListView::ReconcileVisibleRows() {
     const auto  top     = std::min(rowsEnd, offset_);
     const auto  bottom  = std::min(rowsEnd, offset_ + viewport);
     const auto& heights = model->heights_;
-    const auto  first = heights.IsEmpty() ? static_cast<std::size_t>(std::floor(top / row_height_))
-                                          : heights.Find(top, false);
-    const auto  last = heights.IsEmpty() ? static_cast<std::size_t>(std::ceil(bottom / row_height_))
-                                         : heights.Find(bottom, true);
-    const auto  end  = std::min(count, last + kOverscan);
-    const auto  begin   = first >= kOverscan ? first - kOverscan : 0;
-    const bool  restyle = laid_out_row_height_ != row_height_ || reserved_scrollbar_ != gutter;
+    const auto [first, last] = grid_ ? grid_->Range(offset_, viewport, count)
+        : heights.IsEmpty() ? std::pair{static_cast<std::size_t>(std::floor(top / row_height_)),
+                                       static_cast<std::size_t>(std::ceil(bottom / row_height_))}
+                            : std::pair{heights.Find(top, false), heights.Find(bottom, true)};
+    const auto overscan = grid_ ? grid_->columns_ : kOverscan;
+    const auto end = std::min(count, last + overscan);
+    const auto begin = first >= overscan ? first - overscan : 0;
+    const bool restyle = gridChanged || laid_out_row_height_ != row_height_ || reserved_scrollbar_ != gutter;
     if (!restyle && first_visible_row_ == begin && end_visible_row_ == end &&
         rows_.size() == end - begin) {
         return;

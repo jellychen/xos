@@ -1,0 +1,17 @@
+begin
+-1.25
+42
+True
+-1.25 0 4.5 
+lane 1 -1.25 0x00ff %
+step 0
+step 1
+Error, expect_near() failed with tolerance 1e-06
+    Expected: 0
+    Actual: -1.25
+    Absolute difference: 1.25
+Error, expect_near() failed with tolerance 0.25
+    Expected: -1.25 1 4 
+    Actual: -1.25 1 3 
+    Max absolute difference: 1
+end

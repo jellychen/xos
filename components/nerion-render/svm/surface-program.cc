@@ -119,7 +119,9 @@ std::shared_ptr<MeshStandardMaterial> ViewCompiler::Layer(const Inputs& inputs, 
         weight = factor;
     }
 
-    if (layered_.contains(&left) || layered_.contains(&right)) {
+    if (layered_.contains(&left) || layered_.contains(&right) || left.ray_portal_ ||
+        right.ray_portal_ || left.microfacet_ == MicrofacetModel::HOLDOUT ||
+        right.microfacet_ == MicrofacetModel::HOLDOUT) {
         return Branch(left, right, mix, weight);
     }
 
@@ -256,6 +258,11 @@ void ViewCompiler::FinishLeaf(MeshStandardMaterial& surface, [[maybe_unused]] bo
      * needs no program allocation, even when another branch used arithmetic.
      */
     std::shared_ptr<ViewResponse> material;
+    if (const auto root = surface.view_response_->normal_root_) {
+        material                  = std::make_shared<ViewResponse>(*surface.view_response_);
+        material->normal_program_ = compiler_.Finish(*root);
+        material->normal_root_.reset();
+    }
     for (unsigned slot = 0; slot < ViewResponse::COUNT; ++slot) {
         const auto header = surface.view_response_->terms_[slot][0];
         if (header.w != ViewResponse::kProgram) {
@@ -268,7 +275,9 @@ void ViewCompiler::FinishLeaf(MeshStandardMaterial& surface, [[maybe_unused]] bo
     }
     if (material) {
 #if defined(NXR_RENDER_HAS_D3D12) || defined(NXR_RENDER_HAS_VULKAN) || defined(NXR_RENDER_HAS_GLES)
-        if (standalone && std::ranges::none_of(material->programs_, [](const auto& program) {
+        if (standalone &&
+            (!material->normal_program_ || !material->normal_program_->ObjectFields()) &&
+            std::ranges::none_of(material->programs_, [](const auto& program) {
                 return program && program->ObjectFields();
             })) {
             std::vector<glm::vec4> rows(material->TraceRows());

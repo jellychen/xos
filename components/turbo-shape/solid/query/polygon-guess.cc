@@ -90,9 +90,10 @@ double Greville(const Basis& basis, std::size_t index) noexcept {
  * @brief Builds the regular open-net seed from both triangles of each control quad.
  * @param tensor Validated control net.
  * @param target Cartesian test point.
+ * @param gap Optional distance to the selected control triangle.
  * @return Interpolated Greville parameters of the nearest triangle.
  */
-glm::dvec2 PolygonGuess(const Tensor& tensor, glm::dvec3 target) noexcept {
+glm::dvec2 PolygonGuess(const Tensor& tensor, glm::dvec3 target, double* gap) noexcept {
     const auto& [u, v] = tensor.basis_;
     const auto pole    = [&](std::size_t i, std::size_t j) {
         const auto& h = tensor.controls_[j * u.Count() + i];
@@ -114,6 +115,9 @@ glm::dvec2 PolygonGuess(const Tensor& tensor, glm::dvec3 target) noexcept {
             }
         }
     }
+    if (gap) {
+        *gap = best;
+    }
     UV seed;
     for (int axis = 0; axis < 2; ++axis) {
         const auto& basis = tensor.basis_[axis];
@@ -124,5 +128,79 @@ glm::dvec2 PolygonGuess(const Tensor& tensor, glm::dvec3 target) noexcept {
         }
     }
     return seed;
+}
+
+/**
+ * @brief Estimates open-chart parameters along the nearest control vertex's incident legs.
+ * @param patch Polynomial support.
+ * @param target Cartesian start point.
+ * @param loose Distance threshold for terminating a tied row search.
+ * @return Greville parameters shifted towards the two adjacent control stations.
+ */
+glm::dvec2 PolygonLegGuess(TensorEvaluator& patch, glm::dvec3 target, double loose) noexcept {
+    const auto& net = patch.Net();
+    const auto  w = net.basis_[0].Count(), h = net.basis_[1].Count();
+    const auto pole = [&](std::size_t i, std::size_t j) { return Point(net.controls_[j * w + i]); };
+    double     best = std::numeric_limits<double>::infinity();
+    std::size_t x = 0, y = 0, lastX = 0, lastY = 0, ties = 0;
+    for (std::size_t i = 0; i < w; ++i) {
+        for (std::size_t j = 0; j < h; ++j) {
+            const auto gap = glm::distance(pole(i, j), target);
+            if (gap < best - 1.e-12) {
+                ties = 0;
+                best = gap;
+            } else if (gap < best + 1.e-12) {
+                ++ties;
+                lastX = x;
+                lastY = y;
+            } else {
+                continue;
+            }
+            x = i;
+            y = j;
+        }
+    }
+    const auto leg = [&](std::size_t i, std::size_t j) {
+        const auto center = pole(i, j);
+        UV         guess;
+        for (int axis = 0; axis < 2; ++axis) {
+            const auto& basis = net.basis_[axis];
+            const auto  k     = axis ? j : i;
+            const auto  shift = [&](std::size_t index) {
+                const auto neighbor = axis ? pole(i, index) : pole(index, j);
+                return std::min(.5, Segment(center, neighbor, target).x);
+            };
+            const auto down   = k ? shift(k - 1) : 0.;
+            const auto up     = k + 1 < basis.Count() ? shift(k + 1) : 0.;
+            const auto weight = std::abs(up - down);
+            auto       t      = Greville(basis, k);
+            if (weight > 1.e-6) {
+                t = (1. - weight) * t + weight * Greville(basis, up > down ? k + 1 : k - 1);
+            }
+            guess[axis] = t;
+        }
+        return guess;
+    };
+    auto       guess = leg(x, y);
+    const bool row   = ties == w - 1 && lastY == y;
+    if (ties >= 2 && (row || (ties == h - 1 && lastX == x))) {
+        best = std::numeric_limits<double>::infinity();
+        for (std::size_t k = 0; k < (row ? w : h); ++k) {
+            const auto uv = row ? leg(k, y) : leg(x, k);
+            Point      point;
+            if (!patch.Position(uv, point)) {
+                continue;
+            }
+            const auto gap = glm::distance(point, target);
+            if (gap < best) {
+                guess = uv;
+                best  = gap;
+                if (best < loose) {
+                    break;
+                }
+            }
+        }
+    }
+    return guess;
 }
 }

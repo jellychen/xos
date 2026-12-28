@@ -8,6 +8,7 @@
 
 #include <glm/gtc/matrix_inverse.hpp>
 
+#include <bit>
 #include <cstring>
 #include <unordered_map>
 
@@ -44,18 +45,53 @@ const Texture* SpecularMap(const Draw& draw) noexcept {
 }
 
 /**
+ * @brief Choose the normal source in the same order as CPU surface evaluation.
+ * @param surface Captured lighting parameters, or null for an unlit draw.
+ * @return Borrowed normal map, fallback height map or null when both are absent.
+ */
+const Texture* NormalSource(const MeshLitParameters* surface) noexcept {
+    if (!surface) {
+        return nullptr;
+    }
+    return surface->normal_map_ ? surface->normal_map_.get() : surface->bump_map_.get();
+}
+
+/**
+ * @brief Gather the two groups of surface mask bindings in shader order.
+ * @param draw Captured material and immutable map references.
+ * @return Borrowed per-lobe images. A null slot retains its scalar control.
+ */
+std::array<const Texture*, 8> StandardMaps(const Draw& draw) noexcept {
+    const auto* standard = draw.Material().Standard();
+    if (!standard) {
+        return {};
+    }
+    return {
+        standard->metallic_roughness_map_.get(),
+        standard->ao_map_.get(),
+        standard->anisotropy_ > 0 ? standard->anisotropy_map_.get() : nullptr,
+        standard->diffuse_roughness_ > 0 ? standard->diffuse_roughness_map_.get() : nullptr,
+        standard->clearcoat_ > 0 ? standard->clearcoat_map_.get() : nullptr,
+        standard->clearcoat_ > 0 ? standard->clearcoat_roughness_map_.get() : nullptr,
+        standard->transmission_ > 0 ? standard->transmission_map_.get() : nullptr,
+        standard->transmission_ > 0 ? standard->thickness_map_.get() : nullptr};
+}
+
+/**
  * @brief Collect shared textures and reserve one tightly packed block for each image.
  * @param map Optional image with immutable sampling settings.
  * @param offsets Address of the first descriptor vector, keyed by sampler identity.
  * @param count Running address of the next free vector.
  * @param channels UV channels referenced by this scene.
+ * @param texels Size in vectors of the separate texel plane.
  * @return False when the texture cannot be addressed safely.
  */
 bool RegisterMap(
     const Texture*                                   map,
     std::unordered_map<const Texture*, std::size_t>& offsets,
     std::size_t&                                     count,
-    std::array<std::size_t, 4>&                      channels) {
+    std::array<std::size_t, 4>&                      channels,
+    std::size_t&                                     texels) {
     if (!map || !offsets.try_emplace(map, count).second) {
         return true;
     }
@@ -66,31 +102,71 @@ bool RegisterMap(
         return false;
     }
     const auto pixels = std::uint64_t(size.width_) * size.height_;
-    if (pixels > (kRecordLimit - count - 3) * 4 || map->PixelBytes().size() != pixels * 4) {
+    if (pixels > UINT32_MAX || map->PixelBytes().size() != pixels * 4) {
         return false;
     }
     channels[channel] = 1;
-    count += 3 + (pixels + 3) / 4;
+    count += 3;
+    const auto vectors = (pixels + 3) / 4;
+    if (vectors > UINT32_MAX - texels) {
+        return false;
+    }
+    texels += vectors;
     return true;
 }
 
 }  // namespace
 
+/**
+ * @brief Check whether the draw needs texture or emitter records.
+ * @param draw Captured surface with immutable texture bindings.
+ * @return True when the shader needs the auxiliary attribute buffer.
+ */
 bool NeedsTraceAttributes(const Draw& draw) noexcept {
-    const auto* surface = draw.Material().Surface();
-    return draw.Material().map_ || SpecularMap(draw) ||
-           (surface && (surface->normal_map_ || Emission(draw) != glm::vec3{}));
+    return draw.Material().map_ || SpecularMap(draw) || NormalSource(draw.Material().Surface()) ||
+           Emission(draw) != glm::vec3{};
 }
 
+/**
+ * @brief Use the same active lobe selection for device compatibility and texture packing.
+ * @param draw Captured material with optional image bindings.
+ * @return True if at least one mask affects the selected material.
+ */
+bool HasTraceStandardMaps(const Draw& draw) noexcept {
+    for (const auto* map : StandardMaps(draw)) {
+        if (map) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Pack texture descriptors, vertex frames and mesh lights for device shading.
+ * @param scene Captured geometry and material bindings.
+ * @param packed Device scene with fixed material records already allocated.
+ * @param first First available vector after the normal and color planes.
+ * @param stop Cancellation token monitored during large copies.
+ * @param tangentBase Offset of the shared tangent plane, or zero when no map needs it.
+ * @return False on cancellation, unsupported texture formats or record overflow.
+ */
 bool PackTraceAttributes(
     const TraceScene& scene,
     TraceDeviceScene& packed,
     std::size_t       first,
-    TraceStopToken    stop) {
+    TraceStopToken    stop,
+    std::size_t&      tangentBase) {
     std::size_t                                     count = first;
     std::unordered_map<const Texture*, std::size_t> offsets;
     std::array<std::size_t, 4>                      channels{};
     bool                                            normals{}, lights{};
+    std::size_t                                     texels{};
+    const bool                                      standardMaps =
+        (packed.shader_features_ & TraceDeviceScene::standard_maps_feature_) != 0;
+    const auto auxiliary   = standardMaps ? 8u : 6u;
+    const auto registerMap = [&](const Texture* map) {
+        return RegisterMap(map, offsets, count, channels, texels);
+    };
     if (!first || first > kRecordLimit) {
         return false;
     }
@@ -100,26 +176,32 @@ bool PackTraceAttributes(
         }
         const auto& draw     = scene.draws_[i];
         const auto* surface  = draw.Material().Surface();
-        const auto* normal   = surface ? surface->normal_map_.get() : nullptr;
+        const auto* normal   = NormalSource(surface);
         const auto* specular = SpecularMap(draw);
         const bool  emissive = Emission(draw) != glm::vec3{};
         const auto* color    = draw.Material().map_.get();
-        if (!RegisterMap(color, offsets, count, channels) ||
-            !RegisterMap(normal, offsets, count, channels) ||
-            !RegisterMap(specular, offsets, count, channels) ||
-            !RegisterMap(
-                emissive ? surface->emissive_map_.get() : nullptr, offsets, count, channels)) {
+        if (!registerMap(color) || !registerMap(normal) || !registerMap(specular) ||
+            !registerMap(emissive ? surface->emissive_map_.get() : nullptr)) {
             return false;
+        }
+        bool hasMasks{};
+        if (standardMaps) {
+            for (const auto* map : StandardMaps(draw)) {
+                if (!registerMap(map)) {
+                    return false;
+                }
+                hasMasks |= map != nullptr;
+            }
         }
         if (color) {
             packed.materials_[5 * i + 3].w = float(offsets.at(color));
         }
-        if (normal || specular || emissive) {
-            if (count > kRecordLimit - 6) {
+        if (normal || specular || emissive || hasMasks) {
+            if (count > kRecordLimit - auxiliary) {
                 return false;
             }
             packed.materials_[5 * i + 4].w = float(count);
-            count += 6;
+            count += auxiliary;
             normals |= normal != nullptr;
             lights |= emissive;
         }
@@ -135,7 +217,7 @@ bool PackTraceAttributes(
             count += vertices;
         }
     }
-    const auto tangentBase = count;
+    tangentBase = normals ? count : 0;
     count += normals ? vertices : 0;
     const auto positionBase = count;
     count += normals || lights ? vertices : 0;
@@ -147,7 +229,15 @@ bool PackTraceAttributes(
     if (entries.size() > kRecordLimit - count || stop.stop_requested()) {
         return false;
     }
-    packed.vertices_.resize(count + entries.size());
+    /*
+     * Keep descriptor and emitter addresses exactly representable as floats. The first UV row
+     * stores each payload address as integer bits in its W lane.
+     */
+    auto imageBase = count + entries.size();
+    if (texels > UINT32_MAX - imageBase) {
+        return false;
+    }
+    packed.vertices_.resize(imageBase + texels);
     for (std::size_t i = 0; i < vertices; ++i) {
         if ((i & 4095u) == 0 && stop.stop_requested()) {
             return false;
@@ -192,7 +282,9 @@ bool PackTraceAttributes(
         block[1]         = {uv[0], uv[1], uv[2], 0};
         block[2]         = {uv[4], uv[5], uv[6], 0};
         const auto bytes = map->PixelBytes();
-        std::memcpy(block + 3, bytes.data(), bytes.size());
+        block[1].w       = std::bit_cast<float>(static_cast<std::uint32_t>(imageBase));
+        std::memcpy(packed.vertices_.data() + imageBase, bytes.data(), bytes.size());
+        imageBase += (bytes.size() + 15) / 16;
     }
     /**
      * The auxiliary block stores material maps, frame offsets, radiance and an
@@ -209,7 +301,7 @@ bool PackTraceAttributes(
         }
         const auto& draw    = scene.draws_[i];
         const auto& surface = *draw.Material().Surface();
-        const auto* normal  = surface.normal_map_.get();
+        const auto* normal  = NormalSource(&surface);
         auto*       block   = packed.vertices_.data() + offset;
         block[0]            = {
             address(normal),
@@ -217,11 +309,18 @@ bool PackTraceAttributes(
             surface.normal_scale_.x_,
             surface.normal_scale_.y_};
         block[1] = {float(tangentBase), float(positionBase), 0, 0};
-        /**
-         * A singular model cannot transform normals. Leave the inverse transpose
-         * zeroed so the device retains the unperturbed surface normal.
+        if (standardMaps) {
+            const auto maps = StandardMaps(draw);
+            block[6] = {address(maps[0]), address(maps[1]), address(maps[2]), address(maps[3])};
+            block[7] = {address(maps[4]), address(maps[5]), address(maps[6]), address(maps[7])};
+        }
+
+        /*
+         * Frame Z selects tangent normals (0), object normals (1) or height differences
+         * (-1). Height maps use the same UV and tangent planes as tangent normals.
+         * A singular object transform leaves the inverse transpose zeroed.
          */
-        if (normal && surface.normal_map_space_ == NormalMapSpace::OBJECT) {
+        if (surface.normal_map_ && surface.normal_map_space_ == NormalMapSpace::OBJECT) {
             const glm::mat3 model{draw.model_};
             block[1].z = 1;
             if (glm::determinant(model) != 0) {
@@ -230,8 +329,14 @@ bool PackTraceAttributes(
                     block[3 + column] = {matrix[column], 0};
                 }
             }
-        } else if (normal && normal->Coordinates().channel_ != 0) {
-            block[1].x = 0;
+        } else if (normal) {
+            if (!surface.normal_map_) {
+                block[0].z = surface.bump_scale_;
+                block[1].z = -1;
+            }
+            if (normal->Coordinates().channel_ != 0) {
+                block[1].x = 0;
+            }
         }
         const auto emission = Emission(draw);
         if (emission != glm::vec3{}) {

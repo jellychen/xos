@@ -25,9 +25,14 @@ namespace {
  * @param map Candidate coordinates and degeneracy thresholds.
  * @param indices Triangle triples of one patch, in perimeter winding.
  * @param planarFlips Optional source edit counter. Source edits must be coplanar.
+ * @param allowFlat Permit an exactly collinear input triangle in a verified planar pair.
  * @return False if the ear cannot be repaired without moving its boundary.
  */
-bool StabilizePatch(const PolygonMap& map, Ring& indices, size_t* planarFlips = nullptr) {
+bool StabilizePatch(
+    const PolygonMap& map,
+    Ring&             indices,
+    size_t*           planarFlips = nullptr,
+    bool              allowFlat   = false) {
     const auto point   = [&](uint32_t vertex) { return Point(map.points_[vertex]); };
     const auto squared = [](Point delta) { return glm::dot(delta, delta); };
     const auto floor   = indices.empty() ? map.length_ : map.Length(indices.front());
@@ -81,8 +86,9 @@ bool StabilizePatch(const PolygonMap& map, Ring& indices, size_t* planarFlips = 
                      */
                     const auto limit = 32 * std::numeric_limits<double>::epsilon() *
                                        glm::length(normal) * glm::length(c - b);
+                    const auto original = glm::cross(b - a, c - a);
                     if (std::abs(glm::dot(c - b, normal)) > limit ||
-                        glm::dot(glm::cross(b - a, c - a), normal) <= 0) {
+                        (glm::dot(original, normal) <= 0 && !(allowFlat && original == Point(0)))) {
                         return false;
                     }
                     ++*planarFlips;
@@ -243,6 +249,9 @@ bool RetriangulatePlanar(const PolygonMap& map, const Ring& ring, double toleran
  * @return Number of newly introduced diagonals, or zero if the patch cannot be restored.
  */
 size_t RestorePlanarSource(const PolygonMap& map, std::span<const Polygon> group, Ring& output) {
+    if (group.empty()) {
+        return 0;
+    }
     const auto owner = group.front().owner_;
     const auto size  = group.size() + 2;
     if (owner == UINT32_MAX || map.offsets_[owner + 1] - map.offsets_[owner] != size) {
@@ -470,6 +479,42 @@ bool Excise(
 }
 
 /**
+ * @brief Replaces a thin triangle and one planar neighbor without deleting any sample.
+ * @param map Candidate with intact source charts.
+ * @param thin Defective triangle with an opposite neighbor on its longest side.
+ * @param neighbor Sound triangle on the other side of the diagonal.
+ * @return True only after confirming a planar, oriented and nondegenerate replacement pair.
+ */
+bool StabilizePair(PolygonMap& map, Polygon& thin, Polygon& neighbor) {
+    /*
+     * Only a single triangle per parent can borrow this other chart.
+     * A face with multiple descendants retains its existing patch rules.
+     */
+    const auto eligible = [&](uint32_t owner) {
+        return owner != UINT32_MAX && map.offsets_[owner + 1] - map.offsets_[owner] == 3 &&
+               !map.paired_charts_.contains(owner);
+    };
+    if (thin.owner_ == neighbor.owner_ || !eligible(thin.owner_) || !eligible(neighbor.owner_)) {
+        return false;
+    }
+
+    Ring patch;
+    patch.reserve(6);
+    patch.insert(patch.end(), thin.ring_.begin(), thin.ring_.end());
+    patch.insert(patch.end(), neighbor.ring_.begin(), neighbor.ring_.end());
+    size_t flips = 0;
+    if (!StabilizePatch(map, patch, &flips, true) || flips != 1) {
+        return false;
+    }
+
+    std::copy_n(patch.begin(), 3, thin.ring_.begin());
+    std::copy_n(patch.begin() + 3, 3, neighbor.ring_.begin());
+    map.paired_charts_.emplace(thin.owner_, neighbor.owner_);
+    map.paired_charts_.emplace(neighbor.owner_, thin.owner_);
+    return true;
+}
+
+/**
  * @brief Stabilizes thin ears in a private copy of one triangulated source face.
  * @param map Candidate positions and geometric limits.
  * @param group Contiguous triangles with the same original owner.
@@ -533,16 +578,17 @@ bool Triangulate(
     ancestry.source_faces_.reserve(sizes.size());
     ancestry.corners_.reserve(indices.size());
     size_t count = 0, polygons = 0, cursor = 0;
+    auto   slivers = std::span<const uint32_t>(details.supported_slivers_);
     for (uint32_t face = 0; face < sizes.size(); ++face) {
-        const auto size = sizes[face];
-        if (size < 3) {
-            return false;
-        }
-        const auto begin = ancestry.corners_.size();
-        ancestry.offsets_.push_back(begin);
-        ancestry.source_faces_.push_back(face);
+        const auto size  = sizes[face];
         const auto first = starts.empty() ? cursor : starts[face];
         cursor           = first + size;
+        if (!slivers.empty() && slivers.front() == face) {
+            slivers = slivers.subspan(1);
+            continue;
+        }
+        const auto begin    = ancestry.corners_.size();
+        bool       retraced = false;
         for (auto slot = first; slot < cursor; ++slot) {
             const auto vertex = indices[slot];
             if (vertex >= points.size()) {
@@ -551,22 +597,39 @@ bool Triangulate(
             if (size > 3 && slot > first && points[vertex] == points[indices[slot - 1]]) {
                 continue;
             }
+            const auto end = ancestry.corners_.size();
+            if (end >= begin + 2 && indices[ancestry.corners_[end - 2]] == vertex) {
+                retraced = true;
+            }
             ancestry.corners_.push_back(slot);
         }
         if (size > 3 && ancestry.corners_.size() > begin + 1 &&
             points[indices[first]] == points[indices[ancestry.corners_.back()]]) {
             ancestry.corners_.pop_back();
         }
-        const auto kept = ancestry.corners_.size() - begin;
-        if (kept < 3) {
-            return false;
+        /*
+         * Keep the ancestry dense so every emitted face still contributes
+         * exactly n-2 triangles. Original ids remain in source_faces_.
+         */
+        const auto end = ancestry.corners_.size();
+        if (end >= begin + 4 &&
+            (retraced || indices[ancestry.corners_[begin]] == indices[ancestry.corners_[end - 2]] ||
+             indices[ancestry.corners_[begin + 1]] == indices[ancestry.corners_[end - 1]])) {
+            ancestry.TrimSpurs(indices, begin, face);
         }
+        const auto kept = ancestry.corners_.size() - begin;
         details.collapsed_edges_ += size - kept;
+        if (kept < 3) {
+            ancestry.corners_.resize(begin);
+            continue;
+        }
+        ancestry.offsets_.push_back(begin);
+        ancestry.source_faces_.push_back(face);
         count += kept - 2;
         polygons += kept > 3;
     }
     ancestry.offsets_.push_back(ancestry.corners_.size());
-    if (count >= UINT32_MAX / 3) {
+    if (!count || count >= UINT32_MAX / 3) {
         return false;
     }
 
@@ -585,10 +648,10 @@ bool Triangulate(
     RingIndex  rings(capacity, UINT64_MAX, scratch.Resource());
     FaceSplit  clip;
     Ring       emitted, compact;
-    for (uint32_t face = 0; face < sizes.size(); ++face) {
+    for (uint32_t face = 0; face < ancestry.source_faces_.size(); ++face) {
         const auto begin = ancestry.offsets_[face], end = ancestry.offsets_[face + 1];
-        auto       ring = indices.subspan(ancestry.corners_[begin], sizes[face]);
-        if (end - begin != sizes[face]) {
+        auto       ring = indices.subspan(ancestry.corners_[begin], end - begin);
+        if (end - begin != sizes[ancestry.source_faces_[face]]) {
             compact.clear();
             for (auto slot = begin; slot < end; ++slot) {
                 compact.push_back(indices[ancestry.corners_[slot]]);
@@ -679,7 +742,8 @@ bool RestoreDiagonals(const Soup& source, PolygonMap& map) {
     for (size_t face = 1; face < map.polygons_.size(); ++face) {
         auto& first  = map.polygons_[face - 1];
         auto& second = map.polygons_[face];
-        if (first.owner_ != second.owner_ || source.FacesVerticesCount()[first.owner_] != 4) {
+        if (first.owner_ != second.owner_ ||
+            source.FacesVerticesCount()[map.source_faces_[first.owner_]] != 4) {
             continue;
         }
 

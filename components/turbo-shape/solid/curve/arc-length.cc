@@ -43,11 +43,12 @@ bool Coincident(double a, double b) noexcept {
  * @param curve Original spline used at all stages, including upper knot limits.
  * @param interval Leaf parameter bounds.
  * @param accuracy Relative error budget assigned to this leaf.
- * @return Integrated speed or zero on ODE failure as in SmIntegrator.
+ * @return Integrated speed or no value when SmIntegrator would discard the leaf.
  */
-double Integrate(const Curve& curve, glm::dvec2 interval, double accuracy) noexcept {
+std::optional<double> Integrate(const Curve& curve, glm::dvec2 interval, double accuracy) noexcept {
     const double a = interval.x, b = interval.y, width = b - a;
     double       h = width / 10.;
+    // The native coincident-interval branch succeeds without starting the ODE.
     if (width < kZero || Coincident(a, b) || Coincident(h, kZero)) {
         return 0.;
     }
@@ -95,7 +96,7 @@ double Integrate(const Curve& curve, glm::dvec2 interval, double accuracy) noexc
                 h * (kD1 * first + kD3 * third + kD4 * fourth + kD5 * fifth + kD6 * sixth);
             ratio = std::abs(error / scale);
             if (!std::isfinite(second) || !std::isfinite(ratio) || accuracy <= ratio * kZero) {
-                return 0.;
+                return {};
             }
             ratio /= accuracy;
             if (ratio <= 1.) {
@@ -104,7 +105,7 @@ double Integrate(const Curve& curve, glm::dvec2 interval, double accuracy) noexc
             }
             h = std::max(.9 * h * std::pow(ratio, -.25), .1 * h);
             if (Coincident(x + h, x)) {
-                return 0.;
+                return {};
             }
         }
         x += h;
@@ -113,10 +114,34 @@ double Integrate(const Curve& curve, glm::dvec2 interval, double accuracy) noexc
         }
         h = ratio > 1.89e-4 ? .9 * h * std::pow(ratio, -.2) : 5. * h;
         if (h <= width / 100000000.) {
-            return 0.;
+            return {};
         }
     }
-    return 0.;
+    return {};
+}
+
+/**
+ * @brief Retries a failed ODE leaf with the same quadrature on its clamped spline.
+ * @details Clamping gives the final stage the derivative from within this leaf.
+ * Reversal also lets integration start away from a stationary first pole.
+ * @param curve Original spline.
+ * @param interval One cache leaf contained in a knot span.
+ * @param accuracy Unchanged share of the relative error budget.
+ * @return Length or no value when neither direction converges.
+ */
+std::optional<double> RetryLeaf(const Curve& curve, glm::dvec2 interval, double accuracy) {
+    const auto part = curve.Segment(interval.x, interval.y);
+    if (!part) {
+        return {};
+    }
+    if (const auto length = Integrate(*part, interval, accuracy)) {
+        return length;
+    }
+    const auto reversed = part->ReversedChecked();
+    if (!reversed) {
+        return {};
+    }
+    return Integrate(*reversed, reversed->Space().Range(), accuracy);
 }
 
 }
@@ -186,12 +211,23 @@ ArcLength(const Curve& curve, std::optional<glm::dvec2> range, double accuracy) 
                 }
                 length += glm::distance(*p, *q);
             } else {
-                length += Integrate(curve, interval, eps);
+                auto value = Integrate(curve, interval, eps);
+                if (!value) {
+                    value = RetryLeaf(curve, interval, eps);
+                    if (!value) {
+                        return false;
+                    }
+                }
+                length += *value;
             }
         }
         return std::isfinite(length);
     };
-    if (!sum(std::span(local).first(used)) || !sum(extra)) {
+    try {
+        if (!sum(std::span(local).first(used)) || !sum(extra)) {
+            return {};
+        }
+    } catch (const std::bad_alloc&) {
         return {};
     }
     return length;

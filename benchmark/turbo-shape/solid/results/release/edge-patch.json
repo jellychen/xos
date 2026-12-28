@@ -1,0 +1,129 @@
+{
+  "groups": {
+    "fixed": {
+      "controls": 160000,
+      "exact": {
+        "all": 17608,
+        "area": 20000,
+        "centroid": 17608,
+        "incidence": 20000,
+        "knots": 20000,
+        "plane": 20000,
+        "poles": 20000
+      },
+      "examples": {},
+      "failures": {},
+      "input": "53154ec230c476c7d2cd6760490cf5dd12c42fb8d31aa5e7601d55162a6c947b",
+      "native": "377f42d42829eb1b3e6f599e26d7e4b2831088e9a51af831ead7413df171a32d",
+      "peaks": {
+        "area": 0.0,
+        "centroid": 4.440892098500626e-16,
+        "incidence": 0.0,
+        "knots": 0.0,
+        "plane": 0.0,
+        "poles": 0.0
+      },
+      "reference": "0c3d12ed2bce731a5b95f63f10a561ea129b79faca0ea3b5c3eeea4699c3350f",
+      "rows": 20000
+    },
+    "held": {
+      "controls": 160000,
+      "exact": {
+        "all": 17256,
+        "area": 20000,
+        "centroid": 17256,
+        "incidence": 20000,
+        "knots": 20000,
+        "plane": 20000,
+        "poles": 20000
+      },
+      "examples": {},
+      "failures": {},
+      "input": "7d6185ce6080e6b6116a30f7e28a59bbe977a26ba1d71a8cc081881b45a00b51",
+      "native": "3891411f4da4976848f879c714df2ddd785e9f2171a00e39d935f83558fe5355",
+      "peaks": {
+        "area": 0.0,
+        "centroid": 1.1102230246251565e-15,
+        "incidence": 0.0,
+        "knots": 0.0,
+        "plane": 0.0,
+        "poles": 0.0
+      },
+      "reference": "d7858de785f1caf7601fdab7a843e89ff38e2a9db25b2fdf874d12abaabaad6f",
+      "rows": 20000
+    },
+    "smlib": {
+      "controls": 2166341,
+      "exact": {
+        "all": 56817,
+        "area": 67722,
+        "centroid": 71030,
+        "incidence": 100000,
+        "knots": 100000,
+        "plane": 100000,
+        "poles": 80573
+      },
+      "examples": {},
+      "failures": {},
+      "input": "d78e161d4ba3119d5dba3cdf956d44d8c99db501bd0130b93f23c23f8a68ccc4",
+      "native": "709220a6435b0641de250af8a22ae2087144bedeb148ae5da7f4709f4221c266",
+      "peaks": {
+        "area": 2.8421709430404007e-13,
+        "centroid": 2.842170943040401e-14,
+        "incidence": 0.0,
+        "knots": 0.0,
+        "plane": 0.0,
+        "poles": 8.881784197001252e-16
+      },
+      "reference": "f9f446060504424cdcf8ce1273d5b0272b672664252554649f8f33b22f05825f",
+      "rows": 100000
+    },
+    "solidcraft": {
+      "controls": 0,
+      "exact": {
+        "all": 1386,
+        "area": 1386,
+        "decisions": 4096,
+        "segments": 4096
+      },
+      "examples": {},
+      "failures": {},
+      "input": "6727e460181f945716d0b80c51ccee46d175e5026c454a5ac139ae095fc10d29",
+      "native": "fd3136148bf0918013c21ed222035ce1f6155c2efe00832b1fa71eaa5e63d944",
+      "peaks": {
+        "area": 2.842170943040401e-14,
+        "decisions": 0.0,
+        "segments": 0.0
+      },
+      "reference": "843a217c4a0c604b09cf5d3920ae756a43020086080f22fa34cae848d6a1236f",
+      "rows": 4096
+    },
+    "tilted": {
+      "controls": 216549,
+      "exact": {
+        "all": 5323,
+        "area": 6711,
+        "centroid": 6348,
+        "incidence": 10000,
+        "knots": 10000,
+        "plane": 10000,
+        "poles": 8056
+      },
+      "examples": {},
+      "failures": {},
+      "input": "6513e6b44e59f6396fe0594ee9e2562d59118b39fef755f0045edc9ac10eed69",
+      "native": "9eb3698e208a37885abc743169cf3eb409371f4563f6a16e688077198d62b3ff",
+      "peaks": {
+        "area": 2.2737367544323206e-13,
+        "centroid": 2.4868995751603507e-14,
+        "incidence": 0.0,
+        "knots": 0.0,
+        "plane": 0.0,
+        "poles": 1.5543122344752192e-15
+      },
+      "reference": "352e5794ae14ec71817fb9a661eaf8719a77ce3728181137343bc391cad701a3",
+      "rows": 10000
+    }
+  },
+  "modes": 2
+}

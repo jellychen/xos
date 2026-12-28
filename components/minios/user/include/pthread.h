@@ -20,6 +20,7 @@ typedef uint32_t pthread_once_t;
 typedef uint64_t pthread_key_t;
 
 #define PTHREAD_ONCE_INIT 0
+#define PTHREAD_NULL ((pthread_t)0)
 
 #define PTHREAD_CREATE_JOINABLE 0
 #define PTHREAD_CREATE_DETACHED 1

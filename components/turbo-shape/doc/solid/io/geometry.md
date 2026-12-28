@@ -46,6 +46,7 @@ STEP bodies and sheets use millimeters. Independent curves and surfaces retain s
 | `ReadStatus` | `FILE_ERROR` | Opening or reading the file failed. |
 | `ReadStatus` | `EMPTY` | No geometry supplied. |
 | `ReadStatus` | `SUCCESS` | All supported data was decoded successfully. |
+| `ReadStatus` | `CANCELLED` | A cooperative stop discarded the entire pending document. |
 | `Geometry` | `ReadStatus status_ = ReadStatus::INVALID` | Whole-file status and detected content format. |
 | `Geometry` | `GeometryFormat format_ = GeometryFormat::AUTO` |  |
 | `Geometry` | `std::vector<Curve> curves_` | Curve and surface sequences in their respective input order. |
@@ -58,16 +59,16 @@ STEP bodies and sheets use millimeters. Independent curves and surfaces retain s
 
 ## 函数索引
 
-- [`Instances`](#h166) · [`MassProperties`](#h175) · [`operator bool`](#h184) · [`TessellateGeometry` 1](#h197) · [`TessellateGeometry` 2](#h207) · [`LoadGeometry`](#h215)
-- [`LoadGeometryFile`](#h225) · [`SaveGeometry` 1](#h236) · [`SaveGeometryFile` 1](#h245) · [`SaveGeometry` 2](#h257) · [`SaveGeometryFile` 2](#h266) · [`Failure`](#cc22)
+- [`Instances`](#h170) · [`MassProperties`](#h179) · [`operator bool`](#h188) · [`TessellateGeometry` 1](#h201) · [`TessellateGeometry` 2](#h211) · [`LoadGeometry`](#h220)
+- [`LoadGeometryFile`](#h230) · [`SaveGeometry` 1](#h241) · [`SaveGeometryFile` 1](#h250) · [`SaveGeometry` 2](#h262) · [`SaveGeometryFile` 2](#h271) · [`Failure`](#cc24)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h166"></a>
+<a id="h170"></a>
 
 ### `XOS::TS::Solid::Geometry::Instances`
 
-头文件接口 · [geometry.h L166](../../../solid/io/geometry.h#L166)
+头文件接口 · [geometry.h L170](../../../solid/io/geometry.h#L170)
 
 ```cpp
 [[nodiscard]] std::vector<PlacedBody> Instances() const;
@@ -82,11 +83,11 @@ Expands the assembly into renderable world placements of the shared bodies.
 decltype(auto) result = copy.Instances();
 ```
 
-<a id="h175"></a>
+<a id="h179"></a>
 
 ### `XOS::TS::Solid::Geometry::MassProperties`
 
-头文件接口 · [geometry.h L175](../../../solid/io/geometry.h#L175)
+头文件接口 · [geometry.h L179](../../../solid/io/geometry.h#L179)
 
 ```cpp
 [[nodiscard]] std::optional<AssemblyMass> MassProperties(std::span<const double> densities = {}) const;
@@ -102,11 +103,11 @@ Measures all placed closed solids. Sheets and display geometry are excluded.
 decltype(auto) result = copy.MassProperties();
 ```
 
-<a id="h184"></a>
+<a id="h188"></a>
 
 ### `XOS::TS::Solid::Geometry::operator bool`
 
-头文件接口 · [geometry.h L184](../../../solid/io/geometry.h#L184)
+头文件接口 · [geometry.h L188](../../../solid/io/geometry.h#L188)
 
 ```cpp
 [[nodiscard]] explicit operator bool() const noexcept;
@@ -121,11 +122,11 @@ Tests whether the entire input was accepted.
 auto converted = self.operator bool();
 ```
 
-<a id="h197"></a>
+<a id="h201"></a>
 
 ### `XOS::TS::Solid::TessellateGeometry`
 
-头文件接口 · [geometry.h L197](../../../solid/io/geometry.h#L197) · [mesh-codec.cc L286](../../../solid/io/mesh-codec.cc#L286)
+头文件接口 · [geometry.h L201](../../../solid/io/geometry.h#L201) · [mesh-codec.cc L286](../../../solid/io/mesh-codec.cc#L286)
 
 ```cpp
 Geometry TessellateGeometry(const Surface& surface, double tolerance = 0.01, bool includeUV = false);
@@ -137,17 +138,17 @@ Creates indexed geometry for export, welding only known seam and pole positions.
 - **参数**　`includeUV` Retain per-corner texture coordinates for OBJ output.
 - **返回**　Independent mesh geometry, or an empty failure result.
 
-**测试调用**　[solid-mesh-io-test.cc L97](../../../../../benchmark/turbo-shape/solid-mesh-io-test.cc#L97)
+**测试调用**　[solid-mesh-io-test.cc L134](../../../../../benchmark/turbo-shape/solid-mesh-io-test.cc#L134)
 
 ```cpp
 TessellateGeometry(Sphere(2.), .01);
 ```
 
-<a id="h207"></a>
+<a id="h211"></a>
 
 ### `XOS::TS::Solid::TessellateGeometry`
 
-头文件接口 · [geometry.h L207](../../../solid/io/geometry.h#L207) · [mesh-codec.cc L297](../../../solid/io/mesh-codec.cc#L297)
+头文件接口 · [geometry.h L211](../../../solid/io/geometry.h#L211) · [mesh-codec.cc L297](../../../solid/io/mesh-codec.cc#L297)
 
 ```cpp
 Geometry TessellateGeometry(const Body& body, double tolerance = 0.01, bool includeUV = false);
@@ -159,23 +160,24 @@ Packs a verified solid as an indexed mesh for exchange.
 - **参数**　`includeUV` Retain independent cap and wall texture coordinates for OBJ output.
 - **返回**　Standalone indexed mesh geometry or a failure.
 
-**测试调用**　[solid-body-test.cc L1115](../../../../../benchmark/turbo-shape/solid-body-test.cc#L1115)
+**测试调用**　[solid-body-test.cc L1160](../../../../../benchmark/turbo-shape/solid-body-test.cc#L1160)
 
 ```cpp
 TessellateGeometry(body);
 ```
 
-<a id="h215"></a>
+<a id="h220"></a>
 
 ### `XOS::TS::Solid::LoadGeometry`
 
-头文件接口 · [geometry.cc L36](../../../solid/io/geometry.cc#L36) · [geometry.h L215](../../../solid/io/geometry.h#L215)
+头文件接口 · [geometry.cc L38](../../../solid/io/geometry.cc#L38) · [geometry.h L220](../../../solid/io/geometry.h#L220)
 
 ```cpp
 Geometry LoadGeometry(std::string_view bytes, GeometryFormat format = GeometryFormat::AUTO);
 ```
 
 Decodes geometry synchronously, with no retained pointers into the input.
+STEP observes the current WorkScope while reading and converting.
 - **参数**　`bytes` Input bytes, up to 64 MiB.
 - **参数**　`format` Optional encoding override.
 - **返回**　Owned geometry or a diagnostic with empty arrays.
@@ -186,11 +188,11 @@ Decodes geometry synchronously, with no retained pointers into the input.
 LoadGeometry(a);
 ```
 
-<a id="h225"></a>
+<a id="h230"></a>
 
 ### `XOS::TS::Solid::LoadGeometryFile`
 
-头文件接口 · [geometry.cc L112](../../../solid/io/geometry.cc#L112) · [geometry.h L225](../../../solid/io/geometry.h#L225)
+头文件接口 · [geometry.cc L114](../../../solid/io/geometry.cc#L114) · [geometry.h L230](../../../solid/io/geometry.h#L230)
 
 ```cpp
 Geometry LoadGeometryFile(const std::filesystem::path& path,
@@ -208,11 +210,11 @@ Reads a bounded-size file and dispatches by content.
 LoadGeometryFile(dxf);
 ```
 
-<a id="h236"></a>
+<a id="h241"></a>
 
 ### `XOS::TS::Solid::SaveGeometry`
 
-头文件接口 · [geometry.cc L146](../../../solid/io/geometry.cc#L146) · [geometry.h L236](../../../solid/io/geometry.h#L236)
+头文件接口 · [geometry.cc L153](../../../solid/io/geometry.cc#L153) · [geometry.h L241](../../../solid/io/geometry.h#L241)
 
 ```cpp
 bool SaveGeometry(const Geometry& data, GeometryFormat format, std::string& output);
@@ -224,17 +226,17 @@ Serializes all supported objects without modifying the buffer on failure.
 - **参数**　`output` Replaced only after the complete document has been encoded.
 - **返回**　False on unsupported geometry, invalid input or a format limit.
 
-**测试调用**　[solid-mesh-io-test.cc L113](../../../../../benchmark/turbo-shape/solid-mesh-io-test.cc#L113)
+**测试调用**　[solid-mesh-io-test.cc L150](../../../../../benchmark/turbo-shape/solid-mesh-io-test.cc#L150)
 
 ```cpp
 SaveGeometry(source, format, bytes);
 ```
 
-<a id="h245"></a>
+<a id="h250"></a>
 
 ### `XOS::TS::Solid::SaveGeometryFile`
 
-头文件接口 · [file-access.cc L96](../../../solid/io/file-access.cc#L96) · [geometry.h L245](../../../solid/io/geometry.h#L245)
+头文件接口 · [file-access.cc L96](../../../solid/io/file-access.cc#L96) · [geometry.h L250](../../../solid/io/geometry.h#L250)
 
 ```cpp
 bool SaveGeometryFile(const Geometry& data,
@@ -254,11 +256,11 @@ Publishes one file by renaming a completed sibling temporary file.
 SaveGeometryFile(a, stp);
 ```
 
-<a id="h257"></a>
+<a id="h262"></a>
 
 ### `XOS::TS::Solid::SaveGeometry`
 
-头文件接口 · [geometry.cc L183](../../../solid/io/geometry.cc#L183) · [geometry.h L257](../../../solid/io/geometry.h#L257)
+头文件接口 · [geometry.cc L190](../../../solid/io/geometry.cc#L190) · [geometry.h L262](../../../solid/io/geometry.h#L262)
 
 ```cpp
 bool SaveGeometry(const Body& body, GeometryFormat format, std::string& output);
@@ -270,17 +272,17 @@ Writes one exact solid without creating a mesh or a temporary document.
 - **参数**　`output` Receives the completed bytes only on success.
 - **返回**　True for an exact supported encoding.
 
-**测试调用**　[solid-patch-test.cc L466](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L466)
+**测试调用**　[solid-partition-test.cc L184](../../../../../benchmark/turbo-shape/solid-partition-test.cc#L184)
 
 ```cpp
-SaveGeometry(body, GeometryFormat::STEP, step);
+SaveGeometry(b, GeometryFormat::STEP, step);
 ```
 
-<a id="h266"></a>
+<a id="h271"></a>
 
 ### `XOS::TS::Solid::SaveGeometryFile`
 
-头文件接口 · [file-access.cc L121](../../../solid/io/file-access.cc#L121) · [geometry.h L266](../../../solid/io/geometry.h#L266)
+头文件接口 · [file-access.cc L121](../../../solid/io/file-access.cc#L121) · [geometry.h L271](../../../solid/io/geometry.h#L271)
 
 ```cpp
 bool SaveGeometryFile(const Body& body,
@@ -300,11 +302,11 @@ Publishes one exact planar body using the same file transaction as documents.
 SaveGeometryFile(plate, path);
 ```
 
-<a id="cc22"></a>
+<a id="cc24"></a>
 
 ### `XOS::TS::Solid::Failure`
 
-文件内部 · [geometry.cc L22](../../../solid/io/geometry.cc#L22)
+文件内部 · [geometry.cc L24](../../../solid/io/geometry.cc#L24)
 
 ```cpp
 Geometry Failure(ReadStatus status, GeometryFormat format);
@@ -315,7 +317,7 @@ Discards all candidate geometry on failure.
 - **参数**　`format` Selected decoder, if known.
 - **返回**　Empty result with status.
 
-**内核调用**　[geometry.cc L38](../../../solid/io/geometry.cc#L38)
+**内核调用**　[geometry.cc L40](../../../solid/io/geometry.cc#L40)
 
 ```cpp
 Failure(ReadStatus::LIMIT, format);

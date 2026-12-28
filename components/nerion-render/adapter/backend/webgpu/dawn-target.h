@@ -7,6 +7,7 @@
 #define NXR_NERION_RENDER_ADAPTER_BACKEND_WEBGPU_DAWN_TARGET_H
 
 #include "dawn-device.h"
+#include "forward-pass.h"
 #include "../../shadow-plan.h"
 #include "../../../core/image.h"
 
@@ -70,9 +71,14 @@ public:
      * @param first Starting vertex.
      * @param count Triangle vertex count.
      * @param ids Albedo, emission, normal and parameter image identities.
+     * @param mode Cached camera blend state.
      * @throws std::out_of_range If a required resource was not registered.
      */
-    void Draw(unsigned first, unsigned count, std::array<std::uintptr_t, 4> ids);
+    void Draw(
+        unsigned                      first,
+        unsigned                      count,
+        std::array<std::uintptr_t, 4> ids,
+        ForwardPass                   mode = ForwardPass::BLEND);
 
     /**
      * @brief Record a caster with a retained pair of alpha mask textures.
@@ -155,12 +161,60 @@ private:
     void DrawShadows(const wgpu::CommandEncoder& encoder);
 
     /**
-     * @brief Device, cached pipeline and creation count.
+     * @brief Fixed render states shared by every shader graph.
      */
-    const DawnContext&   gpu_;
-    const unsigned       samples_;
-    wgpu::RenderPipeline pipeline_;
-    std::uint64_t        builds_{};
+    enum class Pass {
+        /**
+         * @brief Composite premultiplied radiance over the camera backdrop.
+         */
+        BLEND,
+        /**
+         * @brief Replace both color and alpha at opaque holdout depths.
+         */
+        MATTE,
+        /**
+         * @brief Attenuate the destination while preserving alpha.
+         */
+        ABSORPTION,
+        /**
+         * @brief Composite transparent surfaces while retaining the nearest opaque depth.
+         */
+        READ_ONLY,
+        /**
+         * @brief Record a single-sample depth atlas.
+         */
+        SHADOW
+    };
+
+    /**
+     * @brief Build a fixed layout from the shared shader module.
+     * @param pass Color blending or shadow depth operation.
+     * @return Pipeline validated on the selected device.
+     * @throws std::runtime_error On WebGPU validation failure.
+     */
+    [[nodiscard]] wgpu::RenderPipeline CreatePipeline(Pass pass) const;
+
+    /**
+     * @brief Each automatic layout requires its own bind groups.
+     */
+    struct Forward {
+        /**
+         * @brief Fixed pipeline, frame resources and per-image bindings with their last-use epoch.
+         */
+        wgpu::RenderPipeline pipeline_;
+        wgpu::BindGroup      frame_;
+        std::map<std::array<std::uintptr_t, 4>, std::pair<wgpu::BindGroup, std::uint64_t>> groups_;
+    };
+
+    /**
+     * @brief Device, fixed sample count and shader shared by all render states.
+     * @details Cache one layout per camera blend mode. Shadow depth has its own pipeline.
+     */
+    const DawnContext&     gpu_;
+    const unsigned         samples_;
+    wgpu::ShaderModule     shader_;
+    std::array<Forward, 4> forward_;
+    std::uint64_t          builds_{};
 
     /**
      * @brief Fixed depth pipeline, shared uniform rows and per-atlas view.
@@ -199,20 +253,18 @@ private:
     /**
      * @brief Frame bindings and the sampled views that determine their lifetime.
      */
-    wgpu::BindGroup   frame_;
     wgpu::TextureView environment_, sky_;
 
     /**
      * @brief Active images and groups, keyed by pinned texture identities.
      */
-    std::map<std::uintptr_t, DawnImage>                                                images_;
-    std::map<std::array<std::uintptr_t, 4>, std::pair<wgpu::BindGroup, std::uint64_t>> groups_;
+    std::map<std::uintptr_t, DawnImage> images_;
 
     /**
      * @brief Frame ranges in submission order and padded host readback storage.
      */
-    std::vector<std::tuple<unsigned, unsigned, wgpu::BindGroup>> draws_;
-    std::vector<std::byte>                                       padded_;
+    std::vector<std::tuple<unsigned, unsigned, unsigned, wgpu::BindGroup>> draws_;
+    std::vector<std::byte>                                                 padded_;
 };
 
 }

@@ -142,6 +142,7 @@ std::shared_ptr<ElementHost> Window::Open(Application& app, std::string& error) 
     }
     if (pointer_handler_) host->GetWindow()->SetPointerHandler(pointer_handler_);
     if (options_.theme_session_) host->SetThemeSession(options_.theme_session_);
+    if (options_.bindings_) host->SetBindings(options_.bindings_);
     return host;
 }
 

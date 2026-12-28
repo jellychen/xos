@@ -24,13 +24,12 @@ Owns a nondecreasing knot vector. Evaluation continues the end polynomials.
 | `BasisValues` | `std::array<std::array<double, 17>, 5> rows_{}` |  |
 | `Basis` | `unsigned degree_` | 私有　Fixed degree and full knot vector with repeated knots preserved. |
 | `Basis` | `std::vector<double> knots_` | 私有　 |
-| `Solid` | `constexpr std::size_t kMaxKnots = 1u << 18` | Upper bound on a direction's stored knots, including repetitions. |
 
 ## 函数索引
 
-- [`MaxDegree`](#h45) · [`Create`](#h55) · [`Adopt`](#h65) · [`Uniform`](#h73) · [`Degree`](#h79) · [`Count`](#h87)
-- [`Knots`](#h95) · [`Range`](#h103) · [`IsClamped`](#h111) · [`Span`](#h119) · [`Evaluate`](#h129) · [`operator==`](#h136)
-- [`Basis`](#h147) · [`ValidKnots`](#cc34)
+- [`MaxDegree`](#h45) · [`MaxKnots`](#h53) · [`Create`](#h63) · [`Adopt`](#h73) · [`Uniform`](#h81) · [`Degree`](#h87)
+- [`Count`](#h95) · [`Knots`](#h103) · [`Range`](#h111) · [`IsClamped`](#h119) · [`Span`](#h127) · [`Evaluate`](#h137)
+- [`operator==`](#h144) · [`Basis`](#h155) · [`ValidKnots`](#cc29)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -47,17 +46,36 @@ Owns a nondecreasing knot vector. Evaluation continues the end polynomials.
 Reports the degree bound supported by the local evaluators.
 - **返回**　Highest degree accepted by basis construction.
 
-**内核调用**　[record-curve.cc L97](../../../solid/curve/record-curve.cc#L97)
+**测试调用**　[solid-operation-compare.cc L337](../../../../../benchmark/turbo-shape/solid-operation-compare.cc#L337)
 
 ```cpp
 decltype(auto) result = Basis::MaxDegree();
 ```
 
-<a id="h55"></a>
+<a id="h53"></a>
+
+### `XOS::TS::Solid::Basis::MaxKnots`
+
+头文件接口 · [basis.h L53](../../../solid/nurbs/basis.h#L53)
+
+```cpp
+[[nodiscard]] static constexpr std::size_t MaxKnots() noexcept;
+```
+
+Reports the per-axis knot budget, counting all repetitions.
+- **返回**　Maximum number of stored knot values.
+
+**测试调用**　[solid-operation-compare.cc L337](../../../../../benchmark/turbo-shape/solid-operation-compare.cc#L337)
+
+```cpp
+decltype(auto) result = Basis::MaxKnots();
+```
+
+<a id="h63"></a>
 
 ### `XOS::TS::Solid::Basis::Create`
 
-头文件接口 · [basis.cc L72](../../../solid/nurbs/basis.cc#L72) · [basis.h L55](../../../solid/nurbs/basis.h#L55)
+头文件接口 · [basis.cc L67](../../../solid/nurbs/basis.cc#L67) · [basis.h L63](../../../solid/nurbs/basis.h#L63)
 
 ```cpp
 [[nodiscard]] static std::optional<Basis> Create(unsigned degree, std::span<const double> knots);
@@ -68,17 +86,17 @@ Checks the active interval, multiplicities and knot budget before copying.
 - **参数**　`knots` Full sequence including end knots.
 - **返回**　An owned basis or no value on invalid input.
 
-**测试调用**　[solid-patch-test.cc L2265](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2265)
+**测试调用**　[solid-patch-test.cc L2285](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2285)
 
 ```cpp
 decltype(auto) result = Basis::Create(d, k);
 ```
 
-<a id="h65"></a>
+<a id="h73"></a>
 
 ### `XOS::TS::Solid::Basis::Adopt`
 
-头文件接口 · [basis.cc L85](../../../solid/nurbs/basis.cc#L85) · [basis.h L65](../../../solid/nurbs/basis.h#L65)
+头文件接口 · [basis.cc L80](../../../solid/nurbs/basis.cc#L80) · [basis.h L73](../../../solid/nurbs/basis.h#L73)
 
 ```cpp
 [[nodiscard]] static std::optional<Basis> Adopt(unsigned degree, std::vector<double>&& knots);
@@ -95,11 +113,11 @@ Validates and adopts an already owned full knot sequence.
 decltype(auto) result = Basis::Adopt(p, std::move(u));
 ```
 
-<a id="h73"></a>
+<a id="h81"></a>
 
 ### `XOS::TS::Solid::Basis::Uniform`
 
-头文件接口 · [basis.cc L98](../../../solid/nurbs/basis.cc#L98) · [basis.h L73](../../../solid/nurbs/basis.h#L73)
+头文件接口 · [basis.cc L93](../../../solid/nurbs/basis.cc#L93) · [basis.h L81](../../../solid/nurbs/basis.h#L81)
 
 ```cpp
 [[nodiscard]] static std::optional<Basis> Uniform(unsigned degree, std::size_t count = 0);
@@ -116,11 +134,11 @@ Creates a unit-domain clamped basis with uniformly spaced internal knots.
 decltype(auto) result = Basis::Uniform(2);
 ```
 
-<a id="h79"></a>
+<a id="h87"></a>
 
 ### `XOS::TS::Solid::Basis::Degree`
 
-头文件接口 · [basis.h L79](../../../solid/nurbs/basis.h#L79)
+头文件接口 · [basis.h L87](../../../solid/nurbs/basis.h#L87)
 
 ```cpp
 [[nodiscard]] unsigned Degree() const noexcept;
@@ -129,17 +147,17 @@ decltype(auto) result = Basis::Uniform(2);
 Reads the degree shared by all spans.
 - **返回**　Polynomial degree.
 
-**测试调用**　[solid-elevation-compare.cc L383](../../../../../benchmark/turbo-shape/solid-elevation-compare.cc#L383)
+**测试调用**　[solid-capabilities.cc L175](../../../../../benchmark/turbo-shape/solid-capabilities.cc#L175)
 
 ```cpp
-decltype(auto) result = s.Degree();
+decltype(auto) result = a.Degree();
 ```
 
-<a id="h87"></a>
+<a id="h95"></a>
 
 ### `XOS::TS::Solid::Basis::Count`
 
-头文件接口 · [basis.h L87](../../../solid/nurbs/basis.h#L87)
+头文件接口 · [basis.h L95](../../../solid/nurbs/basis.h#L95)
 
 ```cpp
 [[nodiscard]] std::size_t Count() const noexcept;
@@ -148,17 +166,17 @@ decltype(auto) result = s.Degree();
 Reads the control count implied by the knots.
 - **返回**　Number of controls.
 
-**测试调用**　[solid-elevation-compare.cc L387](../../../../../benchmark/turbo-shape/solid-elevation-compare.cc#L387)
+**测试调用**　[solid-capabilities.cc L175](../../../../../benchmark/turbo-shape/solid-capabilities.cc#L175)
 
 ```cpp
-decltype(auto) result = s.Count();
+decltype(auto) result = a.Count();
 ```
 
-<a id="h95"></a>
+<a id="h103"></a>
 
 ### `XOS::TS::Solid::Basis::Knots`
 
-头文件接口 · [basis.h L95](../../../solid/nurbs/basis.h#L95)
+头文件接口 · [basis.h L103](../../../solid/nurbs/basis.h#L103)
 
 ```cpp
 [[nodiscard]] std::span<const double> Knots() const noexcept;
@@ -167,17 +185,17 @@ decltype(auto) result = s.Count();
 Borrows the ordered full knot vector.
 - **返回**　A view valid for the lifetime of this unmodified value.
 
-**测试调用**　[solid-elevation-compare.cc L385](../../../../../benchmark/turbo-shape/solid-elevation-compare.cc#L385)
+**测试调用**　[solid-display-compare.cc L154](../../../../../benchmark/turbo-shape/solid-display-compare.cc#L154)
 
 ```cpp
-decltype(auto) result = s.Knots();
+decltype(auto) result = b.Knots();
 ```
 
-<a id="h103"></a>
+<a id="h111"></a>
 
 ### `XOS::TS::Solid::Basis::Range`
 
-头文件接口 · [basis.h L103](../../../solid/nurbs/basis.h#L103)
+头文件接口 · [basis.h L111](../../../solid/nurbs/basis.h#L111)
 
 ```cpp
 [[nodiscard]] glm::dvec2 Range() const noexcept;
@@ -186,17 +204,17 @@ decltype(auto) result = s.Knots();
 Reads the active interval.
 - **返回**　First and last parameters including both endpoints.
 
-**测试调用**　[solid-io-test.cc L127](../../../../../benchmark/turbo-shape/solid-io-test.cc#L127)
+**测试调用**　[solid-morph-compare.cc L205](../../../../../benchmark/turbo-shape/solid-morph-compare.cc#L205)
 
 ```cpp
-decltype(auto) result = basis[0].Range();
+decltype(auto) result = axis.Range();
 ```
 
-<a id="h111"></a>
+<a id="h119"></a>
 
 ### `XOS::TS::Solid::Basis::IsClamped`
 
-头文件接口 · [basis.cc L120](../../../solid/nurbs/basis.cc#L120) · [basis.h L111](../../../solid/nurbs/basis.h#L111)
+头文件接口 · [basis.cc L115](../../../solid/nurbs/basis.cc#L115) · [basis.h L119](../../../solid/nurbs/basis.h#L119)
 
 ```cpp
 [[nodiscard]] bool IsClamped() const noexcept;
@@ -211,11 +229,11 @@ Checks for interpolating boundaries, ignoring the two inactive exterior knots.
 decltype(auto) result = piece.Space().IsClamped();
 ```
 
-<a id="h119"></a>
+<a id="h127"></a>
 
 ### `XOS::TS::Solid::Basis::Span`
 
-头文件接口 · [basis.cc L130](../../../solid/nurbs/basis.cc#L130) · [basis.h L119](../../../solid/nurbs/basis.h#L119)
+头文件接口 · [basis.cc L125](../../../solid/nurbs/basis.cc#L125) · [basis.h L127](../../../solid/nurbs/basis.h#L127)
 
 ```cpp
 [[nodiscard]] std::size_t Span(double t, bool left = false) const noexcept;
@@ -232,11 +250,11 @@ Selects the N_BasisFindSpan interval, skipping tiny end spans at the domain limi
 decltype(auto) result = knots.Span(0.);
 ```
 
-<a id="h129"></a>
+<a id="h137"></a>
 
 ### `XOS::TS::Solid::Basis::Evaluate`
 
-头文件接口 · [basis.cc L171](../../../solid/nurbs/basis.cc#L171) · [basis.h L129](../../../solid/nurbs/basis.h#L129)
+头文件接口 · [basis.cc L166](../../../solid/nurbs/basis.cc#L166) · [basis.h L137](../../../solid/nurbs/basis.h#L137)
 
 ```cpp
 [[nodiscard]] std::optional<BasisValues> Evaluate(double t,
@@ -256,11 +274,11 @@ Evaluates a local basis and derivatives at a parameter.
 decltype(auto) result = basis.Evaluate(kNaN);
 ```
 
-<a id="h136"></a>
+<a id="h144"></a>
 
 ### `XOS::TS::Solid::Basis::operator==`
 
-头文件接口 · [basis.h L136](../../../solid/nurbs/basis.h#L136)
+头文件接口 · [basis.h L144](../../../solid/nurbs/basis.h#L144)
 
 ```cpp
 [[nodiscard]] bool operator==(const Basis& other) const noexcept = default;
@@ -273,14 +291,14 @@ Compares exact spline spaces before combining homogeneous control nets.
 **按签名构造的调用片段**
 
 ```cpp
-self == other;
+auto result = self == other;
 ```
 
-<a id="h147"></a>
+<a id="h155"></a>
 
 ### `XOS::TS::Solid::Basis::Basis`
 
-私有 · [basis.cc L62](../../../solid/nurbs/basis.cc#L62) · [basis.h L147](../../../solid/nurbs/basis.h#L147)
+私有 · [basis.cc L57](../../../solid/nurbs/basis.cc#L57) · [basis.h L155](../../../solid/nurbs/basis.h#L155)
 
 ```cpp
 Basis(unsigned degree, std::vector<double>&& knots) noexcept;
@@ -290,17 +308,17 @@ Takes ownership of an already validated knot vector.
 - **参数**　`degree` Degree of this space.
 - **参数**　`knots` Expanded knots transferred by the factory.
 
-**内核调用**　[basis.cc L89](../../../solid/nurbs/basis.cc#L89)
+**内核调用**　[basis.cc L84](../../../solid/nurbs/basis.cc#L84)
 
 ```cpp
 auto instance = Basis(degree, std::move(knots));
 ```
 
-<a id="cc34"></a>
+<a id="cc29"></a>
 
 ### `XOS::TS::Solid::ValidKnots`
 
-文件内部 · [basis.cc L34](../../../solid/nurbs/basis.cc#L34)
+文件内部 · [basis.cc L29](../../../solid/nurbs/basis.cc#L29)
 
 ```cpp
 bool ValidKnots(unsigned degree, std::span<const double> knots) noexcept;
@@ -311,7 +329,7 @@ Checks dimensions, range, monotonicity and multiplicity.
 - **参数**　`knots` Full sequence.
 - **返回**　Whether the basis has finite, nonempty support.
 
-**内核调用**　[basis.cc L73](../../../solid/nurbs/basis.cc#L73)
+**内核调用**　[basis.cc L68](../../../solid/nurbs/basis.cc#L68)
 
 ```cpp
 ValidKnots(degree, knots);

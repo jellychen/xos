@@ -32,47 +32,51 @@ glm::dvec3 Relief(const Input& input) noexcept {
          */
         const double limit  = 0.105 * input.radius_;
         const double target = std::copysign(limit, input.strength_);
-        return input.normal_ *
+        return input.vertex_normal_ *
                ((target - input.accumulated_) * std::abs(input.strength_) * input.falloff_);
     }
-    case Tool::CLAY: return Clay(input);
-    case Tool::CLAY_STRIPS:
-        return input.normal_ *
-               (std::max(
-                    0.0,
-                    0.15 * input.radius_ - std::copysign(1.0, input.strength_) * input.height_) *
-                input.strength_);
-    case Tool::CLAY_THUMB: {
-        const double tilt = glm::dot(tangent, input.drag_) / input.radius_;
-        return input.normal_ * ((0.1 * input.radius_ + tilt - input.height_) * input.strength_);
+    case Tool::CLAY:        return Clay(input);
+    case Tool::CLAY_STRIPS: {
+        const double depth =
+            0.15 - std::copysign(1.0, input.strength_) * input.height_ / input.radius_;
+        const double weight = std::max(0.0, depth * (1.0 - depth));
+        return input.normal_ * (weight * input.radius_ * input.strength_);
     }
+    case Tool::CLAY_THUMB: {
+        const auto   along  = input.drag_ - input.normal_ * glm::dot(input.drag_, input.normal_);
+        const double travel = glm::length(along);
+        if (travel <= input.radius_ * 1.e-10) {
+            return glm::dvec3(0.);
+        }
+        const auto normal =
+            input.normal_ * std::cos(input.angle_) - along * (std::sin(input.angle_) / travel);
+        return normal * (-glm::dot(input.offset_, normal) * input.strength_);
+    }
+    case Tool::PLATEAU:
     case Tool::FLATTEN: return Flatten(input);
     case Tool::FILL:
-        return input.height_ <= 0.0 ? -input.normal_ * input.height_ * input.strength_
-                                    : glm::dvec3(0.0);
-    case Tool::SCRAPE:  return Scrape(input);
-    case Tool::PLATEAU:
+    case Tool::SCRAPE:
     case Tool::TRIM:    {
-        Input shifted = input;
-        shifted.height_ += (input.tool_ == Tool::TRIM ? 0.06 : -0.05) * input.radius_;
-        return input.tool_ == Tool::TRIM ? Scrape(shifted) : Fill(shifted);
-    }
-    case Tool::SCRAPE_MULTIPLANE: {
-        /*
-         * The two clipping planes meet along the stroke tangent.
-         */
-        auto across = glm::cross(input.normal_, input.drag_);
-        if (!(glm::length(across) > 0)) {
-            across = glm::cross(
-                input.normal_,
-                std::abs(input.normal_.x) < 0.9 ? glm::dvec3(1, 0, 0) : glm::dvec3(0, 1, 0));
-        }
-        if (!(glm::length(across) > 0)) {
+        const bool below = (input.tool_ == Tool::FILL) == (input.strength_ > 0);
+        if (below != (input.height_ < 0)) {
             return glm::dvec3(0.0);
         }
-        Input side = input;
-        side.height_ += 0.25 * std::abs(glm::dot(tangent, glm::normalize(across)));
-        return Scrape(side);
+        return input.normal_ * (-input.height_ * std::abs(input.strength_));
+    }
+    case Tool::SCRAPE_MULTIPLANE: {
+        const auto across = glm::cross(input.normal_, input.drag_);
+        if (glm::length(across) <= 1.e-10 * input.radius_) {
+            return glm::dvec3(0.0);
+        }
+        const auto   side  = glm::normalize(across);
+        const double x     = glm::dot(side, tangent);
+        const double slope = input.slopes_[x > 0 ? 1 : 0];
+        const double gap   = input.height_ - slope * x;
+        if (gap <= 0.) {
+            return glm::dvec3(0.);
+        }
+        return (input.normal_ - slope * side) *
+               (-gap * std::abs(input.strength_) / (1.0 + slope * slope));
     }
     default: return Transform(input);
     }

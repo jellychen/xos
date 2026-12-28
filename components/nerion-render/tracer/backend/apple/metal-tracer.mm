@@ -9,6 +9,7 @@
 #include "../../trace-exception.h"
 #include "../../trace-ggx.h"
 #include "../../trace-gpu-work.h"
+#include "../../trace-scene-update.h"
 #include <apple/shader/trace-sources.h>
 
 #include <algorithm>
@@ -71,17 +72,27 @@ id<MTLBuffer> NewSharedBuffer(id<MTLDevice> device, std::size_t bytes) {
 }
 
 /**
- * @brief Copy immutable path inputs once into GPU-visible storage.
- * @tparam Value Packed shader record element.
- * @param device Destination adapter.
- * @param values Contiguous input elements.
- * @return Buffer compatible with Metal's storage bindings.
+ * @brief Replace only the changed words after the previous job has fully drained.
+ * @param device Metal device owning shared storage.
+ * @param buffer Previous buffer, nil for initial allocation.
+ * @param data Complete next binding in case the allocation has to grow.
+ * @param write Dirty interval relative to this binding, null for the initial upload.
+ * @return ARC-retained shared buffer valid for the next batch.
+ * @throws TraceException If allocation fails.
  */
-template <class Value, std::size_t Extent>
-id<MTLBuffer> UploadPathInput(id<MTLDevice> device, std::span<const Value, Extent> values) {
-    const auto buffer = NewSharedBuffer(device, values.size_bytes());
-    if (!values.empty()) {
-        std::memcpy(buffer.contents, values.data(), values.size_bytes());
+id<MTLBuffer> UploadPathInput(
+    id<MTLDevice>              device,
+    id<MTLBuffer>              buffer,
+    std::span<const std::byte> data,
+    const TraceStorageWrite*   write) {
+    if (!buffer || buffer.length < data.size()) {
+        buffer = NewSharedBuffer(device, data.size());
+        write  = nullptr;
+    }
+    const auto bytes = write ? write->data_ : data;
+    if (!bytes.empty()) {
+        auto* destination = static_cast<std::byte*>(buffer.contents);
+        std::memcpy(destination + (write ? write->offset_ : 0), bytes.data(), bytes.size());
     }
     return buffer;
 }
@@ -206,6 +217,14 @@ unsigned MetalPathFeatures(const TraceDeviceScene& scene) noexcept {
         flags |= kOneLight;
     }
     for (std::size_t i = 2; i < scene.materials_.size(); i += 5) {
+        /*
+         * Null boundaries always require traversal. Their phase and density
+         * occupy surface slots but must never select a different BSDF pipeline.
+         */
+        if (scene.materials_[i + 1].z == -2.f) {
+            flags &= ~kOpaqueDoubleSided;
+            continue;
+        }
         const auto coverage = scene.materials_[i];
         const auto mode     = static_cast<unsigned>(coverage.z);
         if (coverage.x > 0 || (mode & 3u) != 2u || (mode & 8u)) {
@@ -216,7 +235,8 @@ unsigned MetalPathFeatures(const TraceDeviceScene& scene) noexcept {
             flags &= ~kBaseDielectric;
         }
     }
-    if ((flags & (TraceDeviceScene::rect_light_feature_ | TraceDeviceScene::sky_feature_)) ||
+    if ((flags & (TraceDeviceScene::rect_light_feature_ | TraceDeviceScene::sky_feature_ |
+                  TraceDeviceScene::volume_scatter_feature_)) ||
         scene.view_[6] != glm::vec4{0}) {
         return flags;
     }
@@ -274,6 +294,7 @@ MetalTracePipeline(id<MTLDevice> device, bool native, std::optional<unsigned> pa
                 code += (*pathFeatures & mask) != 0 ? " 1\n" : " 0\n";
             };
             feature("NXR_RENDER_PATH_TRANSMISSION", TraceDeviceScene::transmission_feature_);
+            feature("NXR_RENDER_PATH_VOLUME_SCATTER", TraceDeviceScene::volume_scatter_feature_);
             feature("NXR_RENDER_PATH_ENVIRONMENT", TraceDeviceScene::environment_feature_);
             feature("NXR_RENDER_PATH_SKY", TraceDeviceScene::sky_feature_);
             feature("NXR_RENDER_PATH_RECT_LIGHT", TraceDeviceScene::rect_light_feature_);
@@ -285,6 +306,7 @@ MetalTracePipeline(id<MTLDevice> device, bool native, std::optional<unsigned> pa
             feature("NXR_RENDER_PATH_BINDLESS", kBindless);
             feature("NXR_RENDER_PATH_COLOR_MAP", TraceDeviceScene::color_map_feature_);
             feature("NXR_RENDER_PATH_CLOSURES", TraceDeviceScene::closures_feature_);
+            feature("NXR_RENDER_PATH_OCCLUSION", TraceDeviceScene::occlusion_feature_);
             code += kMetalPathSource;
         }
         const auto source  = [NSString stringWithUTF8String:code.c_str()];
@@ -300,6 +322,15 @@ MetalTracePipeline(id<MTLDevice> device, bool native, std::optional<unsigned> pa
         if (native) {
             if (@available(macOS 11.0, iOS 14.0, tvOS 16.0, visionOS 1.0, *)) {
                 options.languageVersion = MTLLanguageVersion2_3;
+            }
+            /*
+             * A material occlusion query must reject its own triangle before
+             * accepting any blocker. Inline candidate access starts with MSL 2.4.
+             */
+            if (pathFeatures.value_or(0) & TraceDeviceScene::occlusion_feature_) {
+                if (@available(macOS 12.0, iOS 15.0, tvOS 16.0, visionOS 1.0, *)) {
+                    options.languageVersion = MTLLanguageVersion2_4;
+                }
             }
             if (HasHardwareMetalTrace(device)) {
                 if (@available(macOS 14.0, iOS 17.0, tvOS 17.0, visionOS 1.0, *)) {
@@ -370,7 +401,8 @@ public:
         if (!queue_) {
             throw std::runtime_error("Cannot create Metal trace command queue");
         }
-        pipeline_ = MetalTracePipeline(device_, native_, pathFeatures);
+        pipeline_      = MetalTracePipeline(device_, native_, pathFeatures);
+        path_features_ = pathFeatures.value_or(0);
         const TracePrimitive dummy{};
         const auto geometry = empty_ ? std::span<const TracePrimitive>{&dummy, 1} : primitives;
         primitives_         = NewSharedBuffer(device_, geometry.size_bytes());
@@ -430,45 +462,82 @@ public:
     }
 
     /**
-     * @brief Transfer the inputs of the GPU integrator once when opening a render job.
-     * @param scene Packed attributes, material records and lighting.
-     * @param options Frame size, sample seed and dispatch work limit.
+     * @brief Upload a new shading snapshot without touching the triangle hierarchy.
+     * @param scene Captured scene and its immutable texture owners.
+     * @param options Resolution, seed and bounce limit for this frame.
+     * @param changes Optional dirty spans after a successful synchronous frame.
+     * @throws std::runtime_error When a buffer, texture or specialized pipeline is unavailable.
      */
-    void UploadPathScene(const TraceDeviceScene& scene, const TraceOptions& options) {
+    void UploadPathScene(
+        const TraceDeviceScene& scene,
+        const TraceOptions&     options,
+        const TraceSceneUpdate* changes = nullptr) {
         /*
-         * Upload both parts of PathView without a second host copy of the immutable grids.
+         * Lighting and alpha classifications can change without a change to
+         * geometry or the common material schema. Re-evaluate Metal's additional
+         * specializations before dispatching a newly published graph.
          */
-        const auto camera = std::as_bytes(std::span{scene.view_});
-        const auto energy = std::as_bytes(TraceGgxEnergy());
-        view_             = NewSharedBuffer(device_, camera.size() + energy.size());
-        auto* data        = static_cast<std::byte*>(view_.contents);
-        std::memcpy(data, camera.data(), camera.size());
-        std::memcpy(data + camera.size(), energy.data(), energy.size());
-        if (@available(macOS 13.0, iOS 16.0, tvOS 16.0, visionOS 1.0, *)) {
-            if (!scene.images_.empty()) {
-                /*
-                 * Tier 2 argument buffers store one native resource ID per image.
-                 */
-                image_table_ =
-                    NewSharedBuffer(device_, scene.images_.size() * sizeof(MTLResourceID));
-                auto* ids = static_cast<MTLResourceID*>(image_table_.contents);
-                images_.reserve(scene.images_.size());
-                for (const auto& source : scene.images_) {
-                    const auto image = UploadPathImage(device_, source.get());
-                    images_.push_back(image);
-                    *ids++ = image.gpuResourceID;
-                }
+        if (changes) {
+            const auto features = MetalPathFeatures(scene);
+            if (features != path_features_) {
+                pipeline_      = MetalTracePipeline(device_, native_, features);
+                path_features_ = features;
             }
         }
-        film_            = UploadPathInput(device_, scene.film_.Data());
-        vertices_        = UploadPathInput(device_, std::span{scene.vertices_});
-        faces_           = UploadPathInput(device_, std::span{scene.faces_});
-        materials_       = UploadPathInput(device_, std::span{scene.materials_});
-        lighting_        = UploadPathInput(device_, std::span{scene.lighting_});
-        environment_cdf_ = UploadPathInput(device_, std::span{scene.environment_cdf_});
-        environment_     = UploadPathImage(device_, scene.environment_.get());
-        sky_             = scene.sky_ == scene.environment_ ? environment_
-                                                            : UploadPathImage(device_, scene.sky_.get());
+
+        /*
+         * The immutable energy grid follows the camera in the same allocation.
+         * Keep it intact across projection, film and background changes.
+         */
+        const auto camera = std::as_bytes(std::span{scene.view_});
+        if (!changes) {
+            const auto energy = std::as_bytes(TraceGgxEnergy());
+            view_             = NewSharedBuffer(device_, camera.size() + energy.size());
+            std::memcpy(
+                static_cast<std::byte*>(view_.contents) + camera.size(),
+                energy.data(),
+                energy.size());
+        }
+        view_ = UploadPathInput(device_, view_, camera, changes ? &changes->view_ : nullptr);
+        if (@available(macOS 13.0, iOS 16.0, tvOS 16.0, visionOS 1.0, *)) {
+            if (!changes || changes->images_) {
+                UpdatePathImages(scene, changes);
+            }
+        }
+        film_ = UploadPathInput(
+            device_, film_, std::as_bytes(scene.film_.Data()), changes ? &changes->film_ : nullptr);
+        vertices_ = UploadPathInput(
+            device_,
+            vertices_,
+            std::as_bytes(std::span{scene.vertices_}),
+            changes ? &changes->vertices_ : nullptr);
+        faces_ = UploadPathInput(
+            device_,
+            faces_,
+            std::as_bytes(std::span{scene.faces_}),
+            changes ? &changes->faces_ : nullptr);
+        materials_ = UploadPathInput(
+            device_,
+            materials_,
+            std::as_bytes(std::span{scene.materials_}),
+            changes ? &changes->materials_ : nullptr);
+        lighting_ = UploadPathInput(
+            device_,
+            lighting_,
+            std::as_bytes(std::span{scene.lighting_}),
+            changes ? &changes->lighting_ : nullptr);
+        environment_cdf_ = UploadPathInput(
+            device_,
+            environment_cdf_,
+            std::as_bytes(scene.EnvironmentCdf()),
+            changes ? &changes->cdf_ : nullptr);
+        if (!changes || changes->environment_) {
+            environment_ = UploadPathImage(device_, scene.environment_.get());
+        }
+        if (!changes || changes->sky_ || changes->environment_) {
+            sky_ = scene.sky_ == scene.environment_ ? environment_
+                                                    : UploadPathImage(device_, scene.sky_.get());
+        }
         frame_ = {options.size_.width_, options.size_.height_, options.seed_, options.max_bounces_};
         light_count_ = scene.light_count_;
     }
@@ -698,6 +767,44 @@ private:
     }
 
     /**
+     * @brief Keep resident textures in unchanged argument slots and replace new owners.
+     * @param scene New image table in shader slot order.
+     * @param changes Previous owners or null during initialization.
+     * @throws TraceException If a required texture or indirection buffer cannot be allocated.
+     */
+    void UpdatePathImages(const TraceDeviceScene& scene, const TraceSceneUpdate* changes)
+        API_AVAILABLE(macos(13.0), ios(16.0), tvos(16.0), visionos(1.0)) {
+        if (scene.images_.empty()) {
+            image_table_ = nil;
+            images_.clear();
+            return;
+        }
+
+        /*
+         * No previous submissions remain in flight. The ARC vector owns every
+         * indirect texture referenced by the new argument table.
+         */
+        const auto bytes = scene.images_.size() * sizeof(MTLResourceID);
+        if (image_table_.length < bytes) {
+            image_table_ = NewSharedBuffer(device_, bytes);
+        }
+        auto* ids = static_cast<MTLResourceID*>(image_table_.contents);
+        images_.resize(scene.images_.size());
+        for (std::size_t i = 0; i < scene.images_.size(); ++i) {
+            if (!changes || i >= changes->previous_.images_.size() ||
+                scene.images_[i] != changes->previous_.images_[i]) {
+                images_[i] = UploadPathImage(device_, scene.images_[i].get());
+            }
+            ids[i] = static_cast<id<MTLTexture>>(images_[i]).gpuResourceID;
+        }
+    }
+
+    /**
+     * @brief Specialization bits of the currently bound path pipeline.
+     */
+    unsigned path_features_{};
+
+    /**
      * @brief ARC-retained device and queue, pipeline and optional native acceleration structure.
      */
     id<MTLDevice>                device_;
@@ -788,16 +895,25 @@ TraceTileRenderer MakeMetalPathTracer(
         auto renderer = std::make_shared<MetalTraceDevice>(
             primitives, nodes, native, deviceIndex, MetalPathFeatures(packed));
         renderer->UploadPathScene(packed, options);
-        return [renderer = std::move(renderer)](
-                   std::size_t      pixel,
-                   PixelSize        extent,
-                   unsigned         first,
-                   unsigned         end,
-                   std::span<Color> sums,
-                   TraceGpuWork&    work,
-                   TraceStopToken   token) {
-            renderer->IntegrateTile(pixel, extent, first, end, sums, work, token);
-        };
+        return {
+            .dispatch_ =
+                [renderer](
+                    std::size_t      pixel,
+                    PixelSize        extent,
+                    unsigned         first,
+                    unsigned         end,
+                    std::span<Color> sums,
+                    TraceGpuWork&    work,
+                    TraceStopToken   token) {
+                    renderer->IntegrateTile(pixel, extent, first, end, sums, work, token);
+                },
+            .update_ =
+                [renderer](const TraceSceneUpdate& changes) {
+                    @autoreleasepool {
+                        renderer->UploadPathScene(changes.scene_, changes.options_, &changes);
+                    }
+                    return true;
+                }};
     }
 }
 

@@ -8,6 +8,7 @@
 
 #include "publication.h"
 #include "depth.h"
+#include "inspect.h"
 #include "lambert.h"
 #include "matcap.h"
 #include "normal.h"
@@ -145,6 +146,21 @@ public:
      * @param value Source normal material.
      */
     MeshMaterial(const MeshNormalMaterial& value) : MeshMaterial(MeshNormalMaterial{value}) {
+    }
+
+    /**
+     * @brief Move a solid viewport material into a mesh or scene override.
+     * @param value Studio settings and texture bindings to transfer.
+     */
+    MeshMaterial(MeshInspectMaterial&& value)
+        : MeshBasicMaterial(std::move(value)), shading_(std::move(value)) {
+    }
+
+    /**
+     * @brief Copy an editor material while preserving the caller's texture handles.
+     * @param value Source studio surface.
+     */
+    MeshMaterial(const MeshInspectMaterial& value) : MeshMaterial(MeshInspectMaterial{value}) {
     }
 
     /**
@@ -334,6 +350,9 @@ public:
         if (const auto* matcap = Matcap()) {
             return matcap->alpha_map_;
         }
+        if (const auto* inspect = Inspect()) {
+            return inspect->alpha_map_;
+        }
         if (const auto* depth = Depth()) {
             return depth->alpha_map_;
         }
@@ -429,6 +448,30 @@ public:
     }
 
     /**
+     * @brief Read the current solid viewport settings.
+     * @return Borrowed parameters or null for another shading model.
+     */
+    [[nodiscard]] const MeshInspectParameters* Inspect() const noexcept {
+        return std::get_if<MeshInspectParameters>(&shading_);
+    }
+
+    /**
+     * @brief Edit studio response between frames without changing the pipeline.
+     * @return Writable parameters or null for another shading model.
+     */
+    [[nodiscard]] MeshInspectParameters* Inspect() noexcept {
+        return std::get_if<MeshInspectParameters>(&shading_);
+    }
+
+    /**
+     * @brief Check for forward shading driven by the camera instead of scene lighting.
+     * @return True for Matcap and Inspect, which share the same raster and coverage state.
+     */
+    [[nodiscard]] bool ViewShaded() const noexcept {
+        return Matcap() || Inspect();
+    }
+
+    /**
      * @brief Borrow normal and displacement settings independent of the selected surface model.
      * @return Borrowed settings, or null for a basic material.
      */
@@ -444,6 +487,9 @@ public:
         }
         if (const auto* matcap = Matcap()) {
             return &matcap->Surface();
+        }
+        if (const auto* inspect = Inspect()) {
+            return &inspect->Surface();
         }
         if (const auto* shadow = Shadow()) {
             return &shadow->Surface();
@@ -669,7 +715,8 @@ private:
         MeshToonParameters,
         ShadowParameters,
         MeshDepthParameters,
-        SpriteParameters> shading_;
+        SpriteParameters,
+        MeshInspectParameters> shading_;
 };
 
 }  // namespace XOS::Nerion

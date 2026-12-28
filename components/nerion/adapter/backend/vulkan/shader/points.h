@@ -126,6 +126,13 @@ void main() {
         discard;
     }
     vec4 result = color;
+    if ((int(pointUvY.w) & 64) != 0) {
+        vec2 center = (0.5 + vec2(0.5, -0.5) * pointCenter.xy / pointCenter.w) / pointRaster.xy;
+        float scale = pointRaster.z > 0.0 ? pointRaster.z / pointCenter.w : 1.0;
+        float radius = 0.5 * max(1.0, pointRaster.w * scale);
+        float inside = radius - length(gl_FragCoord.xy - center);
+        result.a *= clamp(inside / min(0.8, radius * 0.25), 0.0, 1.0);
+    }
     #ifdef NXR_POINT_MAPS
     // PointCoord is top-down, like the coordinates interpolated by the quad path.
     vec2 localUv = (int(pointUvY.w) & 32) != 0 ? gl_PointCoord : spriteUv;

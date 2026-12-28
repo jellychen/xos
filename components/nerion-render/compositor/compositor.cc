@@ -454,8 +454,22 @@ const Frame& Compositor::Build(
     bool                        standalone,
     bool                        bottomUpReadback) {
     Begin(size, pixelRatio, output.RequiresHdr(), previewEffects);
-    update_                 = update;
-    clear_color_            = clearColor;
+    update_      = update;
+    clear_color_ = clearColor;
+    /*
+     * A standalone scene with its own opaque background already renders
+     * the complete backdrop. Blending that result over the renderer clear
+     * would fill the holes left by a holdout. Retained View trees still
+     * composite their mattes over the parent, as do translucent backgrounds.
+     */
+    if (standalone && update) {
+        if (const auto* scene = dynamic_cast<const SceneView*>(&root)) {
+            const auto background = scene->GetScene().BackgroundColor();
+            if (background && background->a_ == 1.f) {
+                clearColor = transparent;
+            }
+        }
+    }
     unsigned   target       = 0;
     const auto marker       = std::ranges::find(effects, PostEffect::OUTPUT, &PostEffect::kind_);
     const bool hasMarker    = marker != effects.end();

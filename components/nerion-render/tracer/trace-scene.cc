@@ -30,10 +30,30 @@ namespace XOS::Nerion::Detail {
 TraceScene
 CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& options) {
     try {
-        auto            capture = CaptureScene(scene, camera, options.size_, CaptureShading::PATH);
+        auto capture = CaptureScene(scene, camera, options.size_, CaptureShading::PATH);
+        /*
+         * Invert the actual raster transform in float precision. Folding
+         * the two reciprocals into span / pixels changes which triangle
+         * owns a sample on a shared diagonal at some image heights.
+         */
+        const auto spacing = [&](float span, unsigned pixels) {
+            if (!capture.orthographic_) {
+                return span / float(pixels);
+            }
+            const float scale = float(pixels) * (1.f / span);
+            return 1.f / scale;
+        };
         const glm::vec2 step{
-            (capture.bounds_[1] - capture.bounds_[0]) / options.size_.width_,
-            (capture.bounds_[3] - capture.bounds_[2]) / options.size_.height_};
+            spacing(capture.bounds_[1] - capture.bounds_[0], options.size_.width_),
+            spacing(capture.bounds_[3] - capture.bounds_[2], options.size_.height_)};
+        /*
+         * A final direction may enter a different, emitting box. Freeze the
+         * source flag with the material snapshot even when geometry is reused.
+         */
+        const bool volumeEmission = std::ranges::any_of(capture.draws_, [](const auto& draw) {
+            const auto* surface = draw.Material().Standard();
+            return surface && surface->volume_only_ && surface->volume_emission_ != glm::vec3{};
+        });
         return {
             std::move(capture),
             options.filter_glossy_,
@@ -43,7 +63,10 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
             {},
             {},
             scene.environment_ ? scene.environment_->UniformRadiance() : std::nullopt,
-            step};
+            step,
+            {},
+            volumeEmission,
+            {}};
     } catch (const MissingRadianceAtlas& error) {
         throw TraceException{TraceError::INTEGRATION_UNAVAILABLE, error.what()};
     }
@@ -53,14 +76,28 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
  * @brief Generate traversal geometry, including connectivity inputs used only at ray hits.
  * @param scene Job-owned capture and output streams.
  * @param stop Cancellation token polled during mesh expansion and topology analysis.
+ * @param precision Normal encoding for transport or unquantized scene exchange.
  * @throws std::runtime_error If deformation cannot be resolved.
  * @throws std::length_error For unrepresentable triangle or vertex indices.
  */
-void PrepareTraceGeometry(TraceScene& scene, TraceStopToken stop) {
+void PrepareTraceGeometry(TraceScene& scene, TraceStopToken stop, CapturedNormal precision) {
     if (stop.stop_requested()) {
         return;
     }
     scene.film_.Prepare(scene.samples_, scene.lens_.x > 0);
+    /*
+     * A distant light parallel to a coordinate plane can retrace a whole
+     * row of orthographic samples along an exact slab boundary. Other
+     * configurations need neither the bounds reduction nor a device table.
+     */
+    const auto punctual = static_cast<unsigned>(scene.lighting_.camera_.w);
+    for (unsigned i = 0; scene.orthographic_ && i < punctual; ++i) {
+        const auto light = scene.lighting_.lights_[i];
+        if (light.w < 0 && (light.x == 0 || light.y == 0 || light.z == 0)) {
+            scene.shadow_bounds_.resize(scene.draws_.size());
+            break;
+        }
+    }
     /*
      * Reuse the vertex scratch across objects. The cancellation callback is borrowed
      * only during expansion and never stored in the scene.
@@ -101,6 +138,7 @@ void PrepareTraceGeometry(TraceScene& scene, TraceStopToken stop) {
                               const auto* parameters = leaf.material_.Standard();
                               return parameters && TraceAnisotropy(*parameters) > 0;
                           })));
+        const auto first = scene.primitives_.size();
         AppendCapturedMesh(
             scene,
             index,
@@ -108,7 +146,25 @@ void PrepareTraceGeometry(TraceScene& scene, TraceStopToken stop) {
             positions,
             generated ? CapturedTangent::NORMAL : CapturedTangent::NONE,
             false,
+            precision,
             cancelled);
+        if (!scene.shadow_bounds_.empty() && first < scene.primitives_.size()) {
+            /*
+             * Reduce only triangles in this draw range, after deformation.
+             * Unused vertices must not extend a silhouette into a neighbor.
+             */
+            auto& [lower, upper] = scene.shadow_bounds_[index];
+            lower = upper = glm::vec3{scene.primitives_[first].positions_.front()};
+            for (auto i = first; i < scene.primitives_.size(); ++i) {
+                if ((i & 4095u) == 0 && stop.stop_requested()) {
+                    return;
+                }
+                for (const auto& point : scene.primitives_[i].positions_) {
+                    lower = glm::min(lower, glm::vec3{point});
+                    upper = glm::max(upper, glm::vec3{point});
+                }
+            }
+        }
     }
 }
 

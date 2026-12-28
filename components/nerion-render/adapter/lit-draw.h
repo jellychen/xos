@@ -243,7 +243,8 @@ struct LitDraw {
             const float ior =
                 legacyIor
                     ? 1e6f
-                    : std::max(IsRefraction(standard->microfacet_) ? 1.e-5f : 1.0f, standard->ior_);
+                    : std::max(
+                          IsOpticalBoundary(standard->microfacet_) ? 1.e-5f : 1.0f, standard->ior_);
             const float amplitude = legacyIor ? 1.0f : 1.0f - 2.0f / (ior + 1.0f);
 
             /*
@@ -319,14 +320,16 @@ struct LitDraw {
             }
             if (draw.Material().Transmissive()) {
                 scales_transmission_ = true;
-                // Thickness is measured before node scaling, absorption after it.
-                const float distance = standard->attenuation_distance_;
-                const auto  color    = standard->attenuation_color_;
-                parameters_[6]       = {
+                /*
+                 * A negative reciprocal identifies a preintegrated graph
+                 * transmittance. Physical materials retain distance scaling.
+                 */
+                const auto color = standard->attenuation_color_;
+                parameters_[6]   = {
                     standard->transmission_,
                     std::max(0.0f, standard->thickness_),
                     ior,
-                    distance > 0 ? 1.0f / distance : 0};
+                    standard->ForwardAttenuation()};
                 parameters_[7] = {color.r_, color.g_, color.b_, parameters_[7].w};
                 // Split the F-to-C separation equally around the green reference index.
                 // The legacy zero-IOR limit keeps a single ray along the normal.

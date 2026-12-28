@@ -38,7 +38,7 @@ enum class RepairStrategy {
  */
 struct Pipeline {
     /**
-     * @brief Allow incidence cleanup, winding correction, short-edge collapse and fan splitting.
+     * @brief Allow incidence edits including winding, fan splitting and corner removal.
      */
     bool repair_manifold_ = true;
 
@@ -62,6 +62,13 @@ struct Pipeline {
      * This can remove valid parts and cavities. Leave disabled to preserve separate shells.
      */
     bool keep_largest_component_ = false;
+
+    /**
+     * @brief Allow local removal of degenerate edges, collapsed rings and supported slivers.
+     * @details Disabling this stage rejects a degenerate input before conversion. Incidence
+     * edits also require repair_manifold_. Final verification always checks degeneracy.
+     */
+    bool repair_degeneracies_ = true;
 
     /**
      * @brief Runs enabled stages in dependency order. An unmet prerequisite stops the run.

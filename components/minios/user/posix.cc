@@ -136,6 +136,11 @@ extern "C" int sched_yield() noexcept {
  */
 extern "C" long sysconf(int name) noexcept {
     switch (name) {
+#if MINIOS_MODULE_identity
+    case _SC_HOST_NAME_MAX: return HOST_NAME_MAX;
+#else
+    case _SC_HOST_NAME_MAX: return -1;
+#endif
 #if MINIOS_MODULE_mqueue
     case _SC_MQ_PRIO_MAX: return MQ_PRIO_MAX;
     case _SC_MQ_OPEN_MAX:
@@ -286,6 +291,12 @@ extern "C" void MiniOSPopCleanup(int execute) noexcept {
 }
 
 extern "C" void MiniOSReleaseThreadKeys() noexcept __attribute__((weak));
+#if MINIOS_MODULE_c_threads
+/**
+ * @brief Present only when a program uses compiler-provided thread-local variables.
+ */
+extern "C" void MiniOSReleaseStaticTls() noexcept __attribute__((weak));
+#endif
 extern "C" void MiniOSReleaseDynamicTls() noexcept __attribute__((weak));
 
 /**
@@ -299,6 +310,11 @@ extern "C" [[noreturn]] void pthread_exit(void* result) noexcept {
     if (MiniOSReleaseThreadKeys) {
         MiniOSReleaseThreadKeys();
     }
+#if MINIOS_MODULE_c_threads
+    if (MiniOSReleaseStaticTls) {
+        MiniOSReleaseStaticTls();
+    }
+#endif
     if (MiniOSReleaseDynamicTls) {
         MiniOSReleaseDynamicTls();
     }

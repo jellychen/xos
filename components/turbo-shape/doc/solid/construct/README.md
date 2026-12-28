@@ -10,8 +10,8 @@
 
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
-| [ball](ball.md) | `Arc`、`Placed`、`Frame`、`Pole` | 8 |
-| [cap-triangulation](cap-triangulation.md) | `Arc`、`PlanarFill` | 17 |
+| [ball](ball.md) | `BallChart` | 8 |
+| [cap-triangulation](cap-triangulation.md) | `Arc`、`PlanarFill` | 19 |
 | [cylinder](cylinder.md) | `MakeRoundBody` | 1 |
 | [extrude](extrude.md) | `Extrude`、`TaperedExtrude`、`Cartesian`、`RoundProfile` | 8 |
 | [helix](helix.md) | `Helix`、`Station`、`Frame`、`Piece` | 13 |
@@ -23,7 +23,8 @@
 | [patch](patch.md) | `Sphere`、`Torus`、`CylinderSide`、`ConeSide` | 12 |
 | [path-station](path-station.md) | `PathStation` | 5 |
 | [planar-predicates](planar-predicates.md) | `Expansion` | 12 |
-| [planar-sheet](planar-sheet.md) | `PlanarSheet` | 12 |
+| [planar-sheet](planar-sheet.md) | `PlanarSheet` | 14 |
+| [plane-drop](plane-drop.md) | `DropPoint` | 3 |
 | [plane-loops](plane-loops.md) | `PlaneLoops` | 4 |
 | [point-path](point-path.md) | `PointPiece` | 3 |
 | [point-sweep](point-sweep.md) | `RailFit`、`SweepOptions` | 10 |
@@ -35,9 +36,11 @@
 | [rotational-sweep](rotational-sweep.md) | `Sweep` | 14 |
 | [section](section.md) | `Section` | 10 |
 | [sheet-boundary](sheet-boundary.md) | `SheetPoint`、`SheetBoundary` | 2 |
-| [skin](skin.md) | `FitSkin`、`Parameterize`、`Solve` | 3 |
+| [skin-net](skin-net.md) | `Profile` | 2 |
+| [skin](skin.md) | `PrepareSkinRow`、`RefineSkinRow`、`FitSkin`、`Parameterize` | 4 |
 | [slide-planes](slide-planes.md) | `Envelope`、`AcrossSketch`、`UnionPrisms` | 3 |
 | [solid-motion](solid-motion.md) | `SolidMotion` | 5 |
+| [sweep-order](sweep-order.md) | `SweepOrder`、`Wall` | 9 |
 | [sweep](sweep.md) | `SweepFrame`、`Motion` | 10 |
 | [trim-trace](trim-trace.md) | `Step` | 3 |
 | [turn-prism](turn-prism.md) | `Orbit` | 3 |

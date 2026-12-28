@@ -64,6 +64,55 @@ struct Arc final {
 using Cycle = std::vector<std::uint32_t>;
 
 /**
+ * @brief Prove that replacing a disk keeps exactly one fan at each affected vertex.
+ * Each boundary vertex must contribute one open chain between its original sides.
+ * Each new interior vertex must contribute one cycle. Walk the planned corners
+ * before allocating any halfedges, including for bridges added to closed cuts.
+ */
+bool DiskFans(const Mesh& mesh, const std::vector<Vertex>& nodes, std::size_t rim,
+              const std::vector<Arc>& arcs, const std::vector<Cycle>& cycles) {
+    const auto end = arcs.size();
+    std::vector<std::size_t> turn(end, end), first(nodes.size(), end), stamp(nodes.size());
+    std::vector<bool> used(end);
+    for (std::size_t i = 0; i < rim; ++i) {
+        const auto v = arcs[i].from_;
+        if (first[v] != end) return false;
+        first[v] = i;
+    }
+    for (std::size_t i = 0; i < cycles.size(); ++i) {
+        const auto& ring = cycles[i];
+        if (ring.size() < 3) return false;
+        auto incoming = ring.back();
+        for (const auto side : ring) {
+            const auto v = arcs[side].from_;
+            if (used[side] || arcs[incoming].to_ != v || stamp[v] == i + 1) return false;
+            used[side] = true;
+            stamp[v] = i + 1;
+            if (first[v] == end) {
+                if (!mesh.IsIsolated(nodes[v])) return false;
+                first[v] = side;
+            }
+            // Active cuts are appended in consecutive forward/reverse pairs after the rim.
+            if (incoming >= rim) turn[side] = rim + ((incoming - rim) ^ 1U);
+            incoming = side;
+        }
+    }
+    std::size_t count = 0;
+    for (const auto start : first) {
+        if (start == end) continue;
+        auto side = start;
+        do {
+            if (!used[side]) return false;
+            used[side] = false;
+            ++count;
+            side = turn[side];
+        } while (side != end && side != start);
+        if ((start < rim) != (side == end)) return false;
+    }
+    return count == end;
+}
+
+/**
  * @brief Converts the input to vector.
  * @param point Point in model coordinates.
  * @return Vector.
@@ -687,17 +736,12 @@ bool Detail::StageNet(Mesh* mesh, Face face, std::span<const FaceEdgeNetEdge> ed
         cycles.push_back(std::move(right));
     }
 
-    std::vector<std::uint8_t> cutUses(cuts.size(), 0U);
-    for (const Cycle& cycle : cycles) {
-        for (const std::uint32_t arc : cycle) {
-            if (arcs[arc].cut_ != std::numeric_limits<std::size_t>::max()) {
-                ++cutUses[arcs[arc].cut_];
-            }
-        }
+    if (!DiskFans(*mesh, nodes, boundary.size(), arcs, cycles)) {
+        return false;
     }
-
-    for (std::size_t index = 0U; index < cuts.size(); ++index) {
-        if (active[index] != 0U && cutUses[index] != 2U) {
+    for (std::size_t i = 0; i < cuts.size(); ++i) {
+        const auto [a, b] = cuts[i];
+        if (active[i] && mesh->FindEdge(nodes[a], nodes[b]).IsValid()) {
             return false;
         }
     }

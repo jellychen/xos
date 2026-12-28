@@ -13,19 +13,67 @@
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
 | `Detail` | `using Control = glm::dvec4` |  |
-| `Detail` | `using Band = std::array<double, 7>` |  |
 
 ## 函数索引
 
-- [`FitSkin`](#h24) · [`Parameterize`](#cc27) · [`Solve`](#cc71)
+- [`PrepareSkinRow`](#h22) · [`RefineSkinRow`](#h33) · [`FitSkin`](#h48) · [`Parameterize`](#cc58)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h24"></a>
+<a id="h22"></a>
+
+### `XOS::TS::Solid::Detail::PrepareSkinRow`
+
+实现细节 · [skin.cc L30](../../../solid/construct/skin.cc#L30) · [skin.h L22](../../../solid/construct/skin.h#L22)
+
+```cpp
+bool PrepareSkinRow(std::span<glm::dvec4> row, bool& rational);
+```
+
+Converts a nearly constant weight row to polynomial controls before fitting.
+- **参数**　`row` One nonempty positive-weight section in homogeneous coordinates.
+- **参数**　`rational` Set on encountering nonconstant weights.
+- **返回**　False for invalid coordinates or weights outside the rational fit interval.
+
+**内核调用**　[skin.cc L125](../../../solid/construct/skin.cc#L125)
+
+```cpp
+PrepareSkinRow(row, rational);
+```
+
+<a id="h33"></a>
+
+### `XOS::TS::Solid::Detail::RefineSkinRow`
+
+实现细节 · [skin-net.cc L150](../../../solid/construct/skin-net.cc#L150) · [skin.h L33](../../../solid/construct/skin.h#L33)
+
+```cpp
+bool RefineSkinRow(std::span<const glm::dvec4> poles,
+    std::span<const double> old,
+    std::span<const double> add,
+    const Basis& basis,
+    std::span<glm::dvec4> out);
+```
+
+Inserts all missing knots right to left, directly into one skin row.
+- **参数**　`poles` Source controls in projective coordinates.
+- **参数**　`old` Source knots after domain alignment.
+- **参数**　`add` Sorted interior knots missing from the source.
+- **参数**　`basis` Clamped target basis obtained by merging old and add.
+- **参数**　`out` Destination row with one slot per target control.
+- **返回**　False for incompatible dimensions, weights or a collapsed denominator.
+
+**内核调用**　[variable-band.cc L138](../../../solid/blend/variable-band.cc#L138)
+
+```cpp
+RefineSkinRow(curve.Controls(), source, scratch, target, out);
+```
+
+<a id="h48"></a>
 
 ### `XOS::TS::Solid::Detail::FitSkin`
 
-实现细节 · [skin.cc L125](../../../solid/construct/skin.cc#L125) · [skin.h L24](../../../solid/construct/skin.h#L24)
+实现细节 · [skin.cc L112](../../../solid/construct/skin.cc#L112) · [skin.h L48](../../../solid/construct/skin.h#L48)
 
 ```cpp
 std::optional<Basis> FitSkin(std::span<glm::dvec4> rows,
@@ -41,17 +89,17 @@ Fits the section direction of a skin using averaged column chord parameters.
 - **参数**　`parameters` Strictly increasing parameters from zero to one, empty for chord lengths.
 - **返回**　Interpolating basis or no value when the row system cannot be certified.
 
-**内核调用**　[loft.cc L185](../../../solid/construct/loft.cc#L185)
+**内核调用**　[skin-net.cc L286](../../../solid/construct/skin-net.cc#L286)
 
 ```cpp
-Detail::FitSkin(grid, count, degree, parameters);
+Detail::FitSkin(grid, unsigned(n), degree);
 ```
 
-<a id="cc27"></a>
+<a id="cc58"></a>
 
 ### `XOS::TS::Solid::Detail::Parameterize`
 
-文件内部 · [skin.cc L27](../../../solid/construct/skin.cc#L27)
+文件内部 · [skin.cc L58](../../../solid/construct/skin.cc#L58)
 
 ```cpp
 bool Parameterize(std::span<const Control> rows, std::span<double> t);
@@ -62,31 +110,8 @@ Averages normalized cumulative distances across all moving columns.
 - **参数**　`t` Receives strictly increasing parameters in the unit interval.
 - **返回**　False for identical or unresolved neighbouring sections.
 
-**内核调用**　[skin.cc L151](../../../solid/construct/skin.cc#L151)
+**内核调用**　[skin.cc L150](../../../solid/construct/skin.cc#L150)
 
 ```cpp
 Parameterize(rows, chords);
-```
-
-<a id="cc71"></a>
-
-### `XOS::TS::Solid::Detail::Solve`
-
-文件内部 · [skin.cc L71](../../../solid/construct/skin.cc#L71)
-
-```cpp
-bool Solve(const Basis& basis, std::span<const double> t, std::span<Control> rows);
-```
-
-Eliminates a totally positive spline collocation matrix against all columns.
-Clamped endpoints remain exact. The three live bands on either side of the diagonal bound both memory and elimination work per row.
-- **参数**　`basis` Averaged clamped knot vector.
-- **参数**　`t` Increasing interpolation parameters.
-- **参数**　`rows` Right hand sides, overwritten by the control net.
-- **返回**　False for a singular or ill-conditioned pivot.
-
-**内核调用**　[skin.cc L178](../../../solid/construct/skin.cc#L178)
-
-```cpp
-Solve(*space, t, rows);
 ```

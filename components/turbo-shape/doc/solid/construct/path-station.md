@@ -22,7 +22,6 @@ A path sample or the common plane of a corner.
 | `PathStation` | `glm::dvec3 across_{}` |  |
 | `PathStation` | `double excess_ = 0.` |  |
 | `PathStation` | `glm::dvec3 outgoing_{}` | Actual outgoing tangent at a mitre, zero elsewhere. |
-| `Detail` | `using Matrix = glm::dmat3` |  |
 
 ## 函数索引
 
@@ -48,10 +47,10 @@ Computes absolute section placements, with no published partial result.
 - **参数**　`options` Section transport, deformation and rail constraints.
 - **返回**　Section maps or an empty vector for an invalid motion.
 
-**内核调用**　[point-sweep.cc L390](../../../solid/construct/point-sweep.cc#L390)
+**内核调用**　[sheet-route.cc L318](../../../solid/held/sheet-route.cc#L318)
 
 ```cpp
-Detail::PlaceSections(samples, normal, options);
+PlaceSections(stations, normal, {});
 ```
 
 <a id="cc27"></a>

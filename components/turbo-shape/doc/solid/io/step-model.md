@@ -30,7 +30,7 @@ Temporary Part 21 table shared by every planar body in a single exchange.
 
 - [`Part`](#h32) · [`Parse`](#h47) · [`Get`](#h54) · [`Contains`](#h61) · [`Args`](#h71) · [`Roots`](#h77)
 - [`OpenShells`](#h85) · [`AngleScale`](#h94) · [`Uncertainty`](#h104) · [`Patches`](#h113) · [`Resolve`](#h125) · [`Products`](#h133)
-- [`UnitPrefix`](#cc22) · [`UnitScale`](#cc57) · [`DistanceUncertainty`](#cc109) · [`Scale`](#cc151) · [`Root`](#cc201)
+- [`UnitPrefix`](#cc24) · [`UnitScale`](#cc59) · [`DistanceUncertainty`](#cc111) · [`Scale`](#cc153) · [`Root`](#cc203)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -38,7 +38,7 @@ Temporary Part 21 table shared by every planar body in a single exchange.
 
 ### `XOS::TS::Solid::Detail::StepRecord::Part`
 
-实现细节 · [step-model.cc L213](../../../solid/io/step-model.cc#L213) · [step-model.h L32](../../../solid/io/step-model.h#L32)
+实现细节 · [step-model.cc L215](../../../solid/io/step-model.cc#L215) · [step-model.h L32](../../../solid/io/step-model.h#L32)
 
 ```cpp
 [[nodiscard]] bool Part(std::string_view key, std::string_view& args) const noexcept;
@@ -49,7 +49,7 @@ Retrieves the matching part of a simple or complex record.
 - **参数**　`args` Borrowed fields, valid only during decoding.
 - **返回**　True for exactly one well-formed occurrence.
 
-**内核调用**　[step-model.cc L65](../../../solid/io/step-model.cc#L65)
+**内核调用**　[step-model.cc L67](../../../solid/io/step-model.cc#L67)
 
 ```cpp
 decltype(auto) result = unit.Part("SI_UNIT", args);
@@ -59,7 +59,7 @@ decltype(auto) result = unit.Part("SI_UNIT", args);
 
 ### `XOS::TS::Solid::Detail::StepModel::Parse`
 
-实现细节 · [step-model.cc L338](../../../solid/io/step-model.cc#L338) · [step-model.h L47](../../../solid/io/step-model.h#L47)
+实现细节 · [step-model.cc L340](../../../solid/io/step-model.cc#L340) · [step-model.h L47](../../../solid/io/step-model.h#L47)
 
 ```cpp
 [[nodiscard]] ReadStatus Parse(std::string_view bytes, Assembly& assembly);
@@ -70,7 +70,7 @@ Reads the exchange structure and resolves representation units.
 - **参数**　`assembly` Candidate product graph in body order.
 - **返回**　Whole-table status before topology conversion.
 
-**内核调用**　[step-shell-reader.cc L1149](../../../solid/io/step-shell-reader.cc#L1149)
+**内核调用**　[step-shell-reader.cc L1161](../../../solid/io/step-shell-reader.cc#L1161)
 
 ```cpp
 decltype(auto) valueFromCall = model.Parse(bytes, result.assembly_);
@@ -80,7 +80,7 @@ decltype(auto) valueFromCall = model.Parse(bytes, result.assembly_);
 
 ### `XOS::TS::Solid::Detail::StepModel::Get`
 
-实现细节 · [step-model.cc L245](../../../solid/io/step-model.cc#L245) · [step-model.h L54](../../../solid/io/step-model.h#L54)
+实现细节 · [step-model.cc L247](../../../solid/io/step-model.cc#L247) · [step-model.h L54](../../../solid/io/step-model.h#L54)
 
 ```cpp
 [[nodiscard]] StepRecord Get(unsigned id) const noexcept;
@@ -120,7 +120,7 @@ decltype(auto) result = model_.Contains(id);
 
 ### `XOS::TS::Solid::Detail::StepModel::Args`
 
-实现细节 · [step-model.cc L256](../../../solid/io/step-model.cc#L256) · [step-model.h L71](../../../solid/io/step-model.h#L71)
+实现细节 · [step-model.cc L258](../../../solid/io/step-model.cc#L258) · [step-model.h L71](../../../solid/io/step-model.h#L71)
 
 ```cpp
 [[nodiscard]] StepCursor Args(unsigned id, std::string_view type) const noexcept;
@@ -131,10 +131,10 @@ Opens a fresh cursor only if the record has the expected simple type.
 - **参数**　`type` Required record type.
 - **返回**　An empty cursor on a missing or mismatched record.
 
-**内核调用**　[step-space.cc L261](../../../solid/io/step-space.cc#L261)
+**内核调用**　[step-contact.cc L290](../../../solid/io/step-contact.cc#L290)
 
 ```cpp
-decltype(auto) result = model_.Args(id, type);
+decltype(auto) result = m.Args(id, "PCURVE");
 ```
 
 <a id="h77"></a>
@@ -150,7 +150,7 @@ decltype(auto) result = model_.Args(id, type);
 Returns supported solid and surface models in file order.
 - **返回**　Root identifiers and scales to millimeters, borrowed from this table.
 
-**内核调用**　[step-shell-reader.cc L1157](../../../solid/io/step-shell-reader.cc#L1157)
+**内核调用**　[step-shell-reader.cc L1169](../../../solid/io/step-shell-reader.cc#L1169)
 
 ```cpp
 decltype(auto) result = model.Roots();
@@ -169,7 +169,7 @@ decltype(auto) result = model.Roots();
 Supplies open shell IDs to detect unconsumed sheet geometry.
 - **返回**　Identifiers borrowed for the lifetime of this table.
 
-**内核调用**　[step-shell-reader.cc L1155](../../../solid/io/step-shell-reader.cc#L1155)
+**内核调用**　[step-shell-reader.cc L1167](../../../solid/io/step-shell-reader.cc#L1167)
 
 ```cpp
 decltype(auto) result = model.OpenShells();
@@ -189,7 +189,7 @@ Returns the plane angle scale of one representation.
 - **参数**　`root` Body or sheet identifier.
 - **返回**　Radians per native angle, defaulting to one.
 
-**内核调用**　[step-shell-reader.cc L1162](../../../solid/io/step-shell-reader.cc#L1162)
+**内核调用**　[step-shell-reader.cc L1181](../../../solid/io/step-shell-reader.cc#L1181)
 
 ```cpp
 decltype(auto) result = model.AngleScale(id);
@@ -209,7 +209,7 @@ Returns the last distance uncertainty applicable to a body context.
 - **参数**　`root` Solid or sheet identifier.
 - **返回**　Positive millimeters or zero when no length uncertainty applies.
 
-**内核调用**　[step-shell-reader.cc L209](../../../solid/io/step-shell-reader.cc#L209)
+**内核调用**　[step-shell-reader.cc L221](../../../solid/io/step-shell-reader.cc#L221)
 
 ```cpp
 decltype(auto) result = model_.Uncertainty(id);
@@ -228,7 +228,7 @@ decltype(auto) result = model_.Uncertainty(id);
 Lists tensor, conical and cylindrical supports requiring a consumed face reference.
 - **返回**　IDs borrowed for the duration of this exchange.
 
-**内核调用**　[step-shell-reader.cc L1168](../../../solid/io/step-shell-reader.cc#L1168)
+**内核调用**　[step-shell-reader.cc L1187](../../../solid/io/step-shell-reader.cc#L1187)
 
 ```cpp
 decltype(auto) result = model.Patches();
@@ -238,7 +238,7 @@ decltype(auto) result = model.Patches();
 
 ### `XOS::TS::Solid::Detail::StepModel::Resolve`
 
-私有 · [step-model.cc L267](../../../solid/io/step-model.cc#L267) · [step-model.h L125](../../../solid/io/step-model.h#L125)
+私有 · [step-model.cc L269](../../../solid/io/step-model.cc#L269) · [step-model.h L125](../../../solid/io/step-model.h#L125)
 
 ```cpp
 [[nodiscard]] ReadStatus Resolve(std::span<const unsigned> representations, Assembly* assembly);
@@ -249,7 +249,7 @@ Validates the model representation references and associates length scales.
 - **参数**　`assembly` Non-null for an instanced product.
 - **返回**　Complete mapping status.
 
-**内核调用**　[step-model.cc L421](../../../solid/io/step-model.cc#L421)
+**内核调用**　[step-model.cc L427](../../../solid/io/step-model.cc#L427)
 
 ```cpp
 decltype(auto) result = Resolve(representations, instanced || named ? &assembly : nullptr);
@@ -271,17 +271,17 @@ Associates shape definitions, mapped items and relative occurrences with body in
 - **参数**　`assembly` Receives a verified graph in the candidate document.
 - **返回**　Status before the independent shells are decoded.
 
-**内核调用**　[step-model.cc L329](../../../solid/io/step-model.cc#L329)
+**内核调用**　[step-model.cc L331](../../../solid/io/step-model.cc#L331)
 
 ```cpp
 decltype(auto) result = Products(scales, *assembly);
 ```
 
-<a id="cc22"></a>
+<a id="cc24"></a>
 
 ### `XOS::TS::Solid::Detail::UnitPrefix`
 
-文件内部 · [step-model.cc L22](../../../solid/io/step-model.cc#L22)
+文件内部 · [step-model.cc L24](../../../solid/io/step-model.cc#L24)
 
 ```cpp
 double UnitPrefix(View prefix) noexcept;
@@ -291,17 +291,17 @@ Resolves the scale of a prefixed SI metre in millimeters.
 - **参数**　`prefix` STEP enumeration or omitted prefix.
 - **返回**　Positive scale or zero for an unknown prefix.
 
-**内核调用**　[step-model.cc L67](../../../solid/io/step-model.cc#L67)
+**内核调用**　[step-model.cc L69](../../../solid/io/step-model.cc#L69)
 
 ```cpp
 UnitPrefix(fields.Next());
 ```
 
-<a id="cc57"></a>
+<a id="cc59"></a>
 
 ### `XOS::TS::Solid::Detail::UnitScale`
 
-文件内部 · [step-model.cc L57](../../../solid/io/step-model.cc#L57)
+文件内部 · [step-model.cc L59](../../../solid/io/step-model.cc#L59)
 
 ```cpp
 double UnitScale(const StepModel& model, unsigned id, bool angular) noexcept;
@@ -313,17 +313,17 @@ Follows a bounded chain of SI or conversion-based length or angle declarations.
 - **参数**　`angular` Resolve a plane angle to radians instead of a length to millimeters.
 - **返回**　Conversion factor or zero for invalid or cyclic conversions.
 
-**内核调用**　[step-model.cc L184](../../../solid/io/step-model.cc#L184)
+**内核调用**　[step-model.cc L186](../../../solid/io/step-model.cc#L186)
 
 ```cpp
 UnitScale(model, unit, true);
 ```
 
-<a id="cc109"></a>
+<a id="cc111"></a>
 
 ### `XOS::TS::Solid::Detail::DistanceUncertainty`
 
-文件内部 · [step-model.cc L109](../../../solid/io/step-model.cc#L109)
+文件内部 · [step-model.cc L111](../../../solid/io/step-model.cc#L111)
 
 ```cpp
 double DistanceUncertainty(const StepModel& model, const StepRecord& context, double scale) noexcept;
@@ -335,17 +335,17 @@ Resolves a context's distance uncertainty independently of the coordinate units.
 - **参数**　`scale` Millimeters per model length for a missing explicit unit.
 - **返回**　Last applicable positive distance in millimeters or zero for absent metadata.
 
-**内核调用**　[step-model.cc L280](../../../solid/io/step-model.cc#L280)
+**内核调用**　[step-model.cc L282](../../../solid/io/step-model.cc#L282)
 
 ```cpp
 DistanceUncertainty(*this, Get(context), it->second.x);
 ```
 
-<a id="cc151"></a>
+<a id="cc153"></a>
 
 ### `XOS::TS::Solid::Detail::Scale`
 
-文件内部 · [step-model.cc L151](../../../solid/io/step-model.cc#L151)
+文件内部 · [step-model.cc L153](../../../solid/io/step-model.cc#L153)
 
 ```cpp
 double Scale(const StepModel& model, unsigned id, double& angle) noexcept;
@@ -357,17 +357,17 @@ Resolves the length unit of one three-dimensional representation.
 - **参数**　`angle` Radians per source angle, defaulting to one if unspecified.
 - **返回**　Source-to-millimeter scale, zero when the units conflict.
 
-**内核调用**　[step-model.cc L279](../../../solid/io/step-model.cc#L279)
+**内核调用**　[step-model.cc L281](../../../solid/io/step-model.cc#L281)
 
 ```cpp
 Scale(*this, context, it->second.y);
 ```
 
-<a id="cc201"></a>
+<a id="cc203"></a>
 
 ### `XOS::TS::Solid::Detail::Root`
 
-文件内部 · [step-model.cc L201](../../../solid/io/step-model.cc#L201)
+文件内部 · [step-model.cc L203](../../../solid/io/step-model.cc#L203)
 
 ```cpp
 bool Root(View type) noexcept;
@@ -377,7 +377,7 @@ Distinguishes solid roots from placements and representation metadata.
 - **参数**　`type` STEP simple entity name.
 - **返回**　True for an indexed solid or surface model.
 
-**内核调用**　[step-model.cc L298](../../../solid/io/step-model.cc#L298)
+**内核调用**　[step-model.cc L300](../../../solid/io/step-model.cc#L300)
 
 ```cpp
 Root(type);

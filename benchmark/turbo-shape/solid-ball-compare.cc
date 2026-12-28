@@ -143,15 +143,17 @@ using Point = glm::dvec3;
  * @brief Checks welded incidence, winding and the true native parameter coordinates.
  * @param body Placed body.
  * @param center Placed center in world space.
+ * @param inverse Inverse of the placed linear axes.
  * @param tolerance Positive chord budget.
  * @return True if every triangle and each pair of adjacent triangles passes.
  */
-bool Mesh(const Body& body, Point center, double tolerance) {
+bool Mesh(const Body& body, Point center, const glm::dmat3& inverse, double tolerance) {
     const auto m = body.Triangulate(tolerance, center);
     if (!m || m.deviation_ > tolerance || m.triangles_.empty() ||
         m.triangles_.size() != m.triangle_faces_.size()) {
         return false;
     }
+    const auto gradient = glm::transpose(inverse) * inverse;
     std::map<std::pair<unsigned, unsigned>, std::pair<int, int>> edges;
     std::size_t                                                  vertices = 0;
     for (std::size_t i = 0; i < m.positions_.size(); ++i) {
@@ -159,7 +161,9 @@ bool Mesh(const Body& body, Point center, double tolerance) {
         const auto p = body.Shell().FacePoint(0, m.uvs_[i]);
         if (j >= m.positions_.size() || m.weld_[j] != j || m.positions_[i] != m.positions_[j] ||
             !p || glm::length(*p - center - Point(m.positions_[i])) > tolerance * 1.e-3 ||
-            std::abs(glm::length(m.normals_[i]) - 1.) > 1.e-6) {
+            std::abs(glm::length(m.normals_[i]) - 1.) > 1.e-6 ||
+            !(glm::length(glm::normalize(gradient * (*p - center)) - Point(m.normals_[i])) <
+              1.e-6)) {
             return false;
         }
         vertices += j == i;
@@ -236,9 +240,9 @@ bool Verify(const Body& body, Point center, double r, const glm::dmat4& map, boo
     }
     const Point      o(map * glm::dvec4(center, 1.));
     const glm::dmat3 a(map);
-    const auto       inv    = glm::inverse(a);
-    const double     volume = 4. * std::numbers::pi * r * r * r * glm::determinant(a) / 3.;
-    const double     size = r * std::max({glm::length(a[0]), glm::length(a[1]), glm::length(a[2])});
+    const auto       inv = glm::inverse(a);
+    const double volume  = 4. * std::numbers::pi * r * r * r * std::abs(glm::determinant(a)) / 3.;
+    const double size    = r * std::max({glm::length(a[0]), glm::length(a[1]), glm::length(a[2])});
     if (std::abs(body.Volume() / volume - 1.) > 1.e-8 ||
         glm::length(body.Centroid() - o) > 1.e-8 * size ||
         !(body.Area() > 0. && std::isfinite(body.Area()))) {
@@ -254,7 +258,7 @@ bool Verify(const Body& body, Point center, double r, const glm::dmat4& map, boo
         }
     }
     if (const auto* tag = std::get_if<AxialForm>(&exact->surface_)) {
-        if (tag->kind_ != AxialKind::SPHERE || exact->FormTurns() != false ||
+        if (tag->kind_ != AxialKind::SPHERE || exact->FormTurns() != (glm::determinant(a) < 0.) ||
             std::abs(body.Area() / (4. * std::numbers::pi * tag->radius_ * tag->radius_) - 1.) >
                 1.e-12 ||
             std::abs(report.minimum_length_ / (std::numbers::pi * tag->radius_) - 1.) > 1.e-8) {
@@ -278,7 +282,7 @@ bool Verify(const Body& body, Point center, double r, const glm::dmat4& map, boo
         }
         for (unsigned i = 0; i < 2; ++i) {
             const auto uv = shell.TrimPoint(i, i ? t : 1. - t);
-            if (!edge || !uv || *uv != glm::dvec2(i, t)) {
+            if (!edge || !uv || *uv != glm::dvec2(glm::determinant(a) < 0. ? 1 - i : i, t)) {
                 return false;
             }
             const auto p = shell.FacePoint(0, *uv);
@@ -287,7 +291,7 @@ bool Verify(const Body& body, Point center, double r, const glm::dmat4& map, boo
             }
         }
     }
-    return !mesh || (Mesh(body, o, .025 * size) && Corruption(body));
+    return !mesh || (Mesh(body, o, inv, .025 * size) && Corruption(body));
 }
 
 /**
@@ -368,7 +372,7 @@ bool Guards() {
 /**
  * @brief Processes center, radius and three Cartesian entries of each placement column.
  * @param argc Argument count.
- * @param argv Optional mesh or timing mode.
+ * @param argv Optional mesh, held placement or timing mode.
  * @return Nonzero on an invalid record or failed invariant.
  */
 int main(int argc, char** argv) {
@@ -405,7 +409,17 @@ int main(int argc, char** argv) {
             map[i] = {m[i][0], m[i][1], m[i][2], m[i][3]};
         }
         const auto start = std::chrono::steady_clock::now();
-        const auto body  = Ball(center, r, map);
+        Body       body;
+        if (mode == "--held" || mode == "--held-mesh") {
+            const auto source = HeldKernel::Ball(center, r);
+            if (source) {
+                if (const auto placed = source->Transformed(map)) {
+                    body = placed->Native();
+                }
+            }
+        } else {
+            body = Ball(center, r, map);
+        }
         const bool valid = bool(body);
 #endif
         if (time) {
@@ -419,7 +433,7 @@ int main(int argc, char** argv) {
                 return 2;
             }
 #else
-            if (!Verify(body, center, r, map, mode == "--mesh")) {
+            if (!Verify(body, center, r, map, mode == "--mesh" || mode == "--held-mesh")) {
                 std::cerr << "Invalid ball at row " << row << '\n';
                 return 3;
             }

@@ -16,20 +16,21 @@ Bidirectional numbering of one kind of topological entity.
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
+| `TopologyOrder` | `static constexpr std::size_t scan_limit_ = 16` | 私有　Maximum number of identifiers searched without allocating hash nodes. |
 | `TopologyOrder` | `std::unordered_map<std::uint64_t, std::uint32_t> index_` | 私有　Inverse and forward number tables. |
 | `TopologyOrder` | `std::vector<std::uint64_t> ids_` | 私有　 |
 
 ## 函数索引
 
-- [`Index`](#h29) · [`Ids`](#h41) · [`Reserve`](#h53) · [`Meet`](#h63)
+- [`Index`](#h30) · [`Ids`](#h52) · [`Reserve`](#h64) · [`Meet`](#h76)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h29"></a>
+<a id="h30"></a>
 
 ### `XOS::TS::Solid::TopologyOrder::Index`
 
-头文件接口 · [topology-order.h L29](../../../solid/topo/topology-order.h#L29)
+头文件接口 · [topology-order.h L30](../../../solid/topo/topology-order.h#L30)
 
 ```cpp
 [[nodiscard]] std::optional<std::uint32_t> Index(std::uint64_t id) const noexcept;
@@ -39,17 +40,17 @@ Looks up a native handle.
 - **参数**　`id` Native entity identifier.
 - **返回**　Zero-based canonical index or no value for a missing identifier.
 
-**测试调用**　[solid-topology-compare.cc L169](../../../../../benchmark/turbo-shape/solid-topology-compare.cc#L169)
+**测试调用**　[solid-body-test.cc L829](../../../../../benchmark/turbo-shape/solid-body-test.cc#L829)
 
 ```cpp
-decltype(auto) result = order->Index(id);
+decltype(auto) result = edges.Index(n);
 ```
 
-<a id="h41"></a>
+<a id="h52"></a>
 
 ### `XOS::TS::Solid::TopologyOrder::Ids`
 
-头文件接口 · [topology-order.h L41](../../../solid/topo/topology-order.h#L41)
+头文件接口 · [topology-order.h L52](../../../solid/topo/topology-order.h#L52)
 
 ```cpp
 [[nodiscard]] std::span<const std::uint64_t> Ids() const noexcept;
@@ -64,11 +65,11 @@ Exposes canonical index to native identifier lookup.
 decltype(auto) result = map.Ids();
 ```
 
-<a id="h53"></a>
+<a id="h64"></a>
 
 ### `XOS::TS::Solid::TopologyOrder::Reserve`
 
-私有 · [topology-order.h L53](../../../solid/topo/topology-order.h#L53)
+私有 · [topology-order.h L64](../../../solid/topo/topology-order.h#L64)
 
 ```cpp
 void Reserve(std::size_t count);
@@ -77,17 +78,17 @@ void Reserve(std::size_t count);
 Preallocates both sides for a known number of entities.
 - **参数**　`count` Expected unique identifiers.
 
-**内核调用**　[topology.cc L86](../../../solid/topo/topology.cc#L86)
+**内核调用**　[topology.cc L96](../../../solid/topo/topology.cc#L96)
 
 ```cpp
 faces_.Reserve(faceTable.size());
 ```
 
-<a id="h63"></a>
+<a id="h76"></a>
 
 ### `XOS::TS::Solid::TopologyOrder::Meet`
 
-私有 · [topology-order.h L63](../../../solid/topo/topology-order.h#L63)
+私有 · [topology-order.h L76](../../../solid/topo/topology-order.h#L76)
 
 ```cpp
 [[nodiscard]] std::optional<std::uint32_t> Meet(std::uint64_t id);
@@ -97,7 +98,7 @@ Registers an identifier at its first occurrence.
 - **参数**　`id` Native identifier.
 - **返回**　Canonical number or no value for a new entity outside the index space.
 
-**内核调用**　[topology.cc L164](../../../solid/topo/topology.cc#L164)
+**内核调用**　[topology.cc L174](../../../solid/topo/topology.cc#L174)
 
 ```cpp
 decltype(auto) result = edges_.Meet(e);

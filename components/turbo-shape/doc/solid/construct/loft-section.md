@@ -97,7 +97,7 @@ Detail::PrepareLoft(sections[i], *end - *start, previous, stations[i]);
 
 ### `XOS::TS::Solid::Detail::EndFace`
 
-实现细节 · [loft-section.h L67](../../../solid/construct/loft-section.h#L67) · [sweep.cc L157](../../../solid/construct/sweep.cc#L157)
+实现细节 · [loft-section.h L67](../../../solid/construct/loft-section.h#L67) · [sweep.cc L158](../../../solid/construct/sweep.cc#L158)
 
 ```cpp
 void EndFace(TrimmedFace& cap,
@@ -124,7 +124,7 @@ Detail::EndFace(faces.emplace_back(), first, cap.offsets_, 0, true);
 
 ### `XOS::TS::Solid::Detail::Carry`
 
-实现细节 · [loft-section.h L83](../../../solid/construct/loft-section.h#L83) · [sweep.cc L185](../../../solid/construct/sweep.cc#L185)
+实现细节 · [loft-section.h L83](../../../solid/construct/loft-section.h#L83) · [sweep.cc L186](../../../solid/construct/sweep.cc#L186)
 
 ```cpp
 Body Carry(LoftSection& section,

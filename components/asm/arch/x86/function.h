@@ -6,7 +6,7 @@
 #ifndef XOS_ASM_ARCH_X86_FUNCTION_H
 #define XOS_ASM_ARCH_X86_FUNCTION_H
 
-#include "../buffer.h"
+#include "../integer.h"
 #include "../../operation.h"
 
 namespace XOS::ASM::Detail {
@@ -27,15 +27,21 @@ inline void Fragment(Buffer& out, unsigned reg, unsigned offset, bool save = fal
 }
 
 /**
- * @brief Reserves 768 bytes plus alignment and copies four incoming 64-bit arguments.
+ * @brief Reserves 768 bytes plus alignment and copies live incoming arguments.
  * @param out Instruction stream.
  */
 inline void Enter(Buffer& out) noexcept {
     out.Bytes({0xf3, 0x0f, 0x1e, 0xfb, 0x81, 0xec});
     out.Put(780u);
     for (unsigned i = 0; i < 32; i += 4) {
+        if (!out.Used(i / 8)) {
+            continue;
+        }
         Fragment(out, 0, 784 + i);
         Fragment(out, 0, i, true);
+    }
+    if (!out.NeedsZero()) {
+        return;
     }
     out.Bytes({0x31, 0xc0});
     for (unsigned i = 32; i < 768; i += 4) {
@@ -57,7 +63,7 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
     const unsigned d  = 8 * ins.destination_;
     switch (op) {
     case Opcode::NOP:
-    case Opcode::LABEL:     return;
+    case Opcode::LABEL: return;
     case Opcode::JUMP:
     case Opcode::JUMP_ZERO:
     case Opcode::JUMP_NONZERO:
@@ -105,6 +111,21 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
         }
         return;
     default:
+        if (PairedInteger(
+                ins,
+                false,
+                0,
+                1,
+                [&](unsigned reg, unsigned offset, bool save) { Fragment(out, reg, offset, save); },
+                [&](unsigned op, bool high) {
+                    constexpr std::uint8_t kOps[] = {0x01, 0x29, 0x21, 0x09, 0x31};
+                    const auto             code   = high && op < 2 ? (op ? 0x19 : 0x11) : kOps[op];
+                    out.Bytes({static_cast<std::uint8_t>(code), 0xc8});
+                },
+                [&] { out.Bytes({0x31, 0xc0}); })) {
+            return;
+        }
+
         /*
          * Push the two immediate halves, register indices and frame in reverse order.
          */
@@ -115,7 +136,7 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
         out.Bytes({0x68});
         out.Put(Pack(ins));
         out.Bytes({0x50, 0xb8});
-        out.Put(static_cast<unsigned>(reinterpret_cast<Word>(Resolve(op))));
+        out.Put(static_cast<unsigned>(out.HelperAddress(op)));
         out.Bytes({0xff, 0xd0, 0x83, 0xc4, 0x10});
     }
 }

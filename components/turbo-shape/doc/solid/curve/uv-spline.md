@@ -19,11 +19,12 @@ Immutable planar spline with a bounded parameter interval and positive weights.
 | `UVSpline` | `Basis basis_` | 私有　Full knots and weighted UV poles. |
 | `UVSpline` | `std::vector<glm::dvec3> controls_` | 私有　 |
 | `UVSpline` | `bool rational_` | 私有　 |
+| `UVSpline` | `bool analytic_line_ = false` | 私有　Keep analytic evaluation for projected segments while exposing their spline poles. |
 
 ## 函数索引
 
 - [`MaxDegree`](#h26) · [`Create`](#h36) · [`Rational`](#h46) · [`Space`](#h54) · [`Controls`](#h62) · [`Point`](#h72)
-- [`Jet`](#h80) · [`Derivatives`](#h91) · [`UVSpline`](#h101) · [`SpaceFor`](#cc29)
+- [`Jet`](#h80) · [`Derivatives`](#h91) · [`UVSpline`](#h103) · [`SpaceFor`](#cc30)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -50,7 +51,7 @@ decltype(auto) result = UVSpline::MaxDegree();
 
 ### `XOS::TS::Solid::UVSpline::Create`
 
-头文件接口 · [uv-spline.cc L53](../../../solid/curve/uv-spline.cc#L53) · [uv-spline.h L36](../../../solid/curve/uv-spline.h#L36)
+头文件接口 · [uv-spline.cc L54](../../../solid/curve/uv-spline.cc#L54) · [uv-spline.h L36](../../../solid/curve/uv-spline.h#L36)
 
 ```cpp
 [[nodiscard]] static std::optional<UVSpline> Create(std::span<const double> knots,
@@ -62,7 +63,7 @@ Builds a polynomial trim with degree inferred from the full knot vector.
 - **参数**　`points` Cartesian UV poles.
 - **返回**　Owned spline or no value for an invalid record.
 
-**测试调用**　[solid-patch-test.cc L5730](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5730)
+**测试调用**　[solid-patch-test.cc L5756](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5756)
 
 ```cpp
 decltype(auto) result = UVSpline::Create(knots, {});
@@ -72,7 +73,7 @@ decltype(auto) result = UVSpline::Create(knots, {});
 
 ### `XOS::TS::Solid::UVSpline::Rational`
 
-头文件接口 · [uv-spline.cc L77](../../../solid/curve/uv-spline.cc#L77) · [uv-spline.h L46](../../../solid/curve/uv-spline.h#L46)
+头文件接口 · [uv-spline.cc L78](../../../solid/curve/uv-spline.cc#L78) · [uv-spline.h L46](../../../solid/curve/uv-spline.h#L46)
 
 ```cpp
 [[nodiscard]] static std::optional<UVSpline> Rational(std::span<const double> knots,
@@ -103,7 +104,7 @@ decltype(auto) result = UVSpline::Rational(knots, trim);
 Borrows the validated polynomial space.
 - **返回**　Degree, full knots and active interval.
 
-**测试调用**　[solid-planar-compare.cc L195](../../../../../benchmark/turbo-shape/solid-planar-compare.cc#L195)
+**测试调用**　[solid-capabilities.cc L100](../../../../../benchmark/turbo-shape/solid-capabilities.cc#L100)
 
 ```cpp
 decltype(auto) result = trim.Space();
@@ -122,7 +123,7 @@ decltype(auto) result = trim.Space();
 Borrows the original homogeneous controls.
 - **返回**　Projective UV poles in increasing index order.
 
-**测试调用**　[solid-flush-compare.cc L197](../../../../../benchmark/turbo-shape/solid-flush-compare.cc#L197)
+**测试调用**　[solid-edge-patch-test.cc L100](../../../../../benchmark/turbo-shape/solid-edge-patch-test.cc#L100)
 
 ```cpp
 decltype(auto) result = curve.Controls();
@@ -132,7 +133,7 @@ decltype(auto) result = curve.Controls();
 
 ### `XOS::TS::Solid::UVSpline::Point`
 
-头文件接口 · [uv-spline.cc L113](../../../solid/curve/uv-spline.cc#L113) · [uv-spline.h L72](../../../solid/curve/uv-spline.h#L72)
+头文件接口 · [uv-spline.cc L133](../../../solid/curve/uv-spline.cc#L133) · [uv-spline.h L72](../../../solid/curve/uv-spline.h#L72)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec2> Point(double t, bool left = false) const noexcept;
@@ -153,7 +154,7 @@ decltype(auto) result = curve->Point(.5);
 
 ### `XOS::TS::Solid::UVSpline::Jet`
 
-头文件接口 · [uv-spline.cc L126](../../../solid/curve/uv-spline.cc#L126) · [uv-spline.h L80](../../../solid/curve/uv-spline.h#L80)
+头文件接口 · [uv-spline.cc L146](../../../solid/curve/uv-spline.cc#L146) · [uv-spline.h L80](../../../solid/curve/uv-spline.h#L80)
 
 ```cpp
 [[nodiscard]] std::optional<std::array<glm::dvec2, 2>> Jet(double t, bool left = false) const noexcept;
@@ -164,7 +165,7 @@ Computes position and first derivative in a single basis evaluation.
 - **参数**　`left` Select the preceding span at an interior knot.
 - **返回**　Position and tangent, or no value if either is undefined.
 
-**测试调用**　[solid-patch-test.cc L5709](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5709)
+**测试调用**　[solid-patch-test.cc L5735](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5735)
 
 ```cpp
 decltype(auto) result = spline.Jet(t);
@@ -174,7 +175,7 @@ decltype(auto) result = spline.Jet(t);
 
 ### `XOS::TS::Solid::UVSpline::Derivatives`
 
-头文件接口 · [uv-spline.cc L96](../../../solid/curve/uv-spline.cc#L96) · [uv-spline.h L91](../../../solid/curve/uv-spline.h#L91)
+头文件接口 · [uv-spline.cc L97](../../../solid/curve/uv-spline.cc#L97) · [uv-spline.h L91](../../../solid/curve/uv-spline.h#L91)
 
 ```cpp
 [[nodiscard]] std::optional<std::array<glm::dvec2, 5>> Derivatives(double t,
@@ -194,11 +195,11 @@ Evaluates only requested rows of the local basis.
 decltype(auto) result = uv->Derivatives(t, 4, left);
 ```
 
-<a id="h101"></a>
+<a id="h103"></a>
 
 ### `XOS::TS::Solid::UVSpline::UVSpline`
 
-私有 · [uv-spline.cc L43](../../../solid/curve/uv-spline.cc#L43) · [uv-spline.h L101](../../../solid/curve/uv-spline.h#L101)
+私有 · [uv-spline.cc L44](../../../solid/curve/uv-spline.cc#L44) · [uv-spline.h L103](../../../solid/curve/uv-spline.h#L103)
 
 ```cpp
 UVSpline(Basis&& basis, std::vector<glm::dvec3>&& controls, bool rational) noexcept;
@@ -209,17 +210,17 @@ Takes ownership after validation.
 - **参数**　`controls` Homogeneous UV coordinates.
 - **参数**　`rational` Whether weights participate in evaluation.
 
-**内核调用**　[uv-spline.cc L68](../../../solid/curve/uv-spline.cc#L68)
+**内核调用**　[uv-spline.cc L69](../../../solid/curve/uv-spline.cc#L69)
 
 ```cpp
 auto instance = UVSpline(std::move(*basis), std::move(controls), false);
 ```
 
-<a id="cc29"></a>
+<a id="cc30"></a>
 
 ### `XOS::TS::Solid::SpaceFor`
 
-文件内部 · [uv-spline.cc L29](../../../solid/curve/uv-spline.cc#L29)
+文件内部 · [uv-spline.cc L30](../../../solid/curve/uv-spline.cc#L30)
 
 ```cpp
 std::optional<Basis> SpaceFor(std::span<const double> knots, std::size_t count);
@@ -230,7 +231,7 @@ Infers the spline degree without unsigned subtraction on truncated records.
 - **参数**　`count` Number of poles.
 - **返回**　Validated local basis or no value.
 
-**内核调用**　[uv-spline.cc L56](../../../solid/curve/uv-spline.cc#L56)
+**内核调用**　[uv-spline.cc L57](../../../solid/curve/uv-spline.cc#L57)
 
 ```cpp
 SpaceFor(knots, points.size());

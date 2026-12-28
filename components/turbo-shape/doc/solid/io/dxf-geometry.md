@@ -35,7 +35,7 @@ Geometry operations shared by DXF import and export clients.
 - [`ArcFieldsFinite`](#h57) · [`DistinctDegrees`](#h65) · [`FiniteDegrees`](#h72) · [`FiniteSpan`](#h80) · [`ScaleValue`](#h88) · [`ScalePoint`](#h96)
 - [`CollapsedCoordinate`](#h104) · [`TransformAnchor`](#h114) · [`TransformedPoint`](#h124) · [`ScaledPositive`](#h132) · [`ScaledAxis`](#h140) · [`AxisNonzero`](#h149)
 - [`EllipseSupport`](#h159) · [`UnionBounds`](#h167) · [`PointBounds`](#h174) · [`SupportingCircle`](#h183) · [`EllipseBounds`](#h196) · [`BulgeArc`](#h211)
-- [`BulgedEdgePoints`](#h221) · [`Finite`](#cc26) · [`Up`](#cc35) · [`Enclose`](#cc45)
+- [`BulgedEdgePoints`](#h221) · [`Finite`](#cc28) · [`Up`](#cc37) · [`Enclose`](#cc47)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -43,7 +43,7 @@ Geometry operations shared by DXF import and export clients.
 
 ### `XOS::TS::Solid::DxfGeometry::ArcFieldsFinite`
 
-头文件接口 · [dxf-geometry.cc L64](../../../solid/io/dxf-geometry.cc#L64) · [dxf-geometry.h L57](../../../solid/io/dxf-geometry.h#L57)
+头文件接口 · [dxf-geometry.cc L66](../../../solid/io/dxf-geometry.cc#L66) · [dxf-geometry.h L57](../../../solid/io/dxf-geometry.h#L57)
 
 ```cpp
 [[nodiscard]] static bool ArcFieldsFinite(double start, double end) noexcept;
@@ -64,7 +64,7 @@ decltype(auto) result = Dxf::ArcFieldsFinite(start, end);
 
 ### `XOS::TS::Solid::DxfGeometry::DistinctDegrees`
 
-头文件接口 · [dxf-geometry.cc L74](../../../solid/io/dxf-geometry.cc#L74) · [dxf-geometry.h L65](../../../solid/io/dxf-geometry.h#L65)
+头文件接口 · [dxf-geometry.cc L76](../../../solid/io/dxf-geometry.cc#L76) · [dxf-geometry.h L65](../../../solid/io/dxf-geometry.h#L65)
 
 ```cpp
 [[nodiscard]] static bool DistinctDegrees(double start, double end) noexcept;
@@ -85,7 +85,7 @@ decltype(auto) result = Dxf::DistinctDegrees(start, end);
 
 ### `XOS::TS::Solid::DxfGeometry::FiniteDegrees`
 
-头文件接口 · [dxf-geometry.cc L84](../../../solid/io/dxf-geometry.cc#L84) · [dxf-geometry.h L72](../../../solid/io/dxf-geometry.h#L72)
+头文件接口 · [dxf-geometry.cc L86](../../../solid/io/dxf-geometry.cc#L86) · [dxf-geometry.h L72](../../../solid/io/dxf-geometry.h#L72)
 
 ```cpp
 [[nodiscard]] static bool FiniteDegrees(double angle) noexcept;
@@ -105,7 +105,7 @@ decltype(auto) result = Dxf::FiniteDegrees(nan);
 
 ### `XOS::TS::Solid::DxfGeometry::FiniteSpan`
 
-头文件接口 · [dxf-geometry.cc L94](../../../solid/io/dxf-geometry.cc#L94) · [dxf-geometry.h L80](../../../solid/io/dxf-geometry.h#L80)
+头文件接口 · [dxf-geometry.cc L96](../../../solid/io/dxf-geometry.cc#L96) · [dxf-geometry.h L80](../../../solid/io/dxf-geometry.h#L80)
 
 ```cpp
 [[nodiscard]] static bool FiniteSpan(double start, double end) noexcept;
@@ -126,7 +126,7 @@ decltype(auto) result = Dxf::FiniteSpan(start, end);
 
 ### `XOS::TS::Solid::DxfGeometry::ScaleValue`
 
-头文件接口 · [dxf-geometry.cc L104](../../../solid/io/dxf-geometry.cc#L104) · [dxf-geometry.h L88](../../../solid/io/dxf-geometry.h#L88)
+头文件接口 · [dxf-geometry.cc L106](../../../solid/io/dxf-geometry.cc#L106) · [dxf-geometry.h L88](../../../solid/io/dxf-geometry.h#L88)
 
 ```cpp
 [[nodiscard]] static double ScaleValue(double value, double scale) noexcept;
@@ -147,7 +147,7 @@ decltype(auto) result = Dxf::ScaleValue(r, scale);
 
 ### `XOS::TS::Solid::DxfGeometry::ScalePoint`
 
-头文件接口 · [dxf-geometry.cc L114](../../../solid/io/dxf-geometry.cc#L114) · [dxf-geometry.h L96](../../../solid/io/dxf-geometry.h#L96)
+头文件接口 · [dxf-geometry.cc L116](../../../solid/io/dxf-geometry.cc#L116) · [dxf-geometry.h L96](../../../solid/io/dxf-geometry.h#L96)
 
 ```cpp
 [[nodiscard]] static glm::dvec2 ScalePoint(glm::dvec2 point, double scale) noexcept;
@@ -168,7 +168,7 @@ decltype(auto) result = Dxf::ScalePoint(p, scale);
 
 ### `XOS::TS::Solid::DxfGeometry::CollapsedCoordinate`
 
-头文件接口 · [dxf-geometry.cc L124](../../../solid/io/dxf-geometry.cc#L124) · [dxf-geometry.h L104](../../../solid/io/dxf-geometry.h#L104)
+头文件接口 · [dxf-geometry.cc L126](../../../solid/io/dxf-geometry.cc#L126) · [dxf-geometry.h L104](../../../solid/io/dxf-geometry.h#L104)
 
 ```cpp
 [[nodiscard]] static bool CollapsedCoordinate(glm::dvec2 source, glm::dvec2 scaled) noexcept;
@@ -189,7 +189,7 @@ decltype(auto) result = Dxf::CollapsedCoordinate(p, scaled);
 
 ### `XOS::TS::Solid::DxfGeometry::TransformAnchor`
 
-头文件接口 · [dxf-geometry.cc L136](../../../solid/io/dxf-geometry.cc#L136) · [dxf-geometry.h L114](../../../solid/io/dxf-geometry.h#L114)
+头文件接口 · [dxf-geometry.cc L138](../../../solid/io/dxf-geometry.cc#L138) · [dxf-geometry.h L114](../../../solid/io/dxf-geometry.h#L114)
 
 ```cpp
 [[nodiscard]] static glm::dvec2 TransformAnchor(glm::dvec2 point,
@@ -213,7 +213,7 @@ decltype(auto) result = Dxf::TransformAnchor(p, scale, axis);
 
 ### `XOS::TS::Solid::DxfGeometry::TransformedPoint`
 
-头文件接口 · [dxf-geometry.cc L148](../../../solid/io/dxf-geometry.cc#L148) · [dxf-geometry.h L124](../../../solid/io/dxf-geometry.h#L124)
+头文件接口 · [dxf-geometry.cc L150](../../../solid/io/dxf-geometry.cc#L150) · [dxf-geometry.h L124](../../../solid/io/dxf-geometry.h#L124)
 
 ```cpp
 [[nodiscard]] static std::optional<glm::dvec2> TransformedPoint(glm::dvec2 point,
@@ -237,7 +237,7 @@ decltype(auto) result = Dxf::TransformedPoint(p, scale, axis);
 
 ### `XOS::TS::Solid::DxfGeometry::ScaledPositive`
 
-头文件接口 · [dxf-geometry.cc L162](../../../solid/io/dxf-geometry.cc#L162) · [dxf-geometry.h L132](../../../solid/io/dxf-geometry.h#L132)
+头文件接口 · [dxf-geometry.cc L164](../../../solid/io/dxf-geometry.cc#L164) · [dxf-geometry.h L132](../../../solid/io/dxf-geometry.h#L132)
 
 ```cpp
 [[nodiscard]] static std::optional<double> ScaledPositive(double value, double scale) noexcept;
@@ -258,7 +258,7 @@ decltype(auto) result = Dxf::ScaledPositive(r, scale);
 
 ### `XOS::TS::Solid::DxfGeometry::ScaledAxis`
 
-头文件接口 · [dxf-geometry.cc L176](../../../solid/io/dxf-geometry.cc#L176) · [dxf-geometry.h L140](../../../solid/io/dxf-geometry.h#L140)
+头文件接口 · [dxf-geometry.cc L178](../../../solid/io/dxf-geometry.cc#L178) · [dxf-geometry.h L140](../../../solid/io/dxf-geometry.h#L140)
 
 ```cpp
 [[nodiscard]] static std::optional<glm::dvec2> ScaledAxis(glm::dvec2 axis, double scale) noexcept;
@@ -279,7 +279,7 @@ decltype(auto) result = Dxf::ScaledAxis(axis, scale);
 
 ### `XOS::TS::Solid::DxfGeometry::AxisNonzero`
 
-头文件接口 · [dxf-geometry.cc L189](../../../solid/io/dxf-geometry.cc#L189) · [dxf-geometry.h L149](../../../solid/io/dxf-geometry.h#L149)
+头文件接口 · [dxf-geometry.cc L191](../../../solid/io/dxf-geometry.cc#L191) · [dxf-geometry.h L149](../../../solid/io/dxf-geometry.h#L149)
 
 ```cpp
 [[nodiscard]] static bool AxisNonzero(glm::dvec2 axis) noexcept;
@@ -299,7 +299,7 @@ decltype(auto) result = Dxf::AxisNonzero(axis);
 
 ### `XOS::TS::Solid::DxfGeometry::EllipseSupport`
 
-头文件接口 · [dxf-geometry.cc L202](../../../solid/io/dxf-geometry.cc#L202) · [dxf-geometry.h L159](../../../solid/io/dxf-geometry.h#L159)
+头文件接口 · [dxf-geometry.cc L204](../../../solid/io/dxf-geometry.cc#L204) · [dxf-geometry.h L159](../../../solid/io/dxf-geometry.h#L159)
 
 ```cpp
 [[nodiscard]] static DxfEllipseSupport EllipseSupport(glm::dvec2 center,
@@ -323,7 +323,7 @@ decltype(auto) result = Dxf::EllipseSupport(p, axis, ratio);
 
 ### `XOS::TS::Solid::DxfGeometry::UnionBounds`
 
-头文件接口 · [dxf-geometry.cc L220](../../../solid/io/dxf-geometry.cc#L220) · [dxf-geometry.h L167](../../../solid/io/dxf-geometry.h#L167)
+头文件接口 · [dxf-geometry.cc L222](../../../solid/io/dxf-geometry.cc#L222) · [dxf-geometry.h L167](../../../solid/io/dxf-geometry.h#L167)
 
 ```cpp
 [[nodiscard]] static DxfBounds UnionBounds(DxfBounds a, DxfBounds b) noexcept;
@@ -344,7 +344,7 @@ decltype(auto) result = Dxf::UnionBounds({p, p}, {axis, axis});
 
 ### `XOS::TS::Solid::DxfGeometry::PointBounds`
 
-头文件接口 · [dxf-geometry.cc L232](../../../solid/io/dxf-geometry.cc#L232) · [dxf-geometry.h L174](../../../solid/io/dxf-geometry.h#L174)
+头文件接口 · [dxf-geometry.cc L234](../../../solid/io/dxf-geometry.cc#L234) · [dxf-geometry.h L174](../../../solid/io/dxf-geometry.h#L174)
 
 ```cpp
 [[nodiscard]] static std::optional<DxfBounds> PointBounds(std::span<const glm::dvec2> points) noexcept;
@@ -364,7 +364,7 @@ decltype(auto) result = Dxf::PointBounds({});
 
 ### `XOS::TS::Solid::DxfGeometry::SupportingCircle`
 
-头文件接口 · [dxf-geometry.cc L252](../../../solid/io/dxf-geometry.cc#L252) · [dxf-geometry.h L183](../../../solid/io/dxf-geometry.h#L183)
+头文件接口 · [dxf-geometry.cc L254](../../../solid/io/dxf-geometry.cc#L254) · [dxf-geometry.h L183](../../../solid/io/dxf-geometry.h#L183)
 
 ```cpp
 [[nodiscard]] static std::optional<DxfBounds> SupportingCircle(glm::dvec2 center,
@@ -386,7 +386,7 @@ decltype(auto) result = Dxf::SupportingCircle(p, r);
 
 ### `XOS::TS::Solid::DxfGeometry::EllipseBounds`
 
-头文件接口 · [dxf-geometry.cc L268](../../../solid/io/dxf-geometry.cc#L268) · [dxf-geometry.h L196](../../../solid/io/dxf-geometry.h#L196)
+头文件接口 · [dxf-geometry.cc L270](../../../solid/io/dxf-geometry.cc#L270) · [dxf-geometry.h L196](../../../solid/io/dxf-geometry.h#L196)
 
 ```cpp
 [[nodiscard]] static std::optional<DxfBounds> EllipseBounds(glm::dvec2 center,
@@ -414,7 +414,7 @@ decltype(auto) result = Dxf::EllipseBounds({}, {}, 1., 0., 1.);
 
 ### `XOS::TS::Solid::DxfGeometry::BulgeArc`
 
-头文件接口 · [dxf-geometry.cc L290](../../../solid/io/dxf-geometry.cc#L290) · [dxf-geometry.h L211](../../../solid/io/dxf-geometry.h#L211)
+头文件接口 · [dxf-geometry.cc L292](../../../solid/io/dxf-geometry.cc#L292) · [dxf-geometry.h L211](../../../solid/io/dxf-geometry.h#L211)
 
 ```cpp
 [[nodiscard]] static std::optional<CircularArc> BulgeArc(glm::dvec2 from,
@@ -438,7 +438,7 @@ decltype(auto) result = Dxf::BulgeArc(p, axis, bulge);
 
 ### `XOS::TS::Solid::DxfGeometry::BulgedEdgePoints`
 
-头文件接口 · [dxf-geometry.cc L319](../../../solid/io/dxf-geometry.cc#L319) · [dxf-geometry.h L221](../../../solid/io/dxf-geometry.h#L221)
+头文件接口 · [dxf-geometry.cc L321](../../../solid/io/dxf-geometry.cc#L321) · [dxf-geometry.h L221](../../../solid/io/dxf-geometry.h#L221)
 
 ```cpp
 [[nodiscard]] static std::optional<DxfEdgePoints> BulgedEdgePoints(glm::dvec2 from,
@@ -458,11 +458,11 @@ Collects endpoints and cardinal extrema in angular order from the positive X axi
 decltype(auto) result = Dxf::BulgedEdgePoints(p, axis, bulge);
 ```
 
-<a id="cc26"></a>
+<a id="cc28"></a>
 
 ### `XOS::TS::Solid::Finite`
 
-文件内部 · [dxf-geometry.cc L26](../../../solid/io/dxf-geometry.cc#L26)
+文件内部 · [dxf-geometry.cc L28](../../../solid/io/dxf-geometry.cc#L28)
 
 ```cpp
 bool Finite(glm::dvec2 point) noexcept;
@@ -472,17 +472,17 @@ Checks both scalar fields.
 - **参数**　`point` Drawing coordinates.
 - **返回**　True for finite coordinates.
 
-**内核调用**　[dxf-geometry.cc L238](../../../solid/io/dxf-geometry.cc#L238)
+**内核调用**　[dxf-geometry.cc L240](../../../solid/io/dxf-geometry.cc#L240)
 
 ```cpp
 Finite(p);
 ```
 
-<a id="cc35"></a>
+<a id="cc37"></a>
 
 ### `XOS::TS::Solid::Up`
 
-文件内部 · [dxf-geometry.cc L35](../../../solid/io/dxf-geometry.cc#L35)
+文件内部 · [dxf-geometry.cc L37](../../../solid/io/dxf-geometry.cc#L37)
 
 ```cpp
 double Up(double value) noexcept;
@@ -492,17 +492,17 @@ Rounds one binary64 step outward.
 - **参数**　`value` Rounded operation result.
 - **返回**　The adjacent value toward positive infinity.
 
-**内核调用**　[dxf-geometry.cc L49](../../../solid/io/dxf-geometry.cc#L49)
+**内核调用**　[dxf-geometry.cc L51](../../../solid/io/dxf-geometry.cc#L51)
 
 ```cpp
 Up(b.x);
 ```
 
-<a id="cc45"></a>
+<a id="cc47"></a>
 
 ### `XOS::TS::Solid::Enclose`
 
-文件内部 · [dxf-geometry.cc L45](../../../solid/io/dxf-geometry.cc#L45)
+文件内部 · [dxf-geometry.cc L47](../../../solid/io/dxf-geometry.cc#L47)
 
 ```cpp
 std::optional<DxfBounds> Enclose(glm::dvec2 center, glm::dvec2 extent) noexcept;
@@ -513,7 +513,7 @@ Computes outward limits of a symmetric enclosure.
 - **参数**　`extent` Nonnegative half size.
 - **返回**　A finite box or no value after overflow.
 
-**内核调用**　[dxf-geometry.cc L256](../../../solid/io/dxf-geometry.cc#L256)
+**内核调用**　[dxf-geometry.cc L258](../../../solid/io/dxf-geometry.cc#L258)
 
 ```cpp
 Enclose(center, glm::dvec2(radius));

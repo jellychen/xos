@@ -7,6 +7,7 @@
 
 #include "common/functional/scope-exit.h"
 #include "renderer/canvas-layer.h"
+#include "renderer/paint-device-transform.h"
 #include "renderer/solid-rect.h"
 #include "renderer/paint-border-style.h"
 #include "renderer/view-decoration.h"
@@ -67,7 +68,7 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
             if (opacity < 1) {
                 paint.setAlphaf(paint.getAlphaf() * opacity);
             }
-            canvas.drawRect(positioned, paint);
+            canvas.drawRect(Detail::DevicePixelGrid::HardRect(canvas, positioned), paint);
         }
         return;
     }
@@ -151,7 +152,8 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
  */
 void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<const SkRect> tiles) {
     const bool rounded = clip_to_outline_ && HasRoundedOutline();
-    canvas.clipRect(local);
+    const auto clip = Detail::DevicePixelGrid::HardRect(canvas, local);
+    canvas.clipRect(clip);
     if (canvas.isClipEmpty()) {
         return;
     }
@@ -161,12 +163,13 @@ void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<con
         return;
     }
     auto border   = GetPaintBorder();
+    const auto& frame = HasRoundedOutline() ? local : clip;
     border.color_ = GetPaintStateColor(&ElementStateStyle::border_color_).value_or(border.color_);
     const bool inset = decoration_ && decoration_->has_inset_shadows_;
     const bool framed = !inset && border.paint_with_background_ &&
-                        PaintFramedBackground(canvas, local, border);
+                        PaintFramedBackground(canvas, frame, border);
     if (!framed && (SkColorGetA(background_) != 0 || decoration_ || state_styles_)) {
-        PaintBackground(canvas, local);
+        PaintBackground(canvas, HasBackgroundGradient() ? local : frame);
     }
     if (inset) {
         PaintInsetShadows(canvas, local);
@@ -197,7 +200,7 @@ void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<con
         }
     }
     if (paintBorder) {
-        PaintBorder(canvas, local, border);
+        PaintBorder(canvas, frame, border);
     }
 }
 
@@ -229,6 +232,7 @@ void Element::PaintChildren(SkCanvas& canvas, std::span<const std::shared_ptr<El
 
     // The conservative logical clip can reject simple siblings without mapping each child
     // into device space. Their exact clips still belong to Skia.
+    const Detail::DevicePixelGrid grid(canvas);
     const auto  clip       = canvas.getLocalClipBounds();
     const auto* parentClip = !clip.isEmpty() && clip.isFinite() ? &clip : nullptr;
     // Borrow storage only for a real fill run. Nested or reentrant paints own separate runs.
@@ -252,7 +256,7 @@ void Element::PaintChildren(SkCanvas& canvas, std::span<const std::shared_ptr<El
         }
         const auto offset = GetChildOffset(*child);
         if (SkColorGetA(child->background_) == SK_AlphaOPAQUE && child->IsPlainFill()) {
-            const auto bounds = child->bounds_.makeOffset(offset);
+            const auto bounds = grid.Snap(child->bounds_.makeOffset(offset));
             if (child->opacity_ > 0 && child->IsPresented() && bounds.isFinite() &&
                 SkRect::Intersects(clip, bounds)) {
                 if (child->opacity_ < 1) {

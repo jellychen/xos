@@ -112,6 +112,15 @@ std::shared_ptr<Mesh> OP::Merge(const std::span<const Vertex> vertices) {
                 return false;
             }
             working.CopyVertexCustomProperties(vertices.front(), mergedVertex);
+            if (auto origins =
+                    working.GetVertexProperty<Base::VertexStencil>(Base::kVertexStencil)) {
+                std::vector<Base::VertexStencil> controls;
+                controls.reserve(vertices.size());
+                for (auto vertex : vertices) {
+                    controls.push_back(origins[vertex]);
+                }
+                origins.Set(mergedVertex, Base::VertexStencil::Blend(controls));
+            }
 
             /*
              * Safe face deletion may recycle original handles. Temporary elements retain

@@ -29,8 +29,8 @@ Measures the angle between two nonzero vectors.
 - **参数**　`b` Second vector.
 - **返回**　Unsigned angle in radians.
 
-**内核调用**　[arc-projection.cc L76](../../../solid/curve/arc-projection.cc#L76)
+**内核调用**　[roll-correction.cc L138](../../../solid/blend/roll-correction.cc#L138)
 
 ```cpp
-VectorAngle(a, b);
+VectorAngle(u, v);
 ```

@@ -43,7 +43,13 @@ static std::string MetalMaterialExpression(
     case SvmOp::LOGARITHM:    return "NxrScalarLog(" + a + ", " + b + ")";
     case SvmOp::INVERSE_SQRT: return a + " > 0.0f ? rsqrt(" + a + ") : 0.0f";
     case SvmOp::EXPONENT:     return "exp(" + a + ")";
-    case SvmOp::SIGN:         return "sign(" + a + ")";
+    case SvmOp::GAMMA:
+        return b + " == 0.0f ? 1.0f : " + a + " > 0.0f ? pow(" + a + ", " + b + ") : " + a;
+    case SvmOp::HUE_SECTOR: return "NxrHueSector(" + a + ", " + b + ", " + c + ")";
+    case SvmOp::HSV_RED:    return "saturate(abs(" + a + " - 3.0f) - 1.0f) * " + b + " + " + c;
+    case SvmOp::HSV_GREEN:  return "saturate(2.0f - abs(" + a + " - 2.0f)) * " + b + " + " + c;
+    case SvmOp::HSV_BLUE:   return "saturate(2.0f - abs(" + a + " - 4.0f)) * " + b + " + " + c;
+    case SvmOp::SIGN:       return "sign(" + a + ")";
     case SvmOp::COMPARE:
         return "float(" + a + " == " + b + " || abs(" + a + " - " + b + ") <= max(" + c +
                ", 1.192092896e-7f))";
@@ -70,7 +76,7 @@ static std::string MetalMaterialExpression(
         return a + " == 0.0f && " + b + " == 0.0f ? 0.0f : atan2(" + a + ", " + b + ")";
     case SvmOp::SINH:             return "sinh(" + a + ")";
     case SvmOp::COSH:             return "cosh(" + a + ")";
-    case SvmOp::TANH:             return "tanh(" + a + ")";
+    case SvmOp::TANH:             return "tanh(clamp(" + a + ", -10.0f, 10.0f))";
     case SvmOp::RADIANS:          return a + " * 0.01745329252f";
     case SvmOp::CUSTOM_INCIDENCE: return "NxrIncidence(" + a + ", " + b + ", front)";
     case SvmOp::GEOMETRY:         return "NxrReadGeometry(uint(" + a + "), " + b + ", front, hitFields)";
@@ -135,17 +141,20 @@ std::string EmitMetalProgram(const ShaderProgram& program) {
 std::string EmitMetalCases() {
     /*
      * Light falloff is folded by the forward compiler. The remaining opcode
-     * interval includes incidence, path state and scalar arithmetic.
+     * interval includes incidence, path state and scalar arithmetic. The
+     * closure wrapper owns all image instructions, including dynamic UVs
+     * above HSV_BLUE, because only that wrapper receives the image table.
      */
     std::string source;
     for (unsigned op = static_cast<unsigned>(SvmOp::ADD);
-         op <= static_cast<unsigned>(SvmOp::CUSTOM_INCIDENCE);
+         op <= static_cast<unsigned>(SvmOp::HSV_BLUE);
          ++op) {
         /*
-         * The wrappers own the RGB terminal and mask texture fetch. Every other case
-         * writes a scalar to the destination lane.
+         * The wrappers own the RGB terminal, ordinary mask fetch and
+         * multi-row screen raycast. Object inputs are resolved at binding.
          */
-        if (op == static_cast<unsigned>(SvmOp::RGB) || op == static_cast<unsigned>(SvmOp::MASK)) {
+        if (op == static_cast<unsigned>(SvmOp::RGB) || op == static_cast<unsigned>(SvmOp::MASK) ||
+            op == static_cast<unsigned>(SvmOp::RAYCAST)) {
             continue;
         }
         source += "        case " + std::to_string(op) +

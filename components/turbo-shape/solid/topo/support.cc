@@ -8,8 +8,8 @@
 #pragma clang fp contract(off)
 #endif
 
-#include "body.h"
 #include "ball-form.h"
+#include "body.h"
 
 #include <algorithm>
 #include <cmath>
@@ -96,6 +96,12 @@ std::optional<double> Body::EdgeTolerance(std::size_t edge) const noexcept {
     const auto& shell = Shell();
     if (edge >= shell.edges_.size()) {
         return {};
+    }
+    if (placement_zone_ > 0.) {
+        return placement_zone_;
+    }
+    if (shell.seams_) {
+        return shell.seams_->EdgeZone(shell.edges_[edge]);
     }
     return shell.geometry_ ? shell.geometry_->tolerances_[edge] : 1.e-7;
 }

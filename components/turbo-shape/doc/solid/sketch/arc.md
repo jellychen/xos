@@ -44,10 +44,10 @@ Measures the length of a sketch chord.
 - **参数**　`b` Second point.
 - **返回**　Euclidean length in sketch units.
 
-**内核调用**　[arc.cc L266](../../../solid/sketch/arc.cc#L266)
+**内核调用**　[projection.cc L417](../../../solid/curve/projection.cc#L417)
 
 ```cpp
-SketchDistance(a, b);
+SketchDistance(p, q);
 ```
 
 <a id="h47"></a>
@@ -65,7 +65,7 @@ Normalizes a sketch chord.
 - **参数**　`to` Chord end.
 - **返回**　Unit direction or no value for nonfinite length or length at most 1e-9.
 
-**测试调用**　[solid-patch-test.cc L1840](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1840)
+**测试调用**　[solid-patch-test.cc L1860](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1860)
 
 ```cpp
 UnitBetween({}, {1.e-9, 0.});
@@ -86,7 +86,7 @@ Turns a unit chord counterclockwise by a quarter turn.
 - **参数**　`to` Chord end.
 - **返回**　Left normal or no value for an invalid chord.
 
-**测试调用**　[solid-patch-test.cc L1841](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1841)
+**测试调用**　[solid-patch-test.cc L1861](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1861)
 
 ```cpp
 LeftNormalBetween({}, a);
@@ -110,7 +110,7 @@ Constructs a circle through two points with a prescribed first tangent.
 - **参数**　`direction` Unit tangent at the first point.
 - **返回**　Center and positive radius or no value for a singular construction.
 
-**测试调用**　[solid-patch-test.cc L1853](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1853)
+**测试调用**　[solid-patch-test.cc L1873](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1873)
 
 ```cpp
 TangentArcCenter(a, b, b);
@@ -132,7 +132,7 @@ Projects a pick onto the perpendicular bisector.
 - **参数**　`pick` Cursor position.
 - **返回**　Closest center on the bisector or no value for invalid geometry.
 
-**测试调用**　[solid-patch-test.cc L1859](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1859)
+**测试调用**　[solid-patch-test.cc L1879](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1879)
 
 ```cpp
 BisectorCenter(-a, a, {8., 2.});
@@ -154,7 +154,7 @@ Checks tangency to a circle at the pick.
 - **参数**　`direction` Unit tangent to test.
 - **返回**　True if the radial dot product is within one millionth.
 
-**测试调用**　[solid-patch-test.cc L1856](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1856)
+**测试调用**　[solid-patch-test.cc L1876](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1876)
 
 ```cpp
 IsSquareToRadius({}, a, b);
@@ -177,7 +177,7 @@ Tests incidence with an infinite sketch line.
 - **参数**　`tolerance` Maximum perpendicular distance.
 - **返回**　True for a valid line containing the point within tolerance.
 
-**测试调用**　[solid-patch-test.cc L1850](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1850)
+**测试调用**　[solid-patch-test.cc L1870](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1870)
 
 ```cpp
 OnLine(a, {}, {}, 1.);
@@ -220,7 +220,7 @@ Finds a circle shared by short sketch chords.
 - **参数**　`tolerance` Relative radial allowance scaled by one plus the sampled span.
 - **返回**　Circle or no value for inconsistent or overly long chords.
 
-**测试调用**　[solid-patch-test.cc L1897](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1897)
+**测试调用**　[solid-patch-test.cc L1917](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1917)
 
 ```cpp
 LinesOnCircle(chords, 1.e-8);
@@ -244,7 +244,7 @@ Reconstructs the oriented circular arc passing through a third pick.
 - **参数**　`through` Interior arc point.
 - **返回**　Directed arc with the requested endpoints or no value on degeneracy.
 
-**测试调用**　[solid-patch-test.cc L1862](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1862)
+**测试调用**　[solid-patch-test.cc L1882](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1882)
 
 ```cpp
 ThreePointCircle(a, b, -a);
@@ -272,7 +272,7 @@ Picks the admissible arc midpoint nearest the cursor.
 - **参数**　`sweep` Optional unsigned angle in radians, taking precedence.
 - **返回**　Midpoint or no value for incompatible constraints.
 
-**测试调用**　[solid-patch-test.cc L1875](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1875)
+**测试调用**　[solid-patch-test.cc L1895](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1895)
 
 ```cpp
 ArcThirdPoint(-a, a, b);
@@ -296,7 +296,7 @@ Classifies the left of a loop edge against a directed line.
 - **参数**　`tolerance` Nonnegative relative tolerance.
 - **返回**　True for matching sense, false for opposite sense, empty if unrelated.
 
-**测试调用**　[solid-patch-test.cc L1881](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1881)
+**测试调用**　[solid-patch-test.cc L1901](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1901)
 
 ```cpp
 LeftSideAlongLine({a, b}, {-a, a}, 0.);
@@ -320,7 +320,7 @@ Classifies an oriented arc on a supporting circle.
 - **参数**　`tolerance` Nonnegative relative tolerance.
 - **返回**　True for the interior, false for the exterior, empty if unrelated.
 
-**测试调用**　[solid-patch-test.cc L1884](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1884)
+**测试调用**　[solid-patch-test.cc L1904](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1904)
 
 ```cpp
 LeftSideInsideCircle(*major, {{}, 1.}, 1.e-8);
@@ -344,7 +344,7 @@ Selects the middle of the shorter arc between reflected crossings.
 - **参数**　`crossing` One crossing on the circle.
 - **返回**　Midpoint or no value for an undefined axis.
 
-**测试调用**　[solid-patch-test.cc L1885](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1885)
+**测试调用**　[solid-patch-test.cc L1905](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1905)
 
 ```cpp
 ShorterPieceMiddle({{}, 1.}, b, -b);
@@ -365,7 +365,7 @@ Measures the unsigned turn between two sketch tangents.
 - **参数**　`after` Outgoing direction.
 - **返回**　Angle in radians or no value for nonfinite or vanishing directions.
 
-**测试调用**　[solid-patch-test.cc L1851](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1851)
+**测试调用**　[solid-patch-test.cc L1871](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1871)
 
 ```cpp
 JointTurn(a, {});

@@ -8,9 +8,122 @@
 
 #include <stddef.h>
 
+#include "user/include/div-result.h"
+#include "user/include/ldiv-result.h"
+#include "user/include/lldiv-result.h"
 #include "user/include/features.h"
 
 MINIOS_POSIX_BEGIN
+
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_assertions
+/**
+ * @brief Raises SIGABRT in the calling thread, overriding a blocked or ignored disposition.
+ */
+MINIOS_POSIX_NORETURN void abort(void) MINIOS_POSIX_NOEXCEPT;
+#endif
+
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_utf8
+/**
+ * @brief Queries the maximum bytes in one character for the current thread.
+ * @return One for the POSIX codeset or four for UTF-8.
+ */
+size_t MiniOSCharacterBytes(void) MINIOS_POSIX_NOEXCEPT;
+#define MB_CUR_MAX (MiniOSCharacterBytes())
+#else
+#define MB_CUR_MAX ((size_t)1)
+#endif
+
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_multibyte
+/**
+ * @brief Measures the next complete multibyte character.
+ * @param text Input bytes, or null to process a null character without output.
+ * @param count Maximum readable bytes.
+ * @return Bytes consumed, zero for NUL or a reset, or -1 on failure.
+ */
+int mblen(const char* text, size_t count) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Converts one complete multibyte character.
+ * @param output Optional wide character destination.
+ * @param text Input bytes, or null to process a null character without output.
+ * @param count Maximum readable bytes.
+ * @return Bytes consumed, zero for NUL or a reset, or -1 on failure.
+ */
+int mbtowc(wchar_t* output, const char* text, size_t count) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Encodes a wide character using the active codeset.
+ * @param output Writable bytes, or null to process a null character internally.
+ * @param value Character to encode.
+ * @return Bytes stored, zero for a reset or -1 with EILSEQ.
+ */
+int wctomb(char* output, wchar_t value) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Converts a string into wide characters.
+ * @param output Output buffer, or null for a length query.
+ * @param text Null-terminated source.
+ * @param capacity Maximum output wide characters, ignored for a length query.
+ * @return Output length excluding the terminator or (size_t)-1 with errno set.
+ */
+size_t mbstowcs(wchar_t* output, const char* text, size_t capacity) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Converts a string into bytes.
+ * @param output Output buffer, or null for a length query.
+ * @param text Null-terminated source.
+ * @param capacity Maximum output bytes, ignored for a length query.
+ * @return Output length excluding the terminator or (size_t)-1 with errno set.
+ */
+size_t wcstombs(char* output, const wchar_t* text, size_t capacity) MINIOS_POSIX_NOEXCEPT;
+#endif
+
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_arithmetic
+/**
+ * @brief Computes the absolute value of a signed integer.
+ * @param value Operand whose magnitude fits the result type.
+ * @return Nonnegative magnitude.
+ */
+int abs(int value) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Divides two signed integers with truncation toward zero.
+ * @param numerator Dividend with a representable quotient.
+ * @param denominator Nonzero divisor.
+ * @return Quotient and remainder in native signed units.
+ */
+div_t div(int numerator, int denominator) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Computes the absolute value of a signed integer.
+ * @param value Operand whose magnitude fits the result type.
+ * @return Nonnegative magnitude.
+ */
+long labs(long value) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Divides two signed integers with truncation toward zero.
+ * @param numerator Dividend with a representable quotient.
+ * @param denominator Nonzero divisor.
+ * @return Quotient and remainder in native signed units.
+ */
+ldiv_t ldiv(long numerator, long denominator) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Computes the absolute value of a signed integer.
+ * @param value Operand whose magnitude fits the result type.
+ * @return Nonnegative magnitude.
+ */
+long long llabs(long long value) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Divides two signed integers with truncation toward zero.
+ * @param numerator Dividend with a representable quotient.
+ * @param denominator Nonzero divisor.
+ * @return Quotient and remainder in native signed units.
+ */
+lldiv_t lldiv(long long numerator, long long denominator) MINIOS_POSIX_NOEXCEPT;
+#endif
 
 /**
  * @brief Parses a long integer in the C locale.

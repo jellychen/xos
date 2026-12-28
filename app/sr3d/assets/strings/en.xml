@@ -1,0 +1,1561 @@
+<Strings>
+    <Locale id="en">
+        <String id="objSurface" value="Surface model"/>
+        <String id="objMesh" value="Mesh model"/>
+        <String id="objSheets" value="Sheets"/>
+        <String id="objArea" value="Local area"/>
+        <String id="objConvert" value="Convert to editable mesh"/>
+        <String id="objBusy" value="Building manifold mesh…"/>
+        <String id="objFailed" value="Could not build a valid closed manifold. Original retained."/>
+        <String id="objOpen" value="Only closed solids can be converted. Resolve open sheets or separate curves first."/>
+        <String id="objClosed" value="Closed manifold"/>
+        <String id="objQuads" value="Quad share"/>
+        <String id="objMix" value="Quads / triangles"/>
+        <String id="objDegenerate" value="Degenerate edges / faces"/>
+        <String id="rmTitle" value="Remesh"/>
+        <String id="rmQuad" value="Quads"/>
+        <String id="rmVoxel" value="Voxels"/>
+        <String id="rmQuadHelp" value="Rebuild edge flow for editing and subdivision."/>
+        <String id="rmVoxelHelp" value="Merge overlaps. Large voxels can erase thin walls and small holes."/>
+        <String id="rmLimit" value="Face limit"/>
+        <String id="rmAuto" value="Automatic"/>
+        <String id="rmSharp" value="Keep sharp"/>
+        <String id="rmBefore" value="Original"/>
+        <String id="rmSplit" value="Compare"/>
+        <String id="rmAfter" value="Result"/>
+        <String id="rmSource" value="Source mesh"/>
+        <String id="rmFaces" value="faces"/>
+        <String id="rmQuads" value="quads"/>
+        <String id="rmDeviation" value="Max. sample deviation"/>
+        <String id="rmAdjust" value="Adjust"/>
+        <String id="rmApply" value="Apply remesh"/>
+        <String id="rmPending" value="Preview · Not applied"/>
+        <String id="rmBackground" value="Background"/>
+        <String id="rmRunQuad" value="Building quad mesh"/>
+        <String id="rmRunVoxel" value="Building voxel mesh"/>
+        <String id="rmWorking" value="You can orbit the model. The source stays unchanged."/>
+        <String id="rmDiscard" value="Discard preview"/>
+        <String id="rmFailed" value="Check failed"/>
+        <String id="rmKept" value="Original mesh preserved."/>
+        <String id="rmBudget" value="Shape tolerance exceeded. Raise the limit or use automatic sizing."/>
+        <String id="rmFeature" value="Sharp edges lost. Raise the face limit or adjust the angle."/>
+        <String id="rmInvalid" value="Check for open edges, inconsistent normals or intersections first."/>
+        <String id="rmMemory" value="Insufficient resources. Lower resolution or retry later."/>
+        <String id="rmRetry" value="Retry auto"/>
+        <String id="uiTheme" value="Theme"/>
+        <String id="uiThemeLight" value="Light"/>
+        <String id="uiThemeDark" value="Dark"/>
+        <String id="uiThemeSystem" value="Use system setting"/>
+        <String id="surfaceShading" value="Shading"/>
+        <String id="shadeFlat" value="Flat"/>
+        <String id="shadeAuto" value="Auto smooth"/>
+        <String id="shadeLimit" value="Angle limit"/>
+        <String id="shadeMixed" value="Mixed angles"/>
+        <String id="shadeFlatTip" value="Use the face normal of each triangle"/>
+        <String id="shadeAutoTip" value="Keep hard edges above the angle limit without changing the print mesh"/>
+        <String id="somePatched" value="Partially repaired"/>
+        <String id="scopeAll" value="All"/>
+        <String id="scopeSingle" value="Current"/>
+        <String id="scopeSmall" value="By size"/>
+        <String id="maxOpening" value="Max. diameter"/>
+        <String id="openingWidth" value="Diameter"/>
+        <String id="singleOpeningHint" value="Use the viewport arrows to choose one opening to fill."/>
+        <String id="smallOpeningHint" value="Larger openings stay open. Diameter is the longest span across the rim."/>
+        <String id="noSmallOpening" value="No opening fits this limit. Increase the diameter to include more."/>
+        <String id="previewPatch" value="Preview fill"/>
+        <String id="originalFootprint" value="Highlight original area"/>
+        <String id="sourceFaces" value="Original faces affected"/>
+        <String id="addedFaces" value="Faces added"/>
+        <String id="inspectionIdle" value="Check topology, open boundaries and self-intersections."/>
+        <String id="repairDecide" value="Review changes"/>
+        <String id="repairedSuffix" value="Repaired"/>
+        <String id="holdCompare" value="Hold for original"/>
+        <String id="startRepair" value="Inspect mesh"/>
+        <String id="reviewResults" value="View inspection"/>
+        <String id="boundaryLoops" value="Watertightness · Holes"/>
+        <String id="checkingMesh" value="Checking"/>
+        <String id="applyCopy" value="Apply to copy"/>
+        <String id="keepSource" value="Keep original"/>
+        <String id="auditScope" value="Checking manifoldness, open edges and self-intersections. The original stays unchanged."/>
+        <String id="checkingCandidate" value="Rechecking the repaired mesh before preview."/>
+        <String id="geometryClear" value="Geometry checks passed"/>
+        <String id="geometryScope" value="No manifold errors, open edges or self-intersections found. Check wall thickness and overhangs before printing."/>
+        <String id="copyHint" value="The original stays hidden in the scene. You can show it again at any time."/>
+        <String id="replaceHint" value="Replaces the selected mesh. Undo restores the original."/>
+        <String id="previewClosure" value="Repair will try to close openings. Check that any intended holes and sockets remain in the preview."/>
+        <String id="previewSafe" value="Preview the repaired mesh before applying it."/>
+        <String id="protectedSource" value="Repair creates a separate mesh to preserve the original parameters and editing data."/>
+        <String id="patchLegend" value="Highlight filled faces"/>
+        <String id="linkScale" value="Link dimensions and scale"/>
+        <String id="unlinkScale" value="Unlink dimensions and scale"/>
+        <String id="returnView" value="Return to view"/>
+        <String id="locateFinding" value="Locate issues"/>
+        <String id="leaveFinding" value="Return to previous view · Esc"/>
+        <String id="exportChecked" value="Export selection"/>
+        <String id="sampledFindings" value="Markers show a sample of the reported issues."/>
+        <String id="auditPartial" value="Some faces could not be tested for intersections. Only confirmed issues are shown."/>
+        <String id="cleanupTitle" value="Mesh cleanup"/>
+        <String id="collapsedFaces" value="Zero-area triangles"/>
+        <String id="cleanupScope" value="Some corners coincide, so these faces cannot be checked for intersections. Preview removes them from a copy and scans it again."/>
+        <String id="previewCleanup" value="Preview cleanup"/>
+        <String id="cleanupChecked" value="The copy was fully scanned. Some issues still need repair."/>
+        <String id="auditUnavailable" value="Could not inspect the entire mesh. Check the source file and try again."/>
+        <String id="reviewVoxel" value="Voxel remesh settings"/>
+        <String id="firstModel" value="Add your first model"/>
+        <String id="loadMesh" value="Import model"/>
+        <String id="resetPosition" value="Reset position"/>
+        <String id="resetRotation" value="Reset rotation"/>
+        <String id="resetScale" value="Reset scale"/>
+        <String id="resetTransform" value="Reset all transforms"/>
+        <String id="expandSection" value="Expand"/>
+        <String id="collapseSection" value="Collapse"/>
+        <String id="settingOn" value="On"/>
+        <String id="settingOff" value="Off"/>
+        <String id="quickGroups" value="Face sets"/>
+        <String id="quickPaint" value="Paint"/>
+        <String id="subdivisionPreview" value="Subdivision preview"/>
+        <String id="coatGroup" value="Coating and anisotropy"/>
+        <String id="transmitGroup" value="Transmission and scattering"/>
+        <String id="grainGroup" value="Surface detail"/>
+        <String id="transformHint" value="Select an object in the viewport or scene tree to transform it."/>
+        <String id="worldTitle" value="Scene physics"/>
+        <String id="worldRun" value="Simulation"/>
+        <String id="worldX" value="Gravity X"/>
+        <String id="worldY" value="Gravity Y"/>
+        <String id="worldZ" value="Gravity Z"/>
+        <String id="worldHz" value="Rate (Hz)"/>
+        <String id="worldGround" value="Floor  ·  Z = 0"/>
+        <String id="worldReset" value="Reset scene physics"/>
+        <String id="physicsTitle" value="Object physics"/>
+        <String id="physicsSurface" value="Surface"/>
+        <String id="physicsNormal" value="Default"/>
+        <String id="physicsBouncy" value="Bouncy"/>
+        <String id="physicsGlide" value="Slick"/>
+        <String id="physicsPlay" value="Play"/>
+        <String id="physicsPause" value="Pause"/>
+        <String id="physicsContinue" value="Resume"/>
+        <String id="physicsDrop" value="Drop"/>
+        <String id="physicsCancel" value="Stop"/>
+        <String id="physicsRestore" value="Revert"/>
+        <String id="physicsReset" value="Reset body parameters"/>
+        <String id="physicsAdvanced" value="Collision, drag &amp; bake"/>
+        <String id="physicsCollision" value="Collision"/>
+        <String id="physicsDynamicHelp" value="Drops return to the original position"/>
+        <String id="physicsKeysHelp" value="Physics takes over after the first frame"/>
+        <String id="physicsStaticHelp" value="Stays still and blocks other bodies"/>
+        <String id="physicsKinematicHelp" value="Follows keyframes and pushes bodies"/>
+        <String id="physicsNeedKeys" value="Add keyframes to move this body"/>
+        <String id="physicsWorldOff" value="Scene physics is off"/>
+        <String id="physicsEnable" value="Enable"/>
+        <String id="physicsLocked" value="Unlock the object to edit physics"/>
+        <String id="physicsNoDrop" value="Drop requires negative Z gravity"/>
+        <String id="physicsTrace" value="Drop trace. Move across to compare time and Z height"/>
+        <String id="physicsClear" value="Clear"/>
+        <String id="physicsMeasureHelp" value="Release locked · Hover to read Z height"/>
+        <String id="physicsCurrent" value="Latest"/>
+        <String id="physicsPrevious" value="Prior"/>
+        <String id="physicsDropping" value="Half-speed drop · Returns automatically"/>
+        <String id="physicsPlaying" value="Playing the scene · Space to pause"/>
+        <String id="physicsPaused" value="Paused · Revert restores original poses"/>
+        <String id="physicsFailed" value="Preview failed · Check colliders and retry"/>
+        <String id="worldGravity" value="Gravity"/>
+        <String id="worldEarth" value="Earth"/>
+        <String id="worldMoon" value="Moon"/>
+        <String id="worldZero" value="Zero"/>
+        <String id="worldCount" value="bodies"/>
+        <String id="worldOne" value="1 body"/>
+        <String id="worldEmpty" value="Enable physics on an object to begin"/>
+        <String id="worldFixedOnly" value="Set a body to Dynamic to start moving"/>
+        <String id="worldPreview" value="Preview all participating bodies"/>
+        <String id="physicsBody" value="Body"/>
+        <String id="physicsDynamic" value="Dynamic"/>
+        <String id="physicsStatic" value="Fixed"/>
+        <String id="physicsKinematic" value="Keyed"/>
+        <String id="physicsShape" value="Collider"/>
+        <String id="physicsAuto" value="Auto"/>
+        <String id="physicsSphere" value="Sphere"/>
+        <String id="physicsBox" value="Box"/>
+        <String id="physicsMass" value="Mass"/>
+        <String id="physicsFriction" value="Friction"/>
+        <String id="physicsBounce" value="Bounce"/>
+        <String id="physicsDrag" value="Drag"/>
+        <String id="physicsSpin" value="Spin drag"/>
+        <String id="timePhysics" value="Physics"/>
+        <String id="timePhysicsPin" value="Pin physics to the top"/>
+        <String id="timePhysicsUnpin" value="Restore inspector order"/>
+        <String id="timeNumber" value="Drag or type a frame · Enter to apply"/>
+        <String id="timeAuto" value="Auto key transforms and keyed bodies"/>
+        <String id="timeAutoStop" value="Disable auto keying"/>
+        <String id="timeOpenCurve" value="Double-click curves"/>
+        <String id="timeCurveMove" value="Drag · X time  Y value"/>
+        <String id="timeTimeOnly" value="Time only"/>
+        <String id="timeValueOnly" value="Value only"/>
+        <String id="timeAddFirst" value="Press I to insert a key"/>
+        <String id="timeConstrain" value="Drag · X / Y to constrain"/>
+        <String id="timeBezier" value="Bézier"/>
+        <String id="timeSegmentHint" value="Interpolation · T"/>
+        <String id="timeHandle" value="Drag · Shift to link"/>
+        <String id="timeValue" value="Type value · Enter"/>
+        <String id="timeAutoHandle" value="Auto handles · V"/>
+        <String id="timeFree" value="Unlink handles"/>
+        <String id="timeLink" value="Link handles"/>
+        <String id="timeUnlock" value="Unlock axis"/>
+        <String id="timeLock" value="Lock axis"/>
+        <String id="timeUnmute" value="Enable axis"/>
+        <String id="timeMute" value="Mute axis"/>
+        <String id="timePickKey" value="Pick key"/>
+        <String id="timeLocked" value="Axis locked"/>
+        <String id="timeEaseHint" value="Cycle track interpolation"/>
+        <String id="timeSmooth" value="Smooth"/>
+        <String id="timeEaseIn" value="Ease in"/>
+        <String id="timeEaseOut" value="Ease out"/>
+        <String id="timeHold" value="Hold"/>
+        <String id="timeLinear" value="Linear"/>
+        <String id="timeStretch" value="Stretch · Shift bypasses snapping"/>
+        <String id="physicsBake" value="Bake motion"/>
+        <String id="physicsCancelBake" value="Cancel"/>
+        <String id="physicsBaking" value="Baking motion · Esc to cancel"/>
+        <String id="physicsBaked" value="Baked"/>
+        <String id="physicsBakedHelp" value="Release this take to simulate again"/>
+        <String id="physicsRelease" value="Release bake"/>
+        <String id="timeTitle" value="Timeline"/>
+        <String id="timeSummary" value="Compact view"/>
+        <String id="timeZoom" value="Drag ends to zoom"/>
+        <String id="timePan" value="Pan · Double-click to fit"/>
+        <String id="timeKey" value="Move key · F to focus"/>
+        <String id="timeConflict" value="Frame occupied"/>
+        <String id="timeScrub" value="Drag to scrub"/>
+        <String id="timePreparing" value="Seeking"/>
+        <String id="timeUnbakeHint" value="Release the bake to edit keys"/>
+        <String id="timeSelect" value="Select an object"/>
+        <String id="timeInsert" value="Insert key · I"/>
+        <String id="timeFirst" value="Go to start"/>
+        <String id="timeLast" value="Go to end"/>
+        <String id="timePrev" value="Previous key"/>
+        <String id="timeNext" value="Next key"/>
+        <String id="timePlay" value="Play · Space"/>
+        <String id="timePause" value="Pause · Space"/>
+        <String id="timeBack" value="Reverse · Shift + Space"/>
+        <String id="timeDelete" value="Delete selected keys"/>
+        <String id="timeShowAll" value="Show all axes"/>
+        <String id="timeSolo" value="Isolate axis"/>
+        <String id="timeStart" value="Start"/>
+        <String id="timeEnd" value="End"/>
+        <String id="timeTracks" value="Tracks"/>
+        <String id="timeCurves" value="Curves"/>
+        <String id="timePosition" value="Position"/>
+        <String id="timeRotation" value="Rotation"/>
+        <String id="timeScale" value="Scale"/>
+        <String id="timeLoop" value="Loop"/>
+        <String id="timeOnce" value="Once"/>
+        <String id="sceneFolder" value="Folder"/>
+        <String id="sceneCopy" value="Copy"/>
+        <String id="scenePaste" value="Paste"/>
+        <String id="sceneNewGroup" value="New group"/>
+        <String id="sceneGroup" value="Group selection"/>
+        <String id="sceneNew" value="New folder"/>
+        <String id="sceneLocate" value="Reveal selection"/>
+        <String id="sceneDelete" value="Delete selection"/>
+        <String id="sceneRename" value="Rename"/>
+        <String id="sceneHide" value="Hide"/>
+        <String id="sceneLock" value="Lock"/>
+        <String id="sceneUnlock" value="Unlock"/>
+        <String id="tabProject" value="Project"/>
+        <String id="tabNew" value="New tab"/>
+        <String id="tabAll" value="All tabs"/>
+        <String id="tabRename" value="Rename tab"/>
+        <String id="tabDetach" value="Move to new window"/>
+        <String id="tabTransfer" value="Move to another window"/>
+        <String id="tabNone" value="No matching tabs"/>
+        <String id="tabConfirm" value="Save changes before closing?"/>
+        <String id="tabDiscard" value="Discard"/>
+        <String id="placeOnBed" value="Drop to bed"/>
+        <String id="snapMm" value="Snap movement · 1 mm"/>
+        <String id="measureHint" value="Pick two surface points"/>
+        <String id="pickParts" value="Select components first"/>
+        <String id="pickPair" value="Select exactly two"/>
+        <String id="pickAtLeastTwo" value="Select at least two"/>
+        <String id="pickMovable" value="Select an unlocked object"/>
+        <String id="cadConicRetry" value="Select independent straight edges or bring the two distances closer."/>
+        <String id="cadConic" value="Two-distance fillet"/>
+        <String id="cadFilletShell" value="Fillet Shell"/>
+        <String id="edgeRound" value="Fillet"/>
+        <String id="finishSculpt" value="Finish sculpting"/>
+        <String id="adaptiveSculpt" value="Dynamic topology"/>
+        <String id="brushRim" value="Drag with an open edge inside the brush."/>
+        <String id="brushRimLocked" value="Open edges are locked. Unlock them below to drag."/>
+        <String id="brushDisplaced" value="Build relief with Draw, then drag across the raised area."/>
+        <String id="brushSide" value="Pull across the silhouette. Front-facing flat areas respond less."/>
+        <String id="brushTwist" value="Press to set the pivot, then drag in an arc around it."/>
+        <String id="brushNumber" value="Type value"/>
+        <String id="brushForward" value="Normal direction"/>
+        <String id="invertSculpt" value="Invert brush"/>
+        <String id="remeshNow" value="Remesh"/>
+        <String id="sculptRunning" value="Rebuilding…"/>
+        <String id="voxelFailed" value="Check closure or change voxel size"/>
+        <String id="sculptFailed" value="Check for non-manifold geometry"/>
+        <String id="sculptShift" value="Hold Shift to smooth"/>
+        <String id="voxelSpacing" value="Voxel size"/>
+        <String id="protectSculpt" value="Protect mask"/>
+        <String id="cuts" value="Cuts"/>
+        <String id="applyBevel" value="Apply bevel"/>
+        <String id="applyRound" value="Apply fillet"/>
+        <String id="replaceMesh" value="Replace selected mesh"/>
+        <String id="cutAim" value="Hover an edge · Wheel to zoom"/>
+        <String id="cutEqual" value="Wheel for cuts · Click to cut evenly"/>
+        <String id="profileHint" value="Shift + wheel for segments · Enter to apply"/>
+        <String id="editNoFace" value="No complete face selected"/>
+        <String id="editNoEdge" value="Select both ends of an edge"/>
+        <String id="cutGuide" value="Wheel · cuts    Shift · center    Click · cut"/>
+        <String id="bevelGuide" value="Drag width · Enter to apply"/>
+        <String id="applyMesh" value="Apply"/>
+        <String id="dragHandle" value="Drag the handle · Release to apply"/>
+        <String id="orbit" value="Orbit view"/>
+        <String id="viewWheelTop" value="Top"/>
+        <String id="viewWheelBack" value="Back"/>
+        <String id="viewWheelRight" value="Right"/>
+        <String id="viewWheelBottom" value="Bottom"/>
+        <String id="viewWheelFront" value="Front"/>
+        <String id="viewWheelLeft" value="Left"/>
+        <String id="viewWheelChoose" value="Select view"/>
+        <String id="viewWheelRelease" value="Release to set"/>
+        <String id="azimuth" value="Azimuth"/>
+        <String id="polar" value="Polar"/>
+        <String id="orbitKeys" value="Drag or use arrows to rotate. Shift for 5° steps."/>
+        <String id="zoomIn" value="Zoom in"/>
+        <String id="zoomOut" value="Zoom out"/>
+        <String id="deselectAll" value="Deselect all"/>
+        <String id="frameSelection" value="Frame selection"/>
+        <String id="frameAll" value="Frame all"/>
+        <String id="sceneActions" value="Scene actions"/>
+        <String id="soloSelection" value="Isolate selection"/>
+        <String id="exitSolo" value="Exit isolation"/>
+        <String id="hideSelected" value="Hide selected"/>
+        <String id="revealAll" value="Show all"/>
+        <String id="placementOptions" value="Placement options"/>
+        <String id="placeGroup" value="Place as a group"/>
+        <String id="placeIndividually" value="Place individually"/>
+        <String id="centerOnBed" value="Center on bed"/>
+        <String id="exportCopy" value="Export copy only · spacing preserved"/>
+        <String id="exportBedMM" value="mm · XY centered, minimum Z = 0"/>
+        <String id="resetCamera" value="Reset camera"/>
+        <String id="orbitFixed" value="View locked for inspection"/>
+        <String id="resizeScene" value="Resize scene height, double-click to fit"/>
+        <String id="resizeSidebar" value="Resize sidebar, double-click to reset"/>
+        <String id="file" value="File"/>
+        <String id="edit" value="Edit"/>
+        <String id="view" value="View"/>
+        <String id="mesh" value="Mesh"/>
+        <String id="tools" value="Tools"/>
+        <String id="window" value="Window"/>
+        <String id="help" value="Help"/>
+        <String id="open" value="Open"/>
+        <String id="import" value="Import"/>
+        <String id="export" value="Export"/>
+        <String id="prepare" value="Prepare"/>
+        <String id="repair" value="Repair"/>
+        <String id="analyze" value="Analysis"/>
+        <String id="object" value="Object mode"/>
+        <String id="editing" value="Edit mode"/>
+        <String id="select" value="Select"/>
+        <String id="global" value="Global"/>
+        <String id="exit" value="Exit preview"/>
+        <String id="pair" value="Side by side"/>
+        <String id="sync" value="Sync views"/>
+        <String id="current" value="Hole 01"/>
+        <String id="ortho" value="User orthographic"/>
+        <String id="local" value="Local orthographic"/>
+        <String id="dragon" value="Dragon"/>
+        <String id="scanned" value="Scan"/>
+        <String id="focus" value="Focus"/>
+        <String id="only" value="Isolate"/>
+        <String id="before" value="Before"/>
+        <String id="after" value="After"/>
+        <String id="wire" value="Wire"/>
+        <String id="changes" value="Changes"/>
+        <String id="fill" value="Patch preview"/>
+        <String id="faces" value="38 faces"/>
+        <String id="rotate" value="Orbit"/>
+        <String id="handTool" value="Hand · Pan viewport"/>
+        <String id="pan" value="Pan"/>
+        <String id="middlePan" value="Middle drag to pan"/>
+        <String id="wheelZoom" value="Scroll to zoom"/>
+        <String id="pointerZoom" value="Zoom at cursor"/>
+        <String id="camera" value="Camera"/>
+        <String id="lens" value="Lens"/>
+        <String id="horizontalFov" value="Horizontal FOV"/>
+        <String id="verticalFov" value="Vertical FOV"/>
+        <String id="sensorWidth" value="Sensor width"/>
+        <String id="autoLens" value="Auto fit"/>
+        <String id="lensReset" value="Restore auto fit"/>
+        <String id="cameraOrtho" value="Switch to perspective to adjust the lens."/>
+        <String id="renderGuides" value="Show grid and gizmos"/>
+        <String id="lightGuides" value="Light guides"/>
+        <String id="moveLamp" value="Drag the axes to move"/>
+        <String id="showLamp" value="Show light"/>
+        <String id="hideLamp" value="Hide light"/>
+        <String id="resetLamp" value="Reset light settings"/>
+        <String id="lampHidden" value="Hidden"/>
+        <String id="meshIndividual" value="Individual faces"/>
+        <String id="lampFine" value="Precision"/>
+        <String id="lampScreen" value="Move in view plane"/>
+        <String id="aimLamp" value="Drag to aim at a surface · Shift for precision"/>
+        <String id="lightDirection" value="Direction"/>
+        <String id="lightPosition" value="Relative position"/>
+        <String id="iblTitle" value="IBL environment"/>
+        <String id="hdrOpen" value="Choose local image"/>
+        <String id="iblChange" value="Local image…"/>
+        <String id="importMesh" value="Model"/>
+        <String id="importImage" value="Image"/>
+        <String id="importProject" value="Project file"/>
+        <String id="guideOpacity" value="Opacity"/>
+        <String id="guideOnly" value="Excluded from print export"/>
+        <String id="panoramaDrag" value="Drag to rotate"/>
+        <String id="meshDestination" value="Add to this scene"/>
+        <String id="imageDestination" value="Add a reference image"/>
+        <String id="projectDestination" value="Open in a new tab"/>
+        <String id="referenceImage" value="Reference image"/>
+        <String id="imageError" value="Cannot read image. Choose a JPG or PNG file."/>
+        <String id="hdrReplace" value="Replace environment map"/>
+        <String id="hdrClear" value="Clear environment map"/>
+        <String id="hdrLoading" value="Processing image…"/>
+        <String id="hdrError" value="Could not load image. Choose a valid HDR, JPG or PNG file."/>
+        <String id="lightPoint" value="Point light"/>
+        <String id="lightSpot" value="Spotlight"/>
+        <String id="lightTint" value="Color"/>
+        <String id="tintApply" value="Apply"/>
+        <String id="lampPicker" value="Light color"/>
+        <String id="iblPicker" value="IBL tint"/>
+        <String id="ambientPicker" value="Ambient color"/>
+        <String id="lightArea" value="Area light"/>
+        <String id="lightSun" value="Directional light"/>
+        <String id="lightElevation" value="Elevation"/>
+        <String id="lightCone" value="Half angle"/>
+        <String id="lightEnergy" value="Energy"/>
+        <String id="lightPreview" value="Scene lighting"/>
+        <String id="zoom" value="Zoom"/>
+        <String id="undo" value="Undo"/>
+        <String id="vertices" value="Vertices"/>
+        <String id="triangles" value="Triangles"/>
+        <String id="units" value="Units"/>
+        <String id="scene" value="Scene"/>
+        <String id="collection" value="Scene collection"/>
+        <String id="bed" value="Build plate"/>
+        <String id="diagnosis" value="Inspection"/>
+        <String id="rescan" value="Rescan"/>
+        <String id="total" value="5"/>
+        <String id="kind" value="Issue type"/>
+        <String id="count" value="Count"/>
+        <String id="show" value="Show"/>
+        <String id="hole" value="Holes"/>
+        <String id="edge" value="Non-manifold edges"/>
+        <String id="cross" value="Self-intersections"/>
+        <String id="norm" value="Flipped normals"/>
+        <String id="loose" value="Loose fragments"/>
+        <String id="plan" value="Repair options"/>
+        <String id="range" value="Scope"/>
+        <String id="all" value="All issues (5)"/>
+        <String id="method" value="Method"/>
+        <String id="smart" value="Auto (recommended)"/>
+        <String id="detail" value="Preserve surface detail"/>
+        <String id="original" value="Keep original model"/>
+        <String id="advanced" value="Advanced settings"/>
+        <String id="hint" value="Compare meshes before applying."/>
+        <String id="preview" value="Preview repair"/>
+        <String id="title" value="Repair preview"/>
+        <String id="summary" value="5 issues to repair"/>
+        <String id="single" value="1 issue to repair"/>
+        <String id="copy" value="A repaired copy will be created."/>
+        <String id="replace" value="This will update the model."/>
+        <String id="results" value="Results"/>
+        <String id="surface" value="Curved patch"/>
+        <String id="span" value="Hole span"/>
+        <String id="boundary" value="Boundary vertices"/>
+        <String id="added" value="Added triangles"/>
+        <String id="check" value="Boundary check"/>
+        <String id="closed" value="Closed"/>
+        <String id="info" value="Mesh details"/>
+        <String id="back" value="Adjust"/>
+        <String id="apply" value="Apply repair"/>
+        <String id="target" value="Current issue"/>
+        <String id="reset" value="Reset"/>
+        <String id="triangulate" value="Triangulation"/>
+        <String id="adaptive" value="Adaptive"/>
+        <String id="length" value="Edge length"/>
+        <String id="smooth" value="Smoothing"/>
+        <String id="iterations" value="Iterations"/>
+        <String id="lock" value="Lock boundary vertices"/>
+        <String id="live" value="Live preview"/>
+        <String id="localHint" value="Only the selected hole will change."/>
+        <String id="compare" value="Compare"/>
+        <String id="language" value="Language"/>
+        <String id="close" value="Close"/>
+        <String id="minimize" value="Minimize"/>
+        <String id="maximize" value="Maximize"/>
+        <String id="n18" value="18"/>
+        <String id="n38" value="38"/>
+        <String id="localObject" value="Dragon · Hole 01"/>
+        <String id="scanObject" value="Dragon · Scan"/>
+        <String id="about" value="About Sr3D"/>
+        <String id="activate" value="Enter activation code"/>
+        <String id="add" value="Add"/>
+        <String id="address" value="Device address"/>
+        <String id="align" value="Align"/>
+        <String id="allObjects" value="All objects"/>
+        <String id="allSurface" value="All surfaces"/>
+        <String id="ambient" value="Ambient"/>
+        <String id="badCode" value="Preview only. Use the example code."/>
+        <String id="badName" value="Invalid file name"/>
+        <String id="badPort" value="Check address and port"/>
+        <String id="base" value="Base"/>
+        <String id="batch" value="Batch check · Pro"/>
+        <String id="bevel" value="Bevel"/>
+        <String id="black" value="Onyx"/>
+        <String id="boolean" value="Boolean"/>
+        <String id="bounces" value="Bounces"/>
+        <String id="cancel" value="Cancel"/>
+        <String id="clay" value="Clay"/>
+        <String id="connect" value="Connect"/>
+        <String id="continue" value="Continue free"/>
+        <String id="demo" value="Interaction preview"/>
+        <String id="demoSuccess" value="Activation preview complete"/>
+        <String id="renderOptions" value="Render settings"/>
+        <String id="highShort" value="High"/>
+        <String id="traceShort" value="Trace"/>
+        <String id="renderMsaa" value="Multisample anti-aliasing"/>
+        <String id="renderShadows" value="Real-time shadows"/>
+        <String id="renderIndirect" value="Indirect lighting"/>
+        <String id="renderContact" value="Ambient occlusion"/>
+        <String id="renderReflections" value="Screen space reflections"/>
+        <String id="renderShadowSize" value="Shadow map resolution"/>
+        <String id="previewSamples" value="Viewport"/>
+        <String id="finalSamples" value="Final image"/>
+        <String id="liveTrace" value="Live path tracing"/>
+        <String id="stopRender" value="Stop rendering"/>
+        <String id="renderStill" value="Render image"/>
+        <String id="renderNormal" value="Normal"/>
+        <String id="renderHigh" value="High quality"/>
+        <String id="pbrEmission" value="Emission"/>
+        <String id="pbrGlowPower" value="Intensity"/>
+        <String id="traceSettings" value="Ray tracing"/>
+        <String id="traceDraft" value="Draft"/>
+        <String id="traceStudio" value="Studio"/>
+        <String id="traceFine" value="Fine"/>
+        <String id="renderOutput" value="Image output"/>
+        <String id="filterPending" value="Denoise pending"/>
+        <String id="filterActive" value="OIDN denoising…"/>
+        <String id="filterDone" value="OIDN denoised"/>
+        <String id="filterOff" value="Denoise off"/>
+        <String id="addLamp" value="Add light"/>
+        <String id="renderBusy" value="Rendering…"/>
+        <String id="renderDone" value="Render complete"/>
+        <String id="renderFailed" value="Render failed. Check scene and device."/>
+        <String id="renderNoGpu" value="No GPU available for ray tracing."/>
+        <String id="renderUnsupported" value="This GPU can’t render this scene. Check materials and clipping."/>
+        <String id="renderGpuFailed" value="GPU rendering stopped. Try again."/>
+        <String id="renderLimit" value="Render limit reached. Simplify the model or reduce resolution."/>
+        <String id="renderRaw" value="GPU denoising unavailable. Original image kept."/>
+        <String id="denoise" value="OIDN denoising"/>
+        <String id="dissolve" value="Dissolve"/>
+        <String id="duplicate" value="Dragon · Copy"/>
+        <String id="duration" value="Estimate"/>
+        <String id="enterRepair" value="Repair model"/>
+        <String id="environment" value="Lighting"/>
+        <String id="example" value="Use example"/>
+        <String id="extract" value="Extract faces as new object"/>
+        <String id="extrude" value="Extrude"/>
+        <String id="face" value="Face"/>
+        <String id="falloff" value="Falloff"/>
+        <String id="filename" value="File name"/>
+        <String id="filter" value="Filter"/>
+        <String id="finish" value="Finish and recheck"/>
+        <String id="fit" value="Viewport size"/>
+        <String id="forest" value="Forest"/>
+        <String id="format" value="Format"/>
+        <String id="freeItems" value="Inspect, repair, recheck and export individual models"/>
+        <String id="freePlan" value="Free"/>
+        <String id="gcode" value="Select G-code example"/>
+        <String id="glaze" value="Glaze"/>
+        <String id="gold" value="Gold"/>
+        <String id="health" value="Inspection"/>
+        <String id="imageExport" value="Save image"/>
+        <String id="inset" value="Inset"/>
+        <String id="inside" value="Inside"/>
+        <String id="intersection" value="Intersection"/>
+        <String id="ivory" value="Ivory"/>
+        <String id="jade" value="Jade"/>
+        <String id="join" value="Join"/>
+        <String id="lan" value="Local devices"/>
+        <String id="license" value="License"/>
+        <String id="light" value="Lights"/>
+        <String id="line" value="Edge"/>
+        <String id="locked" value="Lock"/>
+        <String id="loop" value="Loop cut"/>
+        <String id="manifold" value="Manifold"/>
+        <String id="mask" value="Mask"/>
+        <String id="material" value="Material"/>
+        <String id="measure" value="Measure"/>
+        <String id="merge" value="Merge"/>
+        <String id="modelLoading" value="Importing…"/>
+        <String id="modelFailed" value="Import failed. Check the model file."/>
+        <String id="importedMesh" value="Imported mesh"/>
+        <String id="notScanned" value="Not checked"/>
+        <String id="meshStats" value="437,645 vertices · 871,414 triangles"/>
+        <String id="metal" value="Metallic"/>
+        <String id="mfHint" value="Millimeter units for slicing"/>
+        <String id="modes" value="Switch mode"/>
+        <String id="networkDemo" value="Offline preview. No device access or printing."/>
+        <String id="next" value="Next"/>
+        <String id="normal" value="Normal"/>
+        <String id="nozzle" value="Nozzle"/>
+        <String id="objHint" value="Exchange mesh for editing"/>
+        <String id="objectMode" value="Object mode"/>
+        <String id="occlusion" value="Occlusion"/>
+        <String id="offline" value="Offline demo. Do not enter a real code."/>
+        <String id="offlineImage" value="Offline image"/>
+        <String id="outside" value="Outside"/>
+        <String id="overhang" value="Overhang"/>
+        <String id="paidItems" value="Batch repair, tolerances, analysis reports and 4K output"/>
+        <String id="parallel" value="Orthographic"/>
+        <String id="passed" value="Passed"/>
+        <String id="pbr" value="PBR material"/>
+        <String id="pending" value="issues"/>
+        <String id="perspective" value="Perspective"/>
+        <String id="plans" value="Compare editions"/>
+        <String id="point" value="Vertex"/>
+        <String id="port" value="Port"/>
+        <String id="position" value="Position"/>
+        <String id="presets" value="Presets"/>
+        <String id="printer" value="Connect printer"/>
+        <String id="proRepair" value="Tolerance · Pro"/>
+        <String id="product" value="Model, repair and render for 3D printing"/>
+        <String id="proposal" value="Proposed features · Pricing pending"/>
+        <String id="radius" value="Radius"/>
+        <String id="recommended" value="Recommended repair"/>
+        <String id="remove" value="Click to remove"/>
+        <String id="render" value="Render mode"/>
+        <String id="report" value="Report · Pro"/>
+        <String id="rotation" value="Rotate"/>
+        <String id="rough" value="Roughness"/>
+        <String id="sampleImage" value="Dragon · Sample image"/>
+        <String id="sampleMesh" value="Dragon · Sample mesh"/>
+        <String id="sampleOnly" value="Exports the fixed example only"/>
+        <String id="samples" value="Samples"/>
+        <String id="saveFailed" value="Save failed. Choose a new name."/>
+        <String id="saved" value="Sample saved"/>
+        <String id="scale" value="Scale"/>
+        <String id="sculpt" value="Sculpt mode"/>
+        <String id="search" value="Search"/>
+        <String id="second" value="Hole 02"/>
+        <String id="send" value="Send G-code"/>
+        <String id="sent" value="Transfer preview complete"/>
+        <String id="singleMesh" value="Select an editable mesh"/>
+        <String id="size" value="Size"/>
+        <String id="source" value="Dragon · Original"/>
+        <String id="spacing" value="Spacing"/>
+        <String id="split" value="Split"/>
+        <String id="start" value="Start trace"/>
+        <String id="stlHint" value="Binary mesh. Import as millimeters"/>
+        <String id="strength" value="Strength"/>
+        <String id="stroke" value="Stroke"/>
+        <String id="studio" value="Studio 01"/>
+        <String id="studioLight" value="Studio"/>
+        <String id="subdivide" value="CC subdivision"/>
+        <String id="submit" value="Activate"/>
+        <String id="sunrise" value="Sunrise"/>
+        <String id="symmetry" value="Mirror"/>
+        <String id="trace" value="Trace"/>
+        <String id="traceDemo" value="Tracing preview"/>
+        <String id="transform" value="Transform"/>
+        <String id="version" value="Version"/>
+        <String id="voxel" value="Voxel remesh"/>
+        <String id="voxelPreview" value="Preview remesh"/>
+        <String id="wall" value="Wall thickness"/>
+        <String id="watertight" value="Watertight"/>
+        <String id="weld" value="Weld"/>
+        <String id="brush0" value="Smooth"/>
+        <String id="brush1" value="Fill/Deepen"/>
+        <String id="brush2" value="Scrape/Fill"/>
+        <String id="brush3" value="Grab"/>
+        <String id="brush4" value="Pinch/Magnify"/>
+        <String id="brush5" value="Relax Slide"/>
+        <String id="brush6" value="Draw"/>
+        <String id="brush7" value="Clay"/>
+        <String id="brush8" value="Clay Strips"/>
+        <String id="brush9" value="Clay Thumb"/>
+        <String id="brush10" value="Inflate/Deflate"/>
+        <String id="brush11" value="Blob"/>
+        <String id="brush12" value="Layer"/>
+        <String id="brush13" value="Plateau"/>
+        <String id="brush14" value="Flatten/Contrast"/>
+        <String id="brush15" value="Trim"/>
+        <String id="brush16" value="Scrape Multiplane"/>
+        <String id="brush17" value="Density"/>
+        <String id="brush18" value="Crease Polish"/>
+        <String id="brush19" value="Crease Sharp"/>
+        <String id="brush20" value="Draw Sharp"/>
+        <String id="brush21" value="Relax Pinch"/>
+        <String id="brush22" value="Sharpen"/>
+        <String id="brush23" value="Smear"/>
+        <String id="brush24" value="Erase Multires Displacement"/>
+        <String id="brush25" value="Smear Multires Displacement"/>
+        <String id="brush26" value="Boundary"/>
+        <String id="brush27" value="Elastic Grab"/>
+        <String id="brush28" value="Elastic Snake Hook"/>
+        <String id="brush29" value="Grab 2D"/>
+        <String id="brush30" value="Grab Silhouette"/>
+        <String id="brush31" value="Nudge"/>
+        <String id="brush32" value="Pose"/>
+        <String id="brush33" value="Pull"/>
+        <String id="brush34" value="Snake Hook"/>
+        <String id="brush35" value="Thumb"/>
+        <String id="brush36" value="Twist"/>
+        <String id="brush37" value="Mask"/>
+        <String id="brush38" value="Face Set Paint"/>
+        <String id="brush39" value="Airbrush"/>
+        <String id="brush40" value="Blend Hard"/>
+        <String id="brush41" value="Blend Soft"/>
+        <String id="brush42" value="Blend Square"/>
+        <String id="brush43" value="Blur"/>
+        <String id="brush44" value="Paint Blend"/>
+        <String id="brush45" value="Paint Hard"/>
+        <String id="brush46" value="Paint Hard Pressure"/>
+        <String id="brush47" value="Paint Soft"/>
+        <String id="brush48" value="Paint Soft Pressure"/>
+        <String id="brush49" value="Paint Square"/>
+        <String id="brush50" value="Bend Boundary Cloth"/>
+        <String id="brush51" value="Bend/Twist Cloth"/>
+        <String id="brush52" value="Drag Cloth"/>
+        <String id="brush53" value="Expand/Contract Cloth"/>
+        <String id="brush54" value="Grab Cloth"/>
+        <String id="brush55" value="Grab Planar Cloth"/>
+        <String id="brush56" value="Grab Random Cloth"/>
+        <String id="brush57" value="Inflate Cloth"/>
+        <String id="brush58" value="Pinch Folds Cloth"/>
+        <String id="brush59" value="Pinch Point Cloth"/>
+        <String id="brush60" value="Push Cloth"/>
+        <String id="brush61" value="Stretch/Move Cloth"/>
+        <String id="brush62" value="Twist Boundary Cloth"/>
+        <String id="shape0" value="Cube"/>
+        <String id="shape1" value="Cylinder"/>
+        <String id="shape2" value="Sphere"/>
+        <String id="shape3" value="Cone"/>
+        <String id="shape4" value="Torus"/>
+        <String id="shape5" value="Prism"/>
+        <String id="shape6" value="Pyramid"/>
+        <String id="shape7" value="Capsule"/>
+        <String id="findIssues" value="Locate"/>
+        <String id="repairAll" value="Preview all repairs"/>
+        <String id="repairApply" value="Apply and recheck"/>
+        <String id="repairUndo" value="Undo repair"/>
+        <String id="inspectDone" value="Recheck passed"/>
+        <String id="samplePatch" value="Detail sample · Hole 01"/>
+        <String id="flowPreview" value="Preview"/>
+        <String id="flowCheck" value="Recheck"/>
+        <String id="repairGuide" value="Review fixes"/>
+        <String id="repairHint" value="Preview first. Your original stays intact."/>
+        <String id="previousIssue" value="Previous issue"/>
+        <String id="returnToObject" value="Back to Object mode"/>
+        <String id="wholeModel" value="Whole model"/>
+        <String id="runScan" value="Run inspection"/>
+        <String id="skipScan" value="Skip demo"/>
+        <String id="scanRunning" value="Checking"/>
+        <String id="scanWait" value="Queued"/>
+        <String id="scanEdge" value="Checking edge connections"/>
+        <String id="scanHole" value="Finding open boundaries"/>
+        <String id="scanCross" value="Testing triangle intersections"/>
+        <String id="scanClear" value="Passed"/>
+        <String id="localAxes" value="Local"/>
+        <String id="width" value="Width"/>
+        <String id="depth" value="Depth"/>
+        <String id="height" value="Height"/>
+        <String id="segments" value="Segments"/>
+        <String id="rings" value="Rings"/>
+        <String id="majorRadius" value="Major radius"/>
+        <String id="tubeRadius" value="Tube radius"/>
+        <String id="bodyHeight" value="Body height"/>
+        <String id="parametric" value="Parametric"/>
+        <String id="convertMesh" value="Convert to editable mesh"/>
+        <String id="redo" value="Redo"/>
+        <String id="meshMirror" value="Mirror"/>
+        <String id="ccShort" value="Subdivide"/>
+        <String id="liveCC" value="Live subdivision"/>
+        <String id="sculptLevels" value="Multires sculpting"/>
+        <String id="levelsHint" value="Apply the top level to edit topology"/>
+        <String id="bakeLevels" value="Apply highest level"/>
+        <String id="ccLimit" value="Mesh too dense to preview this level"/>
+        <String id="ccApply" value="Apply subdivision"/>
+        <String id="meshAll" value="Select all"/>
+        <String id="meshInvert" value="Invert selection"/>
+        <String id="meshLinked" value="Select linked"/>
+        <String id="meshGrow" value="Grow selection"/>
+        <String id="meshShrink" value="Shrink selection"/>
+        <String id="meshBoundary" value="Select open boundaries"/>
+        <String id="meshLoop" value="Edge loops"/>
+        <String id="meshRing" value="Edge rings"/>
+        <String id="meshBridge" value="Bridge edge loops"/>
+        <String id="meshFlip" value="Flip diagonal"/>
+        <String id="meshCoplanar" value="Dissolve all coplanar edges"/>
+        <String id="meshCollapse" value="Collapse"/>
+        <String id="meshCenter" value="Poke faces"/>
+        <String id="meshPlanar" value="Make planar"/>
+        <String id="meshCircle" value="Circularize"/>
+        <String id="meshTriangulate" value="Triangulate"/>
+        <String id="meshSolid" value="Solidify mesh"/>
+        <String id="meshMove" value="Move along axis"/>
+        <String id="meshOffset" value="Offset along normals"/>
+        <String id="meshDelete" value="Delete selected"/>
+        <String id="seam" value="Weld tolerance"/>
+        <String id="mirrorGuide" value="Edit source · Live mirror · Seam locked"/>
+        <String id="mirrorApply" value="Apply mirror"/>
+        <String id="editDone" value="Finish editing"/>
+        <String id="evaluating" value="Updating mesh…"/>
+        <String id="meshSelection" value="Selection"/>
+        <String id="meshToggle" value="Toggle"/>
+        <String id="ccRejected" value="Subdivision failed. Inspect the original mesh before retrying."/>
+        <String id="editRejected" value="Check selection or lower subdivision"/>
+        <String id="convertHint" value="Convert in the toolbar to edit topology"/>
+        <String id="editValues" value="Parameters"/>
+        <String id="meshDistance" value="Distance"/>
+        <String id="freeKnife" value="Knife"/>
+        <String id="knifePolyline" value="Polyline"/>
+        <String id="knifeThrough" value="Cut through"/>
+        <String id="knifeVisible" value="Visible faces only"/>
+        <String id="knifeBack" value="Undo point"/>
+        <String id="knifeApply" value="Cut"/>
+        <String id="knifeFaceGuide" value="Set the center on a face. Move to size and rotate, click or release to place, then press Enter to cut."/>
+        <String id="knifeGuide" value="Click to add points. Click the start to close. Changing the view clears the path."/>
+        <String id="pickVisibleOnly" value="Select visible elements only"/>
+        <String id="pickAllLayers" value="Include hidden elements behind faces"/>
+        <String id="cutAllLayers" value="Cut through all intersected faces"/>
+        <String id="meshXray" value="X-Ray selection"/>
+        <String id="cage" value="Control mesh"/>
+        <String id="meshPath" value="Shortest path"/>
+        <String id="previousTools" value="Previous tools"/>
+        <String id="nextTools" value="More tools"/>
+        <String id="mirrorSource" value="Reverse mirror direction"/>
+        <String id="ccPreview" value="Display mesh"/>
+        <String id="meshSolo" value="Isolate object"/>
+        <String id="surfaceOnly" value="Surface only"/>
+        <String id="lockBoundary" value="Lock open edges"/>
+        <String id="projectOpen" value="Open project…"/>
+        <String id="projectOpenFailed" value="Could not open the project. Your scene is unchanged."/>
+        <String id="projectSave" value="Save project"/>
+        <String id="projectAs" value="Save project as…"/>
+        <String id="projectRecover" value="Recover backup…"/>
+        <String id="savingFile" value="Saving…"/>
+        <String id="fileSaved" value="Saved"/>
+        <String id="scope" value="Export scope"/>
+        <String id="selectedRows" value="Selection"/>
+        <String id="visibleRows" value="All visible objects"/>
+        <String id="worldMM" value="World space · mm (STL assumed mm)"/>
+        <String id="meshOnly" value="Subdivision included · no masks or materials"/>
+        <String id="actualGrid" value="Actual spacing"/>
+        <String id="gridAuto" value="Adjusted to size and grid budget"/>
+        <String id="showSource" value="Show original"/>
+        <String id="showResult" value="Show result"/>
+        <String id="closeOpen" value="Allow filling openings"/>
+        <String id="sealed" value="Openings filled · check holes"/>
+        <String id="filtered" value="Grid smoothed · check details"/>
+        <String id="voxelOpen" value="Repair open edges or enable filling"/>
+        <String id="voxelBudget" value="Grid limit · split the thin part"/>
+        <String id="protectChannels" value="Protect masks and subdivision first"/>
+        <String id="auditIncomplete" value="Incomplete"/>
+        <String id="auditFailed" value="Recheck failed · original retained"/>
+        <String id="topologyIssues" value="Topology issues"/>
+        <String id="openEdges" value="Open edges"/>
+        <String id="controlCage" value="Sculpting control mesh"/>
+        <String id="gridRisk" value="Check openings and fine details"/>
+        <String id="fillCavities" value="Fill enclosed cavities"/>
+        <String id="solidPreview" value="Cavities filled. Compare with original."/>
+        <String id="fillLeaked" value="No sealed volume. Check openings."/>
+        <String id="sourceMesh" value="Original"/>
+        <String id="voxelResult" value="Rebuilt"/>
+        <String id="maskProtect" value="Protect"/>
+        <String id="maskOnly" value="Inside"/>
+        <String id="maskIgnore" value="Ignore"/>
+        <String id="maskInvert" value="Invert"/>
+        <String id="maskClear" value="Clear"/>
+        <String id="maskGrow" value="Grow"/>
+        <String id="maskShrink" value="Shrink"/>
+        <String id="maskSoften" value="Soften"/>
+        <String id="maskSharpen" value="Sharpen"/>
+        <String id="groupToMask" value="Mask group"/>
+        <String id="groupClear" value="Clear groups"/>
+        <String id="paintColor" value="Vertex color"/>
+        <String id="paintFill" value="Fill color"/>
+        <String id="paintClear" value="Clear all color"/>
+        <String id="stabilizer" value="Stabilizer"/>
+        <String id="edgeRatio" value="Edge / radius"/>
+        <String id="pressureStrength" value="Pressure · Strength"/>
+        <String id="pressureRadius" value="Pressure · Radius"/>
+        <String id="untitledScene" value="Untitled"/>
+        <String id="textObject" value="Text"/>
+        <String id="textAdd" value="Add text"/>
+        <String id="textSize" value="Size"/>
+        <String id="textThreshold" value="Tolerance"/>
+        <String id="textLimit" value="Max segments"/>
+        <String id="textFlat" value="Flat"/>
+        <String id="textRound" value="Round"/>
+        <String id="textRounds" value="Round steps"/>
+        <String id="textBuilding" value="Building…"/>
+        <String id="textInvalid" value="Enter text and valid values. Segments 1–16, round steps 2–256."/>
+        <String id="textMissing" value="No usable outline. Try a font that covers these characters."/>
+        <String id="fontPicker" value="Choose Font"/>
+        <String id="fontSearch" value="Search fonts or styles"/>
+        <String id="fontFamilies" value="Families"/>
+        <String id="fontStyles" value="Styles"/>
+        <String id="fontStyle" value="Font style"/>
+        <String id="fontSample" value="Edit preview text"/>
+        <String id="fontWait" value="Loading fonts…"/>
+        <String id="fontNoResults" value="No matching fonts"/>
+        <String id="fontFailed" value="Font unavailable"/>
+        <String id="fontKeys" value="↑ ↓  Navigate      ↵  Select"/>
+        <String id="fontConfirm" value="OK"/>
+        <String id="sculptMaterial" value="Sculpt material"/>
+        <String id="matcapReset" value="Reset to Slate"/>
+        <String id="matcapHover" value="Preview"/>
+        <String id="matcapScope" value="View only"/>
+        <String id="matcap0" value="Slate"/>
+        <String id="matcap1" value="Terracotta"/>
+        <String id="matcap2" value="Ivory"/>
+        <String id="matcap3" value="Celadon"/>
+        <String id="matcap4" value="Graphite"/>
+        <String id="matcap5" value="Titanium"/>
+        <String id="matcap6" value="Silhouette"/>
+        <String id="matcap7" value="Violet horizon"/>
+        <String id="matcap8" value="Rings"/>
+        <String id="matcap9" value="Red / green"/>
+        <String id="matcap10" value="Horizontal zebra"/>
+        <String id="matcap11" value="Vertical zebra"/>
+        <String id="maskBrush" value="Mask brush"/>
+        <String id="maskBox" value="Box mask"/>
+        <String id="maskOval" value="Ellipse mask"/>
+        <String id="maskLasso" value="Lasso mask"/>
+        <String id="maskHint" value="On empty space, tap to invert or drag to clear"/>
+        <String id="maskThrough" value="Through mesh · Includes back faces"/>
+        <String id="maskAdd" value="Add to mask"/>
+        <String id="maskSubtract" value="Subtract from mask"/>
+        <String id="maskDepthFront" value="Visible"/>
+        <String id="maskDepthAll" value="Through"/>
+        <String id="maskFrontHint" value="Only visible parts of the active mesh"/>
+        <String id="maskBorder" value="Mask rims"/>
+        <String id="maskToGroup" value="To group"/>
+        <String id="pbrGraphite" value="Graphite"/>
+        <String id="pbrMist" value="Mist white"/>
+        <String id="pbrBlue" value="Deep ocean"/>
+        <String id="pbrGrey" value="Warm gray"/>
+        <String id="pbrGold" value="Champagne gold"/>
+        <String id="pbrSilver" value="Polished silver"/>
+        <String id="pbrCopper" value="Brushed copper"/>
+        <String id="pbrTitanium" value="Titanium"/>
+        <String id="pbrIce" value="Glacier blue"/>
+        <String id="pbrCrystal" value="Crystal"/>
+        <String id="pbrAmber" value="Amber"/>
+        <String id="pbrFrost" value="Frosted glass"/>
+        <String id="pbrCeladon" value="Celadon"/>
+        <String id="pbrMoon" value="Moon white"/>
+        <String id="pbrIndigo" value="Indigo"/>
+        <String id="pbrOnyx" value="Onyx"/>
+        <String id="pbrIvory" value="Ivory"/>
+        <String id="pbrWax" value="Beeswax"/>
+        <String id="pbrRose" value="Dusty rose"/>
+        <String id="pbrJade" value="Jade"/>
+        <String id="pbrRed" value="Terracotta"/>
+        <String id="pbrWhite" value="White clay"/>
+        <String id="pbrPurple" value="Zisha"/>
+        <String id="pbrCarbon" value="Charcoal"/>
+        <String id="pbrStandard" value="Basic"/>
+        <String id="pbrMetal" value="Metal"/>
+        <String id="pbrGlass" value="Glass"/>
+        <String id="pbrCeramic" value="Glaze"/>
+        <String id="pbrResin" value="Resin"/>
+        <String id="pbrClay" value="Clay"/>
+        <String id="pbrTypes" value="Material type"/>
+        <String id="pbrSelect" value="Select one unlocked mesh"/>
+        <String id="pbrColor" value="Base color"/>
+        <String id="pbrReflect" value="Reflectance"/>
+        <String id="pbrAnisotropy" value="Anisotropy"/>
+        <String id="pbrDirection" value="Direction"/>
+        <String id="pbrTransmission" value="Transmission"/>
+        <String id="pbrIor" value="IOR"/>
+        <String id="pbrAbsorb" value="Absorption"/>
+        <String id="pbrGlaze" value="Glaze"/>
+        <String id="pbrGlazeRough" value="Glaze rough."/>
+        <String id="pbrScatter" value="Scattering"/>
+        <String id="pbrRadius" value="Radius"/>
+        <String id="pbrGrain" value="Grain"/>
+        <String id="pbrPores" value="Porosity"/>
+        <String id="pbrGrainSize" value="Grain size"/>
+        <String id="pbrCoat" value="Coat"/>
+        <String id="pbrCoatRough" value="Coat rough."/>
+        <String id="pbrU" value="U scale"/>
+        <String id="pbrV" value="V scale"/>
+        <String id="pbrThin" value="Thin wall"/>
+        <String id="pbrClear" value="Clear coat"/>
+        <String id="pbrSurface" value="Surface detail"/>
+        <String id="pbrUV" value="UV mapping"/>
+        <String id="pbrMap" value="Texture map"/>
+        <String id="pbrPick" value="Pick material"/>
+        <String id="pbrCopy" value="Copy material"/>
+        <String id="pbrPaste" value="Paste material"/>
+        <String id="pbrReset" value="Reset preset"/>
+        <String id="pbrNone" value="No texture"/>
+        <String id="pbrNoise" value="Fine sand"/>
+        <String id="pbrBrush" value="Brushed"/>
+        <String id="pbrWeave" value="Woven"/>
+        <String id="pbrLoad" value="Import texture"/>
+        <String id="pbrFailed" value="Choose PNG or JPEG up to 4096 × 4096"/>
+        <String id="pbrCompare" value="Compare"/>
+        <String id="resetBrush" value="Reset this brush"/>
+        <String id="recentBrushes" value="Recent"/>
+        <String id="previousBrush" value="Previous brush"/>
+        <String id="returnBrush" value="Back to brush"/>
+        <String id="editMask" value="Edit mask"/>
+        <String id="onlyFinish" value="Done"/>
+        <String id="finishCheck" value="Finish and check"/>
+        <String id="sculptConvertHint" value="Sculpting needs an editable mesh. Converting keeps the current shape and removes the primitive controls. You can undo this step."/>
+        <String id="convertSculpt" value="Convert and sculpt"/>
+        <String id="repairNeeded" value="Needs repair"/>
+        <String id="reviewLayers" value="Repair changes topology. To proceed, clear these layers in Sculpt mode."/>
+        <String id="reviewSubdivision" value="Apply or turn off live subdivision in Edit mode first."/>
+        <String id="maskAll" value="Mask all"/>
+        <String id="rigChain" value="Select linked bones"/>
+        <String id="rigParent" value="Parent"/>
+        <String id="rigConnect" value="Connected"/>
+        <String id="rigOffset" value="Keep offset"/>
+        <String id="rigClearParent" value="Clear parent"/>
+        <String id="rigKeep" value="Rest edits keep weights and actions. Paint weights for new bones."/>
+        <String id="rigKeepFailed" value="Conflict with weights, location keys or IK. Undo or adjust the rig. The original binding is intact."/>
+        <String id="rigCycle" value="A descendant cannot parent its ancestor."/>
+        <String id="rigPoseCopy" value="Copy pose"/>
+        <String id="rigPosePaste" value="Paste pose"/>
+        <String id="rigFlip" value="Paste flipped"/>
+        <String id="rigDuplicateBones" value="Duplicate bones"/>
+        <String id="rigSequence" value="NLA strips"/>
+        <String id="rigAppend" value="Append action"/>
+        <String id="rigMute" value="Mute"/>
+        <String id="rigCopyStrip" value="Duplicate strip"/>
+        <String id="rigInUse" value="Remove strips using this action before deleting it."/>
+        <String id="rigSource" value="Edit source"/>
+        <String id="rigStripStart" value="Start frame"/>
+        <String id="rigStripLength" value="Duration"/>
+        <String id="rigStripKeys" value="Drag edges to retime   ·   Shift + D Duplicate strip   ·   H Mute   ·   X Delete"/>
+        <String id="rigControls" value="Pose controls"/>
+        <String id="rigFocus" value="Isolate"/>
+        <String id="rigMirrorEdit" value="Mirror"/>
+        <String id="rigSelection" value="Selected keys"/>
+        <String id="rigPending" value="Unkeyed"/>
+        <String id="rigKeyChanges" value="Key changes"/>
+        <String id="rigRecover" value="Recover pose"/>
+        <String id="rigDiscardPrompt" value="Discard all rig and animation edits from this session?"/>
+        <String id="rigKeepEditing" value="Keep editing"/>
+        <String id="rigDiscard" value="Discard"/>
+        <String id="rigReturn" value="Back to strips"/>
+        <String id="rigOpenHint" value="Double-click a strip to edit its source"/>
+        <String id="rigMirrorHint" value="Mirror on   ·   Drag one .L or .R control to pose both sides   ·   M off"/>
+        <String id="rigControlHint" value="Drag green square to stretch   ·   R R trackball   ·   / isolate   ·   I key   ·   Space play"/>
+        <String id="rigDragHint" value="Shift fine   ·   Ctrl snap   ·   I confirm and key   ·   Esc cancel"/>
+        <String id="rigPin" value="Pin contact"/>
+        <String id="rigRangeIn" value="Set range start here"/>
+        <String id="rigRangeOut" value="Set range end here"/>
+        <String id="rigPinRange" value="Use the bracket buttons or Shift-drag the ruler, then stop on the contact pose inside the range."/>
+        <String id="rigPinFail" value="Contact failed. Keys unchanged. Check this frame or shorten the range."/>
+        <String id="rigIKScale" value="Non-uniform scale in the IK chain. Check XYZ scale on this bone and its parents."/>
+        <String id="rigSmart" value="Auto"/>
+        <String id="rigLimb" value="Limb"/>
+        <String id="rigMaster" value="Root"/>
+        <String id="rigPelvis" value="Hips"/>
+        <String id="rigChest" value="Chest"/>
+        <String id="rigCranium" value="Head"/>
+        <String id="rigHand" value="Hand"/>
+        <String id="rigFoot" value="Foot"/>
+        <String id="rigBody" value="Body"/>
+        <String id="rigFace" value="Face"/>
+        <String id="rigArms" value="Arms"/>
+        <String id="rigLegs" value="Legs"/>
+        <String id="rigShift" value="Offset"/>
+        <String id="rigStudio" value="Rig controls"/>
+        <String id="rigGroups" value="Groups and visibility"/>
+        <String id="rigLinks" value="Action constraint"/>
+        <String id="rigUnlink" value="Remove constraint"/>
+        <String id="rigAim" value="Aim"/>
+        <String id="rigSpin" value="Rotate"/>
+        <String id="rigHold" value="Hold"/>
+        <String id="rigChooseTarget" value="Pick target bone"/>
+        <String id="rigPicking" value="Pick a bone  ·  Esc cancels"/>
+        <String id="rigPickHint" value="Pick another bone in the viewport or hierarchy  ·  Esc to cancel"/>
+        <String id="rigKeyFK" value="Match and key FK   ⇧ K"/>
+        <String id="rigKeyIK" value="Match and key IK   ⇧ K"/>
+        <String id="rigNoMatch" value="Cannot preserve the pose. Switch cancelled."/>
+        <String id="rigLinkConflict" value="Check for a cycle, an IK conflict or nonuniform scale."/>
+        <String id="rigDesignHint" value="Select a control  ·  Shift to edit several  ·  Click the diamond to key constraint influence"/>
+        <String id="browseBrushes" value="Brush library  ·  Space"/>
+        <String id="brushFind" value="Find a brush"/>
+        <String id="brushBuild" value="Build"/>
+        <String id="brushRefine" value="Refine"/>
+        <String id="brushMove" value="Deform"/>
+        <String id="brushUtils" value="Tools"/>
+        <String id="brushPaint" value="Paint"/>
+        <String id="brushSim" value="Cloth"/>
+        <String id="brushNone" value="No matching brushes"/>
+        <String id="brushMatches" value="Brushes"/>
+        <String id="rigDrawChain" value="Draw chain"/>
+        <String id="rigDrawMore" value="Extend from tip"/>
+        <String id="rigStopDraw" value="Finish drawing"/>
+        <String id="rigBiped" value="T-pose"/>
+        <String id="rigFirstPoint" value="Click the mesh to start. A second click creates a bone."/>
+        <String id="rigNextPoint" value="Click to extend the chain. Enter to finish."/>
+        <String id="rigClickMesh" value="Click on the mesh"/>
+        <String id="rigChooseBone" value="Pick bone"/>
+        <String id="rigMirrorTree" value="Mirror chain"/>
+        <String id="rigXSync" value="X mirror · M"/>
+        <String id="rigMirrorParent" value="Select a side chain and check its parent pair"/>
+        <String id="rigProbe" value="Sample · I"/>
+        <String id="rigProbeHint" value="Click the mesh to inspect the nearest vertex. Esc cancels."/>
+        <String id="rigFlex" value="Bend"/>
+        <String id="rigPreviewOnly" value="Preview only"/>
+        <String id="rigLocalBind" value="Local bind"/>
+        <String id="rigFlipWeights" value="Mirror weights"/>
+        <String id="rigRebindAll" value="Rebind all weights"/>
+        <String id="rigPartialMirror" value="Skipped locked or unmatched vertices"/>
+        <String id="rigShared" value="Share armature"/>
+        <String id="rigParts" value="Objects"/>
+        <String id="rigGroupError" value="Use editable parts of one rig in their original relative transforms."/>
+        <String id="rigSoloAll" value="Show all"/>
+        <String id="rigNoPairs" value="No writable matches. Check symmetry and locks."/>
+        <String id="rigSoloPrev" value="Isolate previous"/>
+        <String id="rigSoloNext" value="Isolate next"/>
+        <String id="rigAttached" value="Rigid attachments"/>
+        <String id="rigSummary" value="Summary"/>
+        <String id="rigTween" value="Tween"/>
+        <String id="rigPush" value="Push"/>
+        <String id="rigRelax" value="Relax"/>
+        <String id="rigNeighbor" value="Blend to neighbor"/>
+        <String id="rigMotion" value="Bone motion path"/>
+        <String id="rigGhost" value="Previous and next poses"/>
+        <String id="rigClean" value="Hide rig · Shift + Alt + Z"/>
+        <String id="rigNeedKeys" value="Select a keyed bone and move between two keyframes."/>
+        <String id="rigTweenHint" value="Move horizontally or enter a percentage   ·   I confirm and key"/>
+        <String id="rigMotionHint" value="Blue past · Coral future · Click path diamonds to jump · Shift + E breakdown"/>
+        <String id="rigHiddenHint" value="Shift + Alt + Z show rig   ·   Space play"/>
+        <String id="rigRepeat" value="Repeats"/>
+        <String id="rigBackward" value="Reverse"/>
+        <String id="rigReplace" value="Replace"/>
+        <String id="rigLayer" value="Add"/>
+        <String id="rigAutoBlend" value="Auto blend"/>
+        <String id="rigSolo" value="Solo"/>
+        <String id="rigFadeIn" value="Blend in"/>
+        <String id="rigFadeOut" value="Blend out"/>
+        <String id="rigCopyKeys" value="Copy keys"/>
+        <String id="rigPasteKeys" value="Paste keys"/>
+        <String id="rigStripHint" value="Use + by an action to append it. Drag to move, drag edges to retime. Overlaps blend."/>
+        <String id="rigCurveHint" value="G Move (X / Y)  ·  Select a point to edit handles · I key axis · Delete remove · F fit"/>
+        <String id="rigTitle" value="Rig &amp; animate"/>
+        <String id="rigBack" value="Object mode"/>
+        <String id="rigStructure" value="Skeleton"/>
+        <String id="rigWeights" value="Weights"/>
+        <String id="rigPose" value="Pose"/>
+        <String id="rigFinish" value="Apply and return"/>
+        <String id="rigClips" value="Actions"/>
+        <String id="rigNew" value="New action"/>
+        <String id="rigCopy" value="Duplicate action"/>
+        <String id="rigDelete" value="Delete action"/>
+        <String id="rigMove" value="Move"/>
+        <String id="rigLength" value="Length"/>
+        <String id="rigScaleHint" value="Drag the green square to stretch  ·  S Scale  ·  Y Y Local Y  ·  I Key"/>
+        <String id="rigConfirmHint" value="Enter Confirm  ·  Esc Cancel"/>
+        <String id="rigReconnected" value="Shared joints restored. Applying removes legacy translations that separated them."/>
+        <String id="rigMoveHint" value="G Move  ·  R Rotate  ·  S Scale  ·  I Key  ·  Space Play"/>
+        <String id="rigPreviewHint" value="Shift-drag the ruler to preview a range   ·   Shift + D Duplicate keys"/>
+        <String id="rigClipNameError" value="Choose a unique action name."/>
+        <String id="rigClearRange" value="Clear preview range"/>
+        <String id="rigAnimation" value="Animate"/>
+        <String id="rigTree" value="Bone hierarchy"/>
+        <String id="rigChild" value="Add child"/>
+        <String id="rigRoot" value="Add root"/>
+        <String id="rigMirror" value="Mirror X"/>
+        <String id="rigRemove" value="Remove"/>
+        <String id="rigHead" value="Head  ·  XYZ"/>
+        <String id="rigTail" value="Tail  ·  XYZ"/>
+        <String id="rigRoll" value="Roll °"/>
+        <String id="rigName" value="Bone name"/>
+        <String id="rigRename" value="Rename"/>
+        <String id="rigBind" value="Bind automatically"/>
+        <String id="rigUnbind" value="Unbind"/>
+        <String id="rigBound" value="Bound"/>
+        <String id="rigUnbindHint" value="Unbinding lets you edit the rest bones. Rebinding resets weights and keys. Undo restores the previous rig."/>
+        <String id="rigSkin" value="Skinning"/>
+        <String id="rigLinear" value="Linear"/>
+        <String id="rigDual" value="Dual quaternion"/>
+        <String id="rigDraw" value="Draw"/>
+        <String id="rigAdd" value="Add"/>
+        <String id="rigSubtract" value="Subtract"/>
+        <String id="rigSmooth" value="Smooth"/>
+        <String id="rigRadius" value="Radius"/>
+        <String id="rigStrength" value="Strength"/>
+        <String id="rigValue" value="Weight"/>
+        <String id="rigLock" value="Lock"/>
+        <String id="rigUnlock" value="Unlock"/>
+        <String id="rigRebind" value="Recalculate"/>
+        <String id="rigIssues" value="Show problem vertices"/>
+        <String id="rigReport" value="Weight check"/>
+        <String id="rigInfluenced" value="Affected vertices"/>
+        <String id="rigMissing" value="Unweighted vertices"/>
+        <String id="rigInvalidRows" value="Invalid weights"/>
+        <String id="rigMaximum" value="Peak influences"/>
+        <String id="rigExcess" value="More than 4 influences"/>
+        <String id="rigUnused" value="Unused bones"/>
+        <String id="rigColors" value="Red for missing weights, gold for more than 4"/>
+        <String id="rigRotation" value="Rotation  ·  XYZ °"/>
+        <String id="rigLocation" value="Translation  ·  XYZ"/>
+        <String id="rigScale" value="Scale  ·  XYZ (Y is length)"/>
+        <String id="rigReset" value="Reset pose"/>
+        <String id="rigIKLength" value="Chain length"/>
+        <String id="rigIKInfluence" value="Influence"/>
+        <String id="rigIKPole" value="Pole target  ·  XYZ"/>
+        <String id="rigGoal" value="IK target  ·  XYZ"/>
+        <String id="rigKeys" value="Keyframes"/>
+        <String id="rigInterpolation" value="Interpolation"/>
+        <String id="rigStep" value="Step"/>
+        <String id="rigEase" value="Ease"/>
+        <String id="rigDuration" value="End frame"/>
+        <String id="rigFPS" value="Frame rate"/>
+        <String id="rigInsert" value="Insert key"/>
+        <String id="rigErase" value="Delete key"/>
+        <String id="rigAll" value="Key all"/>
+        <String id="rigAuto" value="Auto key"/>
+        <String id="rigStart" value="First frame"/>
+        <String id="rigPlay" value="Play"/>
+        <String id="rigPause" value="Pause"/>
+        <String id="rigLoop" value="Loop"/>
+        <String id="rigPrevious" value="Previous key"/>
+        <String id="rigNext" value="Next key"/>
+        <String id="rigFrame" value="Frame object"/>
+        <String id="rigProjection" value="Toggle projection"/>
+        <String id="rigCancel" value="Cancel"/>
+        <String id="rigApply" value="Apply"/>
+        <String id="rigWorking" value="Processing…"/>
+        <String id="rigRepair" value="Binding needs a closed, consistently oriented mesh without self-intersections. Check and repair the mesh first."/>
+        <String id="rigUnsafe" value="Unsafe deformation. The last valid pose was kept."/>
+        <String id="rigInvalid" value="Could not apply the edit. Check joint positions and values."/>
+        <String id="rigLockHint" value="This bone’s weights are locked."/>
+        <String id="rigReadError" value="Could not load the rig. The source mesh is unchanged."/>
+        <String id="rigIKFail" value="IK needs a connected parent and a reachable target."/>
+        <String id="rigBindFirst" value="Bind the skeleton first."/>
+        <String id="rigSetupHint" value="Drag joints to set length  ·  G Move  ·  R Rotate  ·  S Scale  ·  E Extrude"/>
+        <String id="rigWeightHint" value="Drag to paint   ·   Shift smooths   ·   Ctrl-click a bone to select   ·   [ ] Radius"/>
+        <String id="rigIKHint" value="Drag the square to move the IK target    ·    Drag the diamond to steer the bend    ·    I inserts a key"/>
+        <String id="rigPoseHint" value="Drag a ring to rotate  ·  R Rotate  ·  S Y Y Stretch along bone  ·  I Key"/>
+        <String id="rigKeyHint" value="Space to play    ·    I to key before seeking    ·    Drag a diamond to retime"/>
+        <String id="rigMeshHint" value="Apply converts to a mesh"/>
+        <String id="rigStick" value="Stick bones"/>
+        <String id="rigAxes" value="Local axes"/>
+        <String id="aiAssistant" value="Sr3D AI assistant"/>
+        <String id="aiHistory" value="Chat history"/>
+        <String id="aiNew" value="New chat"/>
+        <String id="aiDock" value="Dock to the right of properties"/>
+        <String id="aiFloat" value="Float over the canvas"/>
+        <String id="aiCollapse" value="Minimize"/>
+        <String id="aiRestore" value="Restore chat"/>
+        <String id="aiImage" value="Attach reference image"/>
+        <String id="aiRemove" value="Remove image"/>
+        <String id="aiImageError" value="Choose a PNG or JPEG up to 4 MB and 12 MP."/>
+        <String id="aiPrompt" value="Enter a command…"/>
+        <String id="aiLocal" value="Local tools"/>
+        <String id="aiSend" value="Send command"/>
+        <String id="aiBack" value="Back to chat"/>
+        <String id="aiNoHistory" value="No conversations yet"/>
+        <String id="aiWelcome" value="What would you like to do?"/>
+        <String id="aiHint" value="Try a local action below or type its name."/>
+        <String id="aiStats" value="Show scene stats"/>
+        <String id="aiOffline" value="No AI service is connected. You can still use the local tools."/>
+        <String id="aiObjects" value="Objects"/>
+        <String id="aiSelected" value="Selected"/>
+        <String id="aiSettings" value="AI settings"/>
+        <String id="aiUrl" value="API URL"/>
+        <String id="aiModel" value="Model"/>
+        <String id="aiModelHint" value="Model ID from your provider"/>
+        <String id="aiToken" value="API key"/>
+        <String id="aiRetain" value="Leave blank to keep existing key"/>
+        <String id="aiTools" value="Allow scene tools"/>
+        <String id="aiPrivacy" value="The key stays in this tab. Tools let AI read scene counts, fit all objects and reset the camera."/>
+        <String id="aiApply" value="Apply settings"/>
+        <String id="aiDisconnect" value="Disconnect and clear key"/>
+        <String id="aiStop" value="Stop generating"/>
+        <String id="aiWorking" value="Working"/>
+        <String id="aiThinking" value="Waiting for a reply…"/>
+        <String id="aiConnectedHint" value="Ask a question or run a local tool below."/>
+        <String id="aiBadUrl" value="Enter an HTTPS URL. HTTP is allowed on localhost."/>
+        <String id="aiBadModel" value="Enter a valid model ID."/>
+        <String id="aiBadToken" value="Enter a valid key. Re-enter it when changing URLs."/>
+        <String id="aiToolError" value="Tool call blocked or limit reached."/>
+        <String id="aiInvalidReply" value="Unexpected response. Check your API format."/>
+        <String id="aiDenied" value="Check the API key and model permissions."/>
+        <String id="aiLimit" value="Rate limit or quota reached."/>
+        <String id="aiHttpError" value="Check the API URL and model ID."/>
+        <String id="aiNetworkError" value="Could not connect. Check your network and URL."/>
+        <String id="aiTimeout" value="Request timed out. Try again."/>
+        <String id="aiInterrupted" value="Generation stopped"/>
+        <String id="aiUnavailable" value="Unavailable in the current view"/>
+        <String id="cadEdit" value="Surface edit"/>
+        <String id="cadAuto" value="Auto"/>
+        <String id="cadBody" value="Body"/>
+        <String id="cadPush" value="Push face"/>
+        <String id="cadG2" value="G2 fillet"/>
+        <String id="cadShell" value="Shell"/>
+        <String id="cadUnion" value="Union"/>
+        <String id="cadCut" value="Subtract"/>
+        <String id="cadIntersect" value="Intersect"/>
+        <String id="cadU" value="Insert U knot"/>
+        <String id="cadV" value="Insert V knot"/>
+        <String id="cadRebuild" value="Rebuild curve"/>
+        <String id="cadRefit" value="Refit"/>
+        <String id="cadFitPoints" value="Points"/>
+        <String id="cadFitExplicit" value="Explicit"/>
+        <String id="cadTolerance" value="Tolerance"/>
+        <String id="cadFitCorners" value="Keep corners"/>
+        <String id="cadFitBound" value="Error bound"/>
+        <String id="cadFitSampled" value="Sampled error"/>
+        <String id="cadRebuildRange" value="Check degree, count, tolerance and weight."/>
+        <String id="cadRefitRetry" value="Increase tolerance or use Points."/>
+        <String id="cadRebuildRetry" value="Increase the point or span count."/>
+        <String id="cadOffsetCurve" value="Offset curve"/>
+        <String id="cadOffsetHelp" value="Keeps the original. Negative values reverse the offset."/>
+        <String id="cadOffsetFit" value="Cubic fit. Use a negative value to reverse."/>
+        <String id="cadOffsetRetry" value="Reduce the offset or reverse direction."/>
+        <String id="cadJoinCurves" value="Join curves"/>
+        <String id="cadUnjoinCurve" value="Unjoin curve"/>
+        <String id="cadChainHelp" value="Shift-click to toggle. Press J to join."/>
+        <String id="cadChainRetry" value="Select one connected chain without branches."/>
+        <String id="cadInsertKnot" value="Insert knot"/>
+        <String id="cadRaiseDegree" value="Raise degree"/>
+        <String id="cadKnotHelp" value="Click on the curve or enter a parameter and apply."/>
+        <String id="cadKnotRetry" value="Try another position away from endpoints and full knots."/>
+        <String id="cadReverseCurve" value="Reverse curve"/>
+        <String id="cadReverse" value="Flip normal"/>
+        <String id="cadPick" value="Drag a face or edge. Use 1–4 to filter and Tab to select all types."/>
+        <String id="cadKnifeRetry" value="Pick a new endpoint on a different boundary of the same planar face."/>
+        <String id="cadCutBodies" value="Cut bodies"/>
+        <String id="cadCutCurves" value="Cut curves"/>
+        <String id="cadTargetCurves" value="Select target curves"/>
+        <String id="cadCutters" value="Select cutters"/>
+        <String id="cadCutExtend" value="Extend"/>
+        <String id="cadCutScreen" value="Screen space"/>
+        <String id="cadCutAxis" value="Cut by axis"/>
+        <String id="cadSolidCutHelp" value="Pick a line, a full circle or a planar face on another body."/>
+        <String id="cadCurveCutHelp" value="Pick an intersecting curve or planar face."/>
+        <String id="cadCutShort" value="No split. Extend the cutter or choose a line that crosses the target."/>
+        <String id="cadCutRetry" value="No split. Check the cutter direction and each target."/>
+        <String id="cadCutCurveMiss" value="No interior crossing. Check the endpoints or try screen space."/>
+        <String id="cadSliceMiss" value="The plane misses the solid. Reduce the offset."/>
+        <String id="cadSliceRetry" value="No closed pieces here. Move the plane or switch axes."/>
+        <String id="cadAngleLimit" value="Enter an angle between 0° and 90°, excluding both limits."/>
+        <String id="cadPositive" value="Enter a size greater than zero."/>
+        <String id="cadSmoothJoin" value="The faces are already tangent. Select an edge with a sharp corner."/>
+        <String id="cadEnableChain" value="Reduce the size. For a continuous rim, enable tangent propagation."/>
+        <String id="cadBlendRetry" value="Reduce the size or disable tangent propagation and try one edge."/>
+        <String id="cadBooleanRetry" value="Check the overlap or move the tool body."/>
+        <String id="cadCenterCut" value="Return to body center"/>
+        <String id="cadCoincidentEnds" value="The ends coincide. Change either distance."/>
+        <String id="cadFaceExtrudeRetry" value="Extrusion failed. Try a planar face bounded by lines or circular arcs."/>
+        <String id="cadRejected" value="No valid result. Reduce the value or change the selection."/>
+        <String id="cadBlendHint" value="Positive values round the edge. Negative values create a chamfer."/>
+        <String id="cadDrag" value="Drag or type a value"/>
+        <String id="cadFine" value="Fine control"/>
+        <String id="cadGeometry" value="Exact geometry"/>
+        <String id="cadNew" value="New CAD model"/>
+        <String id="cadCopy" value="Move copy"/>
+        <String id="cadSplit" value="Plane cut"/>
+        <String id="cadHole" value="Through hole"/>
+        <String id="cadRevolve" value="Revolve"/>
+        <String id="cadRuled" value="Ruled surface"/>
+        <String id="cadSweep" value="Sweep"/>
+        <String id="cadWeight" value="Weight"/>
+        <String id="cadSplitU" value="Split U"/>
+        <String id="cadSplitV" value="Split V"/>
+        <String id="cadDegreeU" value="Raise U degree"/>
+        <String id="cadDegreeV" value="Raise V degree"/>
+        <String id="cadPatch" value="Patch"/>
+        <String id="cadTube" value="Tube"/>
+        <String id="cadDisk" value="Disk"/>
+        <String id="cadCommands" value="Commands"/>
+        <String id="cadNoMatch" value="No matches for this selection."/>
+        <String id="cadPlacement" value="Place beside the first part. Use X, Y or Z for direction."/>
+        <String id="cadCenter" value="Uses the body centroid and the chosen axis."/>
+        <String id="cadStepParts" value="STEP · Parts"/>
+        <String id="cadStepCurves" value="STEP · Curves"/>
+        <String id="cadStepPatches" value="STEP · Surfaces"/>
+        <String id="cadStepFree" value="STEP · Curves and surfaces"/>
+        <String id="cadStepAll" value="STEP · All"/>
+        <String id="cadLocal" value="Export committed geometry in part coordinates."/>
+        <String id="cadExportError" value="Cannot export this combination. Keep the SR3D project."/>
+        <String id="cadDraft" value="Draft"/>
+        <String id="cadVariable" value="Variable fillet"/>
+        <String id="cadSides" value="Two-distance chamfer"/>
+        <String id="cadLinear" value="Linear array"/>
+        <String id="cadRadial" value="Radial array"/>
+        <String id="cadEndRadius" value="End radius"/>
+        <String id="cadSecond" value="Distance 2"/>
+        <String id="cadChain" value="Tangent chain"/>
+        <String id="cadRect" value="Rectangle"/>
+        <String id="cadCircle" value="Circle"/>
+        <String id="cadHex" value="Hexagon"/>
+        <String id="cadRectCornerMode" value="Corner"/>
+        <String id="cadRectCenterMode" value="Center"/>
+        <String id="cadRectThreeMode" value="3 points"/>
+        <String id="cadCornerRect" value="Corner Rectangle"/>
+        <String id="cadCenterRect" value="Center Rectangle"/>
+        <String id="cadThreeRect" value="Three Point Rectangle"/>
+        <String id="cadRectCenterHelp" value="Pick the center, then a corner. Hold Shift for a square."/>
+        <String id="cadRectThreeHelp" value="Pick both ends of the base, then the height. Hold Shift for a square."/>
+        <String id="cadCorners" value="Pick opposite corners. Hold Shift for a square."/>
+        <String id="cadCenterRim" value="Set the center and radius. Drag or click twice."/>
+        <String id="cadCentered" value="Start at face center"/>
+        <String id="cadOutlineHint" value="Enter keeps curves. Press E or drag the arrow to extrude."/>
+        <String id="cadAutoOp" value="Auto"/>
+        <String id="cadThrough" value="Through"/>
+        <String id="cadSeparate" value="New body"/>
+        <String id="cadDiameter" value="Diameter"/>
+        <String id="cadOffsetU" value="Center U"/>
+        <String id="cadOffsetV" value="Center V"/>
+        <String id="cadSnap" value="Snap to centers, vertices and midpoints. Hold Ctrl to use the current grid."/>
+        <String id="cadSnapCenter" value="Face center"/>
+        <String id="cadAll" value="Cut through the selected body along the inward normal."/>
+        <String id="cadSigned" value="Positive depth adds material. Negative depth cuts."/>
+        <String id="cadRedraw" value="Redraw profile"/>
+        <String id="cadDraw" value="Draw profile"/>
+        <String id="cadConstrain" value="Constrain"/>
+        <String id="cadNormal" value="View normal to face"/>
+        <String id="cadParts" value="Parts"/>
+        <String id="cadTarget" value="Target"/>
+        <String id="cadOperand" value="Tool"/>
+        <String id="cadSwapDistances" value="Swap distances"/>
+        <String id="cadSwap" value="Swap target and tool"/>
+        <String id="cadChord" value="Chordal fillet"/>
+        <String id="cadAngled" value="Angle chamfer"/>
+        <String id="cadAngle" value="Angle"/>
+        <String id="cadMatch" value="Match face"/>
+        <String id="cadMatchPick" value="Pick a parallel face to match its height"/>
+        <String id="cadPlanePick" value="Pick a flat face or start in empty space"/>
+        <String id="cadPickTargets" value="Select target bodies"/>
+        <String id="cadPickTools" value="Select tool bodies"/>
+        <String id="cadSlice" value="Slice"/>
+        <String id="cadDisplay" value="Display"/>
+        <String id="cadShowCurves" value="Show curves"/>
+        <String id="cadShowFaces" value="Show faces"/>
+        <String id="cadSnapTypes" value="Object snaps"/>
+        <String id="cadControlSnap" value="Control point"/>
+        <String id="cadAxisSnap" value="Axis"/>
+        <String id="cadGridSnap" value="Snap to grid"/>
+        <String id="cadSnapping" value="Snapping"/>
+        <String id="cadSnap2D" value="2D snapping"/>
+        <String id="cadSnapMiddle" value="Midpoint"/>
+        <String id="cadSnapCrossing" value="Intersection"/>
+        <String id="cadSnaps" value="Object snaps"/>
+        <String id="cadGrid" value="Grid snap · 1 mm"/>
+        <String id="cadEdges" value="Show edges"/>
+        <String id="cadView" value="Display and snapping"/>
+        <String id="cadControlCurve" value="Control Point Curve"/>
+        <String id="cadRepeat" value="Repeat last command"/>
+        <String id="cadAdjacent" value="Select adjacent faces"/>
+        <String id="cadHideOthers" value="Hide unselected"/>
+        <String id="cadInvertHidden" value="Invert visibility"/>
+        <String id="cadXray" value="X-ray mode"/>
+        <String id="cadOverlays" value="Show overlays"/>
+        <String id="cadLeftTools" value="Left toolbar"/>
+        <String id="cadRightPanel" value="Right sidebar"/>
+        <String id="cadSelectSolids" value="Select all solids"/>
+        <String id="cadSelectSheets" value="Select all sheets"/>
+        <String id="cadSelectAll" value="Select all"/>
+        <String id="cadToEdges" value="Convert to edges"/>
+        <String id="cadToFaces" value="Convert to faces"/>
+        <String id="cadToBody" value="Convert to solids"/>
+        <String id="cadAllTypes" value="All types"/>
+        <String id="cadResetPlane" value="Reset plane"/>
+        <String id="cadSuggested" value="Suggested commands"/>
+        <String id="cadStrokeLength" value="Length"/>
+        <String id="cadLineHelp" value="Tab for length and angle. Right-click to finish."/>
+        <String id="cadKnife" value="Knife"/>
+        <String id="cadKnifeStart" value="Start point off edge. Click an edge to reset it."/>
+        <String id="cadWall" value="Thickness"/>
+        <String id="cadWallRetry" value="Reduce thickness or set it to 0 for a solid extrusion."/>
+        <String id="cadDraftRetry" value="Reset to normal or reduce draft and distance."/>
+        <String id="cadIndividual" value="Individual"/>
+        <String id="cadIndividualHint" value="Different normals. Enable Individual."/>
+        <String id="cadExtrudeFree" value="Free F"/>
+        <String id="cadExtrudePivot" value="Pivot V"/>
+        <String id="cadExtrudeNormal" value="Normal"/>
+        <String id="cadPickStart" value="Pick a start point"/>
+        <String id="cadPickEnd" value="Pick an end point for direction and distance"/>
+        <String id="cadPickPivot" value="Pick a new handle position"/>
+        <String id="cadExtrudeInvalid" value="Invalid direction. Pick another end point."/>
+        <String id="cadKnifeControl" value="Snap both ends to edges. Controls may lie outside the face if the curve stays inside. Right-click to confirm."/>
+        <String id="cadKnifeHelp" value="Start on an edge. Add points inside the face, then end on another edge. Right-click to confirm."/>
+        <String id="cadLine" value="Line"/>
+        <String id="cadDegree" value="Degree"/>
+        <String id="cadSpans" value="Spans"/>
+        <String id="cadRegion" value="Region"/>
+        <String id="cadEqualSides" value="Equal"/>
+        <String id="cadTwoSides" value="Two offsets"/>
+        <String id="cadSymmetric" value="Symmetric"/>
+        <String id="cadPickExtrusion" value="Select a region, face or curve to extrude"/>
+        <String id="cadCurve" value="Curve"/>
+        <String id="cadControlPoint" value="Control point"/>
+        <String id="cadThroughPoint" value="Through-point"/>
+        <String id="cadSplineHelp" value="Drag blue points to move them. Tab switches modes."/>
+        <String id="cadSpline" value="Curve"/>
+        <String id="cadSpiral" value="Spiral"/>
+        <String id="cadParameter" value="Parameter"/>
+        <String id="cadTension" value="Tension"/>
+        <String id="cadSense" value="Direction"/>
+        <String id="cadBridgeStart" value="Start A"/>
+        <String id="cadBridgeEnd" value="End B"/>
+        <String id="cadComb" value="Show curvature"/>
+        <String id="cadPickA" value="Pick A on the first curve"/>
+        <String id="cadPickB" value="Pick B on a different curve"/>
+        <String id="cadBridge" value="Bridge curve"/>
+        <String id="cadTrim" value="Trim"/>
+        <String id="cadCenterCircle" value="Center Circle"/>
+        <String id="cadTwoCircle" value="Two Point Circle"/>
+        <String id="cadThreeCircle" value="Three Point Circle"/>
+        <String id="cadCenterArc" value="Center Point Arc"/>
+        <String id="cadThreeArc" value="Three Point Arc"/>
+        <String id="cadTangentArc" value="Tangent Arc"/>
+        <String id="cadFlipArc" value="Flip direction"/>
+        <String id="cadTiltCircle" value="Vertical"/>
+        <String id="cadArcTurn" value="Sweep angle"/>
+        <String id="cadPickCenter" value="Pick the center"/>
+        <String id="cadPickFirst" value="Pick the first point"/>
+        <String id="cadPickSecond" value="Pick the second point"/>
+        <String id="cadPickThird" value="Pick a third point on the circle"/>
+        <String id="cadCircleRim" value="Pick a rim point or enter a diameter"/>
+        <String id="cadDiameterEnd" value="Pick the opposite end of the diameter"/>
+        <String id="cadArcStart" value="Pick the arc start or enter a radius"/>
+        <String id="cadArcEnd" value="Pick the end of the arc"/>
+        <String id="cadArcThrough" value="Pick a point on the arc"/>
+        <String id="cadArcTangentPick" value="Pick a tangent start on a curve"/>
+        <String id="cadNoArc" value="Adjust the point or size"/>
+        <String id="cadDimensions" value="Dimensions"/>
+        <String id="cadSegment" value="Split segment"/>
+        <String id="cadMore" value="More tools"/>
+        <String id="cadKeep" value="Keep tools"/>
+        <String id="cadExtent" value="Extent"/>
+        <String id="cadStep" value="Spacing"/>
+        <String id="cadRows" value="Rows"/>
+        <String id="cadPitch" value="Row spacing"/>
+        <String id="cadTurns" value="Turns"/>
+        <String id="cadPolygon" value="Polygon"/>
+        <String id="cadOpenDrawing" value="Select a curve and press E to extrude a surface."/>
+        <String id="cadClosedDrawing" value="Select a region and press E for a solid. Select its outline for a surface."/>
+        <String id="cadPickCurve" value="Pick a point on a curve"/>
+        <String id="cadPath" value="Click to add points. Enter to finish"/>
+        <String id="cadPlanes" value="Workplane"/>
+        <String id="cadSelectedPlane" value="Selection"/>
+        <String id="cadCameraPlane" value="Camera"/>
+        <String id="cadFromSelection" value="Plane from selection"/>
+        <String id="cadFromCamera" value="Plane from camera"/>
+        <String id="cadPlaneOffset" value="Offset"/>
+        <String id="cadPlaneCenter" value="Start at plane origin"/>
+    </Locale>
+</Strings>

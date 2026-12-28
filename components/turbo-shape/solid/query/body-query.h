@@ -14,6 +14,7 @@
 #include "face-projection.h"
 #include "face-sample.h"
 #include "material-sides.h"
+#include "outline-stretch.h"
 #include "plane-regions.h"
 #include "pull-face.h"
 #include "pull-plane.h"
@@ -42,6 +43,11 @@ class WallScanner;
 using EdgeSpan = std::pair<std::size_t, glm::dvec2>;
 
 /**
+ * @brief Native edge index and whether its curve runs forward along the string.
+ */
+using OrientedEdge = std::pair<std::size_t, bool>;
+
+/**
  * @brief Ordered intersections and first possibly intersected unresolved face.
  */
 using KnownHits = std::pair<std::vector<FaceHit>, std::optional<std::size_t>>;
@@ -63,6 +69,12 @@ public:
      * @param body Immutable source snapshot. An empty body produces an invalid query.
      */
     explicit BodyQuery(const Body& body);
+
+    /**
+     * @brief Measures the cached diagonal of the vertex and quarter-edge samples.
+     * @return Scale used by the picking tolerances, or zero for an empty query.
+     */
+    [[nodiscard]] double PickSize() const;
 
     /**
      * @brief Checks that the snapshot contains a valid body.
@@ -304,6 +316,16 @@ public:
         double      recordTolerance = 2. * Solid::ZoneTolerance()) const;
 
     /**
+     * @brief Follows a contiguous tangent string in both directions from the selected curve.
+     * @param edge Native seed edge, oriented forward in the result.
+     * @param degrees Strict angular threshold in degrees between zero and ninety.
+     * @return Ordered oriented edges, or no value for an invalid request or unavailable tangent.
+     */
+    [[nodiscard]] std::optional<std::vector<OrientedEdge>> TangentEdgeString(
+        std::size_t edge,
+        double      degrees) const;
+
+    /**
      * @brief Tests one manifold edge with the SMLib five-parameter sector test.
      * @param edge Native edge number.
      * @param angle Tangency tolerance in radians strictly between zero and pi/2.
@@ -383,6 +405,14 @@ public:
      */
     [[nodiscard]] std::optional<glm::dvec2>
     FaceSquareLevel(std::size_t face, glm::dvec3 direction, glm::dvec3 origin) const noexcept;
+
+    /**
+     * @brief Resolves a complete edit selection against bounded faces without display sampling.
+     * @param points Model-space picks inside the scale-dependent reach.
+     * @return Distinct face ids in first-pick order, or no value for any unresolved pick.
+     */
+    [[nodiscard]] std::optional<std::vector<std::size_t>> PickFaces(
+        std::span<const glm::dvec3> points) const;
 
     /**
      * @brief Measures distances to one trimmed face, including its hole boundaries.
@@ -471,7 +501,7 @@ public:
     [[nodiscard]] bool EdgeIsLine(std::size_t edge) const noexcept;
 
     /**
-     * @brief Reads the default model tolerance used by this snapshot's probe.
+     * @brief Reads the model zone after placement or the default zone of an original snapshot.
      * @return Zone tolerance in model units or zero on an empty query.
      */
     [[nodiscard]] double ZoneTolerance() const noexcept;
@@ -482,6 +512,17 @@ public:
      * @return Sampled measurements, absent on invalid input or an unresolved ray.
      */
     [[nodiscard]] std::optional<WallScan> ScanWall(const WallQuery& query) const;
+
+    /**
+     * @brief Finds edge intervals separating front-facing and back-facing incident surfaces.
+     * @param view Unit direction toward the viewer.
+     * @param size Positive model scale used for edge-on probes and endpoint filtering.
+     * @return Ordered intervals before occlusion, or no value on invalid input or evaluation
+     * failure.
+     */
+    [[nodiscard]] std::optional<std::vector<OutlineStretch>> OutlineStretches(
+        glm::dvec3 view,
+        double     size) const;
 
     /**
      * @brief Reads the edge's native parameter limits.

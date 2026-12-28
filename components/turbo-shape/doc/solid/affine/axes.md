@@ -116,7 +116,7 @@ decltype(auto) result = XOS::TS::Solid::SignedUnitAngle(normal, start, end);
 
 ### `XOS::TS::Solid::OrthonormalAxes`
 
-头文件接口 · [axes.h L77](../../../solid/affine/axes.h#L77) · [orthogonal.cc L26](../../../solid/affine/orthogonal.cc#L26)
+头文件接口 · [axes.h L77](../../../solid/affine/axes.h#L77) · [orthogonal.cc L77](../../../solid/affine/orthogonal.cc#L77)
 
 ```cpp
 std::optional<PlaneAxes> OrthonormalAxes(glm::dvec3 x, glm::dvec3 y) noexcept;
@@ -170,7 +170,7 @@ Finds the least rotation between nonzero directions.
 - **参数**　`to` Target vector.
 - **返回**　Unit axis and angle in zero through pi or no value for invalid vectors.
 
-**测试调用**　[solid-patch-test.cc L1529](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1529)
+**测试调用**　[solid-patch-test.cc L1549](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1549)
 
 ```cpp
 TurnBetween(1.e-12 * x, 1.e-12 * y);
@@ -191,7 +191,7 @@ Composes a local rotation followed by a world rotation.
 - **参数**　`world` Rotation applied second in world coordinates.
 - **返回**　Combined axis and angle or no value for invalid rotations.
 
-**测试调用**　[solid-patch-test.cc L1524](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1524)
+**测试调用**　[solid-patch-test.cc L1544](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1544)
 
 ```cpp
 ComposeTurn({x, .5 * kPi}, {y, .5 * kPi});

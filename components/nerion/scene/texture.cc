@@ -7,6 +7,7 @@
 #include "../asset/avif/decode.h"
 #include "../asset/image/decode-hdr.h"
 #include "../asset/image/decode-jpeg.h"
+#include "../asset/image/decode-raster.h"
 #include "../asset/image/ultra-hdr.h"
 #include "../asset/ktx2/decode.h"
 #include "../asset/webp/decode.h"
@@ -335,6 +336,30 @@ std::shared_ptr<const Texture> Texture::Load(
     TextureColorSpace            colorSpace,
     const TextureSampling&       sampling) {
     return FromEncoded(ReadImage(path), colorSpace, sampling);
+}
+
+/**
+ * @brief Inspect and decode the same bytes so a changed file cannot bypass the size check.
+ * @param path Local standard dynamic range image.
+ * @param limit Upper bound on decoded pixel dimensions.
+ * @return The validated raster data.
+ */
+std::shared_ptr<const Texture> Detail::DecodeRasterImage(
+    const std::filesystem::path& path,
+    PixelSize                    limit) {
+    const auto bytes = ReadImage(path);
+    const bool jpeg  = bytes.size() >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8;
+    const bool png   = bytes.size() >= 8 && bytes[0] == 0x89 && bytes[1] == 'P' &&
+                       bytes[2] == 'N' && bytes[3] == 'G';
+    PixelSize size{};
+    if ((!jpeg && !png) ||
+        !stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &size.width_,
+                               &size.height_, nullptr) ||
+        size.width_ <= 0 || size.height_ <= 0 ||
+        size.width_ > limit.width_ || size.height_ > limit.height_) {
+        throw std::invalid_argument("Expected a bounded JPEG or PNG image");
+    }
+    return Texture::FromEncoded(bytes);
 }
 
 /**

@@ -9,6 +9,7 @@
 #include "backend/window-options.h"
 
 #include <filesystem>
+#include <optional>
 #include <vector>
 
 namespace XOS::UI {
@@ -43,10 +44,12 @@ struct FilePickerPlaces {
 struct FilePickerOptions {
     /** @brief Native size, rendering mode and required modal owner. */
     WindowOptions window_{
-        .width_       = 1032,
-        .height_      = 624,
-        .min_width_   = 790,
-        .min_height_  = 416};
+        .width_                  = 960,
+        .height_                 = 560,
+        .min_width_              = 790,
+        .min_height_             = 416,
+        .titlebar_button_center_ = 26,
+        .custom_title_bar_       = true};
 
     /** @brief File, multi-file, folder or save-path selection. */
     FilePickerMode mode_ = FilePickerMode::OPEN_FILE;
@@ -71,6 +74,9 @@ struct FilePickerOptions {
 
     /** @brief Allowed suffixes across all filters, such as "jpg", ".PNG" or "*.tar.gz". */
     std::vector<std::string> extensions_;
+
+    /** @brief Override the content palette. Empty follows the native window appearance. */
+    std::optional<bool> dark_;
 };
 
 }

@@ -17,6 +17,11 @@ constexpr uintptr_t kCancellationPendingOffset = 120;
 constexpr uintptr_t kCleanupHeadOffset         = 128;
 
 /**
+ * @brief End of locale data and start of the optional compiler TLS pointer.
+ */
+constexpr uintptr_t kThreadStorageOffset = 304;
+
+/**
  * @brief System call ID in x8. Arguments and the signed result use x0 through x5.
  */
 enum class Syscall : uint64_t {
@@ -573,6 +578,21 @@ enum class Syscall : uint64_t {
      * @brief Atomically increments the calling process's scheduling adjustment.
      */
     NICE,
+
+    /**
+     * @brief Copies the native system identity into a caller-owned record.
+     */
+    UNAME,
+
+    /**
+     * @brief Copies at most the requested number of bytes of the node name.
+     */
+    GET_HOST_NAME,
+
+    /**
+     * @brief Relative sleep with a remainder on gates carrying three arguments.
+     */
+    FOREGROUND_RELATIVE_SLEEP,
 };
 
 /*

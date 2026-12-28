@@ -24,6 +24,11 @@ namespace XOS::TS::Solid {
 
 namespace Detail {
 struct SurfaceCell;
+struct ProofDefinition;
+struct RollChart;
+struct VariableChart;
+class PeriodicTurn;
+class BodyMotion;
 }
 
 /**
@@ -89,6 +94,42 @@ public:
      * @return Validated surface or empty handle.
      */
     [[nodiscard]] static Surface Revolve(Revolution&& revolution);
+
+    /**
+     * @brief Interpolates clamped profiles after degree elevation and knot refinement.
+     * @param sections Ordered positive-weight curves, with corresponding endpoints.
+     * @param degree Degree across the profiles, one through three, limited by their count.
+     * @param acrossU True for sections at constant U, false for constant V.
+     * @return Tensor support or an empty handle for incompatible or singular data.
+     */
+    [[nodiscard]] static Surface
+    SkinNurbs(std::span<const Curve> sections, unsigned degree = 3, bool acrossU = true);
+
+    /**
+     * @brief Creates the exact translational sweep S(u) + T(v) in the supplied domains.
+     * @param profile Positive-weight section defining the U parameter.
+     * @param trajectory Positive-weight displacement curve defining V.
+     * @return Independent surface or an empty handle if the control budget is exceeded.
+     * @details The first trajectory point is added too. SweepSurface anchors it at zero.
+     */
+    [[nodiscard]] static Surface TranslateNurbs(const Curve& profile, const Curve& trajectory);
+
+    /**
+     * @brief Builds the rational control net of a right-handed sweep about an axis.
+     * @param profile Borrowed generator, retaining its knots and positive weights.
+     * @param origin Any finite point on the rotation axis.
+     * @param axis Nonzero direction, normalized before constructing the circular rows.
+     * @param degrees Angular extent in (0, 360] degrees, in the SMLib conic convention.
+     * @param swap True to put the profile in U instead of V.
+     * @return Independent tensor patch or an empty handle for invalid or axial-only input.
+     * @details A support surface alone does not certify a manifold. Use RevolveSheet for bodies.
+     */
+    [[nodiscard]] static Surface RevolveNurbs(
+        const Curve& profile,
+        glm::dvec3   origin,
+        glm::dvec3   axis,
+        double       degrees,
+        bool         swap = false);
 
     /**
      * @brief Creates an analytic sphere, ring torus, cylinder or conical sheet.
@@ -278,6 +319,20 @@ public:
     [[nodiscard]] Surface RemoveKnots(double tolerance, unsigned axis = 2) const;
 
     /**
+     * @brief Sweeps removable tensor knots while preserving the full multiplicity of rail knots.
+     * @param tolerance Finite nonnegative native tolerance.
+     * @param keepU Sorted subset of U knot values, optionally including repeats and endpoints.
+     * @param keepV Sorted subset of V knot values, optionally including repeats and endpoints.
+     * @param axis Zero for U, one for V, two for the joint U and V sweep.
+     * @return Raw candidate or an empty handle for invalid input or native failure.
+     */
+    [[nodiscard]] Surface RemoveKnotsConstrained(
+        double                  tolerance,
+        std::span<const double> keepU,
+        std::span<const double> keepV,
+        unsigned                axis = 2) const;
+
+    /**
      * @brief Checks a tensor removal against the original without changing either handle.
      * @param candidate Result with unchanged degrees and only original knots.
      * @param tolerance Finite nonnegative Cartesian displacement limit.
@@ -413,8 +468,21 @@ public:
 
 private:
 
+    friend class Detail::PeriodicTurn;
+    friend class Detail::BodyMotion;
     friend struct Detail::SurfaceCell;
+    friend struct Detail::ProofDefinition;
+    friend struct Detail::RollChart;
+    friend struct Detail::VariableChart;
     struct Data;
+
+    /**
+     * @brief Validates an axial surface and optionally retains its original rolling frame.
+     * @param form Profile and placement to normalize.
+     * @param roll Fitted generator before trimming, copied only for paired stock fillets.
+     * @return Validated immutable wall or an empty handle.
+     */
+    [[nodiscard]] static Surface CreateAxial(const AxialForm& form, const Detail::RollChart* roll);
 
     /**
      * @brief Builds a reversed handle from a validated tensor.

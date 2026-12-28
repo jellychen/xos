@@ -107,7 +107,7 @@ Places a unit line through two points separated by more than the modelling toler
 - **参数**　`b` Second point.
 - **返回**　Line originating at the first point.
 
-**测试调用**　[solid-patch-test.cc L2870](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2870)
+**测试调用**　[solid-patch-test.cc L2890](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2890)
 
 ```cpp
 LineThroughPoints(a, b);
@@ -128,7 +128,7 @@ Intersects datums using the angular tolerance at their model extent.
 - **参数**　`plane` Plane with two independent axes.
 - **返回**　Point of intersection when the line leaves the tolerance band.
 
-**测试调用**　[solid-patch-test.cc L2877](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2877)
+**测试调用**　[solid-patch-test.cc L2897](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2897)
 
 ```cpp
 LineMeetsPlane(*line, *plane);
@@ -150,7 +150,7 @@ Constructs the midpoint of the shortest connector of two datum lines.
 - **参数**　`b` Second line.
 - **返回**　Midpoint and separation or no value for parallel datums.
 
-**测试调用**　[solid-patch-test.cc L2877](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2877)
+**测试调用**　[solid-patch-test.cc L2897](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2897)
 
 ```cpp
 LinesClosest(*line, *line);

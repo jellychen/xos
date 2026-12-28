@@ -18,18 +18,27 @@ namespace XOS::Nerion::Detail {
 [[nodiscard]] bool NeedsTraceAttributes(const Draw& draw) noexcept;
 
 /**
+ * @brief Check for active texture multipliers on a Standard material.
+ * @param draw Captured draw with its original scalar controls.
+ * @return True if it needs the additional surface masks.
+ */
+[[nodiscard]] bool HasTraceStandardMaps(const Draw& draw) noexcept;
+
+/**
  * @brief Pack only referenced UV sets, tangent frames, texture blocks and mesh lights.
  * @param scene Prepared world-space triangles.
  * @param packed Destination, including already allocated material records.
  * @param first First free vector after normals and optional vertex colors.
  * @param stop Cancellation checked during attribute and texture copies.
+ * @param tangentBase Offset of the shared tangent plane, or zero when no map needs it.
  * @return False on cancellation or unsupported texture format or size.
  */
 [[nodiscard]] bool PackTraceAttributes(
     const TraceScene& scene,
     TraceDeviceScene& packed,
     std::size_t       first,
-    TraceStopToken    stop);
+    TraceStopToken    stop,
+    std::size_t&      tangentBase);
 
 }  // namespace XOS::Nerion::Detail
 

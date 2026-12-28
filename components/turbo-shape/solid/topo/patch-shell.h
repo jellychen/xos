@@ -14,6 +14,22 @@ namespace XOS::TS::Solid {
 namespace Detail {
 
 /**
+ * @brief Matches a cyclic sequence of edges to a partition of the natural tensor sides.
+ * @param shell Candidate shell after incidence validation.
+ * @param geometry Trim metadata owned by the candidate.
+ * @param face Tensor face whose complete sides may have multiple uses.
+ * @param sides Four native boundaries in increasing parameter order, absent for a pole.
+ * @param resolution Spatial threshold for locating a split vertex.
+ * @return True only if each regular side is covered exactly once without gaps or overlaps.
+ */
+[[nodiscard]] bool BindPartition(
+    Boundary&                                  shell,
+    TrimGeometry&                              geometry,
+    unsigned                                   face,
+    const std::array<std::optional<Curve>, 4>& sides,
+    double                                     resolution);
+
+/**
  * @brief Replays a joint surface and edge edit using the original incidence and orientations.
  * @param shell Original checked boundary.
  * @param surfaces New supports by face or null to retain the originals.
@@ -35,9 +51,10 @@ namespace Detail {
 /**
  * @brief Rebuilds a public boundary copy and verifies its native geometry tables.
  * @param shell Topologically valid candidate after geometry checks.
+ * @param rebuilt Optional destination for the validated candidate.
  * @return True if the candidate matches its independently reconstructed trims.
  */
-[[nodiscard]] bool RecheckPatches(const Boundary& shell);
+[[nodiscard]] bool RecheckPatches(const Boundary& shell, Body* rebuilt);
 
 /**
  * @brief Joins short non-pole UV gaps encountered by the exterior ray.

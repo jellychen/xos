@@ -7,6 +7,7 @@
 #include "surface.h"
 
 #include "solid/execution.h"
+#include "solid/held/proof-definition.h"
 #include "solid/nurbs/reverse-knots.h"
 
 #include <algorithm>
@@ -119,10 +120,19 @@ Surface Surface::ReverseTensor(unsigned axis, bool checked) const {
     const auto& free    = net->basis_[1 - axis];
     auto spaces = axis ? std::array{free, std::move(*basis)} : std::array{std::move(*basis), free};
     Tensor result{std::move(spaces), ReverseControls(*net, axis), net->origin_};
-    if (changed) {
-        return Nurbs(std::move(result));
+    auto   reversed = changed ? Nurbs(std::move(result)) : Surface(std::move(result), domain);
+    if (const auto* original = Detail::ProofDefinition::Find(*this)) {
+        auto        claim = *original;
+        const auto* base  = claim.base_.ControlNet();
+        if (base && base->basis_[axis].Range() == source.Range()) {
+            claim.base_     = claim.base_.ReversedChecked(axis);
+            claim.distance_ = -claim.distance_;
+        } else {
+            claim.base_ = {};
+        }
+        return claim.Bind(reversed);
     }
-    return Surface(std::move(result), domain);
+    return reversed;
 }
 
 /**

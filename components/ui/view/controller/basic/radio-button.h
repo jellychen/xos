@@ -42,6 +42,7 @@ private:
      * @brief Select this radio option and deselect checked siblings in the same group.
      */
     void Activate() override;
+    bool OnTextInput(const TextInputEvent& event) override;
 
     /**
      * @brief Paint the circular radio selection indicator.

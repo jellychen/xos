@@ -7,6 +7,7 @@
 
 #include "list-view.h"
 #include "tree-model.h"
+#include "view/model/data-model.h"
 #include "tree-selection.h"
 #include "tree-transaction.h"
 #include "view/attr/attributes.h"
@@ -27,6 +28,199 @@
 #include <utility>
 
 namespace XOS::UI {
+struct TreeView::SelectionBinding {
+    std::shared_ptr<DataModel> data_;
+    Observation                changes_;
+    bool                       syncing_            = false;
+    bool                       projecting_         = false;
+    bool                       membership_changed_ = false;
+};
+
+bool TreeView::BindSelection(std::shared_ptr<DataModel> data) {
+    if (reading_model_) {
+        return false;
+    }
+    if (!data) {
+        binding_.reset();
+        return true;
+    }
+    if (weak_from_this().expired()) {
+        return false;
+    }
+    if (binding_ && binding_->data_ == data) {
+        return true;
+    }
+    const auto weak = std::weak_ptr(std::static_pointer_cast<TreeView>(shared_from_this()));
+    auto       link = std::make_shared<SelectionBinding>();
+    link->data_     = std::move(data);
+    link->changes_  = link->data_->Observe([weak](const DataModel::Change& change) {
+        if (change.selection_changed_) {
+            if (auto tree = weak.lock()) {
+                tree->PullSelection();
+            }
+        }
+    });
+    binding_        = std::move(link);
+    PullSelection();
+    return true;
+}
+
+void TreeView::PullSelection() {
+    const auto link = binding_;
+    if (!link || link->syncing_ || reading_model_ || !model_) {
+        return;
+    }
+    link->syncing_ = true;
+    const Common::ScopeExit finish([&]() noexcept { link->syncing_ = false; });
+    const auto&             selection = link->data_->Selection();
+    auto                    current   = selection.Current();
+    if (current && (!GetVisibleIndex(*current) || !IsNodeEnabled(*current))) {
+        current.reset();
+    }
+    if (!multi_select_ || selection.Count() <= 1) {
+        if (selection_ != current || GetSelectedCount() > 1) {
+            Select(current);
+        }
+        return;
+    }
+    if (!link->data_->IsHierarchical() && model_->HasConsecutiveIds() && model_->Size()) {
+        const auto base = model_->Get(0).id_;
+        const auto last = model_->Get(static_cast<std::uint32_t>(model_->Size() - 1)).id_;
+        Detail::TreeSelection::Intervals spans;
+        std::size_t                      count = 0;
+        for (const auto& range : selection.selected_) {
+            if (range.high_ < base) {
+                continue;
+            }
+            if (range.low_ > last) {
+                break;
+            }
+            const auto start = static_cast<std::uint32_t>(std::max(base, range.low_) - base);
+            const auto end   = static_cast<std::uint32_t>(std::min(last, range.high_) - base + 1);
+            const auto visible =
+                model_->CountEnabledBefore(end) - model_->CountEnabledBefore(start);
+            if (!visible) {
+                continue;
+            }
+            spans.emplace_hint(spans.end(), start, end);
+            count += visible;
+        }
+        const auto previous = selection_;
+        const bool changed  = selected_->SetIntervals(std::move(spans), count);
+        selection_ = focused_node_ = current ? current : GetFirstSelectedNode();
+        const auto anchor          = selection.Anchor();
+        selection_anchor_          = anchor && IsNodeSelected(*anchor) ? anchor : selection_;
+        if (changed || previous != selection_) {
+            RedrawSelection();
+        }
+        NotifySelection(previous, changed);
+        return;
+    }
+    // Project the smaller set. A small outline must never enumerate a million selected rows.
+    std::vector<RowId> ids;
+    if (selection.Count() <= GetVisibleCount()) {
+        selection.Visit([&](RowId id) {
+            if (id != current && GetVisibleIndex(id) && IsNodeEnabled(id)) {
+                ids.push_back(id);
+            }
+            return true;
+        });
+    } else {
+        for (std::size_t i = 0; i < GetVisibleCount(); ++i) {
+            const auto id = *GetVisibleNode(i);
+            if (id != current && selection.Contains(id) && IsNodeEnabled(id)) {
+                ids.push_back(id);
+            }
+        }
+    }
+    if (current) {
+        ids.push_back(*current);
+    }
+    SetSelectedNodes(ids);
+}
+
+void TreeView::SyncProjection(std::optional<RowId> previous, bool changed) {
+    const auto link = binding_;
+    if (!link || link->syncing_) {
+        NotifySelection(previous, changed);
+        return;
+    }
+    link->projecting_         = true;
+    link->membership_changed_ = changed;
+    PullSelection();
+    link->projecting_ = false;
+    link->syncing_    = true;
+    const Common::ScopeExit finish([&]() noexcept { link->syncing_ = false; });
+    NotifySelection(previous, link->membership_changed_);
+}
+
+void TreeView::PushSelection() {
+    const auto link = binding_;
+    if (!link || link->syncing_) {
+        return;
+    }
+    link->syncing_ = true;
+    const Common::ScopeExit finish([&]() noexcept { link->syncing_ = false; });
+    auto&                   selection = link->data_->Selection();
+    if (GetSelectedCount() <= 1) {
+        if (!selection_ || !link->data_->IndexOf(*selection_)) {
+            selection.Clear();
+        } else {
+            selection.Select(*selection_);
+        }
+        return;
+    }
+    if (model_ && model_->HasConsecutiveIds() && model_->Size() && selection_) {
+        const auto base = model_->Get(0).id_;
+        const auto last = model_->Get(static_cast<std::uint32_t>(model_->Size() - 1)).id_;
+        if (selection.CoversDomain(base, last)) {
+            // Split only spans that contain hidden or disabled nodes. A whole
+            // visible subtree remains one interval regardless of its size.
+            SelectionModel::Ranges ranges;
+            const auto             append = [&](auto&         self,
+                                                std::uint32_t begin,
+                                                std::uint32_t end,
+                                                std::size_t   left,
+                                                std::size_t   right) -> void {
+                if (left == right) {
+                    return;
+                }
+                if (right - left == end - begin) {
+                    ranges.push_back({base + begin, base + (end - 1)});
+                    return;
+                }
+                const auto mid   = begin + (end - begin) / 2;
+                const auto count = model_->CountEnabledBefore(mid);
+                self(self, begin, mid, left, count);
+                self(self, mid, end, count, right);
+            };
+            for (const auto& [start, end] : selected_->GetIntervals()) {
+                append(
+                    append,
+                    start,
+                    end,
+                    model_->CountEnabledBefore(start),
+                    model_->CountEnabledBefore(end));
+            }
+            const auto anchor = selection_anchor_ && IsNodeSelected(*selection_anchor_)
+                                    ? selection_anchor_
+                                    : selection_;
+            selection.Replace(std::move(ranges), selection_, anchor);
+            return;
+        }
+    }
+    std::vector<RowId> ids;
+    ids.reserve(GetSelectedCount());
+    VisitSelection([&](RowId id) {
+        if (id != selection_ && link->data_->IndexOf(id)) {
+            ids.push_back(id);
+        }
+        return true;
+    });
+    if (selection_ && link->data_->IndexOf(*selection_)) ids.push_back(*selection_);
+    selection.Set(ids);
+}
+
 namespace {
 
 constexpr char kRowHeight[]         = "row-height";
@@ -177,7 +371,8 @@ private:
             paint.setColor(selected || insertInto ? tree->selection_color_ : tree->hover_color_);
             canvas.drawRoundRect(highlight, 3, 3, paint);
         }
-        const bool focused = tree->HasActiveKeyboardFocus() && tree->GetFocusNode() == id_;
+        const bool focused = tree->GetStates().Has(ElementState::FOCUS) &&
+                             tree->HasActiveWindow() && tree->GetFocusNode() == id_;
         if (!highlight.isEmpty() && (focused || insertInto)) {
             paint.setColor(tree->focus_color_);
             paint.setStyle(SkPaint::kStroke_Style);
@@ -461,9 +656,8 @@ bool TreeView::SetNodes(std::span<const TreeNode> nodes, ReadLabel readLabel) {
     const auto anchor    = GetVisibleNode(oldRow);
     const auto before    = selection_;
     const auto oldCount  = GetSelectedCount();
-    if (model_) {
-        selected_->Remap(*model_, *next);
-    }
+    if (binding_) selected_->SetPoints({});
+    else if (model_) selected_->Remap(*model_, *next);
     // Retire the old row binder before changing the mapping it addresses.
     static_cast<void>(list_->SetItems(0, {}, {}));
     model_      = std::move(next);
@@ -478,7 +672,7 @@ bool TreeView::SetNodes(std::span<const TreeNode> nodes, ReadLabel readLabel) {
         [this](Element& row, std::size_t rank) {
             static_cast<Detail::TreeRow&>(row).Bind(*this, model_->Select(rank));
         }));
-    NotifySelection(before, GetSelectedCount() != oldCount);
+    SyncProjection(before, GetSelectedCount() != oldCount);
     if (HasEventSubscriber(kNodesChanged)) {
         static_cast<void>(EmitEvent(kNodesChanged, static_cast<double>(nodes.size())));
     }
@@ -577,7 +771,7 @@ bool TreeView::SetNodeEnabled(std::uint64_t id, bool enabled) {
     if (changed) {
         RedrawSelection();
     }
-    NotifySelection(before, changed);
+    SyncProjection(before, changed);
     const auto event = enabled ? kNodeEnabled : kNodeDisabled;
     if (HasEventSubscriber(event)) {
         static_cast<void>(EmitEvent(event, std::to_string(id)));
@@ -734,7 +928,7 @@ bool TreeView::SetExpanded(std::uint64_t id, bool expanded) {
         if (membershipChanged) {
             RedrawSelection();
         }
-        NotifySelection(previousSelection, membershipChanged);
+        SyncProjection(previousSelection, membershipChanged);
     }
     if (HasEventSubscriber(expanded ? kNodeExpanded : kNodeCollapsed)) {
         static_cast<void>(EmitEvent(expanded ? kNodeExpanded : kNodeCollapsed, std::to_string(id)));
@@ -760,6 +954,10 @@ bool TreeView::IsExpanded(std::uint64_t id) const noexcept {
 void TreeView::SetMultiSelect(bool enabled) {
     if (!reading_model_ && multi_select_ != enabled) {
         multi_select_ = enabled;
+        if (binding_) {
+            PullSelection();
+            return;
+        }
         if (!enabled) {
             static_cast<void>(Select(selection_));
         }
@@ -1805,7 +2003,12 @@ void TreeView::ReconcileSelection() {
  * @param membershipChanged Whether the selected set changed.
  */
 void TreeView::NotifySelection(std::optional<std::uint64_t> previous, bool membershipChanged) {
+    if (binding_ && binding_->projecting_) {
+        binding_->membership_changed_ |= membershipChanged;
+        return;
+    }
     const auto primary = selection_;
+    if (binding_ && (membershipChanged || previous != primary)) PushSelection();
     if (membershipChanged && HasEventSubscriber(kSelectionSetChanged)) {
         static_cast<void>(EmitEvent(kSelectionSetChanged, static_cast<double>(GetSelectedCount())));
     }

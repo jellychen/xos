@@ -6,195 +6,143 @@
 #include "color-picker-window.h"
 
 #include "color-picker-surface.h"
+#include "dialog.h"
+#include "dialog-theme.h"
 
-#include "view/attr/desktop-theme.h"
-#include "builder/layout-builder.h"
 #include "backend/application.h"
 #include "backend/text-input-event.h"
 #include "backend/window.h"
-#include "renderer/control-glyph.h"
+#include "builder/layout-builder.h"
+#include "intl/localization-manager.h"
+#include "view/attr/attributes.h"
+#include "view/attr/theme-session.h"
 #include "view/base/element-group.h"
-#include "dialog.h"
+#include "view/base/element-host.h"
 #include "view/controller/basic/button.h"
 #include "view/controller/basic/text-field.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace XOS::UI {
 namespace {
 
-/**
- * @brief Text, formats and tokens used by this implementation.
- */
-constexpr char kHashPrefix[]            = "#";
-constexpr char kValue[]                 = "value";
-constexpr char kDegreeSign[]            = "°";
-constexpr char kPercentSign[]           = "%";
-constexpr char kTransparent[]           = "transparent";
-constexpr char kHexDigitsText[]         = "0123456789ABCDEF";
-constexpr char kHue[]                   = "Hue";
-constexpr char kOpacity[]               = "Opacity";
-constexpr char kPresetsText[]           = "Presets";
-constexpr char kHEX[]                   = "HEX";
-constexpr char kHexadecimalColorText[]  = "Hexadecimal color";
-constexpr char kApply[]                 = "Apply";
-constexpr char kCancel[]                = "Cancel";
-constexpr char kSixRgbOrEightRgbaText[] = "Six RGB or eight RGBA hex digits";
-constexpr char kEnterAValidSixDigitText[] =
-    "Enter a valid six-digit RGB or eight-digit RGBA color.";
-constexpr char kFillExtent[]      = "100%";
-constexpr char kPlane[]           = "plane";
-constexpr char kHueText[]         = "hue";
-constexpr char kOpacityText[]     = "opacity";
-constexpr char kPreview[]         = "preview";
-constexpr char kChooseColorText[] = "Choose color";
-
-/**
- * @brief Localization keys and layout element identifiers.
- */
-constexpr char kColorPickerHueValueKey[]     = "ui.color_picker.hue_value";
-constexpr char kColorPickerOpacityValueKey[] = "ui.color_picker.opacity_value";
-constexpr char kHueLabelId[]                 = "hue-label";
-constexpr char kHueValueId[]                 = "hue-value";
-constexpr char kOpacityLabelId[]             = "opacity-label";
-constexpr char kOpacityValueId[]             = "opacity-value";
-constexpr char kHexLabelId[]                 = "hex-label";
-constexpr char kPresetsLabelId[]             = "presets-label";
-constexpr char kSeparatorId[]                = "separator";
-constexpr char kValueGroupId[]               = "value-group";
-constexpr char kCancelId[]                   = "cancel";
-constexpr char kApplyId[]                    = "apply";
-constexpr char kHexId[]                      = "hex";
-constexpr char kHexHintId[]                  = "hex-hint";
-constexpr char kPresetsId[]                  = "presets";
-constexpr char kColorPickerHueKey[]          = "ui.color_picker.hue";
-constexpr char kColorPickerOpacityKey[]      = "ui.color_picker.opacity";
-constexpr char kColorPickerPresetsKey[]      = "ui.color_picker.presets";
-constexpr char kColorPickerHexShortKey[]     = "ui.color_picker.hex_short";
-constexpr char kColorPickerHexKey[]          = "ui.color_picker.hex";
-constexpr char kColorPickerApplyKey[]        = "ui.color_picker.apply";
-constexpr char kColorPickerCancelKey[]       = "ui.color_picker.cancel";
-constexpr char kColorPickerHexHintKey[]      = "ui.color_picker.hex_hint";
-constexpr char kColorPickerHexErrorKey[]     = "ui.color_picker.hex_error";
-constexpr char kColorPickerTitleKey[]        = "ui.color_picker.title";
-constexpr char kTitleBarId[]                 = "picker-titlebar";
-constexpr char kTitleId[]                    = "picker-title";
-constexpr char kCloseId[]                    = "picker-close";
-
-/**
- * @brief Declarative property names.
- */
-constexpr char kAccentColorAttribute[]        = "accent-color";
-constexpr char kOutlineColorAttribute[]       = "outline-color";
-constexpr char kTextColorAttribute[]          = "text-color";
-constexpr char kButtonColorAttribute[]        = "button-color";
-constexpr char kPressedColorAttribute[]       = "pressed-color";
-constexpr char kFocusRingColorAttribute[]     = "focus-ring-color";
-constexpr char kHoverBorderColorAttribute[]   = "hover-border-color";
-constexpr char kDisabledColorAttribute[]      = "disabled-color";
-constexpr char kTextAttribute[]               = "text";
-constexpr char kAccessibilityLabelAttribute[] = "accessibility-label";
-constexpr char kMinHeightAttribute[]          = "min-height";
-constexpr char kPaddingHorizontalAttribute[]  = "padding-horizontal";
-constexpr char kPaddingVerticalAttribute[]    = "padding-vertical";
-constexpr char kCornerRadiusAttribute[]       = "corner-radius";
-constexpr char kFocusRingWidthAttribute[]     = "focus-ring-width";
-
-/**
- * @brief Default values and palette entries.
- */
-constexpr char kDarkApplyHoverBorder[]     = "#72FFFFFF";
-constexpr char kLightApplyHoverBorder[]    = "#55000000";
-constexpr char kDefaultMinHeight[]         = "20";
-constexpr char kDefaultPaddingHorizontal[] = "0";
-constexpr char kDefaultCornerRadius[]      = "6";
-constexpr char kDefaultFocusRingWidth[]    = "1";
-
-/**
- * @brief Event names used to route actions through the view tree.
- */
-constexpr char kKeyCommandEvent[] = "key-command";
-
 using Detail::ColorPickerSurface;
+using Kind = ColorPickerSurface::Kind;
 
-/**
- * @brief Picker layout in logical coordinates.
- */
+constexpr std::array<std::string_view, 4> kChannels{"red", "green", "blue", "alpha"};
+constexpr std::size_t kHex = kChannels.size();
+constexpr std::size_t kFieldCount = kHex + 1;
+constexpr int kTitleHeight = 34;
+constexpr int kBodyInset = 6;
+
+// The plane absorbs variations in available height. Neither invalid input nor changing
+// the number of digits in a value can move a track under the pointer.
 constexpr auto kLayout = R"xml(
-<Flex width="100%" height="100%" padding="14" gap="9">
-  <Flex id="picker-titlebar" height="24" flex-direction="row" align-items="center"
-        window-drag="true">
-    <Label id="picker-title" flex-grow="1" min-width="0" font-size="13" font-weight="600" />
-    <Button id="picker-close" width="24" height="24" min-height="0" corner-radius="5"
-            icon-size="13" padding-horizontal="0" />
+<Flex width="100%" height="100%" background="@color/stage" padding-horizontal="14">
+  <Flex id="picker-titlebar" window-drag="true" margin-horizontal="-14" background="@color/stage"
+        padding-horizontal="14" justify-content="center">
+    <Label id="picker-title" height="22" font-size="13" font-weight="600"
+           text-align="center" text-color="@color/ink"/>
   </Flex>
-  <Flex id="plane" height="133" margin-horizontal="-8" />
-  <Flex id="channels" gap="1">
-    <Flex height="24" flex-direction="row" align-items="center" gap="4">
-      <Label id="hue-label" width="72" wrap="true" font-size="12" />
-      <Flex id="hue" height="24" flex-grow="1" />
-      <Label id="hue-value" width="40" font-size="12" />
+  <Flex id="plane" flex-basis="0" flex-grow="1" min-height="72" margin-horizontal="-8"/>
+  <Flex id="channels" height="48">
+    <Flex id="preview" position="absolute" top="2" width="44" height="44"/>
+    <Flex id="hue-row" height="24" flex-direction="row" align-items="center">
+      <Element width="49" />
+      <Flex id="hue" height="24" flex-grow="1"/>
+      <Label id="hue-value" style="ChannelValue"/>
     </Flex>
-    <Flex id="opacity-row" height="24" flex-direction="row" align-items="center" gap="4">
-      <Label id="opacity-label" width="72" wrap="true" font-size="12" />
-      <Flex id="opacity" height="24" flex-grow="1" />
-      <Label id="opacity-value" width="40" font-size="12" />
+    <Flex id="opacity-row" height="24" flex-direction="row" align-items="center">
+      <Element width="49" />
+      <Flex id="opacity" height="24" flex-grow="1"/>
+      <Label id="opacity-value" style="ChannelValue"/>
     </Flex>
   </Flex>
-  <Flex gap="4">
-    <Flex id="value-group" height="34" flex-direction="row" align-items="center"
-      padding-horizontal="5" gap="7" corner-radius="8">
-      <Flex id="preview" width="34" height="22" />
-      <Label id="hex-label" max-width="62" font-size="11" font-weight="600" />
-      <TextField id="hex" height="26" flex-grow="1" min-width="102" max-length="9" direction="ltr"
-        font-size="13" corner-radius="5" background="transparent"
-        outline-color="transparent" outline-width="1" />
-    </Flex>
-    <Label id="hex-hint" height="26" wrap="true" font-size="11" />
-    <Label id="presets-label" height="16" wrap="true" font-size="12" />
+  <Flex id="value-group" style="ColorEntry" flex-grow="0" height="32" margin-top="9" padding-left="10" padding-right="3">
+    <Label id="hex-label" font-size="11" font-weight="600" text-color="@color/muted" max-width="58"/>
+    <TextField id="hex" style="DialogInlineInput" height="30" font-size="13" direction="ltr" max-length="64"/>
+    <Button id="copy" style="DialogIcon" width="27" height="26" min-height="0" icon-size="14"/>
   </Flex>
-  <Flex id="presets" height="23" flex-direction="row" align-items="center" justify-content="space-between" />
-  <Flex gap="9">
-    <Flex id="separator" height="1" />
-    <Flex height="32" flex-direction="row" align-items="center" justify-content="end" gap="8">
-      <Button id="cancel" min-width="74" height="32" corner-radius="8" font-size="13"
-        icon-size="14" icon-gap="6" />
-      <Button id="apply" min-width="80" height="32" corner-radius="8" font-size="13"
-        icon-size="14" icon-gap="6" font-weight="600" />
+  <Flex id="rgba" flex-direction="row" direction="ltr" gap="6" margin-top="7" height="30">
+    <Flex style="ColorEntry">
+      <Label style="ChannelLetter" text="R"/>
+      <TextField id="red" style="ChannelInput"/>
     </Flex>
+    <Flex style="ColorEntry">
+      <Label style="ChannelLetter" text="G"/>
+      <TextField id="green" style="ChannelInput"/>
+    </Flex>
+    <Flex style="ColorEntry">
+      <Label style="ChannelLetter" text="B"/>
+      <TextField id="blue" style="ChannelInput"/>
+    </Flex>
+    <Flex style="ColorEntry">
+      <Label style="ChannelLetter" text="A"/>
+      <TextField id="alpha" style="ChannelInput"/>
+    </Flex>
+  </Flex>
+  <Flex flex-direction="row" height="28" margin-top="6" align-items="center">
+    <Label id="presets-label" font-size="12" text-color="@color/muted" font-weight="500"
+           flex-grow="1" min-width="0"/>
+    <Label id="hex-hint" wrap="true" font-size="11" text-color="@color/error"
+           flex-grow="1" flex-basis="0" min-width="0" height="28"/>
+    <Button id="reset" style="DialogQuiet" font-size="12" height="25" min-height="0"
+            padding-vertical="0" padding-horizontal="5" icon-size="11" icon-gap="4"
+            text-color="@color/mark" margin-horizontal="-4" />
+  </Flex>
+  <Flex id="presets" height="22" margin-top="2" flex-direction="row" align-items="center"
+        justify-content="space-between" />
+  <Element height="1" background="@color/rule" margin-top="13" margin-horizontal="-14"/>
+  <Flex height="56" flex-direction="row" align-items="center" padding-horizontal="14"
+        margin-horizontal="-14" background="@color/chrome" gap="9">
+    <Button id="cancel" style="DialogButton" flex-basis="0" flex-grow="1" min-width="0"
+            icon="close" icon-size="12" icon-gap="5"/>
+    <Button id="apply" style="DialogPrimary" flex-basis="0" flex-grow="1" min-width="0"
+            icon="check" icon-size="12" icon-gap="5" disabled-border-color="@color/field-line"/>
   </Flex>
 </Flex>)xml";
 
-/**
- * @brief Preset colors in display order.
- */
+std::shared_ptr<ThemeSession> MakeTheme(WindowAppearance appearance) {
+    Theme theme;
+    Detail::InstallDialogTheme(theme, appearance);
+    const bool rtl = LocalizationManager::GetInstance().GetDirection() == "rtl";
+    theme.SetStyle("ChannelValue", {
+        {"width", "36"}, {"font-size", "12"}, {"text-align", rtl ? "left" : "right"},
+        {"text-color", "@color/ink"}
+    });
+    theme.SetStyle("ColorEntry", {
+        {"flex-direction", "row"}, {"align-items", "center"}, {"flex-grow", "1"},
+        {"min-width", "0"}, {"background", "@color/recess"}, {"corner-radius", "8"},
+        {"border-width", "hairline"}, {"border-color", "@color/field-line"}
+    });
+    theme.SetStyle("ChannelLetter", {
+        {"width", "16"}, {"text-align", "right"}, {"font-size", "11"},
+        {"font-weight", "600"}, {"text-color", "@color/muted"}
+    });
+    theme.SetStyle("ChannelInput", {
+        {"height", "28"}, {"font-size", "12"}, {"max-length", "8"}, {"margin-left", "-2"},
+        {"padding-horizontal", "0"}, {"direction", "ltr"}
+    }, "DialogInlineInput");
+    return std::make_shared<ThemeSession>(std::move(theme));
+}
+
 constexpr std::array<SkColor, 10> kPresets{
-    0xFF18303D,
-    0xFFFFFFFF,
-    0xFFBC434B,
-    0xFFF17447,
-    0xFFF5D274,
-    0xFF409567,
-    0xFF37A9A9,
-    0xFF326F96,
-    0xFF555DC3,
-    0xFFA05C9F,
+    0xFF191919, 0xFFFFFFFF, 0xFFEB4D57, 0xFFFA873E, 0xFFF6BE34,
+    0xFF35B677, 0xFF28B9C6, 0xFF3265E8, 0xFF825AEA, 0xFFA05C9F,
 };
 
-/**
- * @brief Resolve a picker caption from the active language catalog.
- * @param id Localization key.
- * @param fallback Display text for apps without this key.
- * @return Localized label with a built-in fallback.
- */
 std::string Caption(std::string_view id, std::string_view fallback) {
-    return LocalizationManager::GetInstance().Format(id).value_or(std::string(fallback));
+    const auto& language = LocalizationManager::GetInstance();
+    return language.Format(id).value_or(std::string(fallback));
 }
 
 /**
@@ -205,7 +153,7 @@ std::string Caption(std::string_view id, std::string_view fallback) {
 std::string FormatEntry(SkColor color) {
     const auto argb = ColorPickerWindow::FormatHex(color);
     if (argb.size() == 9) {
-        return kHashPrefix + argb.substr(3) + argb.substr(1, 2);
+        return "#" + argb.substr(3) + argb.substr(1, 2);
     }
     return argb;
 }
@@ -217,6 +165,9 @@ std::string FormatEntry(SkColor color) {
  * @return Parsed ARGB color on success.
  */
 std::optional<SkColor> ParseEntry(std::string_view text, U8CPU alpha) noexcept {
+    const auto first = text.find_first_not_of(" \t");
+    if (first == text.npos) return {};
+    text = text.substr(first, text.find_last_not_of(" \t") - first + 1);
     if (text.starts_with('#')) {
         text.remove_prefix(1);
     }
@@ -247,336 +198,285 @@ SkColor ContrastingInk(SkColor color) {
     return luminance > .179 ? SK_ColorBLACK : SK_ColorWHITE;
 }
 
-/**
- * @brief Darken the native accent without introducing a second hue.
- */
-SkColor DarkenAccent(SkColor color) noexcept {
-    const auto channel = [](unsigned value) { return (7 * value + 4) / 8; };
-    return SkColorSetRGB(
-        channel(SkColorGetR(color)), channel(SkColorGetG(color)), channel(SkColorGetB(color)));
-}
-
-/** @brief Paint a compact action mark using the same ink as the adjacent label. */
-class ColorPickerActionIcon final : public Element {
+/** Shared vector artwork so the two small actions also work in builds without SVG. */
+class PickerIcon final : public Element {
 public:
+    enum class Action { COPY, RESET };
 
-    /** @brief Capture the button's action and its resolved text color. */
-    ColorPickerActionIcon(bool confirm, SkColor ink) : confirm_(confirm), ink_(ink) {
-    }
+    PickerIcon(Action action, SkColor ink) : action_(action), ink_(ink) {}
 
 private:
-
-    /** @brief Draw the standard confirm mark or a matching two-stroke cancel mark. */
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
-        const auto center = SkPoint::Make(bounds.centerX(), bounds.centerY());
-        if (confirm_) {
-            Detail::DrawControlCheck(canvas, center, ink_);
-            return;
+        SkPaint pen;
+        pen.setColor(ink_);
+        pen.setAntiAlias(true);
+        pen.setStyle(SkPaint::kStroke_Style);
+        pen.setStrokeWidth(1.4f);
+        pen.setStrokeJoin(SkPaint::kRound_Join);
+        pen.setStrokeCap(SkPaint::kRound_Cap);
+        canvas.scale(bounds.width() / 16.f, bounds.height() / 16.f);
+        if (action_ == Action::COPY) {
+            canvas.drawRoundRect(SkRect::MakeXYWH(5.5f, 5.5f, 9, 9), 2, 2, pen);
+            canvas.drawLine(10.5f, 3, 10.5f, 3.5f, pen);
+            canvas.drawArc(SkRect::MakeXYWH(7.5f, 1.5f, 3, 3), -90, 90, false, pen);
+            canvas.drawLine(9, 1.5f, 3.5f, 1.5f, pen);
+            canvas.drawArc(SkRect::MakeXYWH(1.5f, 1.5f, 4, 4), 180, 90, false, pen);
+            canvas.drawLine(1.5f, 3.5f, 1.5f, 9, pen);
+            canvas.drawArc(SkRect::MakeXYWH(1.5f, 7.5f, 3, 3), 90, 90, false, pen);
+            canvas.drawLine(3, 10.5f, 3.5f, 10.5f, pen);
+        } else {
+            canvas.drawArc(SkRect::MakeXYWH(2.5f, 2.5f, 11, 11), -155, 295, false, pen);
+            canvas.drawLine(2.6f, 2, 2.6f, 6, pen);
+            canvas.drawLine(2.6f, 6, 6.6f, 6, pen);
         }
-        constexpr float half = 3.25f;
-        SkPaint         paint;
-        paint.setColor(ink_);
-        paint.setAntiAlias(true);
-        paint.setStrokeWidth(1.45f);
-        paint.setStrokeCap(SkPaint::kRound_Cap);
-        canvas.drawLine(
-            center.x() - half, center.y() - half, center.x() + half, center.y() + half, paint);
-        canvas.drawLine(
-            center.x() - half, center.y() + half, center.x() + half, center.y() - half, paint);
     }
 
-    /** @brief True for the apply checkmark. */
-    bool confirm_;
-    /** @brief Current enabled or disabled caption color. */
+    Action action_;
     SkColor ink_;
 };
 
-/** @brief Update a button's caption and icon as a single visual pair. */
-void SetActionInk(Button& button, bool confirm, SkColor ink) {
-    button.SetTextColor(ink);
-    button.SetIconView(std::make_unique<ColorPickerActionIcon>(confirm, ink));
-}
-
-/**
- * @brief Maintains unclamped picker positions and synchronized views without owning the tree.
- */
+/** A single source of truth for sRGB bytes. Keep continuous HSV positions between edits. */
 struct PickerState {
-    /**
-     * @brief Publish a selected color and synchronize its dependent controls.
-     * @param color New color including alpha.
-     * @param rewriteEntry True when the change originates outside the text field.
-     */
-    void Update(SkColor color, bool rewriteEntry) {
-        const auto previous = color_;
-        const bool changed  = previous != color;
-        color_              = color;
-        if (rewriteEntry) {
-            if (const auto entry = entry_.lock()) {
-                const auto desired = FormatEntry(color_);
-                if (entry->GetText() != desired) {
-                    static_cast<void>(entry->SetText(desired));
-                }
+    enum class Source { SURFACE, HEX, RGBA };
+    enum class CopyStatus { IDLE, COPIED, FAILED };
+
+    SkColor original_ = SK_ColorBLACK;
+    SkColor color_ = SK_ColorBLACK;
+    std::array<float, 3> hsv_{};
+    std::array<float, 3> original_hsv_{};
+    int hue_degrees_ = -1;
+    int opacity_percent_ = -1;
+    unsigned invalid_ = 0;
+    std::size_t focused_ = kFieldCount;
+    bool can_reset_ = false;
+    CopyStatus copy_status_ = CopyStatus::IDLE;
+    Common::SequencedTaskRunner runner_;
+    Common::TaskTicket feedback_;
+    std::shared_ptr<ThemeSession> theme_;
+    ColorPickerWindow::Preview preview_;
+    std::array<std::weak_ptr<TextField>, kFieldCount> fields_;
+    std::array<std::weak_ptr<ColorPickerSurface>, 4> surfaces_;
+    std::array<std::weak_ptr<Button>, kPresets.size()> presets_;
+    std::weak_ptr<Label> hue_, opacity_, heading_, hint_;
+    std::weak_ptr<Button> copy_, reset_, apply_;
+
+    ~PickerState() { feedback_.Cancel(); }
+
+    /** Keep a single focus ring around the label and editor, even in error states. */
+    void StyleField(std::size_t index) const {
+        const auto field = fields_[index].lock();
+        if (!field || !field->GetParent()) return;
+        const bool error = invalid_ & (1u << index);
+        const bool focused = index == focused_;
+        const auto color = theme_->GetTheme().Resolve(
+            error ? "@color/error" : focused ? "@color/focus" : "@color/field-line");
+        if (color) {
+            field->GetParent()->SetAttribute("border-width", error || focused ? "1" : "hairline");
+            field->GetParent()->SetAttribute("border-color", *color);
+        }
+    }
+
+    void RefreshStatus() const {
+        if (auto heading = heading_.lock()) {
+            heading->SetVisible(!invalid_ && copy_status_ != CopyStatus::FAILED);
+            heading->SetText(copy_status_ == CopyStatus::COPIED
+                ? Caption("ui.color_picker.copied", "Copied")
+                : Caption("ui.color_picker.presets", "Presets"));
+        }
+        if (auto hint = hint_.lock()) {
+            hint->SetVisible(invalid_ || copy_status_ == CopyStatus::FAILED);
+            if (invalid_ & (1u << kHex)) {
+                hint->SetText(Caption("ui.color_picker.hex_error", "Use 6 RGB or 8 RGBA digits"));
+            } else if (invalid_) {
+                hint->SetText(Caption("ui.color_picker.byte_error", "Enter a number from 0 to 255"));
+            } else if (copy_status_ == CopyStatus::FAILED) {
+                hint->SetText(Caption("ui.color_picker.copy_error", "Could not copy color"));
             }
         }
-        SetValid(true);
+    }
+
+    void UpdateReset() {
+        const bool enabled = invalid_ || color_ != original_ || hsv_ != original_hsv_;
+        if (can_reset_ == enabled) return;
+        can_reset_ = enabled;
+        if (auto reset = reset_.lock()) reset->SetEnabled(enabled);
+    }
+
+    void StyleApply() const {
+        if (auto apply = apply_.lock()) {
+            apply->SetEnabled(!invalid_);
+            apply->SetAttribute("icon-color", invalid_
+                ? theme_->GetTheme().Resolve("@color/disabled-ink").value_or("original")
+                : "original");
+        }
+    }
+
+    void SetErrors(unsigned mask) {
+        if (invalid_ == mask) return;
+        const auto changed = std::exchange(invalid_, mask) ^ mask;
+        for (std::size_t i = 0; i < kFieldCount; ++i) {
+            if (changed & (1u << i)) StyleField(i);
+        }
+        StyleApply();
+        if (auto copy = copy_.lock()) copy->SetEnabled(!mask);
+        RefreshStatus();
+        UpdateReset();
+    }
+
+    void ClearFeedback() {
+        if (copy_status_ != CopyStatus::IDLE) {
+            feedback_.Cancel();
+            copy_status_ = CopyStatus::IDLE;
+            RefreshStatus();
+        }
+    }
+
+    /** Respond only after a successful clipboard write. Detached hosts may reject writes. */
+    void Copy() {
+        if (invalid_) return;
+        const auto field = fields_[kHex].lock();
+        const auto host = field ? field->GetElementHost() : nullptr;
+        const auto window = host ? host->GetWindow() : nullptr;
+        const auto text = FormatEntry(color_);
+        const bool ok = window && window->SetClipboardText(std::u16string(text.begin(), text.end()));
+        feedback_.Cancel();
+        copy_status_ = ok ? CopyStatus::COPIED : CopyStatus::FAILED;
+        RefreshStatus();
+    }
+
+    void UpdateValues() {
+        const auto show = [](const std::weak_ptr<Label>& slot, const char* key, int value,
+                             const char* suffix) {
+            if (auto label = slot.lock()) {
+                const auto text = LocalizationManager::GetInstance().Format(
+                    key, {{"value", static_cast<std::int64_t>(value)}});
+                label->SetText(text ? *text : std::to_string(value) + suffix);
+            }
+        };
         const int degrees = static_cast<int>(std::lround(hsv_[0]));
         if (degrees != hue_degrees_) {
             hue_degrees_ = degrees;
-            if (const auto hue = hue_.lock()) {
-                const auto label = LocalizationManager::GetInstance().Format(
-                    kColorPickerHueValueKey,
-                    {
-                        {kValue, static_cast<std::int64_t>(degrees)}
-                });
-                hue->SetText(label.value_or(std::to_string(degrees) + kDegreeSign));
-            }
+            show(hue_, "ui.color_picker.hue_value", degrees, "°");
         }
         const int percent = (SkColorGetA(color_) * 100 + 127) / 255;
         if (percent != opacity_percent_) {
             opacity_percent_ = percent;
-            if (const auto opacity = opacity_.lock()) {
-                const auto label = LocalizationManager::GetInstance().Format(
-                    kColorPickerOpacityValueKey,
-                    {
-                        {kValue, static_cast<std::int64_t>(percent)}
-                });
-                opacity->SetText(label.value_or(std::to_string(percent) + kPercentSign));
+            show(opacity_, "ui.color_picker.opacity_value", percent, "%");
+        }
+    }
+
+    static std::array<unsigned, 4> Bytes(SkColor color) noexcept {
+        return {SkColorGetR(color), SkColorGetG(color), SkColorGetB(color), SkColorGetA(color)};
+    }
+
+    /** Never rewrite the field being typed into, or feed 8-bit rounding back into a drag. */
+    void Update(SkColor color, Source source = Source::SURFACE) {
+        const auto previous = std::exchange(color_, color);
+        const bool first = hue_degrees_ == -1;
+        ClearFeedback();
+        if (source != Source::HEX) {
+            if (auto field = fields_[kHex].lock()) {
+                static_cast<void>(field->SetText(FormatEntry(color)));
             }
         }
-        for (const auto& weak : surfaces_) {
-            if (const auto surface = weak.lock()) {
-                surface->SetChannels(hsv_, color_);
-            }
-        }
-        if (changed) {
-            for (std::size_t index = 0; index < kPresets.size(); ++index) {
-                const auto preset = kPresets[index];
-                if (preset == previous || preset == color) {
-                    if (const auto swatch = presets_[index].lock()) {
-                        swatch->SetAttribute("icon", preset == color ? "check" : "none");
+        if (source != Source::RGBA) {
+            const auto values = Bytes(color);
+            const auto old = Bytes(previous);
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                if (first || invalid_ || values[i] != old[i]) {
+                    if (auto field = fields_[i].lock()) {
+                        static_cast<void>(field->SetText(std::to_string(values[i])));
                     }
                 }
             }
-            if (preview_) {
-                preview_(color_);
-            }
         }
-    }
-
-    /**
-     * @brief Resolve RGB edits while retaining the last hue for achromatic colors.
-     * @param color New color from text or a preset.
-     * @param rewriteEntry True when the edit comes from a preset.
-     */
-    void SetRgb(SkColor color, bool rewriteEntry) {
-        std::array<float, 3> next;
-        SkColorToHSV(color, next.data());
-        if (next[2] == 0) {
-            next[1] = hsv_[1];
-        }
-        if (next[1] == 0 || next[2] == 0) {
-            next[0] = hsv_[0];
-        }
-        hsv_ = next;
-        Update(color, rewriteEntry);
-    }
-
-    /**
-     * @brief Change the apply state and inline validation message.
-     * @param valid True if the entry can be committed.
-     */
-    void SetValid(bool valid) {
-        if (valid_ == valid) {
-            return;
-        }
-        valid_ = valid;
-        RefreshEntryTone();
-        if (const auto apply = apply_.lock()) {
-            apply->SetEnabled(valid);
-            SetActionInk(
-                *apply,
-                true,
-                valid               ? SK_ColorWHITE
-                : appearance_.dark_ ? 0xFFC1C2C9
-                                    : 0xFF515562);
-        }
-    }
-
-    /**
-     * @brief Resolve the normal or error treatment without rebuilding the text editor.
-     */
-    void RefreshEntryTone() const {
-        const bool dark      = appearance_.dark_;
-        const auto secondary = dark ? 0xFFC1C2C9 : 0xFF515562;
-        const auto error     = dark ? 0xFFFFA2A6 : 0xFFAF2539;
-        if (const auto hint = hint_.lock()) {
-            hint->SetText(valid_ ? entry_hint_ : entry_error_);
-            hint->SetTextColor(valid_ ? secondary : error);
-        }
-        if (const auto entry = entry_.lock()) {
-            entry->SetAttribute(
-                kAccentColorAttribute,
-                ColorPickerWindow::FormatHex(valid_ ? appearance_.accent_ : error));
-            entry->SetAttribute(
-                kOutlineColorAttribute,
-                valid_ ? kTransparent : ColorPickerWindow::FormatHex(error));
-        }
-    }
-
-    /**
-     * @brief Restyle the existing controls so an appearance change preserves editing state.
-     * @param root Outer picker layout.
-     * @param appearance Effective system appearance.
-     */
-    void SetAppearance(ElementGroup& root, WindowAppearance appearance) {
-        appearance_         = appearance;
-        const bool dark     = appearance.dark_;
-        const bool contrast = appearance.increased_contrast_;
-        const auto panel   = appearance.window_background_.value_or(dark ? 0xFF252629 : 0xFFF5F6F8);
-        const auto control = dark ? 0xFF34353A : appearance.content_background_.value_or(SK_ColorWHITE);
-        const auto ink     = dark ? 0xFFF1F1F5 : 0xFF22242C;
-        const auto secondary = dark ? 0xFFC1C2C9 : 0xFF515562;
-        const auto border =
-            dark ? (contrast ? 0xFFA7A8B0 : 0xFF515259) : (contrast ? 0xFF747784 : 0xFFD3D5DD);
-        const auto pressed  = dark ? 0xFF494B52 : 0xFFE5E7ED;
-        const auto disabled = dark ? 0xFF414249 : 0xFFE0E2E8;
-        const auto hex      = ColorPickerWindow::FormatHex;
-        root.SetBackground(panel);
-        root.FindViewById(kTitleId)->SetAttribute(kTextColorAttribute, hex(ink));
-        const auto close = std::static_pointer_cast<Button>(root.FindViewById(kCloseId));
-        close->SetAttribute(kButtonColorAttribute, kTransparent);
-        close->SetAttribute(kPressedColorAttribute, hex(pressed));
-        close->SetAttribute(kFocusRingColorAttribute, hex(appearance.accent_));
-        SetActionInk(*close, false, secondary);
-        for (const auto id :
-             {kHueLabelId,
-              kHueValueId,
-              kOpacityLabelId,
-              kOpacityValueId,
-              kHexLabelId,
-              kPresetsLabelId}) {
-            root.FindViewById(id)->SetAttribute(kTextColorAttribute, hex(secondary));
-        }
-        root.FindViewById(kSeparatorId)->SetBackground(border);
-        const auto valueGroup = root.FindViewById(kValueGroupId);
-        valueGroup->SetBackground(control);
-        valueGroup->SetPhysicalBorder(1, border);
-        if (const auto entry = entry_.lock()) {
-            entry->SetAttribute(kTextColorAttribute, hex(ink));
-        }
-        RefreshEntryTone();
-
-        const auto cancel = std::static_pointer_cast<Button>(root.FindViewById(kCancelId));
-        cancel->SetAttribute(kButtonColorAttribute, hex(control));
-        cancel->SetAttribute(kPressedColorAttribute, hex(pressed));
-        cancel->SetAttribute(kFocusRingColorAttribute, hex(appearance.accent_));
-        SetActionInk(*cancel, false, ink);
-        cancel->SetPhysicalBorder(1, border);
-        cancel->SetAttribute(kHoverBorderColorAttribute, hex(secondary));
-
-        const auto apply  = std::static_pointer_cast<Button>(root.FindViewById(kApplyId));
-        const auto accent = GetDesktopWhiteCaptionFill(appearance.accent_);
-        apply->SetAttribute(kButtonColorAttribute, hex(accent));
-        apply->SetAttribute(kPressedColorAttribute, hex(DarkenAccent(accent)));
-        apply->SetAttribute(kDisabledColorAttribute, hex(disabled));
-        apply->SetAttribute(kFocusRingColorAttribute, hex(SK_ColorWHITE));
-        SetActionInk(*apply, true, valid_ ? SK_ColorWHITE : secondary);
-        apply->SetPhysicalBorder(1, dark ? 0x32FFFFFF : 0x22000000);
-        apply->SetAttribute(
-            kHoverBorderColorAttribute, dark ? kDarkApplyHoverBorder : kLightApplyHoverBorder);
-
+        SetErrors(0);
+        UpdateValues();
+        UpdateReset();
         for (const auto& weak : surfaces_) {
-            if (const auto surface = weak.lock()) {
-                surface->SetAppearance(appearance);
+            if (auto surface = weak.lock()) surface->SetChannels(hsv_, color);
+        }
+        if (first || previous != color) {
+            for (std::size_t i = 0; i < kPresets.size(); ++i) {
+                if (kPresets[i] == previous || kPresets[i] == color) {
+                    if (auto button = presets_[i].lock()) {
+                        button->SetAttribute("icon", kPresets[i] == color ? "check" : "none");
+                    }
+                }
             }
+            if (!first && preview_) preview_(color);
+        }
+    }
+
+    void SetRgb(SkColor color, Source source = Source::SURFACE) {
+        // Alpha-only edits must not move the plane marker or jump from 360° to 0°.
+        if (SkColorSetA(color_, 255) != SkColorSetA(color, 255)) {
+            std::array<float, 3> next;
+            SkColorToHSV(color, next.data());
+            if (next[2] == 0) next[1] = hsv_[1];
+            if (next[1] == 0 || next[2] == 0) next[0] = hsv_[0];
+            hsv_ = next;
+        }
+        Update(color, source);
+    }
+
+    void UpdateHsv() {
+        auto hsv = hsv_;
+        if (hsv[0] == 360.f) hsv[0] = 0;
+        Update(SkHSVToColor(SkColorGetA(color_), hsv.data()));
+    }
+
+    /** Validate all four drafts together. A second field cannot silently commit a bad first one. */
+    void EditChannels() {
+        ClearFeedback();
+        unsigned mask = 0;
+        std::array<unsigned, 4> rgba{};
+        for (std::size_t i = 0; i < rgba.size(); ++i) {
+            const auto field = fields_[i].lock();
+            if (!field) return;
+            const auto text = field->GetText();
+            const auto end = text.data() + text.size();
+            const auto [stop, err] = std::from_chars(text.data(), end, rgba[i]);
+            if (err != std::errc{} || stop != end || rgba[i] > 255 || text.size() > 3) {
+                mask |= 1u << i;
+            }
+        }
+        if (mask) {
+            SetErrors(mask | (invalid_ & (1u << kHex)));
+        } else {
+            SetRgb(SkColorSetARGB(rgba[3], rgba[0], rgba[1], rgba[2]), Source::RGBA);
+        }
+    }
+
+    void SetAppearance(WindowAppearance appearance, bool updateTheme) {
+        if (updateTheme) {
+            Theme next = theme_->GetTheme();
+            Detail::SetDialogColors(next, appearance);
+            static_cast<void>(theme_->SetTheme(std::move(next)));
+        }
+        StyleApply();
+        for (std::size_t i = 0; i < kFieldCount; ++i) StyleField(i);
+        for (const auto& weak : surfaces_) {
+            if (auto surface = weak.lock()) surface->SetAppearance(appearance);
         }
         for (const auto& weak : presets_) {
-            if (const auto swatch = weak.lock()) {
-                swatch->SetPhysicalBorder(1, dark ? 0x52FFFFFF : 0x360B1427);
-                swatch->SetAttribute(kHoverBorderColorAttribute, hex(secondary));
+            if (auto button = weak.lock()) {
+                button->SetPhysicalBorder(1, appearance.dark_ ? 0x48FFFFFF : 0x290B1427);
             }
         }
+        const auto ink = [&](std::string_view token) {
+            const auto fill = theme_->GetTheme().Resolve(token);
+            return Detail::ParseColor(fill.value_or("")).value_or(SK_ColorBLACK);
+        };
+        if (auto copy = copy_.lock()) {
+            copy->SetIconView(std::make_unique<PickerIcon>(PickerIcon::Action::COPY,
+                ink("@color/glyph")));
+        }
+        if (auto reset = reset_.lock()) {
+            reset->SetIconView(std::make_unique<PickerIcon>(PickerIcon::Action::RESET,
+                ink("@color/mark")));
+        }
     }
-
-    /**
-     * @brief Current window appearance, also used while validating the entry.
-     */
-    WindowAppearance appearance_;
-
-    /**
-     * @brief Current selection in hue, saturation and brightness coordinates.
-     */
-    std::array<float, 3> hsv_{};
-
-    /**
-     * @brief Current resolved ARGB color.
-     */
-    SkColor color_ = SK_ColorBLACK;
-
-    /**
-     * @brief Last displayed hue angle in degrees, or -1 before the first update.
-     */
-    int hue_degrees_ = -1;
-
-    /**
-     * @brief Last displayed opacity percentage, or -1 before the first update.
-     */
-    int opacity_percent_ = -1;
-
-    /**
-     * @brief Current validity of the hexadecimal entry.
-     */
-    bool valid_ = true;
-
-    /**
-     * @brief Optional live receiver owned by the content tree.
-     */
-    ColorPickerWindow::Preview preview_;
-
-    /**
-     * @brief Localized hint shown while the entry is valid.
-     */
-    std::string entry_hint_;
-
-    /**
-     * @brief Localized message shown for invalid hex input.
-     */
-    std::string entry_error_;
-
-    /**
-     * @brief Hexadecimal entry field.
-     */
-    std::weak_ptr<TextField> entry_;
-
-    /**
-     * @brief Entry hint and validation message.
-     */
-    std::weak_ptr<Label> hint_;
-
-    /**
-     * @brief Visible hue angle label.
-     */
-    std::weak_ptr<Label> hue_;
-
-    /**
-     * @brief Visible percentage label.
-     */
-    std::weak_ptr<Label> opacity_;
-
-    /**
-     * @brief Commit control disabled during an invalid edit.
-     */
-    std::weak_ptr<Button> apply_;
-
-    /**
-     * @brief Channel artwork and current-color swatch.
-     */
-    std::array<std::weak_ptr<ColorPickerSurface>, 4> surfaces_;
-
-    /**
-     * @brief Preset buttons in palette order for the current-color check mark.
-     */
-    std::array<std::weak_ptr<Button>, kPresets.size()> presets_;
 };
 
 }
@@ -595,7 +495,7 @@ SkISize ColorPickerWindow::GetContentSize() noexcept {
  * @return Hexadecimal RGB or alpha-first ARGB.
  */
 std::string ColorPickerWindow::FormatHex(SkColor color) {
-    constexpr std::string_view kHexDigits = kHexDigitsText;
+    constexpr std::string_view kHexDigits = "0123456789ABCDEF";
     std::string                hex(SkColorGetA(color) == 255 ? 7 : 9, '#');
     for (auto index = hex.size() - 1; index > 0; --index) {
         hex[index] = kHexDigits[color & 0xF];
@@ -606,177 +506,219 @@ std::string ColorPickerWindow::FormatHex(SkColor color) {
 
 namespace {
 
-/**
- * @brief Build the picker content using stock controls and Skia color surfaces.
- * @param initial Initial ARGB color.
- * @param completed Receiver for apply and cancel actions.
- * @param preview Receiver for live changes.
- * @return Detached color picker content and appearance state.
- */
+/** Build the same controls for an embedded chooser and an owner-modal window. */
 std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPicker(
     SkColor                       initial,
     ColorPickerWindow::Completion completed,
-    ColorPickerWindow::Preview    preview) {
+    ColorPickerWindow::Preview    preview,
+    WindowAppearance              appearance) {
     std::string error;
-    const auto  root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(kLayout, {}, error));
-    if (!root) {
-        return {};
+    auto state = std::make_shared<PickerState>();
+    state->theme_ = MakeTheme(appearance);
+    auto root = std::dynamic_pointer_cast<ElementGroup>(
+        BuildLayoutXml(kLayout, {.theme_session_ = state->theme_}, error));
+    if (!root) return {};
+    root->FindViewById("picker-titlebar")->SetVisible(false);
+    root->FindViewById("plane")->SetAttribute("margin-top", std::to_string(kBodyInset));
+
+    const auto button = [&](std::string_view id) {
+        return std::dynamic_pointer_cast<Button>(root->FindViewById(id));
+    };
+    const auto label = [&](std::string_view id) {
+        return std::dynamic_pointer_cast<Label>(root->FindViewById(id));
+    };
+    const auto apply = button("apply");
+    const auto cancel = button("cancel");
+    const auto reset = button("reset");
+    const auto copy = button("copy");
+    const auto presets = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById("presets"));
+    if (!apply || !cancel || !reset || !copy || !presets) return {};
+    state->apply_ = apply;
+    state->reset_ = reset;
+    state->copy_ = copy;
+    state->heading_ = label("presets-label");
+    state->hint_ = label("hex-hint");
+    state->hue_ = label("hue-value");
+    state->opacity_ = label("opacity-value");
+    state->original_ = initial;
+    SkColorToHSV(initial, state->original_hsv_.data());
+    state->hsv_ = state->original_hsv_;
+    state->preview_ = std::move(preview);
+
+    label("hex-label")->SetText(Caption("ui.color_picker.hex_short", "HEX"));
+    apply->SetText(Caption("ui.color_picker.apply", "Apply"));
+    cancel->SetText(Caption("ui.color_picker.cancel", "Cancel"));
+    reset->SetText(Caption("ui.color_picker.reset", "Reset"));
+    reset->SetEnabled(false);
+    reset->SetOnClick([state] {
+        state->hsv_ = state->original_hsv_;
+        state->Update(state->original_);
+    });
+    copy->SetAttribute("accessibility-label", Caption("ui.color_picker.copy", "Copy hex color"));
+    copy->SetOnClick([state] {
+        state->Copy();
+        state->feedback_ = state->runner_.TryPostCancelableAt(
+            Common::SequencedTaskRunner::Task([weak = std::weak_ptr(state)] {
+                if (auto live = weak.lock()) live->ClearFeedback();
+            }), Window::Clock::now() + std::chrono::milliseconds(1500));
+    });
+
+    const std::array names{
+        Caption("ui.color_picker.red", "Red"), Caption("ui.color_picker.green", "Green"),
+        Caption("ui.color_picker.blue", "Blue"), Caption("ui.color_picker.alpha", "Alpha"),
+        Caption("ui.color_picker.hex", "Hexadecimal color")};
+    for (std::size_t i = 0; i < kFieldCount; ++i) {
+        const auto id = i == kHex ? std::string_view("hex") : kChannels[i];
+        auto field = std::dynamic_pointer_cast<TextField>(root->FindViewById(id));
+        if (!field) return {};
+        state->fields_[i] = field;
+        field->SetAttribute("accessibility-label", names[i]);
+        // A first click on a small channel or its prefix selects the complete byte.
+        // Further clicks inside the editor place the caret as usual.
+        field->GetParent()->AddEventListener("pointer-down", EventPhase::CAPTURE,
+            [state, i](ViewEvent& event) {
+                if (dynamic_cast<Button*>(&event.GetTarget())) return;
+                const auto input = state->fields_[i].lock();
+                if (!input || input->HasMarkedText()) return;
+                if (&event.GetTarget() == input.get() && (state->focused_ == i || i == kHex)) return;
+                if (input->RequestFocus()) {
+                    input->SetSelection(0, std::numeric_limits<std::size_t>::max());
+                    event.PreventDefault();
+                }
+            });
+        for (bool focused : {false, true}) {
+            field->AddEventListener(focused ? "focus" : "blur", EventPhase::TARGET,
+                [state, i, focused](ViewEvent&) {
+                    if (focused || state->focused_ == i) {
+                        state->focused_ = focused ? i : kFieldCount;
+                    }
+                    if (focused && i < kHex) {
+                        if (auto input = state->fields_[i].lock()) {
+                            input->SetSelection(0, std::numeric_limits<std::size_t>::max());
+                        }
+                    }
+                    state->StyleField(i);
+                });
+        }
+        if (i == kHex) {
+            field->SetOnTextChanged([state](TextField& entry) {
+                if (const auto color = ParseEntry(entry.GetText(), SkColorGetA(state->color_))) {
+                    state->SetRgb(*color, PickerState::Source::HEX);
+                } else {
+                    state->ClearFeedback();
+                    state->SetErrors(state->invalid_ | (1u << kHex));
+                }
+            });
+        } else {
+            field->SetOnTextChanged([state](TextField&) { state->EditChannels(); });
+        }
     }
 
-    const auto entry   = std::dynamic_pointer_cast<TextField>(root->FindViewById(kHexId));
-    const auto hint    = std::dynamic_pointer_cast<Label>(root->FindViewById(kHexHintId));
-    const auto opacity = std::dynamic_pointer_cast<Label>(root->FindViewById(kOpacityValueId));
-    const auto apply   = std::dynamic_pointer_cast<Button>(root->FindViewById(kApplyId));
-    const auto cancel  = std::dynamic_pointer_cast<Button>(root->FindViewById(kCancelId));
-    const auto close   = std::dynamic_pointer_cast<Button>(root->FindViewById(kCloseId));
-    const auto presets = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById(kPresetsId));
-    if (!entry || !hint || !opacity || !apply || !cancel || !close || !presets) {
-        return {};
-    }
-    root->FindViewById(kTitleBarId)->SetVisible(false);
-
-    root->FindViewById(kHueLabelId)
-        ->SetAttribute(kTextAttribute, Caption(kColorPickerHueKey, kHue));
-    root->FindViewById(kOpacityLabelId)
-        ->SetAttribute(kTextAttribute, Caption(kColorPickerOpacityKey, kOpacity));
-    root->FindViewById(kPresetsLabelId)
-        ->SetAttribute(kTextAttribute, Caption(kColorPickerPresetsKey, kPresetsText));
-    root->FindViewById(kHexLabelId)
-        ->SetAttribute(kTextAttribute, Caption(kColorPickerHexShortKey, kHEX));
-    entry->SetAttribute(
-        kAccessibilityLabelAttribute, Caption(kColorPickerHexKey, kHexadecimalColorText));
-    apply->SetText(Caption(kColorPickerApplyKey, kApply));
-    cancel->SetText(Caption(kColorPickerCancelKey, kCancel));
-    close->SetAttribute(kAccessibilityLabelAttribute, Caption(kColorPickerCancelKey, kCancel));
-
-    const auto state    = std::make_shared<PickerState>();
-    state->entry_hint_  = Caption(kColorPickerHexHintKey, kSixRgbOrEightRgbaText);
-    state->entry_error_ = Caption(kColorPickerHexErrorKey, kEnterAValidSixDigitText);
-    hint->SetText(state->entry_hint_);
-    state->entry_     = entry;
-    state->hint_      = hint;
-    state->hue_       = std::dynamic_pointer_cast<Label>(root->FindViewById(kHueValueId));
-    state->opacity_   = opacity;
-    state->apply_     = apply;
-    using Kind        = ColorPickerSurface::Kind;
-    const auto attach = [&](std::size_t                       index,
-                            std::string_view                  id,
-                            Kind                              kind,
+    const auto attach = [&](std::size_t index, std::string_view id, Kind kind,
                             ColorPickerSurface::ChangeHandler change = {}) {
-        const auto slot    = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById(id));
-        const auto surface = std::make_shared<ColorPickerSurface>(kind, std::move(change));
-        surface->SetSize(kFillExtent, kFillExtent);
+        const auto slot = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById(id));
+        auto surface = std::make_shared<ColorPickerSurface>(kind, std::move(change));
+        surface->SetSize("100%", "100%");
         if (kind == Kind::PREVIEW) {
             surface->SetOriginalColor(initial);
+        } else if (kind == Kind::HUE) {
+            surface->SetAttribute("accessibility-label", Caption("ui.color_picker.hue", "Hue"));
+        } else if (kind == Kind::OPACITY) {
+            surface->SetAttribute("accessibility-label", Caption("ui.color_picker.opacity", "Opacity"));
         }
         state->surfaces_[index] = surface;
         return slot && slot->AddChild(surface);
     };
-
-    const auto updateHsv = [state] {
-        auto hsv = state->hsv_;
-        if (hsv[0] == 360.f) {
-            hsv[0] = 0;
-        }
-        state->Update(SkHSVToColor(SkColorGetA(state->color_), hsv.data()), true);
-    };
-    if (!attach(
-            0,
-            kPlane,
-            Kind::PLANE,
-            [state, updateHsv](float saturation, float value) {
-                state->hsv_[1] = saturation;
-                state->hsv_[2] = value;
-                updateHsv();
-            }) ||
-        !attach(
-            1,
-            kHueText,
-            Kind::HUE,
-            [state, updateHsv](float hue, float) {
-                state->hsv_[0] = hue * 360;
-                updateHsv();
-            }) ||
-        !attach(
-            2,
-            kOpacityText,
-            Kind::OPACITY,
-            [state](float alpha, float) {
-                state->Update(SkColorSetA(state->color_, std::lround(alpha * 255)), true);
-            }) ||
-        !attach(3, kPreview, Kind::PREVIEW)) {
+    if (!attach(0, "plane", Kind::PLANE, [state](float saturation, float value) {
+            state->hsv_[1] = saturation;
+            state->hsv_[2] = value;
+            state->UpdateHsv();
+        }) ||
+        !attach(1, "hue", Kind::HUE, [state](float hue, float) {
+            state->hsv_[0] = hue * 360;
+            state->UpdateHsv();
+        }) ||
+        !attach(2, "opacity", Kind::OPACITY, [state](float alpha, float) {
+            state->Update(SkColorSetA(state->color_, std::lround(alpha * 255)));
+        }) ||
+        !attach(3, "preview", Kind::PREVIEW)) {
         return {};
     }
 
-    for (std::size_t index = 0; index < kPresets.size(); ++index) {
-        const auto color  = kPresets[index];
-        const auto swatch = std::make_shared<Button>();
-        const auto hex    = ColorPickerWindow::FormatHex(color);
-        swatch->SetSize(SkSize::Make(20, 20));
-        swatch->SetAttribute(kMinHeightAttribute, kDefaultMinHeight);
-        swatch->SetAttribute(kPaddingHorizontalAttribute, kDefaultPaddingHorizontal);
-        swatch->SetAttribute(kPaddingVerticalAttribute, kDefaultPaddingHorizontal);
-        swatch->SetAttribute(kButtonColorAttribute, hex);
-        swatch->SetAttribute(kCornerRadiusAttribute, kDefaultCornerRadius);
-        swatch->SetAttribute("icon-size", "15");
-        if (color == initial) swatch->SetAttribute("icon", "check");
+    for (std::size_t i = 0; i < kPresets.size(); ++i) {
+        const auto color = kPresets[i];
+        const auto hex = ColorPickerWindow::FormatHex(color);
         const auto ink = ContrastingInk(color);
+        auto swatch = std::make_shared<Button>();
+        swatch->SetSize(SkSize::Make(20, 20));
+        swatch->SetAttribute("min-height", "20");
+        swatch->SetAttribute("padding-horizontal", "0");
+        swatch->SetAttribute("padding-vertical", "0");
+        swatch->SetAttribute("button-color", hex);
+        swatch->SetCornerRadius(10);
+        swatch->SetAttribute("icon-size", "14");
         swatch->SetTextColor(ink);
-        swatch->SetAttribute(kFocusRingColorAttribute, ColorPickerWindow::FormatHex(ink));
-        swatch->SetAttribute(kFocusRingWidthAttribute, kDefaultFocusRingWidth);
-        state->presets_[index] = swatch;
-        swatch->SetAttribute(kAccessibilityLabelAttribute, hex);
-        swatch->SetOnClick([state, color] { state->SetRgb(color, true); });
-        if (!presets->AddChild(swatch)) {
-            return {};
-        }
+        swatch->SetAttribute("focus-ring-color", ColorPickerWindow::FormatHex(ink));
+        swatch->SetAttribute("focus-ring-width", "1");
+        swatch->SetAttribute("hover-border-color", ColorPickerWindow::FormatHex(ink));
+        swatch->SetAttribute("accessibility-label", hex);
+        swatch->SetOnClick([state, color] { state->SetRgb(color); });
+        state->presets_[i] = swatch;
+        if (!presets->AddChild(swatch)) return {};
     }
 
-    state->SetRgb(initial, true);
-    state->preview_ = std::move(preview);
-    entry->SetOnTextChanged([state](TextField& field) {
-        if (const auto parsed = ParseEntry(field.GetText(), SkColorGetA(state->color_))) {
-            state->SetRgb(*parsed, false);
-        } else {
-            state->SetValid(false);
-        }
-    });
+    state->RefreshStatus();
+    state->SetAppearance(appearance, false);
+    state->Update(initial);
 
     const auto finish = [completed = std::move(completed)](std::optional<SkColor> color) {
-        if (completed) {
-            completed(color);
-        }
+        if (completed) completed(color);
     };
     apply->SetOnClick([state, finish] {
-        if (state->valid_) {
-            finish(state->color_);
-        }
+        if (!state->invalid_) finish(state->color_);
     });
     cancel->SetOnClick([finish] { finish(std::nullopt); });
-    close->SetOnClick([finish] { finish(std::nullopt); });
     const auto handleKeys = [state, finish](ViewEvent& event) {
         const auto* command = std::get_if<TextCommand>(&event.GetValue());
-        if (const auto entry = state->entry_.lock();
-            entry && &event.GetTarget() == entry.get() && entry->HasMarkedText()) {
-            return;
-        }
-        if (command && *command == TextCommand::ESCAPE) {
+        if (!command) return;
+        auto* field = dynamic_cast<TextField*>(&event.GetTarget());
+        if (field && field->HasMarkedText()) return;
+        if (*command == TextCommand::ESCAPE) {
             event.PreventDefault();
             finish(std::nullopt);
-        } else if (
-            command && *command == TextCommand::ENTER &&
-            !dynamic_cast<Button*>(&event.GetTarget())) {
+        } else if (*command == TextCommand::ENTER && !dynamic_cast<Button*>(&event.GetTarget())) {
             event.PreventDefault();
-            if (state->valid_) {
-                finish(state->color_);
+            if (!state->invalid_) finish(state->color_);
+        } else if (field && (*command == TextCommand::UP || *command == TextCommand::DOWN)) {
+            for (std::size_t i = 0; i < kChannels.size(); ++i) {
+                if (state->fields_[i].lock().get() != field) continue;
+                event.PreventDefault();
+                if (state->invalid_) return;
+                const int current = PickerState::Bytes(state->color_)[i];
+                const auto next = std::clamp(current + (*command == TextCommand::UP ? 1 : -1), 0, 255);
+                const auto text = std::to_string(next);
+                static_cast<void>(field->SetText(text));
+                field->SetSelection(0, text.size());
+                state->EditChannels();
+                break;
             }
         }
     };
-    root->AddEventListener(kKeyCommandEvent, EventPhase::CAPTURE, handleKeys);
-    root->AddEventListener(kKeyCommandEvent, EventPhase::TARGET, handleKeys);
+    root->AddEventListener("key-command", EventPhase::CAPTURE, handleKeys);
+    root->AddEventListener("key-command", EventPhase::TARGET, handleKeys);
     return {root, state};
 }
 
+}
+
+std::shared_ptr<ElementGroup> ColorPickerWindow::CreateContent(
+    Completion completed, Preview preview, WindowAppearance appearance) {
+    return CreateContent(kDefaultColor, std::move(completed), std::move(preview), appearance);
+}
+
+std::shared_ptr<Window> ColorPickerWindow::Open(
+    Application& app, WindowOptions options, Completion completed, Preview preview) {
+    return Open(app, std::move(options), kDefaultColor, std::move(completed), std::move(preview));
 }
 
 /**
@@ -792,11 +734,7 @@ std::shared_ptr<ElementGroup> ColorPickerWindow::CreateContent(
     Completion       completed,
     Preview          preview,
     WindowAppearance appearance) {
-    auto [content, state] = BuildPicker(initial, std::move(completed), std::move(preview));
-    if (content) {
-        state->SetAppearance(*content, appearance);
-    }
-    return content;
+    return BuildPicker(initial, std::move(completed), std::move(preview), appearance).first;
 }
 
 /**
@@ -814,6 +752,11 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
     SkColor       initial,
     Completion    completed,
     Preview       preview) {
+    if (!options.owner_ || options.owner_->IsClosed()) return {};
+    auto initialAppearance = options.owner_->GetAppearance();
+    if (options.frame_dark_ && !initialAppearance.increased_contrast_) {
+        initialAppearance.dark_ = *options.frame_dark_;
+    }
     const auto result           = std::make_shared<std::optional<SkColor>>();
     const auto dialog           = std::make_shared<std::weak_ptr<Window>>();
     const auto [content, state] = BuildPicker(
@@ -824,23 +767,39 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
                 window->Close();
             }
         },
-        std::move(preview));
+        std::move(preview), initialAppearance);
     if (!content) {
         return {};
     }
-    const auto size      = GetContentSize();
-    options.width_       = size.width();
-    options.height_      = size.height();
-    options.resizable_   = false;
-    options.tool_window_ = true;
-    if (options.title_.empty() || options.title_ == WindowOptions{}.title_) {
-        options.title_ = Caption(kColorPickerTitleKey, kChooseColorText);
+    state->runner_ = app.GetTaskRunner();
+    // Keep the AppKit window mask for system corners and shadow. All platforms draw
+    // the same draggable heading, including before the first appearance notification.
+    const bool mac = app.GetBackend() == BackendKind::APPKIT;
+    const bool titled = mac && !options.borderless_ && !options.layered_;
+    const bool nativeButtons = titled && options.custom_title_bar_ &&
+                               !options.hide_titlebar_buttons_ && options.closable_;
+    options.custom_title_bar_ = nativeButtons;
+    options.extend_content_into_titlebar_ = titled;
+    options.hide_titlebar_buttons_ = !nativeButtons;
+    options.borderless_ = !titled;
+    options.tool_window_ = false; // Dialog supplies the modal tool role.
+    if (nativeButtons && options.titlebar_button_center_ <= 0) {
+        options.titlebar_button_center_ = kTitleHeight * .5f;
     }
-    const auto title = std::static_pointer_cast<Label>(content->FindViewById(kTitleId));
+    const auto size = GetContentSize();
+    options.width_ = size.width();
+    options.height_ = size.height() + kTitleHeight - kBodyInset;
+    options.resizable_ = false;
+    if (options.title_.empty() || options.title_ == WindowOptions{}.title_) {
+        options.title_ = Caption("ui.color_picker.title", "Choose color");
+    }
+    const auto title = std::static_pointer_cast<Label>(content->FindViewById("picker-title"));
     title->SetText(options.title_);
     title->SetTextEllipsis(true);
-    const bool windows = app.GetBackend() == BackendKind::WINDOWS;
-    content->FindViewById(kCloseId)->SetVisible(false);
+    const auto bar = content->FindViewById("picker-titlebar");
+    bar->SetAttribute("height", std::to_string(kTitleHeight));
+    bar->SetVisible(true);
+    content->FindViewById("plane")->SetAttribute("margin-top", "0");
     auto window = Dialog::Open(app, options, content, [result, completed = std::move(completed)] {
         if (completed) {
             completed(*result);
@@ -848,24 +807,25 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
     });
     if (window) {
         *dialog = window;
-        const bool customTitle = windows || options.borderless_ || options.layered_;
-        window->SetAppearanceCallback([root = std::weak_ptr(content), picker = std::weak_ptr(state),
-                                       customTitle](WindowAppearance appearance) {
-            if (const auto tree = root.lock()) {
-                if (const auto model = picker.lock()) {
-                    const bool needsTitle = customTitle || appearance.client_title_bar_required_;
-                    tree->FindViewById(kTitleBarId)->SetVisible(needsTitle);
-                    tree->FindViewById(kPlane)->EditLayout([needsTitle](YGNodeRef node) {
-                        // Reserve the title bar and its gap within the fixed client size.
-                        YGNodeStyleSetHeight(node, needsTitle ? 100 : 133);
-                    });
-                    model->SetAppearance(*tree, appearance);
+        window->SetAppearanceCallback(
+            [heading = std::weak_ptr(bar), picker = std::weak_ptr(state), dialog, nativeButtons,
+             dark = options.frame_dark_](WindowAppearance appearance) {
+                const auto model = picker.lock();
+                const auto host = dialog->lock();
+                if (!model || !host) return;
+                if (dark && !appearance.increased_contrast_) appearance.dark_ = *dark;
+                if (nativeButtons) {
+                    const auto controls = host->GetTitleBarButtonsBounds();
+                    const int inset = controls.isEmpty() ? 14 : int(std::ceil(controls.right())) + 8;
+                    if (auto strip = heading.lock()) {
+                        strip->SetAttribute("padding-horizontal", std::to_string(inset));
+                    }
                 }
-            }
-        });
-        content->Layout(SkSize::Make(size.width(), size.height()));
-        if (const auto entry = content->FindViewById(kHexId)) {
-            static_cast<void>(entry->RequestFocus());
+                model->SetAppearance(appearance, true);
+            });
+        content->Layout(SkSize::Make(options.width_, options.height_));
+        if (const auto entry = state->fields_[kHex].lock()) {
+            if (entry->RequestFocus()) entry->SetSelection(0, entry->GetText().size());
         }
     }
     return window;

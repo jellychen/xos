@@ -74,35 +74,38 @@ float BumpVisibility(const TraceSurface& surface, glm::vec3 outgoing) noexcept {
 glm::vec3
 RoughTraceDiffuse(const TraceSurface& surface, float nv, float nl, float alignment) noexcept {
     const auto roughness = surface.diffuse_roughness_;
-    if (roughness <= 1e-7f) {
+    if (roughness < 1.e-5f) {
         return surface.color_ / kPi;
     }
-    const auto normalization = 1 / (1 + (0.5f - 2 / (3 * kPi)) * roughness);
-    const auto average       = normalization * (1 + (2.0f / 3 - 28 / (15 * kPi)) * roughness);
-    const auto albedo        = [&](float cosine) {
-        /*
-         * G integrates the projected tangential term over one hemisphere.
-         * The grazing limit removes the singularity of the tangent factor.
-         */
-        const float c    = std::clamp(cosine, 0.f, 1.f);
-        const float sine = std::sqrt((1 - c) * (1 + c));
-        const float g =
-            c < 1e-6f
-                       ? kPi / 2 - 2.f / 3 - c
-                       : sine * (std::acos(c) - sine * c + 2.f / 3 * ((1 - sine * sine * sine) / c - 1));
-        return normalization * (1 + roughness * g / kPi);
+
+    /*
+     * Integrate Fujii's tangential term in projected solid angle.
+     * Rewriting (1 - sin^3) / cos avoids cancellation at grazing angles.
+     */
+    constexpr float kPeak    = 0.5f * kPi - 2.f / 3.f;
+    constexpr float kMean    = (2.f * kPi - 5.6f) / 3.f;
+    const auto      residual = [](float cosine) {
+        const float c     = std::clamp(cosine, 0.f, 1.f);
+        const float s     = std::sqrt((1.f - c) * (1.f + c));
+        const float ratio = c * (1.f + s * s / (1.f + s));
+        const float g     = s * (std::acos(c) - c * s + (2.f / 3.f) * (ratio - 1.f));
+        return std::max(kPeak - g, 0.f) / (kPeak - kMean);
     };
-    const auto color = glm::clamp(surface.color_, 0.0f, 1.0f);
-    const auto trapped =
-        color * color * color * average / glm::max(glm::vec3{1e-7f}, 1.0f - color * (1 - average));
-    auto tangentAlignment = alignment - nl * nv;
-    if (tangentAlignment > 0) {
-        tangentAlignment /= std::max({1e-7f, nl, nv});
+    const float amplitude = 1.f / (kPi + roughness * kPeak);
+    float       tangent   = alignment - nl * nv;
+    if (tangent > 0.f) {
+        tangent /= std::max(nl, nv);
     }
-    const auto single   = color * normalization * (1 + roughness * tangentAlignment);
-    const auto multiple = trapped * std::max(1e-7f, 1 - albedo(nl)) *
-                          (std::max(1e-7f, 1 - albedo(nv)) / std::max(1e-7f, 1 - average));
-    return (single + multiple) / kPi;
+    /*
+     * Only the multiple-scattering albedo is saturated. Cancel the
+     * common sigma before dividing by the average energy loss so the
+     * smooth limit remains well conditioned even for bright closures.
+     */
+    const float single = amplitude * (1.f + roughness * tangent);
+    const float loss   = roughness * amplitude * (kPeak - kMean);
+    const float bounce = (loss * (1.f - loss) / kPi) * residual(nv) * residual(nl);
+    const auto  albedo = glm::clamp(surface.color_, 0.f, 1.f);
+    return surface.color_ * (single + bounce * albedo * albedo / (1.f - albedo * loss));
 }
 
 /**
@@ -220,6 +223,23 @@ glm::vec3 ApplyThinFilm(const TraceSurface& surface, glm::vec3 fresnel, float co
 }
 
 /**
+ * @brief Align the fiber transform with the view projected into the tangent plane.
+ * @param normal Unit shading normal.
+ * @param view Unit direction toward the previous vertex.
+ * @return A unit tangent with a deterministic frame at either pole.
+ */
+glm::vec3 FiberTangent(glm::vec3 normal, glm::vec3 view) noexcept {
+    /*
+     * Computing the bitangent first avoids subtracting nearly parallel vectors.
+     */
+    auto side = glm::cross(normal, view);
+    if (glm::dot(side, side) < 1.e-12f) {
+        side = std::abs(normal.z) < 0.99f ? glm::vec3{0, 0, 1} : glm::vec3{1, 0, 0};
+    }
+    return glm::normalize(glm::cross(side, normal));
+}
+
+/**
  * @brief Transform a local direction around Z into a frame formed around the normal.
  * @param direction Sample in the hemisphere frame.
  * @param normal Unit world normal.
@@ -239,6 +259,7 @@ glm::vec3 ToWorld(glm::vec3 direction, glm::vec3 normal) noexcept {
  * @param elevation Uniform sample used to draw a point on the projected disk.
  * @param roughness Perceptual roughness for the selected lobe.
  * @param coat Whether to use the independent isotropic clearcoat normal.
+ * @param isotropic Suppress the reflective tangent stretch for a separate glass lobe.
  * @return Visible unit microfacet normal.
  */
 glm::vec3 SampleVisibleGgx(
@@ -247,14 +268,15 @@ glm::vec3 SampleVisibleGgx(
     glm::vec2           radial,
     float               elevation,
     float               roughness,
-    bool                coat) noexcept {
-    const auto n    = coat ? surface.coat_normal_ : surface.normal_;
-    const auto axis = std::abs(n.z) < 0.99f ? glm::vec3{0, 0, 1} : glm::vec3{1, 0, 0};
-    const auto tangent =
-        !coat && surface.anisotropy_ != 0 ? surface.tangent_ : glm::normalize(glm::cross(axis, n));
-    const auto bitangent = glm::cross(n, tangent);
-    const auto [ax, ay]  = GgxWidths(roughness, coat ? 0.f : surface.anisotropy_);
-    const auto stretched = glm::normalize(
+    bool                coat,
+    bool                isotropic = false) noexcept {
+    const auto  n         = coat ? surface.coat_normal_ : surface.normal_;
+    const auto  axis      = std::abs(n.z) < 0.99f ? glm::vec3{0, 0, 1} : glm::vec3{1, 0, 0};
+    const float stretch   = coat || isotropic ? 0.f : surface.anisotropy_;
+    const auto  tangent   = stretch != 0 ? surface.tangent_ : glm::normalize(glm::cross(axis, n));
+    const auto  bitangent = glm::cross(n, tangent);
+    const auto [ax, ay]   = GgxWidths(roughness, stretch);
+    const auto stretched  = glm::normalize(
         glm::vec3{ax * glm::dot(view, tangent), ay * glm::dot(view, bitangent), glm::dot(view, n)});
     const auto length2 = glm::dot(glm::vec2{stretched}, glm::vec2{stretched});
     const auto axis1   = length2 > 0 ? glm::vec3{-stretched.y, stretched.x, 0} / std::sqrt(length2)
@@ -285,11 +307,18 @@ float TraceRelativeIor(const TraceSurface& surface) noexcept {
  * @return True for glossy reflection and transmission.
  */
 bool IsRoughDielectric(const TraceSurface& surface) noexcept {
-    if (IsRefraction(surface.microfacet_)) {
+    if (IsOpticalBoundary(surface.microfacet_)) {
         const float alpha = surface.roughness_ * surface.roughness_;
         return std::abs(TraceRelativeIor(surface) - 1.f) >= 1.e-4f && alpha * alpha > 2.e-10f;
     }
-    return surface.ior_ > 1 && (surface.roughness_ > 0.015f || surface.anisotropy_ != 0);
+    /*
+     * Only native stretched interfaces use anisotropy to broaden a
+     * delta transmission. A Principled solid stretches reflection alone.
+     */
+    const bool stretched =
+        surface.anisotropy_ != 0.f &&
+        (surface.microfacet_ != MicrofacetModel::PRINCIPLED || surface.thin_walled_);
+    return surface.ior_ > 1 && (surface.roughness_ > 0.015f || stretched);
 }
 
 /**
@@ -373,16 +402,16 @@ glm::vec3 SampleVisibleBeckmann(glm::vec3 n, glm::vec3 view, float alpha, glm::v
 }
 
 /**
- * @brief Evaluate a pure transmission lobe using a refracted visible-normal density.
- * @param surface Oriented interface and scene-linear transmission tint.
+ * @brief Evaluate the shared visible-normal density for a graph interface.
+ * @param surface Oriented interface, roughness and slope distribution.
  * @param nv Incident cosine with the normal.
  * @param nl Absolute outgoing cosine with the normal.
- * @param half Refracting microfacet normal.
- * @param jacobian Product of the visible half cosine and the refraction Jacobian.
+ * @param half Reflecting or refracting microfacet normal.
+ * @param jacobian Direction conversion including the probability of selecting this lobe.
  * @param pdf Receives the outgoing solid-angle density.
- * @return Transmission multiplied by the absolute outgoing cosine.
+ * @return Scalar response multiplied by the absolute outgoing cosine.
  */
-glm::vec3 EvaluateRefraction(
+float EvaluateBoundary(
     const TraceSurface& surface,
     float               nv,
     float               nl,
@@ -391,19 +420,20 @@ glm::vec3 EvaluateRefraction(
     float&              pdf) noexcept {
     /*
      * The microfacet distribution and incident Smith term also determine
-     * the density used for multiple importance sampling. Neither term uses
-     * the reflection probability of an ordinary dielectric.
+     * the density used for multiple importance sampling. Tint and multiscatter
+     * recovery affect only energy, since they are identical on both sides.
      */
     const float alpha    = surface.roughness_ * surface.roughness_;
     const float a2       = alpha * alpha;
-    const bool  gaussian = surface.microfacet_ == MicrofacetModel::REFRACTION_BECKMANN;
-    const auto  tangent  = glm::cross(surface.normal_, half);
-    const float sin2     = glm::dot(tangent, tangent);
-    const float cos2     = std::max(1.f - sin2, 1.e-12f);
-    const float width    = a2 + (1.f - a2) * sin2;
-    const float density  = gaussian ? std::exp(-sin2 / (a2 * cos2)) / (kPi * a2 * cos2 * cos2)
-                                    : a2 / (kPi * width * width);
-    const auto  lambda   = [=](float cosine) {
+    const bool  gaussian = surface.microfacet_ == MicrofacetModel::REFRACTION_BECKMANN ||
+                          surface.microfacet_ == MicrofacetModel::GLASS_BECKMANN;
+    const auto  tangent = glm::cross(surface.normal_, half);
+    const float sin2    = glm::dot(tangent, tangent);
+    const float cos2    = std::max(1.f - sin2, 1.e-12f);
+    const float width   = a2 + (1.f - a2) * sin2;
+    const float density = gaussian ? std::exp(-sin2 / (a2 * cos2)) / (kPi * a2 * cos2 * cos2)
+                                   : a2 / (kPi * width * width);
+    const auto  lambda  = [=](float cosine) {
         const float variance = a2 * std::max(0.f, 1.f / (cosine * cosine) - 1.f);
         if (!gaussian) {
             return 0.5f * (std::sqrt(1.f + variance) - 1.f);
@@ -417,7 +447,30 @@ glm::vec3 EvaluateRefraction(
     const float common    = density * jacobian / nv;
     const float incidence = 1.f + lambda(nv);
     pdf                   = common / incidence;
-    return surface.color_ * (common / (incidence + lambda(nl)));
+    return common / (incidence + lambda(nl));
+}
+
+/**
+ * @brief Apply a Principled interface's spectral tint to a scalar Fresnel proposal.
+ * @param surface Prepared glass response, independent of opaque dielectric settings.
+ * @param fresnel Untinted power reflectance at the microfacet.
+ * @param reflected Select the reflected side of the boundary.
+ * @return RGB lobe weight divided by the probability of selecting that side.
+ */
+glm::vec3 GlassWeight(const TraceSurface& surface, float fresnel, bool reflected) noexcept {
+    /*
+     * Fresnel interpolation uses the physical IOR. A solid transmits
+     * the square root of base color at each of its two interfaces.
+     */
+    const float amplitude = (surface.ior_ - 1.f) / (surface.ior_ + 1.f);
+    const float f0        = amplitude * amplitude;
+    const float t         = std::clamp((fresnel - f0) / (1.f - f0), 0.f, 1.f);
+    const auto  power     = glm::mix(surface.glass_f0_, glm::vec3{1}, t);
+    if (reflected) {
+        return surface.glass_scale_ * power / fresnel;
+    }
+    const auto tint = glm::sqrt(glm::clamp(surface.color_, 0.f, 1.f));
+    return surface.glass_scale_ * tint * (1.f - power) / (1.f - fresnel);
 }
 
 /**
@@ -439,7 +492,11 @@ glm::vec3 EvaluateDielectric(
     const auto nl         = glm::dot(n, outgoing);
     const auto geometric  = glm::dot(surface.geometric_, outgoing);
     const bool refraction = IsRefraction(surface.microfacet_);
-    if (nv <= 0 || (refraction ? nl >= 0 : nl * geometric <= 0)) {
+    const bool mixedGlass = surface.microfacet_ == MicrofacetModel::PRINCIPLED &&
+                            !surface.thin_walled_ && surface.film_ == 0.f;
+    const bool glass = IsGlass(surface.microfacet_) || mixedGlass;
+    if (nv <= 0 || nl == 0 || (refraction && nl > 0) ||
+        (!glass && !refraction && nl * geometric <= 0)) {
         return {};
     }
     const auto eta       = TraceRelativeIor(surface);
@@ -457,16 +514,26 @@ glm::vec3 EvaluateDielectric(
     const auto lh   = glm::dot(refracted ? outgoing : visible, half);
 
     /*
-     * Cycles evaluates pure transmission over the shading hemisphere with
-     * an absolute Jacobian, including light samples outside the Snell cone.
-     * Sampling a path still enforces both geometric and shading hemispheres.
+     * Direct lighting includes configurations outside the sampling cone.
+     * The absolute conversion remains finite at the critical angle. Only
+     * glass splits energy and probability between its two directions.
      */
-    if (refraction) {
-        if (1.f - vh * vh >= eta * eta) {
+    if (refraction || glass) {
+        const float conversion = reflected ? 0.25f : eta * eta * std::abs(vh * lh) / norm2;
+        if (refraction) {
+            if (1.f - vh * vh >= eta * eta) {
+                return {};
+            }
+            return surface.color_ * EvaluateBoundary(surface, nv, -nl, half, conversion, pdf);
+        }
+        const float fresnel = DielectricReflectance(std::abs(vh), eta, false);
+        const float mass    = reflected ? fresnel : 1.f - fresnel;
+        if (!(mass > 0)) {
             return {};
         }
-        const float jacobian = eta * eta * std::abs(vh * lh) / norm2;
-        return EvaluateRefraction(surface, nv, -nl, half, jacobian, pdf);
+        const auto weight = mixedGlass ? GlassWeight(surface, fresnel, reflected)
+                                       : surface.color_ * surface.gloss_scale_;
+        return weight * EvaluateBoundary(surface, nv, std::abs(nl), half, mass * conversion, pdf);
     }
     if (vh <= 0 || (refracted ? lh >= 0 : lh <= 0)) {
         return {};
@@ -481,16 +548,9 @@ glm::vec3 EvaluateDielectric(
                                        : glm::vec3{1};
     const auto response          = terms.x * terms.y * cosine;
 
-    /*
-     * Both directions at a glass boundary use the same recovered energy.
-     * The Fresnel sampling probability is independent of that multiplier.
-     */
-    const auto gain =
-        surface.microfacet_ == MicrofacetModel::GLASS ? surface.gloss_scale_ : glm::vec3{1};
     if (reflected) {
         pdf = reflectedFraction * terms.z;
-        return (surface.tint_interface_ ? surface.color_ : glm::vec3{1}) * fresnel * gain *
-               response;
+        return (surface.tint_interface_ ? surface.color_ : glm::vec3{1}) * fresnel * response;
     }
     if (reflectedFraction == 1) {
         return {};
@@ -500,16 +560,15 @@ glm::vec3 EvaluateDielectric(
     if (refracted) {
         /*
          * Convert the reflected-direction density back to the microfacet density, then apply
-         * the refraction Jacobian. Graph glass applies the same Jacobian to value and PDF.
+         * the native material radiance conversion at a solid boundary.
          */
         const auto denominator = lh + vh / eta;
         const auto jacobian    = -lh / std::max(denominator * denominator, 1e-20f);
         const auto conversion  = (4 * vh) * jacobian;
         pdf *= conversion;
-        throughput *=
-            surface.microfacet_ == MicrofacetModel::GLASS ? conversion : conversion / (eta * eta);
+        throughput *= conversion / (eta * eta);
     }
-    return (1.0f - fresnel) * DielectricTint(surface) * gain * throughput;
+    return (1.0f - fresnel) * DielectricTint(surface) * throughput;
 }
 
 }  // namespace
@@ -532,6 +591,43 @@ glm::vec3 EvaluateTraceReflection(
     const auto nl = glm::dot(surface.normal_, light);
     if (nv <= 0 || (nl <= 0 && surface.coat_ == 0) || glm::dot(surface.geometric_, light) <= 0) {
         return {};
+    }
+    if (surface.microfacet_ == MicrofacetModel::MICROFIBER) {
+        /*
+         * Project the outgoing ray into the inverse LTC. The transformed
+         * cosine density already includes the outgoing surface cosine.
+         * Directional albedo is part of the tint prepared at the hit.
+         */
+        const auto tangent = FiberTangent(surface.normal_, view);
+        const auto a       = surface.specular_.x;
+        if (a == 0.f) {
+            return {};
+        }
+        const auto warped =
+            light * a + nl * ((1.f - a) * surface.normal_ + surface.specular_.y * tangent);
+        const auto jacobian = a / glm::dot(warped, warped);
+        pdf                 = nl * jacobian * jacobian / kPi;
+        return surface.color_ * pdf;
+    }
+    if (surface.microfacet_ == MicrofacetModel::ASHIKHMIN) {
+        /*
+         * The inverted Gaussian is singular at a normal half-vector.
+         * Its limiting response there is zero. Uniform hemisphere sampling
+         * keeps the density independent of the velvet width.
+         */
+        const auto half = glm::normalize(view + light);
+        const auto nh   = glm::dot(surface.normal_, half);
+        const auto vh   = std::abs(glm::dot(view, half));
+        if (!(std::abs(nh) < 1.f - 1.e-5f && vh > 1.e-5f)) {
+            return {};
+        }
+        const float invSin2   = 1.f / (1.f - nh * nh);
+        const float precision = surface.specular_.x;
+        const float density =
+            std::exp(-nh * nh * invSin2 * precision) * precision * invSin2 * invSin2 / kPi;
+        const float visibility = std::min(1.f, 2.f * std::max(nh / vh, 1.e-5f) * std::min(nv, nl));
+        pdf                    = 0.5f / kPi;
+        return surface.color_ * (0.25f * density * visibility / nv);
     }
     if (IsToon(surface.microfacet_)) {
         /*
@@ -642,6 +738,32 @@ TraceScatterSample
 SampleTraceReflection(const TraceSurface& surface, glm::vec3 view, glm::vec3 random) noexcept {
     const auto phi    = 2 * kPi * random.y;
     const auto radial = glm::vec2{std::cos(phi), std::sin(phi)};
+    if (IsSheen(surface.microfacet_)) {
+        /*
+         * Transform a cosine-weighted disk for fibers. Velvet uses a uniform
+         * solid angle. An occluded direction consumes the sample as drawn.
+         */
+        const auto n = surface.normal_;
+        glm::vec3  direction;
+        if (surface.microfacet_ == MicrofacetModel::MICROFIBER) {
+            const auto fit = surface.specular_;
+            if (fit.x == 0.f) {
+                return {};
+            }
+            const auto tangent = FiberTangent(n, view);
+            const auto disk    = radial * std::sqrt(random.z);
+            const auto z       = std::sqrt(1.f - random.z);
+            direction          = glm::normalize(
+                tangent * (disk.x - fit.y * z) + glm::cross(n, tangent) * disk.y + n * (fit.x * z));
+        } else {
+            const auto z = 1.f - random.z;
+            direction    = ToWorld({radial * std::sqrt(1.f - z * z), z}, n);
+        }
+        if (glm::dot(direction, surface.geometric_) <= 0.f) {
+            return {};
+        }
+        return {.direction_ = direction, .diffuse_ = true};
+    }
     if (IsToon(surface.microfacet_)) {
         /*
          * Draw a uniform solid angle within the cap.
@@ -727,10 +849,14 @@ glm::vec3 EvaluateTraceScattering(
  * @param surface Prepared boundary including the incident side.
  * @param view Unit vector toward the previous vertex.
  * @param random Independent uniform variates for lobe and normal selection.
+ * @param slopeSelector Independent uniform variate for Beckmann glass, ignored otherwise.
  * @return Outgoing direction and delta throughput, or an empty sample on rejection.
  */
-TraceScatterSample
-SampleTraceDielectric(const TraceSurface& surface, glm::vec3 view, glm::vec3 random) noexcept {
+TraceScatterSample SampleTraceDielectric(
+    const TraceSurface& surface,
+    glm::vec3           view,
+    glm::vec3           random,
+    float               slopeSelector) noexcept {
     const auto eta              = TraceRelativeIor(surface);
     const bool onlyTransmission = IsRefraction(surface.microfacet_);
     if (eta == 1 || (onlyTransmission && std::abs(eta - 1.f) < 1.e-4f)) {
@@ -738,9 +864,15 @@ SampleTraceDielectric(const TraceSurface& surface, glm::vec3 view, glm::vec3 ran
     }
     const auto rough = IsRoughDielectric(surface);
     auto       half  = surface.normal_;
-    if (rough && surface.microfacet_ == MicrofacetModel::REFRACTION_BECKMANN) {
+    if (rough && (surface.microfacet_ == MicrofacetModel::REFRACTION_BECKMANN ||
+                  surface.microfacet_ == MicrofacetModel::GLASS_BECKMANN)) {
+        /*
+         * The Gaussian proposal needs a third sample for rejection. Keep the
+         * independently stratified Fresnel selector separate from its slopes.
+         */
+        const glm::vec3 proposal{onlyTransmission ? random.x : slopeSelector, random.y, random.z};
         half = SampleVisibleBeckmann(
-            surface.normal_, view, surface.roughness_ * surface.roughness_, random);
+            surface.normal_, view, surface.roughness_ * surface.roughness_, proposal);
     } else if (rough) {
         const auto azimuth = 2 * kPi * random.y;
         half               = SampleVisibleGgx(
@@ -749,7 +881,8 @@ SampleTraceDielectric(const TraceSurface& surface, glm::vec3 view, glm::vec3 ran
             {std::cos(azimuth), std::sin(azimuth)},
             random.z,
             surface.roughness_,
-            false);
+            false,
+            surface.microfacet_ == MicrofacetModel::PRINCIPLED && !surface.thin_walled_);
     }
     const auto vh = glm::dot(view, half);
     if (!(vh > 0)) {
@@ -786,7 +919,14 @@ SampleTraceDielectric(const TraceSurface& surface, glm::vec3 view, glm::vec3 ran
     /*
      * A delta event skips the continuous evaluation, so recover its energy here.
      */
-    const bool graphGlass     = surface.microfacet_ == MicrofacetModel::GLASS;
+    if (surface.microfacet_ == MicrofacetModel::PRINCIPLED && !surface.thin_walled_ &&
+        surface.film_ == 0.f) {
+        return {
+            .direction_ = outgoing,
+            .weight_    = GlassWeight(surface, probability, reflected),
+            .delta_     = true};
+    }
+    const bool graphGlass     = IsGlass(surface.microfacet_);
     const auto gain           = graphGlass ? surface.gloss_scale_ : glm::vec3{1};
     const auto reflectionTint = surface.tint_interface_ ? surface.color_ : glm::vec3{1};
     if (probability == 1) {

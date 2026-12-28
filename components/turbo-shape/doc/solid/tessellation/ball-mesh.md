@@ -14,15 +14,15 @@
 
 ## 函数索引
 
-- [`Parameter`](#cc30)
+- [`Parameter`](#cc31)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc30"></a>
+<a id="cc31"></a>
 
 ### `XOS::TS::Solid::Detail::Parameter`
 
-文件内部 · [ball-mesh.cc L30](../../../solid/tessellation/ball-mesh.cc#L30)
+文件内部 · [ball-mesh.cc L31](../../../solid/tessellation/ball-mesh.cc#L31)
 
 ```cpp
 float Parameter(double fraction, unsigned arcs) noexcept;
@@ -33,7 +33,7 @@ Maps uniform quarter-turn angles to the rational quadratic knot intervals.
 - **参数**　`arcs` Number of quarter arcs.
 - **返回**　Unit spline coordinate, retaining the upper seam endpoint.
 
-**内核调用**　[ball-mesh.cc L91](../../../solid/tessellation/ball-mesh.cc#L91)
+**内核调用**　[ball-mesh.cc L101](../../../solid/tessellation/ball-mesh.cc#L101)
 
 ```cpp
 Parameter(f, 4);

@@ -112,6 +112,30 @@ public:
     }
 
     /**
+     * @brief Attribute a single readback delay to all batches completed by that readback.
+     * @param pixels Tile area, common to every dispatch.
+     * @param batch Maximum samples per pixel submitted at once for this interval.
+     * @param samples Total samples per pixel across the interval, including a partial tail.
+     * @param elapsed Time from the first submission through the final readback.
+     * @pre The interval completed without cancellation and 0 < batch <= samples.
+     */
+    void ObserveQueued(
+        unsigned                            pixels,
+        unsigned                            batch,
+        unsigned                            samples,
+        std::chrono::steady_clock::duration elapsed) noexcept {
+        /*
+         * Estimate one full batch at the measured path rate. A trailing
+         * one-sample dispatch must not absorb the cost of all preceding
+         * batches. Only the bounded dispatch size enters integer arithmetic.
+         */
+        const auto share = double(batch) / samples;
+        Observe(
+            pixels * batch,
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(elapsed * share));
+    }
+
+    /**
      * @brief Attach first-hit images shared with the integrator for this job.
      * @param guides Full-frame storage, allocated only for guided denoising.
      * @param samples Requested SPP. Adaptive pixels receive their final weight at resolve.

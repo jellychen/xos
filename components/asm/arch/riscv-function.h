@@ -6,7 +6,8 @@
 #ifndef XOS_ASM_ARCH_RISCV_FUNCTION_H
 #define XOS_ASM_ARCH_RISCV_FUNCTION_H
 
-#include "buffer.h"
+#include "integer.h"
+#include "lane-vector.h"
 #include "../operation.h"
 
 #if defined(XOS_ASM_ARCH_RISCV32_FUNCTION_H) || defined(XOS_ASM_ARCH_RISCV64_FUNCTION_H)
@@ -32,7 +33,7 @@ inline void Stack(Buffer& out, unsigned reg, unsigned offset, bool store = false
 }
 
 /**
- * @brief Saves ra and all four arguments and initializes the requested register homes.
+ * @brief Saves ra and live arguments and initializes the requested register homes.
  * @param out Native instruction stream.
  */
 inline void Enter(Buffer& out) noexcept {
@@ -42,7 +43,7 @@ inline void Enter(Buffer& out) noexcept {
         /*
          * Both halves of an RV32 home share the same logical eight-byte slot.
          */
-        if (i < 32 || out.Used(i / 8)) {
+        if (out.Used(i / 8)) {
             Stack(out, i < 32 ? 10 + i / kXlen : 0, i, true);
         }
     }
@@ -97,8 +98,8 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
     const unsigned destination = 8 * ins.destination_;
     switch (op) {
     case Opcode::NOP:
-    case Opcode::LABEL:     return;
-    case Opcode::JUMP:      Jump(out, target); return;
+    case Opcode::LABEL: return;
+    case Opcode::JUMP:  Jump(out, target); return;
     case Opcode::JUMP_ZERO:
     case Opcode::JUMP_NONZERO:
         Stack(out, 5, left);
@@ -150,35 +151,64 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
     /*
      * The base ISA has no hardware multiply requirement.
      */
+    constexpr unsigned kOps[] = {0x006282b3, 0x406282b3, 0x0062f2b3, 0x0062e2b3, 0x0062c2b3};
     if constexpr (kXlen == 8) {
-        unsigned binary = 0;
-        switch (op) {
-        case Opcode::ADD: binary = 0x006282b3; break;
-        case Opcode::SUB: binary = 0x406282b3; break;
-        case Opcode::AND: binary = 0x0062f2b3; break;
-        case Opcode::OR:  binary = 0x0062e2b3; break;
-        case Opcode::XOR: binary = 0x0062c2b3; break;
-        default:          break;
-        }
-        if (binary) {
+        const auto index = IntegerOp(op);
+        if (index < 5) {
             Stack(out, 5, left);
             Stack(out, 6, right);
-            out.Put(binary);
+            out.Put(kOps[index]);
+            if (op >= Opcode::ADD32) {
+                /*
+                 * SLLI t0,t0,32
+                 */
+                out.Put(0x02029293u);
+
+                /*
+                 * SRLI t0,t0,32
+                 */
+                out.Put(0x0202d293u);
+            }
             Stack(out, 5, destination, true);
             return;
         }
+    } else if (PairedInteger(
+                   ins,
+                   false,
+                   5,
+                   6,
+                   [&](unsigned reg, unsigned offset, bool save) { Stack(out, reg, offset, save); },
+                   [&](unsigned index, bool high) {
+                       /*
+                        * Keep the low-word carry or borrow in t2 across stack transfers.
+                        */
+                       if (!high && index == 1) {
+                           out.Put(0x0062b3b3u);
+                       }
+                       out.Put(kOps[index]);
+                       if (!high && index == 0) {
+                           out.Put(0x0062b3b3u);
+                       } else if (high && index < 2) {
+                           out.Put(index == 0 ? 0x007282b3u : 0x407282b3u);
+                       }
+                   },
+                   [&] { out.Put(0x00000293u); })) {
+        return;
     }
 
     /*
      * The immediate uses a2 on RV64 and the a2,a3 pair on RV32.
      */
+    if (op >= Opcode::V_COPY && Lane::Emit(out, ins)) {
+        return;
+    }
     out.Put(0x10513u);
     Literal(out, 11, Pack(ins));
     Literal(out, 12, ins.value_);
     if constexpr (kXlen == 4) {
         Literal(out, 13, ins.value_ >> 32);
     }
-    Literal(out, 5, reinterpret_cast<Word>(Resolve(op)));
+    Literal(out, 5, out.HelperAddress(op));
     out.Put(0x280e7u);
 }
 

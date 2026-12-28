@@ -29,6 +29,14 @@ struct Grid {
     std::array<bool, 4> poles_{};
 
     /**
+     * @brief Lists mandatory stations on one parameter axis before adaptive refinement.
+     * @param surface Native support.
+     * @param d Zero for U or one for V.
+     * @return Sorted knot and span samples, empty for disconnected parameter spans.
+     */
+    [[nodiscard]] std::vector<double> Initial(const Surface& surface, int d) const;
+
+    /**
      * @brief Checks count arithmetic before any allocation.
      * @param options Mesh limits.
      * @return True when the exact number of triangles fits the budget and indices fit in 32 bits.

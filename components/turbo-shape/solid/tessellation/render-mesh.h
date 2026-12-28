@@ -42,7 +42,11 @@ enum class MeshStatus {
     /**
      * @brief Invalid incidence or winding would be published.
      */
-    TOPOLOGY
+    TOPOLOGY,
+    /**
+     * @brief Pending buffers were discarded at a cooperative stop.
+     */
+    CANCELLED
 };
 
 /**

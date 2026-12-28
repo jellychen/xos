@@ -7,6 +7,7 @@
 #define TS_SURFACE_MESH_H
 
 #include "base/require.h"
+#include "base/math/vertex-stencil.h"
 #include "types.h"
 #include "element-range.h"
 #include "ring-iterator.h"
@@ -897,6 +898,30 @@ public:
     template <class T>
     VertexProperty<T> GetVertexProperty(const std::string& name) const {
         return VertexProperty<T>(vprops_.Get<T>(name));
+    }
+
+    /**
+     * @brief Snapshots a typed vertex column without sharing any mutable descriptor.
+     * @param name Vertex property name.
+     * @return COW page directory, empty for missing or incompatible columns.
+     */
+    template <class T>
+    [[nodiscard]] typename PropertyArray<T>::VectorType VertexPages(const std::string& name) const {
+        const auto property = GetVertexProperty<T>(name);
+        return property ? property.Array().data_ : typename PropertyArray<T>::VectorType{};
+    }
+
+    /**
+     * @brief Publish validated coordinates on an isolated candidate of the same topology.
+     * @param pages Position pages in the destination vertex order.
+     * @return False without changes for a slot count mismatch.
+     */
+    [[nodiscard]] bool RestorePositionPages(const PropertyArray<Point>::VectorType& pages) {
+        if (pages.size() != VerticesSize()) {
+            return false;
+        }
+        vpoint_.Array().data_ = pages;
+        return true;
     }
 
     /**
@@ -1979,6 +2004,11 @@ private:
         VertexProperty<glm::vec2>   uv_;
         VertexProperty<glm::vec3>   color_;
         HalfedgeProperty<glm::vec2> corner_;
+
+        /**
+         * @brief Optional interpolation back to the unedited logical vertices.
+         */
+        VertexProperty<Base::VertexStencil> sources_;
     };
 
     /**

@@ -24,8 +24,8 @@ struct TraceDeviceScene {
     std::array<glm::vec4, 17 + std::tuple_size_v<TraceGgxTable>> view_;
 
     /**
-     * @brief Normals, optional colors, UVs and texture blocks. Five vectors per material,
-     *        four per light and two per face. The last face word stores the color plane offset.
+     * @brief Normals, optional colors, UVs and texture blocks. Materials use five vectors,
+     *        or seven for extended surfaces. Lights use four and faces use two.
      */
     std::vector<glm::vec4>  vertices_, materials_, lighting_;
     std::vector<glm::uvec4> faces_;
@@ -52,7 +52,26 @@ struct TraceDeviceScene {
      * @brief Bits four and five are reserved for Metal lighting specializations.
      */
     static constexpr unsigned color_map_feature_ = 1u << 6;
-    unsigned                  shader_features_{};
+
+    /**
+     * @brief Additional material extensions. All records in a job have the same stride.
+     */
+    static constexpr unsigned anisotropy_feature_    = 1u << 7;
+    static constexpr unsigned rough_diffuse_feature_ = 1u << 8;
+    static constexpr unsigned layered_coat_feature_  = 1u << 9;
+    static constexpr unsigned standard_maps_feature_ = 1u << 10;
+    static constexpr unsigned extended_lobes_ = anisotropy_feature_ | rough_diffuse_feature_ |
+                                             layered_coat_feature_ | standard_maps_feature_;
+
+    /**
+     * @brief Active shader features for the selected device.
+     */
+    unsigned shader_features_{};
+
+    /**
+     * @brief Optional exclusively leased geometry cache for synchronous device setup only.
+     */
+    TraceCache* cache_{};
 };
 
 /**
@@ -62,8 +81,10 @@ struct TraceDeviceScene {
  * @param unsupported Diagnostic on the first unsupported scene feature, if any.
  * @return Device inputs, or an empty value when the device cannot represent a feature.
  */
-[[nodiscard]] std::optional<TraceDeviceScene>
-PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_view& unsupported);
+[[nodiscard]] std::optional<TraceDeviceScene> PackTraceDeviceScene(
+    const TraceScene& scene,
+    TraceStopToken    stop,
+    std::string_view& unsupported);
 
 /**
  * @brief Size and serialize the storage-buffer layout used by Vulkan and WebGPU.

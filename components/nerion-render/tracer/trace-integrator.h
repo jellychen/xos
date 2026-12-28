@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace XOS::Nerion::Detail {
@@ -35,6 +36,7 @@ public:
      * @param scene Prepared scene borrowed for the lifetime of this integrator.
      * @param options Per-image sampling and scheduling controls.
      * @param query Owned batch query function.
+     * @param nodes CPU visibility hierarchy borrowed for this job, unused on integrated devices.
      * @param cpu Whether the query supports concurrent CPU tiles.
      * @param denoise Whether to accumulate auxiliary denoising guides.
      * @param stop Cancellation of scene preparation or rendering.
@@ -42,14 +44,15 @@ public:
      * @param indexedPixels Whether the device accepts a compact list of pixel indices.
      */
     TraceIntegrator(
-        const TraceScene&   scene,
-        const TraceOptions& options,
-        TraceQueries&&      query,
-        bool                cpu,
-        bool                denoise,
-        TraceStopToken      stop,
-        TraceTileRenderer   tileRenderer  = {},
-        bool                indexedPixels = false);
+        const TraceScene&          scene,
+        const TraceOptions&        options,
+        TraceQueries&&             query,
+        std::span<const TraceNode> nodes,
+        bool                       cpu,
+        bool                       denoise,
+        TraceStopToken             stop,
+        TraceTileRenderer          tileRenderer  = {},
+        bool                       indexedPixels = false);
 
     /**
      * @brief Release accumulated pixels and any cooperative tile scratch buffers.
@@ -176,6 +179,15 @@ private:
     const TraceScene& scene_;
     TraceOptions      options_;
     TraceQueries      query_;
+
+    /**
+     * @brief Share the CPU intersector's immutable BVH with on-demand material probes.
+     */
+    std::span<const TraceNode> nodes_;
+
+    /**
+     * @brief Optional device integrator and immutable light sampling state.
+     */
     TraceTileRenderer tile_renderer_;
     TraceGpuWork      gpu_work_;
     TraceEnvironment  environment_;

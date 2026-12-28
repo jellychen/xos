@@ -19,19 +19,20 @@ Implicit edges keep both endpoints. Spline edges share the immutable trim storag
 | --- | --- | --- |
 | `HeldCurve` | `SpatialLine line_{glm::dvec3(0.), glm::dvec3(0.)}` | 私有　Positions on the supporting line for implicit straight segments. |
 | `HeldCurve` | `std::shared_ptr<const Curve> spline_` | 私有　Aliasing handle to a stored native curve, absent for implicit segments. |
+| `HeldCurve` | `std::shared_ptr<const Detail::SeamLine> span_` | 私有　Aliasing handle to the parameter intervals of a retained straight segment. |
 
 ## 函数索引
 
-- [`Interval`](#h27) · [`Point`](#h34) · [`Tangent`](#h41) · [`Kind`](#h47) · [`Circle`](#h53) · [`Exact`](#h59)
-- [`HeldCurve`](#h68)
+- [`Interval`](#h31) · [`Point`](#h38) · [`Tangent`](#h45) · [`Kind`](#h51) · [`Circle`](#h57) · [`Exact`](#h63)
+- [`HeldCurve`](#h72)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h27"></a>
+<a id="h31"></a>
 
 ### `XOS::TS::Solid::HeldCurve::Interval`
 
-头文件接口 · [held-curve.cc L63](../../../solid/topo/held-curve.cc#L63) · [held-curve.h L27](../../../solid/topo/held-curve.h#L27)
+头文件接口 · [held-curve.cc L70](../../../solid/topo/held-curve.cc#L70) · [held-curve.h L31](../../../solid/topo/held-curve.h#L31)
 
 ```cpp
 [[nodiscard]] glm::dvec2 Interval() const noexcept;
@@ -40,17 +41,17 @@ Implicit edges keep both endpoints. Spline edges share the immutable trim storag
 Reads the original edge parameter domain.
 - **返回**　Start and end parameters in increasing order.
 
-**测试调用**　[solid-body-test.cc L558](../../../../../benchmark/turbo-shape/solid-body-test.cc#L558)
+**测试调用**　[solid-sheet-test.cc L142](../../../../../benchmark/turbo-shape/solid-sheet-test.cc#L142)
 
 ```cpp
-decltype(auto) result = edge.Interval();
+decltype(auto) result = a->Interval();
 ```
 
-<a id="h34"></a>
+<a id="h38"></a>
 
 ### `XOS::TS::Solid::HeldCurve::Point`
 
-头文件接口 · [held-curve.cc L72](../../../solid/topo/held-curve.cc#L72) · [held-curve.h L34](../../../solid/topo/held-curve.h#L34)
+头文件接口 · [held-curve.cc L79](../../../solid/topo/held-curve.cc#L79) · [held-curve.h L38](../../../solid/topo/held-curve.h#L38)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> Point(double t) const noexcept;
@@ -66,11 +67,11 @@ Samples the original curve without converting the parameter to a fraction.
 decltype(auto) result = edge.Point(t);
 ```
 
-<a id="h41"></a>
+<a id="h45"></a>
 
 ### `XOS::TS::Solid::HeldCurve::Tangent`
 
-头文件接口 · [held-curve.cc L88](../../../solid/topo/held-curve.cc#L88) · [held-curve.h L41](../../../solid/topo/held-curve.h#L41)
+头文件接口 · [held-curve.cc L98](../../../solid/topo/held-curve.cc#L98) · [held-curve.h L45](../../../solid/topo/held-curve.h#L45)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> Tangent(double t) const noexcept;
@@ -86,11 +87,11 @@ Computes the unit direction of increasing parameter.
 decltype(auto) result = edge.Tangent(t);
 ```
 
-<a id="h47"></a>
+<a id="h51"></a>
 
 ### `XOS::TS::Solid::HeldCurve::Kind`
 
-头文件接口 · [held-curve.cc L107](../../../solid/topo/held-curve.cc#L107) · [held-curve.h L47](../../../solid/topo/held-curve.h#L47)
+头文件接口 · [held-curve.cc L117](../../../solid/topo/held-curve.cc#L117) · [held-curve.h L51](../../../solid/topo/held-curve.h#L51)
 
 ```cpp
 [[nodiscard]] EdgeKind Kind() const noexcept;
@@ -105,11 +106,11 @@ Classifies the edge using its stored representation and analytic circle test.
 decltype(auto) result = edge.Kind();
 ```
 
-<a id="h53"></a>
+<a id="h57"></a>
 
 ### `XOS::TS::Solid::HeldCurve::Circle`
 
-头文件接口 · [held-curve.cc L121](../../../solid/topo/held-curve.cc#L121) · [held-curve.h L53](../../../solid/topo/held-curve.h#L53)
+头文件接口 · [held-curve.cc L131](../../../solid/topo/held-curve.cc#L131) · [held-curve.h L57](../../../solid/topo/held-curve.h#L57)
 
 ```cpp
 [[nodiscard]] std::optional<SpatialArc> Circle() const noexcept;
@@ -118,17 +119,17 @@ decltype(auto) result = edge.Kind();
 Queries the oriented center, radius and sweep of a circular edge.
 - **返回**　Circle data with angles in radians or no value if recognition fails.
 
-**内核调用**　[held-curve.cc L53](../../../solid/topo/held-curve.cc#L53)
+**内核调用**　[held-curve.cc L60](../../../solid/topo/held-curve.cc#L60)
 
 ```cpp
 decltype(auto) result = handle->Circle();
 ```
 
-<a id="h59"></a>
+<a id="h63"></a>
 
 ### `XOS::TS::Solid::HeldCurve::Exact`
 
-头文件接口 · [held-curve.cc L129](../../../solid/topo/held-curve.cc#L129) · [held-curve.h L59](../../../solid/topo/held-curve.h#L59)
+头文件接口 · [held-curve.cc L139](../../../solid/topo/held-curve.cc#L139) · [held-curve.h L63](../../../solid/topo/held-curve.h#L63)
 
 ```cpp
 [[nodiscard]] EdgeExact Exact() const noexcept;
@@ -143,11 +144,11 @@ Returns an independently retained exchange value without resampling.
 decltype(auto) result = edge.Exact();
 ```
 
-<a id="h68"></a>
+<a id="h72"></a>
 
 ### `XOS::TS::Solid::HeldCurve::HeldCurve`
 
-私有 · [held-curve.h L68](../../../solid/topo/held-curve.h#L68)
+私有 · [held-curve.h L72](../../../solid/topo/held-curve.h#L72)
 
 ```cpp
 HeldCurve() = default;

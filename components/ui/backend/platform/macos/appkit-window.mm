@@ -157,6 +157,8 @@ std::optional<std::pair<TextCommand, bool>> GetCommand(SEL selector) {
  */
 std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     switch (keyCode) {
+    case kVK_Delete:           return TextCommand::BACKSPACE;
+    case kVK_ForwardDelete:    return TextCommand::DELETE_FORWARD;
     case kVK_LeftArrow:        return TextCommand::LEFT;
     case kVK_RightArrow:       return TextCommand::RIGHT;
     case kVK_UpArrow:          return TextCommand::UP;
@@ -184,6 +186,18 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
      */
     AppKitWindow* owner_;
     BOOL live_resize_;
+
+    /**
+     * @brief Opt-in client title bar and the window-local grip of an authorized move.
+     * @details No grip is stored for client gestures such as dragging a document tab.
+     */
+    BOOL client_drag_regions_only_;
+    std::optional<NSPoint> move_grip_;
+
+    /**
+     * @brief Ignore synthetic tracking-area refreshes during a captured primary drag.
+     */
+    BOOL client_press_;
 
     /**
      * @brief Requested title bar center for the three native window controls, in points.
@@ -428,6 +442,81 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 }
 
 /**
+ * @brief Offer non-editing shortcuts, including Space press and release, to the focused scene.
+ * @param event Native keyboard packet before text interpretation.
+ * @return Whether the scene consumed the packet.
+ */
+- (BOOL)ForwardShortcut:(NSEvent*)event {
+    NSString* letters = event.charactersIgnoringModifiers.lowercaseString;
+    // Control can produce an empty or non-printing character even for the
+    // equals key. Preserve printable mappings from other keyboard layouts.
+    const bool controlEquals = (event.modifierFlags & NSEventModifierFlagControl) &&
+        (event.keyCode == kVK_ANSI_Equal || event.keyCode == kVK_ANSI_KeypadEquals) &&
+        (!letters.length || [letters characterAtIndex:0] < 32 || [letters isEqualToString:@"+"]);
+    if (letters.length != 1 && !controlEquals) {
+        return NO;
+    }
+    // Editors use interpretKeyEvents. Give non-text tools first refusal of navigation
+    // and numeric input before falling back to GetControlCommand below.
+    std::uint32_t symbol = controlEquals ? '=' : [letters characterAtIndex:0];
+    switch (event.keyCode) {
+    case kVK_Return:
+    case kVK_ANSI_KeypadEnter: symbol = 13; break;
+    case kVK_Delete:           symbol = 8; break;
+    case kVK_ForwardDelete:    symbol = 0xffff; break;
+    case kVK_Tab:              symbol = 9; break;
+    default: break;
+    }
+    if (symbol != 13 && symbol != 8 && symbol != 9 && symbol != 0xffff &&
+        symbol != NSUpArrowFunctionKey && symbol != NSDownArrowFunctionKey &&
+        symbol != NSLeftArrowFunctionKey && symbol != NSRightArrowFunctionKey &&
+        symbol != '-' && symbol != ',' && symbol != '=' && symbol != '/' &&
+        !((event.modifierFlags & NSEventModifierFlagShift) &&
+          (symbol == '!' || symbol == '@' || symbol == '#' || symbol == '$')) &&
+        symbol != NSF2FunctionKey && symbol != 27 && symbol != ' ' && symbol != '.' &&
+        symbol != NSHomeFunctionKey && symbol != NSPageUpFunctionKey && symbol != NSPageDownFunctionKey &&
+        (symbol < '0' || symbol > '9') && (symbol < 'a' || symbol > 'z')) {
+        return NO;
+    }
+    return owner_->ForwardKeyInput({
+        .code_ = event.keyCode,
+        .symbol_ = symbol == NSF2FunctionKey ? 0xffbfu
+                   : symbol == NSPageUpFunctionKey ? 0xff55u
+                   : symbol == NSPageDownFunctionKey ? 0xff56u : symbol,
+        .pressed_ = event.type == NSEventTypeKeyDown,
+        .shift_ = (event.modifierFlags & NSEventModifierFlagShift) != 0,
+        .control_ = (event.modifierFlags & NSEventModifierFlagControl) != 0,
+        .alt_ = (event.modifierFlags & NSEventModifierFlagOption) != 0,
+        .super_ = (event.modifierFlags & NSEventModifierFlagCommand) != 0});
+}
+
+/** @brief Forward independent modifier transitions for held tools without consuming text input. */
+- (void)flagsChanged:(NSEvent*)event {
+    if(owner_&&(event.keyCode==56||event.keyCode==60)) {
+        const bool shift=(event.modifierFlags&NSEventModifierFlagShift)!=0;
+        if((!shift||!owner_->GetEditorState().enabled_)&&owner_->ForwardKeyInput({
+            .code_=event.keyCode,
+            .symbol_=event.keyCode==56?0xffe1u:0xffe2u,
+            .pressed_=shift,
+            .shift_=shift,
+            .control_=(event.modifierFlags&NSEventModifierFlagControl)!=0,
+            .alt_=(event.modifierFlags&NSEventModifierFlagOption)!=0,
+            .super_=(event.modifierFlags&NSEventModifierFlagCommand)!=0}))return;
+    }
+    [super flagsChanged:event];
+}
+
+/**
+ * @brief Release held shortcuts without interfering with AppKit text composition.
+ * @param event Native key release.
+ */
+- (void)keyUp:(NSEvent*)event {
+    if (!owner_ || owner_->GetEditorState().enabled_ || ![self ForwardShortcut:event]) {
+        [super keyUp:event];
+    }
+}
+
+/**
  * @brief Run AppKit text interpretation and keyboard navigation.
  * @param event Native key event.
  */
@@ -440,6 +529,11 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
         [self, previousSession]() noexcept { self->interpreting_session_ = previousSession; });
     const auto state = owner_->GetEditorState();
     const bool shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+    if (event.keyCode == kVK_Tab && (event.modifierFlags & NSEventModifierFlagControl) &&
+        owner_->ForwardKeyInput({.code_ = event.keyCode, .symbol_ = 0xff09, .pressed_ = true,
+                                 .shift_ = shift, .control_ = true})) {
+        return;
+    }
     if (event.modifierFlags & NSEventModifierFlagCommand) {
         NSString* letters = event.charactersIgnoringModifiers.lowercaseString;
         if (letters.length == 1 && owner_->ForwardKeyInput({
@@ -480,7 +574,19 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     }
     constexpr auto kSystemModifiers =
         NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl;
+    /*
+     * Text input and Command chords have already been handled. Offer physical Control
+     * and Option gestures to the viewport and let AppKit resolve unclaimed shortcuts.
+     */
+    const auto modifiers = event.modifierFlags & kSystemModifiers;
+    if ((modifiers == NSEventModifierFlagOption || modifiers == NSEventModifierFlagControl) &&
+        [self ForwardShortcut:event]) {
+        return;
+    }
     if (!(event.modifierFlags & kSystemModifiers)) {
+        if ([self ForwardShortcut:event]) {
+            return;
+        }
         if (const auto command = GetControlCommand(event.keyCode);
             command && owner_->ForwardTextInput(MakeTextCommand(*command, shift))) {
             return;
@@ -693,10 +799,20 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 }
 
 /**
- * @brief Forward a primary press.
+ * @brief Prevent a transparent view from starting a background move before hit testing.
+ * @return Native policy for ordinary windows, NO for explicit move regions.
+ */
+- (BOOL)mouseDownCanMoveWindow {
+    return client_drag_regions_only_ ? NO : [super mouseDownCanMoveWindow];
+}
+
+/**
+ * @brief Start a fresh primary gesture before the client resolves its owner.
  * @param event Native press.
  */
 - (void)mouseDown:(NSEvent*)event {
+    move_grip_.reset();
+    client_press_ = client_drag_regions_only_;
     auto* responder = self.window.firstResponder;
     if (responder != self && [responder isKindOfClass:NSView.class] &&
         [static_cast<NSView*>(responder) isDescendantOf:self]) {
@@ -710,6 +826,8 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  * @param event Native release.
  */
 - (void)mouseUp:(NSEvent*)event {
+    client_press_ = NO;
+    move_grip_.reset();
     [self Forward:event type:PointerEvent::Type::UP];
 }
 
@@ -765,11 +883,63 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 }
 
 /**
- * @brief Request a context menu without changing primary selection or capture.
+ * @brief Start a secondary drag on opted-in controls or request a context menu.
  * @param event Native secondary press.
  */
 - (void)rightMouseDown:(NSEvent*)event {
-    [self Forward:event type:PointerEvent::Type::CONTEXT_MENU];
+    [self Forward:event type:PointerEvent::Type::DOWN];
+}
+
+/**
+ * @brief Follow an AppKit secondary-button grab.
+ * @param event Native right-button motion.
+ */
+- (void)rightMouseDragged:(NSEvent*)event {
+    [self Forward:event type:PointerEvent::Type::MOVE];
+}
+
+/**
+ * @brief Finish an opted-in secondary drag.
+ * @param event Native right-button release.
+ */
+- (void)rightMouseUp:(NSEvent*)event {
+    [self Forward:event type:PointerEvent::Type::UP];
+}
+
+/**
+ * @brief Forward wheel-button input and leave other mouse buttons to AppKit.
+ * @param event Native auxiliary mouse event.
+ */
+- (void)otherMouseDown:(NSEvent*)event {
+    if (event.buttonNumber == 2) {
+        [self Forward:event type:PointerEvent::Type::DOWN];
+    } else {
+        [super otherMouseDown:event];
+    }
+}
+
+/**
+ * @brief Forward wheel-button input and leave other mouse buttons to AppKit.
+ * @param event Native auxiliary mouse event.
+ */
+- (void)otherMouseDragged:(NSEvent*)event {
+    if (event.buttonNumber == 2) {
+        [self Forward:event type:PointerEvent::Type::MOVE];
+    } else {
+        [super otherMouseDragged:event];
+    }
+}
+
+/**
+ * @brief Forward wheel-button input and leave other mouse buttons to AppKit.
+ * @param event Native auxiliary mouse event.
+ */
+- (void)otherMouseUp:(NSEvent*)event {
+    if (event.buttonNumber == 2) {
+        [self Forward:event type:PointerEvent::Type::UP];
+    } else {
+        [super otherMouseUp:event];
+    }
 }
 
 /**
@@ -777,6 +947,21 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  * @param event Native drag event.
  */
 - (void)mouseDragged:(NSEvent*)event {
+    if (move_grip_) {
+        /*
+         * Keep the original grip in window points across changes in backing scale.
+         * Only a client-approved press can enter this branch.
+         */
+        NSWindow* window = self.window;
+        if (!owner_ || owner_->IsInputBlocked() || !window ||
+            (window.styleMask & NSWindowStyleMaskFullScreen)) {
+            move_grip_.reset();
+            return;
+        }
+        const NSPoint cursor = [window convertPointToScreen:event.locationInWindow];
+        [window setFrameOrigin:NSMakePoint(cursor.x - move_grip_->x, cursor.y - move_grip_->y)];
+        return;
+    }
     [self Forward:event type:PointerEvent::Type::MOVE];
 }
 
@@ -848,11 +1033,33 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  * @param type Portable mouse action.
  */
 - (void)Forward:(NSEvent*)event type:(PointerEvent::Type)type {
+    /*
+     * Changing frame position or z-order can schedule cursorUpdate and
+     * mouseEntered at the last tracked location. They are not drag samples.
+     */
+    if (client_press_ && type == PointerEvent::Type::MOVE &&
+        event.type != NSEventTypeLeftMouseDragged) {
+        return;
+    }
     if (owner_) {
         const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
         PointerEvent  input{type, static_cast<float>(point.x), static_cast<float>(point.y)};
+        if ((event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeLeftMouseDragged) &&
+            event.subtype == NSEventSubtypeTabletPoint) {
+            input.pressure_ = std::clamp(event.pressure, .01f, 1.f);
+        }
         input.extend_selection_ = (event.modifierFlags & NSEventModifierFlagShift) != 0;
         input.toggle_selection_ = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
+        input.control_          = (event.modifierFlags & NSEventModifierFlagControl) != 0;
+        switch (event.type) {
+        case NSEventTypeRightMouseDown:
+        case NSEventTypeRightMouseDragged:
+        case NSEventTypeRightMouseUp: input.button_ = PointerEvent::Button::SECONDARY; break;
+        case NSEventTypeOtherMouseDown:
+        case NSEventTypeOtherMouseDragged:
+        case NSEventTypeOtherMouseUp: input.button_ = PointerEvent::Button::MIDDLE; break;
+        default: break;
+        }
         if (type == PointerEvent::Type::SCROLL) {
             using Phase          = PointerEvent::ScrollPhase;
             const auto  momentum = event.momentumPhase;
@@ -877,6 +1084,13 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
             }
         }
         owner_->ForwardPointer(input);
+        /*
+         * AppKit can restore its tracking-area cursor for other-button events
+         * without a cursorUpdate. Reassert the resolved drag or release cursor.
+         */
+        if (owner_ && input.button_ == PointerEvent::Button::MIDDLE && self.window.keyWindow) {
+            owner_->ApplyCurrentCursor();
+        }
     }
 }
 
@@ -903,7 +1117,27 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
         return;
     }
     aligning_buttons_ = YES;
-    // Use AppKit coordinate conversions rather than assuming a specific view hierarchy.
+    /*
+     * Extend the transparent titlebar from its top edge before positioning
+     * controls. Keep the native border and all hit targets in the window.
+     */
+    NSButton* close = [window standardWindowButton:NSWindowCloseButton];
+    NSView* buttons = close.superview;
+    NSView* strip = buttons.superview;
+    if (strip.superview == self.superview && !close.hidden && strip && buttons) {
+        const CGFloat height = std::min(NSHeight(self.bounds), button_center_ * 2);
+        if (NSHeight(strip.frame) < height) {
+            NSRect bounds = strip.frame;
+            if (!strip.superview.isFlipped) {
+                bounds.origin.y = NSMaxY(bounds) - height;
+            }
+            bounds.size.height = height;
+            strip.frame = bounds;
+        }
+        if (NSHeight(buttons.frame) < height) {
+            buttons.frame = strip.bounds;
+        }
+    }
     const CGFloat center = NSMaxY([self convertRect:self.bounds toView:nil]) - button_center_;
     for (const auto type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
         NSButton* button = [window standardWindowButton:type];
@@ -964,6 +1198,8 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  * @param notification Native focus notification.
  */
 - (void)windowDidResignKey:(NSNotification*)notification {
+    client_press_ = NO;
+    move_grip_.reset();
     owner_->OnKeyboardFocusChanged(false);
     owner_->ForwardPointer({PointerEvent::Type::CANCEL});
 }
@@ -1181,9 +1417,20 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     if (!window_) {
         return;
     }
+    // Apply the window appearance before AppKit builds the frame and the material view.
+    // A light client inside Dark Aqua would otherwise keep the dark rim and corner treatment.
+    if (@available(macOS 10.14, *)) {
+        if (options.frame_dark_.has_value()) {
+            window_.appearance = [NSAppearance appearanceNamed:
+                *options.frame_dark_ ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        }
+    }
     if (extendContent) {
         window_.titlebarAppearsTransparent = YES;
         window_.titleVisibility = NSWindowTitleHidden;
+        if (@available(macOS 11.0, *)) {
+            window_.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+        }
     }
     if (!borderless) {
         const auto configure = [&](NSWindowButton type, WindowFrameAction action) {
@@ -1210,7 +1457,13 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     if (options.always_on_top_) {
         SetNativeAlwaysOnTop(true);
     }
-    window_.movable = options.draggable_;
+    /*
+     * The transparent system title bar spans the tab strip. Disable its implicit
+     * move independently of the client's permission to call Window::BeginMove.
+     */
+    const bool clientMove = extendContent && options.custom_title_bar_ &&
+                            options.client_drag_regions_only_ && !options.modal_ && !tool;
+    window_.movable = options.draggable_ && !clientMove;
     if (options.min_width_ || options.min_height_) {
         window_.contentMinSize =
             NSMakeSize(std::max(1, options.min_width_), std::max(1, options.min_height_));
@@ -1238,8 +1491,9 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
         raster_ = std::make_unique<AppKitRasterRenderer>();
     }
 #endif
-    view->owner_                = this;
-    if (extendContent && !options.modal_ && !options.tool_window_) {
+    view->owner_                    = this;
+    view->client_drag_regions_only_ = clientMove;
+    if (extendContent && HasCaptionButtons()) {
         view->button_center_ = options.titlebar_button_center_;
     }
     if (options.render_mode_ == RenderMode::EXTERNAL) {
@@ -1298,7 +1552,7 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
         DestroyNative();
         return;
     }
-    if (!IsFocusable()) {
+    if (!IsFocusable() || options.show_without_activation_) {
         [window_ orderFront:nil];
     } else if (options.show_in_background_) {
         [window_ orderBack:nil];
@@ -1398,6 +1652,18 @@ bool AppKitWindow::PositionNativeToolPopup(Window& owner, const ToolPopupPlaceme
  * @param event Translated primary-pointer event.
  */
 void AppKitWindow::ForwardPointer(PointerEvent event) {
+    if (event.button_ != PointerEvent::Button::PRIMARY) {
+        if (event.type_ == PointerEvent::Type::MOVE) {
+            if (!HasAuxiliaryDrag()) {
+                return;
+            }
+        } else if (DispatchAuxiliaryButton(event) || event.type_ == PointerEvent::Type::UP ||
+                   event.button_ == PointerEvent::Button::MIDDLE) {
+            return;
+        } else {
+            event.type_ = PointerEvent::Type::CONTEXT_MENU;
+        }
+    }
     DispatchPointer(event);
 }
 
@@ -1524,6 +1790,18 @@ bool AppKitWindow::BeginNativeMove() {
     }
     if (event.clickCount == 2) {
         static_cast<void>(PerformFrameAction(WindowFrameAction::TOGGLE_MAXIMIZE));
+        return true;
+    }
+    /*
+     * A client-owned title bar keeps server dragging disabled for the entire
+     * gesture. Mouse motion stays with the view that received the initial press.
+     */
+    auto* view = static_cast<NXRDesktopView*>(content_view_);
+    if (view && view->client_drag_regions_only_) {
+        if (window_.styleMask & NSWindowStyleMaskFullScreen) {
+            return false;
+        }
+        view->move_grip_ = event.locationInWindow;
         return true;
     }
     [window_ performWindowDragWithEvent:event];
@@ -1710,6 +1988,7 @@ void AppKitWindow::OnAppearanceChanged() noexcept {
         const bool    dark       = [name isEqualToString:NSAppearanceNameDarkAqua] ||
                           [name isEqualToString:NSAppearanceNameAccessibilityHighContrastDarkAqua];
         const bool contrast =
+            NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast ||
             [name isEqualToString:NSAppearanceNameAccessibilityHighContrastAqua] ||
             [name isEqualToString:NSAppearanceNameAccessibilityHighContrastDarkAqua];
         WindowAppearance resolved{
@@ -1994,11 +2273,20 @@ bool AppKitWindow::PlaceNative(WindowAnchor anchor) {
  * @return True when the native shell accepts the requested origin.
  */
 bool AppKitWindow::SetDesktopPosition(int x, int y) {
-    if (IsClosed() || !window_) {
+    if (IsClosed() || !window_ || (window_.styleMask & NSWindowStyleMaskFullScreen)) {
         return false;
     }
     [window_ setFrameTopLeftPoint:NSMakePoint(x, NSMaxY(NSScreen.screens.firstObject.frame) - y)];
     return true;
+}
+
+std::optional<SkRect> AppKitWindow::GetDesktopClientBounds() const {
+    if (IsClosed() || !window_ || !window_.visible || window_.miniaturized) {
+        return std::nullopt;
+    }
+    const auto rect = [window_ convertRectToScreen:[content_view_ convertRect:content_view_.bounds toView:nil]];
+    return SkRect::MakeXYWH(NSMinX(rect), NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(rect),
+                            NSWidth(rect), NSHeight(rect));
 }
 
 /**

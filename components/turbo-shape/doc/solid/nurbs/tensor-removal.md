@@ -35,16 +35,16 @@ Maintains a single control net and the original Cartesian span budgets.
 
 ## 函数索引
 
-- [`Supported`](#cc40) · [`Measure`](#cc58) · [`Compact`](#cc84) · [`Refresh`](#cc152) · [`Best`](#cc174) · [`Visit`](#cc198)
-- [`Charge`](#cc226) · [`Reconstruct`](#cc267) · [`Accept`](#cc309) · [`Sweep`](#cc355) · [`Run`](#cc393)
+- [`Supported`](#cc42) · [`ContainsRail`](#cc54) · [`Measure`](#cc79) · [`Compact`](#cc105) · [`Refresh`](#cc173) · [`Best`](#cc195)
+- [`Visit`](#cc219) · [`Charge`](#cc247) · [`Reconstruct`](#cc288) · [`Accept`](#cc330) · [`Sweep`](#cc377) · [`Run`](#cc428)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc40"></a>
+<a id="cc42"></a>
 
 ### `XOS::TS::Solid::Supported`
 
-文件内部 · [tensor-removal.cc L40](../../../solid/nurbs/tensor-removal.cc#L40)
+文件内部 · [tensor-removal.cc L42](../../../solid/nurbs/tensor-removal.cc#L42)
 
 ```cpp
 bool Supported(const Tensor* net, bool& polynomial) noexcept;
@@ -55,17 +55,38 @@ Checks both tensor directions and classifies the weight representation.
 - **参数**　`polynomial` Receives whether all weights are implicit.
 - **返回**　True for continuous clamped positive-weight tensors.
 
-**内核调用**　[tensor-removal.cc L444](../../../solid/nurbs/tensor-removal.cc#L444)
+**内核调用**　[tensor-removal.cc L479](../../../solid/nurbs/tensor-removal.cc#L479)
 
 ```cpp
 Supported(net, polynomial);
 ```
 
-<a id="cc58"></a>
+<a id="cc54"></a>
+
+### `XOS::TS::Solid::ContainsRail`
+
+文件内部 · [tensor-removal.cc L54](../../../solid/nurbs/tensor-removal.cc#L54)
+
+```cpp
+bool ContainsRail(Knots source, Knots keep) noexcept;
+```
+
+Checks a nondecreasing sequence of existing rail knots in one linear pass.
+- **参数**　`source` Full knot vector of the original tensor.
+- **参数**　`keep` Protected coordinates, possibly repeated.
+- **返回**　True if every requested value occurs exactly in the source.
+
+**内核调用**　[tensor-removal.cc L636](../../../solid/nurbs/tensor-removal.cc#L636)
+
+```cpp
+ContainsRail(net->basis_[0].Knots(), keepU);
+```
+
+<a id="cc79"></a>
 
 ### `XOS::TS::Solid::Measure`
 
-文件内部 · [tensor-removal.cc L58](../../../solid/nurbs/tensor-removal.cc#L58)
+文件内部 · [tensor-removal.cc L79](../../../solid/nurbs/tensor-removal.cc#L79)
 
 ```cpp
 double Measure(std::span<const Pole> controls,
@@ -89,17 +110,17 @@ Accumulates the maximum one-copy residual over an inclusive line range.
 - **参数**　`prior` Previous native maximum or the missing sentinel.
 - **返回**　Updated ranking, retaining earlier maxima as in N_SrfRemoveOneKnot.
 
-**内核调用**　[tensor-removal.cc L163](../../../solid/nurbs/tensor-removal.cc#L163)
+**内核调用**　[tensor-removal.cc L184](../../../solid/nurbs/tensor-removal.cc#L184)
 
 ```cpp
 Measure( controls_, count_[0], axis, step, polynomial_, first, last, rank.error_);
 ```
 
-<a id="cc84"></a>
+<a id="cc105"></a>
 
 ### `XOS::TS::Solid::Compact`
 
-文件内部 · [tensor-removal.cc L84](../../../solid/nurbs/tensor-removal.cc#L84)
+文件内部 · [tensor-removal.cc L105](../../../solid/nurbs/tensor-removal.cc#L105)
 
 ```cpp
 void Compact(std::vector<Pole>& controls,
@@ -116,17 +137,17 @@ Compacts accepted rows or columns without another control net.
 - **参数**　`start` First omitted control along this direction.
 - **参数**　`count` Number of consecutive controls to omit.
 
-**内核调用**　[tensor-removal.cc L332](../../../solid/nurbs/tensor-removal.cc#L332)
+**内核调用**　[tensor-removal.cc L353](../../../solid/nurbs/tensor-removal.cc#L353)
 
 ```cpp
 Compact(controls_, count_[0], axis, (2 * r - s - p) / 2, 1);
 ```
 
-<a id="cc152"></a>
+<a id="cc173"></a>
 
 ### `XOS::TS::Solid::Sweep::Refresh`
 
-文件内部 · [tensor-removal.cc L152](../../../solid/nurbs/tensor-removal.cc#L152)
+文件内部 · [tensor-removal.cc L173](../../../solid/nurbs/tensor-removal.cc#L173)
 
 ```cpp
 void Refresh(unsigned axis,
@@ -143,17 +164,17 @@ Refreshes only ranks whose supports intersect the affected lines.
 - **参数**　`first` First affected line.
 - **参数**　`last` Last affected line.
 
-**内核调用**　[tensor-removal.cc L382](../../../solid/nurbs/tensor-removal.cc#L382)
+**内核调用**　[tensor-removal.cc L417](../../../solid/nurbs/tensor-removal.cc#L417)
 
 ```cpp
 Refresh(axis, degree_[axis] + 1, count_[axis], 0, count_[1 - axis] - 1);
 ```
 
-<a id="cc174"></a>
+<a id="cc195"></a>
 
 ### `XOS::TS::Solid::Sweep::Best`
 
-文件内部 · [tensor-removal.cc L174](../../../solid/nurbs/tensor-removal.cc#L174)
+文件内部 · [tensor-removal.cc L195](../../../solid/nurbs/tensor-removal.cc#L195)
 
 ```cpp
 std::size_t Best(unsigned axis) const noexcept;
@@ -163,17 +184,17 @@ Selects the first minimum on a single axis.
 - **参数**　`axis` Active direction.
 - **返回**　Knot index or zero for no remaining candidate.
 
-**内核调用**　[tensor-removal.cc L395](../../../solid/nurbs/tensor-removal.cc#L395)
+**内核调用**　[tensor-removal.cc L430](../../../solid/nurbs/tensor-removal.cc#L430)
 
 ```cpp
 Best(0);
 ```
 
-<a id="cc198"></a>
+<a id="cc219"></a>
 
 ### `XOS::TS::Solid::Sweep::Visit`
 
-文件内部 · [tensor-removal.cc L198](../../../solid/nurbs/tensor-removal.cc#L198)
+文件内部 · [tensor-removal.cc L219](../../../solid/nurbs/tensor-removal.cc#L219)
 
 ```cpp
 template <class Action> bool Visit(unsigned axis,
@@ -189,17 +210,17 @@ Visits each nonempty crossing interval, sharing a scalar on single-axis sweeps.
 - **参数**　`action` Returns whether to continue with the next error cell.
 - **返回**　True if all cells were processed.
 
-**内核调用**　[tensor-removal.cc L325](../../../solid/nurbs/tensor-removal.cc#L325)
+**内核调用**　[tensor-removal.cc L346](../../../solid/nurbs/tensor-removal.cc#L346)
 
 ```cpp
 Visit(axis, ranks[r].slot_, ranks[r].slot_, [](double& value, double) { value = 0.; return true; });
 ```
 
-<a id="cc226"></a>
+<a id="cc247"></a>
 
 ### `XOS::TS::Solid::Sweep::Charge`
 
-文件内部 · [tensor-removal.cc L226](../../../solid/nurbs/tensor-removal.cc#L226)
+文件内部 · [tensor-removal.cc L247](../../../solid/nurbs/tensor-removal.cc#L247)
 
 ```cpp
 bool Charge(unsigned axis, std::size_t r, double budget, double& weight) noexcept;
@@ -212,17 +233,17 @@ Tests every affected cell before charging the native residual.
 - **参数**　`weight` Receives the paired center coefficient.
 - **返回**　True after charging all nonempty cells, before the weight test.
 
-**内核调用**　[tensor-removal.cc L404](../../../solid/nurbs/tensor-removal.cc#L404)
+**内核调用**　[tensor-removal.cc L439](../../../solid/nurbs/tensor-removal.cc#L439)
 
 ```cpp
 Charge(axis, r, budget, weight);
 ```
 
-<a id="cc267"></a>
+<a id="cc288"></a>
 
 ### `XOS::TS::Solid::Sweep::Reconstruct`
 
-文件内部 · [tensor-removal.cc L267](../../../solid/nurbs/tensor-removal.cc#L267)
+文件内部 · [tensor-removal.cc L288](../../../solid/nurbs/tensor-removal.cc#L288)
 
 ```cpp
 bool Reconstruct(unsigned axis, const Stencil& step, double weight);
@@ -234,17 +255,17 @@ Stages all reconstructed lines, checking weights before the native merge.
 - **参数**　`weight` Right center coefficient.
 - **返回**　False if any weight disqualifies the entire edit.
 
-**内核调用**　[tensor-removal.cc L404](../../../solid/nurbs/tensor-removal.cc#L404)
+**内核调用**　[tensor-removal.cc L439](../../../solid/nurbs/tensor-removal.cc#L439)
 
 ```cpp
 Reconstruct(axis, step, weight);
 ```
 
-<a id="cc309"></a>
+<a id="cc330"></a>
 
 ### `XOS::TS::Solid::Sweep::Accept`
 
-文件内部 · [tensor-removal.cc L309](../../../solid/nurbs/tensor-removal.cc#L309)
+文件内部 · [tensor-removal.cc L330](../../../solid/nurbs/tensor-removal.cc#L330)
 
 ```cpp
 void Accept(unsigned axis, std::size_t r, const Stencil& step);
@@ -255,38 +276,39 @@ Updates neighboring ranks, retaining prior maxima on both axes.
 - **参数**　`r` Last copy of the omitted knot.
 - **参数**　`step` Reconstruction range before compaction.
 
-**内核调用**　[tensor-removal.cc L405](../../../solid/nurbs/tensor-removal.cc#L405)
+**内核调用**　[tensor-removal.cc L440](../../../solid/nurbs/tensor-removal.cc#L440)
 
 ```cpp
 Accept(axis, r, step);
 ```
 
-<a id="cc355"></a>
+<a id="cc377"></a>
 
 ### `XOS::TS::Solid::Sweep::Sweep`
 
-文件内部 · [tensor-removal.cc L355](../../../solid/nurbs/tensor-removal.cc#L355)
+文件内部 · [tensor-removal.cc L377](../../../solid/nurbs/tensor-removal.cc#L377)
 
 ```cpp
-Sweep(const Tensor& net, unsigned mode, bool polynomial);
+Sweep(const Tensor& net, unsigned mode, bool polynomial, std::array<Knots, 2> rails);
 ```
 
 Copies the tensor once and initializes enabled ranks in knot order.
 - **参数**　`net` Immutable input.
 - **参数**　`mode` Selected direction or two for joint removal.
 - **参数**　`polynomial` Whether to omit weight arithmetic.
+- **参数**　`rails` Sorted knot values retained throughout rank refresh and compaction.
 
-**内核调用**　[tensor-removal.cc L592](../../../solid/nurbs/tensor-removal.cc#L592)
+**内核调用**　[tensor-removal.cc L644](../../../solid/nurbs/tensor-removal.cc#L644)
 
 ```cpp
-auto instance = Sweep(*net, axis, polynomial);
+auto instance = Sweep(*net, axis, polynomial, {keepU, keepV});
 ```
 
-<a id="cc393"></a>
+<a id="cc428"></a>
 
 ### `XOS::TS::Solid::Sweep::Run`
 
-文件内部 · [tensor-removal.cc L393](../../../solid/nurbs/tensor-removal.cc#L393)
+文件内部 · [tensor-removal.cc L428](../../../solid/nurbs/tensor-removal.cc#L428)
 
 ```cpp
 Surface Run(const Surface& source, double budget);
@@ -297,8 +319,8 @@ Executes the native sweep, preferring V on ties between directions.
 - **参数**　`budget` Homogeneous tolerance.
 - **返回**　Compacted surface or an empty handle on a native error.
 
-**内核调用**　[tensor-removal.cc L592](../../../solid/nurbs/tensor-removal.cc#L592)
+**内核调用**　[tensor-removal.cc L644](../../../solid/nurbs/tensor-removal.cc#L644)
 
 ```cpp
-Sweep(*net, axis, polynomial) .Run(*this, Detail::TensorBudget(*net, polynomial, tolerance));
+Sweep(*net, axis, polynomial, {keepU, keepV}) .Run(*this, Detail::TensorBudget(*net, polynomial, tolerance));
 ```

@@ -1,0 +1,62 @@
+{
+  "copy": {
+    "native": {
+      "count": 4032,
+      "median_ns": 4083.0,
+      "p95_ns": 9125
+    },
+    "smlib": {
+      "count": 4032,
+      "median_ns": 14625.0,
+      "p95_ns": 29458
+    }
+  },
+  "remove": {
+    "native": {
+      "count": 3968,
+      "median_ns": 3416.0,
+      "p95_ns": 7167
+    },
+    "smlib": {
+      "count": 3968,
+      "median_ns": 9708.0,
+      "p95_ns": 20583
+    }
+  },
+  "reverse": {
+    "native": {
+      "count": 4032,
+      "median_ns": 1167.0,
+      "p95_ns": 2583
+    },
+    "smlib": {
+      "count": 4032,
+      "median_ns": 666.0,
+      "p95_ns": 1250
+    }
+  },
+  "stitch": {
+    "native": {
+      "count": 4032,
+      "median_ns": 3250.0,
+      "p95_ns": 7750
+    },
+    "smlib": {
+      "count": 4032,
+      "median_ns": 79750.0,
+      "p95_ns": 192792
+    }
+  },
+  "unstitch": {
+    "native": {
+      "count": 4032,
+      "median_ns": 8208.0,
+      "p95_ns": 16750
+    },
+    "smlib": {
+      "count": 4032,
+      "median_ns": 45917.0,
+      "p95_ns": 114584
+    }
+  }
+}

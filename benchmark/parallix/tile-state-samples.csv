@@ -1,0 +1,10 @@
+program,symbol,ordinal,signature,inputs
+int32,warp.tile_stack,0,"(capacity, dtype)","capacity=int32, dtype=Any"
+int32,warp.tile_stack_push,0,"(s, value, has_value)","s=Any, value=Any, has_value=warp._src.types.bool"
+int32,warp.tile_stack_pop,0,(s),s=Any
+int32,warp.tile_stack_count,0,(s),s=Any
+int32,warp.tile_stack_clear,0,(s),s=Any
+random,warp.tile_randi,0,"(shape, rng, storage='register')","shape=tuple(int, Ellipsis), rng=uint32, storage=builtins.str"
+random,warp.tile_randi,2,"(shape, rng, min, max, storage='register')","shape=tuple(int, Ellipsis), rng=uint32, min=int32, max=int32, storage=builtins.str"
+random,warp.tile_randf,0,"(shape, rng, storage='register')","shape=tuple(int, Ellipsis), rng=uint32, storage=builtins.str"
+random,warp.tile_randf,2,"(shape, rng, min, max, storage='register')","shape=tuple(int, Ellipsis), rng=uint32, min=float32, max=float32, storage=builtins.str"

@@ -18,16 +18,21 @@
 - [参数曲线](./curve/README.md)　`curve`
 - [基准几何与点测量](./datum/README.md)　`datum`
 - [可展面与曲线展开](./dev/README.md)　`dev`
+- [held](./held/README.md)　`held`
 - [实体编辑历史](./historical/README.md)　`historical`
 - [几何文件交换](./io/README.md)　`io`
+- [网格修复与实体重建](./mesh/README.md)　`mesh`
 - [net](./net/README.md)　`net`
 - [节点空间与齐次运算](./nurbs/README.md)　`nurbs`
 - [抽壳、加厚与面编辑](./offset/README.md)　`offset`
+- [pipe](./pipe/README.md)　`pipe`
 - [实体拾取与裁剪面测量](./query/README.md)　`query`
+- [runtime](./runtime/README.md)　`runtime`
 - [草图几何与截面](./sketch/README.md)　`sketch`
 - [实体分割与平面裁剪](./split/README.md)　`split`
 - [参数曲面](./surface/README.md)　`surface`
 - [显示网格](./tessellation/README.md)　`tessellation`
+- [threads](./threads/README.md)　`threads`
 - [实体边界与拓扑](./topo/README.md)　`topo`
 
 ## 源文件与函数

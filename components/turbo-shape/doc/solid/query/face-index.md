@@ -23,7 +23,7 @@ Keeps the source body alive for all cached geometric references.
 | `FaceBox` | `glm::dvec3 low_{std::numeric_limits<double>::max()}` | Conservative Cartesian limits including the face representation error. |
 | `FaceBox` | `glm::dvec3 low_{std::numeric_limits<double>::max()}, high_{-std::numeric_limits<double>::max()}` |  |
 | `FaceBox` | `std::size_t face_ = 0, skip_ = 0` | Original face number at a leaf and first node beyond this subtree. |
-| `FaceIndex` | `Body body_` | Snapshot followed by optional borrowed supports for split round walls. |
+| `FaceIndex` | `Body body_` | Snapshot followed by optional borrowed supports for complete round walls. |
 | `FaceIndex` | `std::optional<RoundProfile> round_` |  |
 | `FaceIndex` | `std::optional<std::array<glm::dvec3, 2>> polygon_bounds_` | Unpadded world limits, present only when vertices give every extremum. |
 | `FaceIndex` | `std::vector<glm::dvec3> normals_` | Outward planar unit normals and projector starts for freeform faces. |
@@ -34,19 +34,21 @@ Keeps the source body alive for all cached geometric references.
 | `FaceIndex` | `mutable std::optional<double> diagonal_` | 私有　 |
 | `FaceIndex` | `std::vector<FaceBox> tree_` | 私有　Preorder hierarchy and exact straight-edged plane flags indexed by face. |
 | `FaceIndex` | `std::vector<unsigned char> polygon_` | 私有　 |
+| `FaceIndex` | `std::shared_ptr<const SweepQuery> sweep_` | 私有　Optional verified sweep profile for shell distance and containment. |
 
 ## 函数索引
 
-- [`Near`](#h41) · [`Reached`](#h58) · [`FaceIndex`](#h72) · [`Diagonal`](#h78) · [`PickSize`](#h84) · [`Plane`](#h91)
-- [`Exact`](#h102) · [`Contour`](#h111) · [`Walk`](#h119) · [`Foot`](#h161) · [`Build`](#h183)
+- [`Near`](#h42) · [`Reached`](#h59) · [`FaceIndex`](#h73) · [`Diagonal`](#h79) · [`PickSize`](#h85) · [`Plane`](#h92)
+- [`Exact`](#h103) · [`PeriodicRound`](#h111) · [`RoundSlot`](#h120) · [`Contour`](#h133) · [`Walk`](#h141) · [`Sweep`](#h180)
+- [`Foot`](#h191) · [`Build`](#h218)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h41"></a>
+<a id="h42"></a>
 
 ### `XOS::TS::Solid::Detail::FaceBox::Near`
 
-实现细节 · [face-index.h L41](../../../solid/query/face-index.h#L41)
+实现细节 · [face-index.h L42](../../../solid/query/face-index.h#L42)
 
 ```cpp
 [[nodiscard]] bool Near(glm::dvec3 p, double pad) const noexcept;
@@ -63,11 +65,11 @@ Tests a point against the expanded box.
 decltype(auto) result = box_.Near(p, band);
 ```
 
-<a id="h58"></a>
+<a id="h59"></a>
 
 ### `XOS::TS::Solid::Detail::FaceBox::Reached`
 
-实现细节 · [face-index.cc L39](../../../solid/query/face-index.cc#L39) · [face-index.h L58](../../../solid/query/face-index.h#L58)
+实现细节 · [face-index.cc L39](../../../solid/query/face-index.cc#L39) · [face-index.h L59](../../../solid/query/face-index.h#L59)
 
 ```cpp
 [[nodiscard]] bool Reached(glm::dvec3 origin,
@@ -89,11 +91,11 @@ Tests a bounded forward ray by clipping its distance interval.
 decltype(auto) result = box.Reached(origin, d, accept, reach);
 ```
 
-<a id="h72"></a>
+<a id="h73"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::FaceIndex`
 
-实现细节 · [face-index.cc L64](../../../solid/query/face-index.cc#L64) · [face-index.h L72](../../../solid/query/face-index.h#L72)
+实现细节 · [face-index.cc L64](../../../solid/query/face-index.cc#L64) · [face-index.h L73](../../../solid/query/face-index.h#L73)
 
 ```cpp
 explicit FaceIndex(const Body& body);
@@ -108,11 +110,11 @@ Builds a balanced tree with one leaf per face.
 FaceIndex instance(body);
 ```
 
-<a id="h78"></a>
+<a id="h79"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Diagonal`
 
-实现细节 · [face-index.h L78](../../../solid/query/face-index.h#L78) · [stored-pick.cc L22](../../../solid/query/stored-pick.cc#L22)
+实现细节 · [face-index.h L79](../../../solid/query/face-index.h#L79) · [stored-pick.cc L22](../../../solid/query/stored-pick.cc#L22)
 
 ```cpp
 [[nodiscard]] std::optional<double> Diagonal() const;
@@ -127,11 +129,11 @@ Lazily measures the tight body box for repeated pick queries.
 decltype(auto) result = index.Diagonal();
 ```
 
-<a id="h84"></a>
+<a id="h85"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::PickSize`
 
-实现细节 · [edge-circle.cc L29](../../../solid/query/edge-circle.cc#L29) · [face-index.h L84](../../../solid/query/face-index.h#L84)
+实现细节 · [edge-circle.cc L29](../../../solid/query/edge-circle.cc#L29) · [face-index.h L85](../../../solid/query/face-index.h#L85)
 
 ```cpp
 [[nodiscard]] double PickSize() const;
@@ -140,17 +142,17 @@ decltype(auto) result = index.Diagonal();
 Caches the vertex and quarter-edge span used for interactive picks.
 - **返回**　Finite positive model size with a unit fallback.
 
-**内核调用**　[edge-circle.cc L90](../../../solid/query/edge-circle.cc#L90)
+**内核调用**　[edge-circle.cc L67](../../../solid/query/edge-circle.cc#L67)
 
 ```cpp
 decltype(auto) result = index_->PickSize();
 ```
 
-<a id="h91"></a>
+<a id="h92"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Plane`
 
-实现细节 · [face-index.h L91](../../../solid/query/face-index.h#L91)
+实现细节 · [face-index.h L92](../../../solid/query/face-index.h#L92)
 
 ```cpp
 [[nodiscard]] const PlaneForm* Plane(std::size_t face) const noexcept;
@@ -166,11 +168,11 @@ Reads the natural parameterization, before orienting the normal.
 decltype(auto) result = index_.Plane(f);
 ```
 
-<a id="h102"></a>
+<a id="h103"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Exact`
 
-实现细节 · [face-index.h L102](../../../solid/query/face-index.h#L102)
+实现细节 · [face-index.h L103](../../../solid/query/face-index.h#L103)
 
 ```cpp
 [[nodiscard]] bool Exact(std::size_t face) const noexcept;
@@ -180,7 +182,7 @@ Whether a bounded analytic intersection is available.
 - **参数**　`face` Valid face number.
 - **返回**　True for plane polygons or a recognized round solid.
 
-**内核调用**　[wall-scanner.cc L267](../../../solid/query/wall-scanner.cc#L267)
+**内核调用**　[wall-scanner.cc L268](../../../solid/query/wall-scanner.cc#L268)
 
 ```cpp
 decltype(auto) result = index_.Exact(f);
@@ -188,9 +190,48 @@ decltype(auto) result = index_.Exact(f);
 
 <a id="h111"></a>
 
+### `XOS::TS::Solid::Detail::FaceIndex::PeriodicRound`
+
+实现细节 · [face-index.h L111](../../../solid/query/face-index.h#L111)
+
+```cpp
+[[nodiscard]] bool PeriodicRound() const noexcept;
+```
+
+Distinguishes a verified closed wall from its two-chart counterpart.
+- **返回**　True for a recognized cylinder or straight tube with paired seam uses.
+
+**内核调用**　[edge-end.cc L92](../../../solid/query/edge-end.cc#L92)
+
+```cpp
+decltype(auto) result = index_->PeriodicRound();
+```
+
+<a id="h120"></a>
+
+### `XOS::TS::Solid::Detail::FaceIndex::RoundSlot`
+
+实现细节 · [face-index.h L120](../../../solid/query/face-index.h#L120)
+
+```cpp
+[[nodiscard]] std::size_t RoundSlot(std::size_t face) const noexcept;
+```
+
+Maps a round face to its role in the analytic split-wall calculations.
+- **参数**　`face` Valid native face number.
+- **返回**　Zero or one for the decks, two or three outside and four or five inside.
+
+**内核调用**　[wall-scanner.cc L204](../../../solid/query/wall-scanner.cc#L204)
+
+```cpp
+decltype(auto) result = index_.RoundSlot(f);
+```
+
+<a id="h133"></a>
+
 ### `XOS::TS::Solid::Detail::FaceIndex::Contour`
 
-实现细节 · [face-index.cc L23](../../../solid/query/face-index.cc#L23) · [face-index.h L111](../../../solid/query/face-index.h#L111)
+实现细节 · [face-index.cc L23](../../../solid/query/face-index.cc#L23) · [face-index.h L133](../../../solid/query/face-index.h#L133)
 
 ```cpp
 [[nodiscard]] const ContourIndex* Contour(std::size_t face) const noexcept;
@@ -200,17 +241,17 @@ Looks up an optional straight-edge contour hierarchy.
 - **参数**　`face` Native face number.
 - **返回**　Borrowed hierarchy or null for a small or curved face.
 
-**内核调用**　[body-query.cc L315](../../../solid/query/body-query.cc#L315)
+**内核调用**　[body-query.cc L317](../../../solid/query/body-query.cc#L317)
 
 ```cpp
 decltype(auto) result = index_->Contour(face);
 ```
 
-<a id="h119"></a>
+<a id="h141"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Walk`
 
-实现细节 · [face-index.h L119](../../../solid/query/face-index.h#L119)
+实现细节 · [face-index.h L141](../../../solid/query/face-index.h#L141)
 
 ```cpp
 template <class Test, class Visit> void Walk(const Test& test, const Visit& visit) const;
@@ -226,11 +267,30 @@ Visits candidates without allocating a traversal stack.
 self.Walk<Test, Visit>(test, visit);
 ```
 
-<a id="h161"></a>
+<a id="h180"></a>
+
+### `XOS::TS::Solid::Detail::FaceIndex::Sweep`
+
+实现细节 · [face-index.h L180](../../../solid/query/face-index.h#L180)
+
+```cpp
+[[nodiscard]] const SweepQuery* Sweep() const noexcept;
+```
+
+Looks up checked trim data for mixed line and arc distance queries.
+- **返回**　Borrowed data for a supported straight sweep or null.
+
+**内核调用**　[ray.cc L477](../../../solid/query/ray.cc#L477)
+
+```cpp
+decltype(auto) result = index_->Sweep();
+```
+
+<a id="h191"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Foot`
 
-实现细节 · [body-query.cc L157](../../../solid/query/body-query.cc#L157) · [face-index.h L161](../../../solid/query/face-index.h#L161)
+实现细节 · [body-query.cc L159](../../../solid/query/body-query.cc#L159) · [face-index.h L191](../../../solid/query/face-index.h#L191)
 
 ```cpp
 [[nodiscard]] glm::dvec3 Foot(std::size_t face,
@@ -244,17 +304,17 @@ Projects onto a supported trimmed face, clamping to the boundary.
 - **参数**　`outlineOnly` Ignore interior loops for an outline projection.
 - **返回**　Closest point on the closed trim.
 
-**内核调用**　[selection.cc L242](../../../solid/query/selection.cc#L242)
+**内核调用**　[selection.cc L256](../../../solid/query/selection.cc#L256)
 
 ```cpp
 decltype(auto) result = index_->Foot(face, p);
 ```
 
-<a id="h183"></a>
+<a id="h218"></a>
 
 ### `XOS::TS::Solid::Detail::FaceIndex::Build`
 
-私有 · [face-index.cc L165](../../../solid/query/face-index.cc#L165) · [face-index.h L183](../../../solid/query/face-index.h#L183)
+私有 · [face-index.cc L166](../../../solid/query/face-index.cc#L166) · [face-index.h L218](../../../solid/query/face-index.h#L218)
 
 ```cpp
 void Build(std::span<FaceBox> leaves);
@@ -263,7 +323,7 @@ void Build(std::span<FaceBox> leaves);
 Partitions a nonempty leaf range along its widest coordinate.
 - **参数**　`leaves` Mutable candidate range during construction.
 
-**内核调用**　[face-index.cc L157](../../../solid/query/face-index.cc#L157)
+**内核调用**　[face-index.cc L158](../../../solid/query/face-index.cc#L158)
 
 ```cpp
 Build(leaves);

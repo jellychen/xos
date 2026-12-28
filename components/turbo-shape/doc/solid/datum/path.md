@@ -48,7 +48,7 @@ Builds an oriented rational arc on the unit knot interval.
 - **参数**　`sweep` Positive radians up to one revolution.
 - **返回**　Quadratic spline or no value for invalid geometry.
 
-**测试调用**　[solid-patch-test.cc L2757](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2757)
+**测试调用**　[solid-patch-test.cc L2777](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2777)
 
 ```cpp
 ArcCurve(origin, z, -1., origin + x, kPi);
@@ -70,7 +70,7 @@ Constructs the oriented arc passing through three distinct points in order.
 - **参数**　`end` Last point.
 - **返回**　Rational arc or no value for a singular configuration.
 
-**测试调用**　[solid-patch-test.cc L2756](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2756)
+**测试调用**　[solid-patch-test.cc L2776](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2776)
 
 ```cpp
 ArcThrough(x, x, y);
@@ -90,7 +90,7 @@ Recognizes circular quadratic pieces by their homogeneous controls.
 - **参数**　`curve` Borrowed spatial spline.
 - **返回**　Oriented circle or no value when the control polygon fails certification.
 
-**测试调用**　[solid-patch-test.cc L2707](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2707)
+**测试调用**　[solid-patch-test.cc L2727](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2727)
 
 ```cpp
 CurveCircle(reverse);
@@ -111,7 +111,7 @@ Finds the circle of a shared edge.
 - **参数**　`edge` Shared edge index.
 - **返回**　Oriented circle or no value for a missing or noncircular edge.
 
-**测试调用**　[solid-patch-test.cc L2796](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2796)
+**测试调用**　[solid-patch-test.cc L2816](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2816)
 
 ```cpp
 EdgeCircle(shell, i);
@@ -132,7 +132,7 @@ Checks a straight edge against every positive-weight control.
 - **参数**　`edge` Shared edge index.
 - **返回**　Oriented supporting line or no value for invalid or curved geometry.
 
-**测试调用**　[solid-patch-test.cc L2795](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2795)
+**测试调用**　[solid-patch-test.cc L2815](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2815)
 
 ```cpp
 EdgeLine(shell, i);
@@ -153,7 +153,7 @@ Validates the whole connected path and selects the incoming piece at a join.
 - **参数**　`fraction` Fraction of total arc length in the closed unit interval.
 - **返回**　Point and unit tangent or no value for a gap, invalid length or undefined direction.
 
-**测试调用**　[solid-patch-test.cc L2789](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2789)
+**测试调用**　[solid-patch-test.cc L2809](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2809)
 
 ```cpp
 PointAlongCurves({}, .5);
@@ -177,7 +177,7 @@ Samples a shared edge by physical length in its stored orientation.
 - **参数**　`fraction` Fraction of length in the closed unit interval.
 - **返回**　Point and unit tangent or no value for invalid or singular geometry.
 
-**测试调用**　[solid-patch-test.cc L2793](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2793)
+**测试调用**　[solid-patch-test.cc L2813](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2813)
 
 ```cpp
 PointAlongEdge(shell, i, .25);

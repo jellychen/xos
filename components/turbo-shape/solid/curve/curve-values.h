@@ -136,14 +136,14 @@ ReduceCurve(const Rows& rows, const Pole* controls, unsigned degree, bool ration
  * @param rational Apply the denominator derivative recurrence for weighted poles.
  * @return Position and derivative rows or failure on singular data.
  */
-template <class Point, class Pole>
+template <class Point, class Polygon>
 std::optional<std::array<Point, 5>> CurveDerivatives(
-    const Basis&             basis,
-    const std::vector<Pole>& poles,
-    double                   t,
-    unsigned                 order,
-    bool                     left,
-    bool                     rational) noexcept {
+    const Basis&   basis,
+    const Polygon& poles,
+    double         t,
+    unsigned       order,
+    bool           left,
+    bool           rational) noexcept {
     if (!order) {
         std::array<Point, 5> result{};
         const auto           point = CurvePoint<Point>(basis, poles, t, left, rational);

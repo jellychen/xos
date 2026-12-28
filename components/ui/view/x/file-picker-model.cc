@@ -290,6 +290,10 @@ void FilePickerModel::Project(
             visible_.push_back(index);
         }
     }
+    Sort(sort, reverse);
+}
+
+void FilePickerModel::Sort(PickerSort sort, bool reverse) {
     std::ranges::sort(visible_, [&](auto lhs, auto rhs) {
         const auto& a = entries_[lhs];
         const auto& b = entries_[rhs];

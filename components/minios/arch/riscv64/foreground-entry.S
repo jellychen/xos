@@ -40,14 +40,8 @@
 MiniOSEnterForeground:
     enter_kernel_frame
     sd zero, 376(sp)
-    mv t0, sp
-    addi t1, sp, 256
-.Lzero:
-    sd zero, 0(t0)
-    addi t0, t0, 8
-    bne t0, t1, .Lzero
-    sd a0, 0(sp)
-    sd a1, 16(sp)
+    mv a1, sp
+    copy_user_frame a1, a0
     j .Lresume
 
 .global MiniOSRiscvSlice

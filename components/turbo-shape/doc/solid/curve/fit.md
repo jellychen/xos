@@ -44,7 +44,7 @@ Checks explicit clamped fit metadata without allocating a spline.
 - **参数**　`limit` Maximum permitted controls, at most 16384.
 - **返回**　True for a bounded continuous polynomial or positive-weight rational spline.
 
-**测试调用**　[solid-patch-test.cc L2850](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2850)
+**测试调用**　[solid-patch-test.cc L2870](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2870)
 
 ```cpp
 CheckControl(3, 1, knots, {}, 2);
@@ -66,7 +66,7 @@ Lifts planar controls to normalized homogeneous spatial poles.
 - **参数**　`weights` Positive matching weights or an empty span.
 - **返回**　Owned controls or no value for invalid weights or coordinates.
 
-**测试调用**　[solid-patch-test.cc L2593](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2593)
+**测试调用**　[solid-patch-test.cc L2613](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2613)
 
 ```cpp
 HomogeneousControls(points, weights);
@@ -109,7 +109,7 @@ Checks exact closure and three distinct samples with regular chords.
 - **参数**　`points` Cyclic sequence including its repeated endpoint.
 - **返回**　True for a usable bounded periodic sequence.
 
-**测试调用**　[solid-patch-test.cc L2825](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2825)
+**测试调用**　[solid-patch-test.cc L2845](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2845)
 
 ```cpp
 CheckPeriodic(points);
@@ -151,7 +151,7 @@ Builds cubic Bezier spans from a shared chord-length solve.
 - **参数**　`periodic` Require repeated endpoints and cyclic second derivatives.
 - **返回**　Four controls per span or no value on failure.
 
-**测试调用**　[solid-patch-test.cc L2828](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2828)
+**测试调用**　[solid-patch-test.cc L2848](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2848)
 
 ```cpp
 FitBeziers(points, true);
@@ -175,7 +175,7 @@ Converts fit points into clamped splines with a per-entity budget.
 - **参数**　`limit` Control budget from four through 16384 per output curve.
 - **返回**　Owned curves in path order or no value for an invalid fit.
 
-**测试调用**　[solid-patch-test.cc L2841](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2841)
+**测试调用**　[solid-patch-test.cc L2861](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2861)
 
 ```cpp
 FitSplines(points);

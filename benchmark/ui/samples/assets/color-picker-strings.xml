@@ -1,16 +1,38 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Strings fallback="en">
   <Locale id="zh-CN" direction="ltr">
+    <String id="ui.alert.ok" value="确定"/>
+    <String id="ui.alert.cancel" value="取消"/>
+    <String id="calendar.month-title" value="{year} 年 {month} 月"/>
+    <String id="calendar.weekday.mon" value="一"/>
+    <String id="calendar.weekday.tue" value="二"/>
+    <String id="calendar.weekday.wed" value="三"/>
+    <String id="calendar.weekday.thu" value="四"/>
+    <String id="calendar.weekday.fri" value="五"/>
+    <String id="calendar.weekday.sat" value="六"/>
+    <String id="calendar.weekday.sun" value="日"/>
+    <String id="calendar.clear" value="清除日期"/>
+    <String id="calendar.placeholder" value="选择日期"/>
+    <String id="calendar.range-placeholder" value="选择日期范围"/>
     <String id="ui.color_picker.title" value="选择颜色"/>
     <String id="ui.color_picker.hue" value="色相"/>
     <String id="ui.color_picker.hue_value" value="{value}°"/>
     <String id="ui.color_picker.opacity" value="不透明度"/>
     <String id="ui.color_picker.opacity_value" value="{value}%"/>
-    <String id="ui.color_picker.presets" value="预设"/>
+    <String id="ui.color_picker.presets" value="预设颜色"/>
     <String id="ui.color_picker.hex_short" value="HEX"/>
     <String id="ui.color_picker.hex" value="十六进制颜色"/>
     <String id="ui.color_picker.hex_hint" value="六位 RGB 或八位 RGBA"/>
-    <String id="ui.color_picker.hex_error" value="请输入有效的六位 RGB 或八位 RGBA"/>
+    <String id="ui.color_picker.hex_error" value="请输入 6 或 8 位十六进制色值"/>
+    <String id="ui.color_picker.red" value="红色通道"/>
+    <String id="ui.color_picker.green" value="绿色通道"/>
+    <String id="ui.color_picker.blue" value="蓝色通道"/>
+    <String id="ui.color_picker.alpha" value="不透明度（0 到 255）"/>
+    <String id="ui.color_picker.reset" value="还原"/>
+    <String id="ui.color_picker.copy" value="复制十六进制色值"/>
+    <String id="ui.color_picker.copied" value="色值已复制"/>
+    <String id="ui.color_picker.copy_error" value="无法复制色值"/>
+    <String id="ui.color_picker.byte_error" value="请输入 0 到 255 之间的整数"/>
     <String id="ui.color_picker.apply" value="应用"/>
     <String id="ui.color_picker.cancel" value="取消"/>
     <String id="editor.ink" value="字色"/>
@@ -18,6 +40,8 @@
     <String id="editor.color_picker_error" value="无法打开颜色选择器"/>
   </Locale>
   <Locale id="en" direction="ltr">
+    <String id="ui.alert.ok" value="OK"/>
+    <String id="ui.alert.cancel" value="Cancel"/>
     <String id="ui.color_picker.title" value="Choose color"/>
     <String id="ui.color_picker.hue" value="Hue"/>
     <String id="ui.color_picker.hue_value" value="{value}°"/>
@@ -27,7 +51,16 @@
     <String id="ui.color_picker.hex_short" value="HEX"/>
     <String id="ui.color_picker.hex" value="Hexadecimal color"/>
     <String id="ui.color_picker.hex_hint" value="Six RGB or eight RGBA hex digits"/>
-    <String id="ui.color_picker.hex_error" value="Enter a valid six-digit RGB or eight-digit RGBA color."/>
+    <String id="ui.color_picker.hex_error" value="Use 6 RGB or 8 RGBA hex digits"/>
+    <String id="ui.color_picker.red" value="Red"/>
+    <String id="ui.color_picker.green" value="Green"/>
+    <String id="ui.color_picker.blue" value="Blue"/>
+    <String id="ui.color_picker.alpha" value="Alpha (0 to 255)"/>
+    <String id="ui.color_picker.reset" value="Reset"/>
+    <String id="ui.color_picker.copy" value="Copy hex color"/>
+    <String id="ui.color_picker.copied" value="Color copied"/>
+    <String id="ui.color_picker.copy_error" value="Could not copy color"/>
+    <String id="ui.color_picker.byte_error" value="Use an integer from 0 to 255"/>
     <String id="ui.color_picker.apply" value="Apply"/>
     <String id="ui.color_picker.cancel" value="Cancel"/>
     <String id="editor.ink" value="Text color"/>
@@ -45,6 +78,15 @@
     <String id="ui.color_picker.hex" value="رمز اللون السداسي العشري"/>
     <String id="ui.color_picker.hex_hint" value="ست خانات لـ RGB أو ثماني خانات لـ RGBA"/>
     <String id="ui.color_picker.hex_error" value="أدخل رمز لون صالحًا من ست أو ثماني خانات."/>
+    <String id="ui.color_picker.red" value="أحمر"/>
+    <String id="ui.color_picker.green" value="أخضر"/>
+    <String id="ui.color_picker.blue" value="أزرق"/>
+    <String id="ui.color_picker.alpha" value="العتامة من 0 إلى 255"/>
+    <String id="ui.color_picker.reset" value="استعادة"/>
+    <String id="ui.color_picker.copy" value="نسخ رمز اللون"/>
+    <String id="ui.color_picker.copied" value="نُسخ اللون"/>
+    <String id="ui.color_picker.copy_error" value="تعذر نسخ اللون"/>
+    <String id="ui.color_picker.byte_error" value="أدخل عددًا صحيحًا بين 0 و255"/>
     <String id="ui.color_picker.apply" value="تطبيق"/>
     <String id="ui.color_picker.cancel" value="إلغاء"/>
     <String id="editor.ink" value="لون النص"/>

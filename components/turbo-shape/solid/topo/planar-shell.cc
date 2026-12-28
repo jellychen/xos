@@ -78,6 +78,9 @@ bool Frame(std::span<const Point> vertices, const PlanarFace& face, PlaneForm& p
  * @brief Projects a ring without accepting missing points, repeated closure or wrong winding.
  * @param vertices Validated world positions.
  * @param ring Oriented vertex indices.
+ * @param original Optional original trim points beginning at the ring.
+ * @param seams Optional retained source UV values.
+ * @param first First use of the ring.
  * @param plane Outward unit support.
  * @param hole Whether clockwise orientation is required.
  * @param tolerance Maximum plane residual.
@@ -85,21 +88,25 @@ bool Frame(std::span<const Point> vertices, const PlanarFace& face, PlaneForm& p
  * @return True for a nondegenerate ring with correct orientation.
  */
 bool Project(
-    std::span<const Point>   vertices,
-    std::span<const Index>   ring,
-    const PlaneForm&         plane,
-    bool                     hole,
-    double                   tolerance,
-    std::vector<glm::dvec2>& uv) {
+    std::span<const Point>     vertices,
+    std::span<const Index>     ring,
+    std::span<const Point>     original,
+    const Detail::PlanarSeams* seams,
+    std::size_t                first,
+    const PlaneForm&           plane,
+    bool                       hole,
+    double                     tolerance,
+    std::vector<glm::dvec2>&   uv) {
     const auto n = glm::cross(plane.du_, plane.dv_);
     uv.reserve(ring.size());
     double area = 0.;
     for (auto v : ring) {
-        const Point delta = vertices[v] - plane.origin_;
+        const Point delta = (original.empty() ? vertices[v] : original[uv.size()]) - plane.origin_;
         if (!(std::abs(glm::dot(delta, n)) <= tolerance)) {
             return false;
         }
-        uv.emplace_back(glm::dot(delta, plane.du_), glm::dot(delta, plane.dv_));
+        const glm::dvec2 projected(glm::dot(delta, plane.du_), glm::dot(delta, plane.dv_));
+        uv.push_back(seams ? seams->Parameter(first + uv.size(), projected) : projected);
         if (uv.size() > 2) {
             const auto a = uv[uv.size() - 2] - uv.front(), b = uv.back() - uv.front();
             area += a.x * b.y - a.y * b.x;
@@ -119,20 +126,43 @@ bool Project(
 BodyStatus AddFace(Detail::BodyData& data, const PlanarFace& face, Edges& edges, double tolerance) {
     auto&  shell = data.shell_;
     Region region;
-    if (!Frame(shell.vertices_, face, region.frame_) ||
-        !Project(shell.vertices_, face.outer_, region.frame_, false, tolerance, region.outer_)) {
+    auto   original = shell.seams_ ? shell.seams_->Corners() : std::span<const Point>{};
+    if (!original.empty()) {
+        original = original.subspan(shell.uses_.size());
+    }
+    if (!Frame(shell.vertices_, face, region.frame_) || !Project(
+                                                            shell.vertices_,
+                                                            face.outer_,
+                                                            original,
+                                                            shell.seams_.get(),
+                                                            shell.uses_.size(),
+                                                            region.frame_,
+                                                            false,
+                                                            tolerance,
+                                                            region.outer_)) {
         return BodyStatus::INVALID_FRAME;
     }
+    if (!original.empty()) {
+        original = original.subspan(face.outer_.size());
+    }
+    auto offset = shell.uses_.size() + face.outer_.size();
     region.holes_.resize(face.holes_.size());
     for (std::size_t i = 0; i < face.holes_.size(); ++i) {
         if (!Project(
                 shell.vertices_,
                 face.holes_[i],
+                original,
+                shell.seams_.get(),
+                offset,
                 region.frame_,
                 true,
                 tolerance,
                 region.holes_[i])) {
             return BodyStatus::INVALID_HOLE;
+        }
+        if (!original.empty()) {
+            original = original.subspan(face.holes_[i].size());
+            offset += face.holes_[i].size();
         }
     }
     Detail::Section section;
@@ -206,6 +236,22 @@ bool Measure(Detail::BodyData& data, double tolerance) noexcept {
  * @return Complete snapshot or a diagnostic without partial geometry.
  */
 Body Body::FromFaces(std::span<const Point> vertices, std::span<const PlanarFace> faces) {
+    return BuildFaces(vertices, faces, {});
+}
+
+/**
+ * @brief Restores paired uses only after verifying their correspondence to the new rings.
+ * @param vertices Shared positions.
+ * @param faces Oriented planar boundaries.
+ * @param order Requested edge numbering and directions, or empty for encounter order.
+ * @param seams Retained spatial trim endpoints and vertex zones, if sewn.
+ * @return A complete checked solid or failure.
+ */
+Body Body::BuildFaces(
+    std::span<const Point>                     vertices,
+    std::span<const PlanarFace>                faces,
+    std::span<const glm::uvec2>                order,
+    std::shared_ptr<const Detail::PlanarSeams> seams) {
     constexpr std::size_t kMaxUses = 1u << 21;
     if (vertices.size() < 4 || faces.size() < 4) {
         return Body(BodyStatus::TOPOLOGY);
@@ -258,6 +304,10 @@ Body Body::FromFaces(std::span<const Point> vertices, std::span<const PlanarFace
     }
     auto  data  = std::make_shared<Detail::BodyData>();
     auto& shell = data->shell_;
+    if (seams && !seams->Corners().empty() && seams->Corners().size() != uses) {
+        return Body(BodyStatus::TOPOLOGY);
+    }
+    shell.seams_ = std::move(seams);
     shell.vertices_.assign(vertices.begin(), vertices.end());
     shell.faces_.reserve(faces.size());
     shell.loops_.reserve(loops);
@@ -275,16 +325,37 @@ Body Body::FromFaces(std::span<const Point> vertices, std::span<const PlanarFace
             return Body(status);
         }
     }
+    if (!order.empty()) {
+        if (order.size() != shell.edges_.size()) {
+            return Body(BodyStatus::TOPOLOGY);
+        }
+        for (Index i = 0; i < order.size(); ++i) {
+            const auto pair = order[i];
+            if (pair.x >= uses || pair.y >= uses || shell.uses_[pair.x].twin_ != pair.y) {
+                return Body(BodyStatus::TOPOLOGY);
+            }
+            shell.edges_[i]           = pair;
+            shell.uses_[pair.x].edge_ = shell.uses_[pair.y].edge_ = i;
+        }
+    }
     if (!shell.IsClosedManifold() || data->triangles_.size() != count) {
         return Body(BodyStatus::TOPOLOGY);
     }
-    if (!Detail::SeparatedShell(vertices, data->triangles_, data->labels_, tolerance)) {
+    if (shell.seams_ && !shell.seams_->Matches(shell)) {
+        return Body(BodyStatus::INVALID_FRAME);
+    }
+    const bool                   displaced = shell.seams_ && !shell.seams_->Corners().empty();
+    const std::span<const Index> labels =
+        displaced ? std::span<const Index>{} : std::span<const Index>(data->labels_);
+    if (!Detail::SeparatedShell(vertices, data->triangles_, labels, tolerance)) {
         return Body(BodyStatus::INTERSECTION);
     }
     if (!Measure(*data, tolerance)) {
         return Body(BodyStatus::TOPOLOGY);
     }
-    Detail::RecognizePrism(*data, faces, tolerance);
+    if (!displaced) {
+        Detail::RecognizePrism(*data, faces, tolerance);
+    }
     return Body(std::move(data));
 }
 

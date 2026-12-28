@@ -116,6 +116,7 @@ bool ElementHost::OpenPopup(
             .owner_           = window_,
             .render_mode_     = renderMode,
             .popup_placement_ = placement,
+            .frame_dark_      = window_->GetAppearance().dark_,
         });
         if (!popupWindow) {
             return false;

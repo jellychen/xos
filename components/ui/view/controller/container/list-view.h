@@ -8,6 +8,7 @@
 
 #include "view/base/element-group.h"
 #include "list-row-heights.h"
+#include "view/model/data-model.h"
 #include "scroll-motion.h"
 
 #include <span>
@@ -16,9 +17,11 @@
 namespace XOS::UI {
 
 class ScrollBar;
+class DragDrop;
 
 namespace Detail {
 class TreeRow;
+struct GridLayout;
 }
 
 /**
@@ -26,7 +29,7 @@ class TreeRow;
  * @details Row binders may update the supplied row's attributes and subtree. Model changes
  *          requested by a row callback are deferred until it returns. The list owns its rows.
  */
-class ListView final : public ElementGroup {
+class ListView : public ElementGroup {
 public:
 
     /**
@@ -105,6 +108,15 @@ public:
      * @return True on successful model assignment.
      */
     bool SetItems(std::size_t count, CreateRow create, BindRow bind);
+
+    /** Bind a stable-ID model. Default rows are labels. Custom rows may use the existing factory pair. */
+    bool SetDataModel(std::shared_ptr<DataModel> data, CreateRow create = {}, BindRow bind = {});
+    [[nodiscard]] std::shared_ptr<DataModel> GetDataModel() const noexcept;
+    bool SetDragDrop(std::shared_ptr<DragDrop> group);
+    void SetMultiSelect(bool enabled) noexcept { multi_select_ = enabled; }
+    [[nodiscard]] bool IsMultiSelect() const noexcept { return multi_select_; }
+    [[nodiscard]] std::optional<std::size_t> RowAt(SkPoint point) const noexcept;
+    [[nodiscard]] std::shared_ptr<Element> GetRealizedRow(std::size_t index) const noexcept;
 
     /**
      * @brief Resize a uniform-height model while retaining and reusing its rows.
@@ -269,10 +281,34 @@ public:
     std::shared_ptr<Element> RemoveChild(const Element& child) override;
 
 private:
-
     friend class ConsoleView;
     friend class TreeView;
+    friend class GridView;
+    std::unique_ptr<Detail::GridLayout> grid_;
     friend class Detail::TreeRow;
+    struct DataBinding;
+    std::shared_ptr<DataBinding> binding_;
+    SkColor row_ink_ = 0xFF20242D;
+    SkColor row_selection_ = 0xFFDFE9FA;
+    SkColor row_hover_ = 0xFFF0F2F6;
+    bool multi_select_ = false;
+    void UnbindData();
+    void ApplyDataChange(const DataModel::Change& change);
+    void RefreshBoundRows();
+    void UpdateRowSelection();
+    bool ResumeBinding(Window::Clock::time_point timestamp);
+    void CancelRowDrag();
+    void StyleBoundRow(Element& row) const;
+    void ActivateItem(std::size_t index);
+    bool HandleRowPointer(const PointerEvent& event);
+    Detail::PaintBorderStyle GetPaintBorder() const noexcept override;
+    bool AcceptsFocus() const noexcept override { return binding_ != nullptr; }
+    bool OnTextInput(const TextInputEvent& event) override;
+    void OnFocusChanged(bool focused) override;
+    void PreviewDrop(std::optional<SkPoint> point);
+    std::size_t InsertionIndex(SkPoint point) const noexcept;
+    bool MoveSelectionTo(std::size_t index, bool forward, bool extend);
+    void RevealIndex(std::size_t index);
 
     /**
      * @brief Replace a uniform model's visible projection without dropping its row pool.
@@ -366,7 +402,7 @@ private:
      * @brief Publish a validated model and reconcile it when callbacks permit.
      * @param model Model to retain, or empty to clear the list.
      */
-    void SetModel(std::shared_ptr<Model> model);
+    void SetModel(std::shared_ptr<Model> model, std::shared_ptr<DataBinding> binding = {});
 
     /**
      * @brief Validate and apply a rolling update to an indexed list.

@@ -46,11 +46,32 @@ if is_plat("wasm") then
     return
 end
 
+-- Generate the optical data only when explicitly requested.
+target("nerion_render_glass_grid")
+    set_kind("binary")
+    set_default(false)
+    add_files("glass-grid.cc")
+    add_cxxflags(is_plat("windows") and "/fp:precise" or "-ffp-contract=off")
+    local glm = get_config("glm_root")
+    if glm and glm ~= "" then
+        add_includedirs(path.join(glm, "include"))
+    else
+        add_packages("glm")
+    end
+target_end()
+
 target("nerion_render_tests")
     set_kind("binary")
     set_default(false)
     add_deps("nerion-render")
-    add_files("render-tests.cc", "operators.cc", "pattern-cases.cc", "node-audit.cc", "reference/packet.cc", "reference/render.cc")
+    add_files("adjustment-tests.cc", "color-tests.cc", "curve-stress.cc", "image-programs.cc")
+    add_files("ao-tests.cc", "ao-depth-tests.cc", "portal-grid.cc", "portal-tests.cc")
+    add_files("raycast-tests.cc", "bevel-tests.cc", "graph-fuzz.cc", "texture-gallery.cc")
+    add_files("fiber-gallery.cc")
+    add_files("render-tests.cc", "operators.cc", "pattern-cases.cc", "node-audit.cc")
+    add_files("reflected-image-tests.cc", "dawn-light-tests.cc", "shared-signal-tests.cc", "volume-tests.cc", "scatter-tests.cc")
+    add_files("sky-tests.cc", "trace-edit-tests.cc", "trace-reuse-tests.cc", "trace-signal-tests.cc")
+    add_files("reference/packet.cc", "reference/render.cc")
     add_defines('NXR_RENDER_WORKER="' .. path.join(os.scriptdir(), "reference/render.py"):gsub("\\", "/") .. '"')
     add_defines('NXR_RENDER_ASSETS="' .. path.join(os.scriptdir(), "../tests/assets"):gsub("\\", "/") .. '"')
     add_tests("nerion-render")
@@ -60,5 +81,5 @@ target("nerion_render_performance")
     set_kind("binary")
     set_default(false)
     add_deps("nerion-render")
-    add_files("performance.cc", "reference/packet.cc")
+    add_files("performance.cc", "image-programs.cc", "reference/packet.cc")
 target_end()

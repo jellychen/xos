@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_LIT_DRAW_H
 
 #include "draw.h"
+#include "inspect-uniforms.h"
 #include "../scene/ibl/rotation.h"
 #include "material-cube-uniforms.h"
 #include "material-data-layout.h"
@@ -85,7 +86,7 @@ struct LitDraw {
     static constexpr unsigned no_fog_bit_ = 1u << 19;
 
     /**
-     * @brief Select the view-space material capture and its optional baked texture.
+     * @brief Select the shared view-space path and the optional Matcap texture.
      */
     static constexpr unsigned matcap_bit_     = 1u << 20;
     static constexpr unsigned matcap_map_bit_ = 1u << 21;
@@ -165,6 +166,7 @@ struct LitDraw {
         const auto* toon     = draw.Material().Toon();
         const auto* normal   = draw.Material().Normal();
         const auto* matcap   = draw.Material().Matcap();
+        const auto* inspect  = draw.Material().Inspect();
         const auto* shadow   = draw.Material().Shadow();
         const auto* depth    = draw.Material().Depth();
         const auto* sprite   = draw.Material().SpriteSettings();
@@ -333,6 +335,16 @@ struct LitDraw {
                 parameters_[5].w += static_cast<float>(toon_bit_) +
                                      (toon->gradient_map_ ? 128.0f : 0.0f);
             }
+        } else if (inspect) {
+            /*
+             * Inspect and Matcap have identical geometry, coverage and output requirements.
+             * The unused reflectance vector selects analytical studio lighting without
+             * another pipeline variant, light buffer or material texture.
+             */
+            parameters_[2]   = InspectUniforms(*inspect, draw.Material().Transparent());
+            maps_[4]         = &inspect->alpha_map_;
+            parameters_[5].w = static_cast<float>(
+                matcap_bit_ | (inspect->flat_shaded_ ? flat_normal_bit_ : 0u));
         } else if (matcap) {
             // The property unit can sample a baked sphere after the normal is evaluated.
             maps_[1] = &matcap->matcap_;
@@ -442,8 +454,10 @@ struct LitDraw {
             parameters_[first + 1] = rows[1];
         };
         set(TextureUvSlot::BASE, Map(0));
-        if (!matcap) {
-            // Matcap samples view-space coordinates and does not need a geometry UV transform.
+        if (!matcap && !inspect) {
+            /*
+             * View-space shading has no UV transform for its property slot.
+             */
             set(TextureUvSlot::PROPERTY, Map(1));
         }
         set(TextureUvSlot::SURFACE, Map(2));

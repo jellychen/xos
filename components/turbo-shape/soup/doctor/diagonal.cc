@@ -247,6 +247,9 @@ bool Search(PolygonMap& map, Geometry& geometry, Attempts& attempts) {
  * @return Number of accepted flips, or zero if the original representation was retained.
  */
 size_t RepairDiagonals(PolygonMap& map, Geometry& geometry, const Options& options) {
+    if (geometry.pairs_.empty()) {
+        return 0;
+    }
     Attempts attempts{options};
     return Search(map, geometry, attempts) ? attempts.accepted_ : 0;
 }

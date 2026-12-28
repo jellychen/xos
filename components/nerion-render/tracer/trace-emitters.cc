@@ -12,6 +12,54 @@
 
 namespace XOS::Nerion::Detail {
 
+namespace {
+
+/**
+ * @brief Detect a single axis-aligned sheet with no off-plane scattering events.
+ * @param scene Prepared world triangles including all potential receivers.
+ * @param stop Cancellation token borrowed during distribution construction.
+ * @return True if the distribution can be omitted or construction was cancelled.
+ * @pre At least one triangle has positive emission and area.
+ */
+[[nodiscard]] bool SkipPlanarEmitters(
+    const TraceScene&     scene,
+    const TraceStopToken& stop) noexcept {
+    /*
+     * Equal coordinates are an exact certificate of zero projected area.
+     * Leave even a one-ULP gap intact. Most meshes rule out all three axes
+     * within the first few vertices, before any material lookups.
+     */
+    const auto& origin = scene.primitives_.front().positions_.front();
+    bool        flatX = true, flatY = true, flatZ = true;
+    for (std::size_t index = 0; index < scene.primitives_.size(); ++index) {
+        if ((index & 1023u) == 0 && stop.stop_requested()) {
+            return true;
+        }
+        for (const auto& point : scene.primitives_[index].positions_) {
+            flatX = flatX && point.x == origin.x;
+            flatY = flatY && point.y == origin.y;
+            flatZ = flatZ && point.z == origin.z;
+        }
+        if (!flatX && !flatY && !flatZ) {
+            return false;
+        }
+    }
+
+    /*
+     * A boundary can start a medium with receivers away from the sheet.
+     * Keep its lighting strategy even when the volume itself emits no light.
+     */
+    for (const auto& draw : scene.draws_) {
+        const auto* surface = draw.Material().Standard();
+        if (surface && surface->has_volume_) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}
+
 /**
  * @brief Accumulate emitter selection weights based on area and authored emissive power.
  * @param scene Geometry and material snapshots shared by all trace adapters.
@@ -42,6 +90,13 @@ TraceEmitters::TraceEmitters(const TraceScene& scene, TraceStopToken stop) {
         const auto weight = double(area) * luminance * settings->emissive_intensity_;
         const auto next   = total + weight;
         if (next > total && std::isfinite(next)) {
+            /*
+             * Run the geometric test only once, on the first eligible light.
+             * Camera and continuation hits still evaluate material emission.
+             */
+            if (entries_.empty() && SkipPlanarEmitters(scene, stop)) {
+                return;
+            }
             entries_.push_back({static_cast<std::uint32_t>(index), area, next});
             total = next;
         }

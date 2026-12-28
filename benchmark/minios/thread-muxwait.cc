@@ -67,18 +67,25 @@ void Interrupt(bool sets) noexcept {
     if (sets) {
         fd_set readers{};
         FD_SET(g_ends[0], &readers);
-        if (pselect(g_ends[0] + 1, &readers, nullptr, nullptr, &timeout, &empty) != -1 ||
-            errno != EINTR || !FD_ISSET(g_ends[0], &readers)) {
+        const int result = pselect(g_ends[0] + 1, &readers, nullptr, nullptr, &timeout, &empty);
+        if (result == 0) {
             _exit(63);
+        }
+        if (result != -1 || errno != EINTR || !FD_ISSET(g_ends[0], &readers)) {
+            _exit(235);
         }
     } else
 #else
     static_cast<void>(sets);
 #endif
     {
-        pollfd entry{g_ends[0], POLLIN, 73};
-        if (ppoll(&entry, 1, &timeout, &empty) != -1 || errno != EINTR || entry.revents != 73) {
+        pollfd    entry{g_ends[0], POLLIN, 73};
+        const int result = ppoll(&entry, 1, &timeout, &empty);
+        if (result == 0) {
             _exit(64);
+        }
+        if (result != -1 || errno != EINTR || entry.revents != 73) {
+            _exit(236);
         }
     }
     if (timeout.tv_nsec != 50000000 || !Blocked() || g_delivered != SIGUSR1 ||

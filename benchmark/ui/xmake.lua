@@ -30,7 +30,7 @@ target("ui_update_tests")
     set_default(false)
     set_languages("cxx20")
     add_deps("ui")
-    add_files("tests/updates.cc", "tests/render-parity.cc")
+    add_files("tests/updates.cc", "tests/model-tests.cc", "tests/table-tests.cc", "tests/tree-table-tests.cc", "tests/grid-tests.cc", "tests/command-bar-tests.cc", "tests/render-parity.cc")
     add_tests("updates")
 target_end()
 
@@ -166,7 +166,7 @@ if all_views then
         set_default(false)
         add_deps("ui")
         add_files("tests/component-costs.cc", "samples/gallery/catalog.cc",
-            "samples/gallery/chart-specimens.cc", "samples/gallery/gallery.cc")
+            "samples/gallery/chart-specimens.cc", "samples/gallery/table-specimen.cc", "samples/gallery/command-specimen.cc", "samples/gallery/grid-specimen.cc", "samples/gallery/gallery.cc")
         add_defines('NXR_UI_GALLERY_DIRECTORY="' ..
             path.join(os.scriptdir(), "samples", "gallery"):gsub("\\", "/") .. '"')
     target_end()
@@ -186,7 +186,7 @@ if all_views then
         add_installfiles("samples/gallery/(markdown-theme-pack/*.xml)",
             {prefixdir = "share/nxr-ui/gallery"})
         add_installfiles("samples/assets/(mark.svg)", "samples/assets/(pulse.json)",
-            "samples/assets/(gif-demo.gif)",
+            "samples/assets/(gif-demo.gif)", "samples/assets/(color-picker-strings.xml)",
             {prefixdir = "share/nxr-ui/assets"})
         add_installfiles("samples/chat/assets/(coast.jpg)", {prefixdir = "share/nxr-ui/chat/assets"})
         add_tests("gallery", {runargs = {"--check"}})

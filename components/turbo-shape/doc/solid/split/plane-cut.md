@@ -50,10 +50,10 @@ Classifies vertices and intersects selected edges just once.
 - **参数**　`selected` Mask indexed by face, empty to select all.
 - **返回**　True for a resolvable plane with vertices strictly on both sides.
 
-**内核调用**　[sheet.cc L80](../../../solid/split/sheet.cc#L80)
+**内核调用**　[sheet-imprint.cc L321](../../../solid/held/sheet-imprint.cc#L321)
 
 ```cpp
-decltype(auto) result = cut.Prepare(boundary, tool);
+decltype(auto) result = cut.Prepare(target, other);
 ```
 
 <a id="h60"></a>
@@ -121,10 +121,10 @@ Clips one straddling face, including any interior loops.
 - **参数**　`front` Positive-side output, may alias back.
 - **返回**　True for two resolvable sets of oriented rings.
 
-**内核调用**　[sheet.cc L97](../../../solid/split/sheet.cc#L97)
+**内核调用**　[sheet-imprint.cc L337](../../../solid/held/sheet-imprint.cc#L337)
 
 ```cpp
-decltype(auto) result = cut.Clip(boundary, boundary.uses_, plane, contours, back, front);
+decltype(auto) result = cut.Clip(target, target.uses_, plane, contours, back, front);
 ```
 
 <a id="h97"></a>

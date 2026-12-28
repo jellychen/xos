@@ -83,6 +83,7 @@ CurveWeights(const Basis& basis, std::size_t span, double t, std::span<double> r
 
 /**
  * @brief Retains only the final levels needed for the first two derivative rows.
+ * @tparam Degree Runtime degree or integral constant for short scalar profiles.
  * @param knots Clamped or general knot vector.
  * @param degree Polynomial degree.
  * @param span Knot interval containing the parameter.
@@ -90,13 +91,17 @@ CurveWeights(const Basis& basis, std::size_t span, double t, std::span<double> r
  * @param rows Basis values and derivatives, scaled by falling factorials.
  * @return False if the curve path encounters an unresolved span.
  */
-template <bool CurveOrder, bool Second>
+template <bool CurveOrder, bool Second, typename Degree>
 bool FillKnotRows(
     std::span<const double>                knots,
-    int                                    degree,
+    Degree                                 degree,
     std::size_t                            span,
     double                                 t,
     std::array<std::array<double, 17>, 3>& rows) noexcept {
+#if defined(__clang__)
+    // Keep inline and coalesced instantiations in SMLib multiply/add order.
+#pragma clang fp contract(off)
+#endif
     std::array<std::array<double, 17>, 2> widths;
     rows[0][0] = 1.;
     for (int j = 1; j <= degree; ++j) {

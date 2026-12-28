@@ -1,0 +1,21 @@
+{
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "format": "SCBREP05",
+  "per_direction": 128,
+  "reference_sha256": "5339c8f0b0bc7a583a635446616050e0f0f9989c649e3cdf07050ed2467a00f7",
+  "local_sha256": {
+    "serial": "bfedc8f720f10c51561e60c5d7a4c6b78f481e0fd230f23453ce2fe540dac6dd",
+    "tbb": "bfedc8f720f10c51561e60c5d7a4c6b78f481e0fd230f23453ce2fe540dac6dd",
+    "sanitized": "bfedc8f720f10c51561e60c5d7a4c6b78f481e0fd230f23453ce2fe540dac6dd"
+  },
+  "byte_stable_roundtrip_each_direction": true,
+  "local_truncations_per_build": 11487,
+  "local_single_bit_mutations_per_build": 11487,
+  "native_rejections_per_case": [
+    "version",
+    "truncated",
+    "trailing"
+  ],
+  "stricter_local_rejection": "vertex shifted off its edge",
+  "scope": "closed planar shell with straight edges and linear trims"
+}

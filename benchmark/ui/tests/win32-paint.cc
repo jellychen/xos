@@ -37,6 +37,8 @@ static bool CheckCornerCoverage() {
     SkPixmap pixels;
     for (float scale : {1.f, 1.25f, 1.5f, 1.75f, 2.f, 2.5f}) {
         surface->getCanvas()->clear(SK_ColorWHITE);
+        const auto outline = SkRRect::MakeRectXY(SkRect::MakeWH(96, 96), 12.f * scale, 12.f * scale);
+        Detail::PaintFrameEdge(*surface->getCanvas(), outline, scale, 1.f, true);
         auto coverage = Detail::Win32Frame::Coverage(12.f * scale);
         if (!coverage) return false;
         Detail::Win32Frame::Mask(*surface, *coverage);
@@ -48,6 +50,8 @@ static bool CheckCornerCoverage() {
                     const auto color = pixels.getColor(corner & 1 ? 95 - x : x, corner & 2 ? 95 - y : y);
                     const auto alpha = SkColorGetA(color);
                     if (!x && !y && alpha) return false;
+                    if (alpha >= 128 && (SkColorGetR(color) < 208 || SkColorGetG(color) < 208 ||
+                                         SkColorGetB(color) < 208)) return false;
                     if (alpha > 0 && alpha < 255) ++partial;
                 }
             }
@@ -652,7 +656,8 @@ bool CheckWindowPaint(Application& app, bool layered, RenderMode mode) {
         RECT client{};
         paintValid &=
             GetClientRect(native, &client) && submitted.pixel_width_ == client.right &&
-            submitted.pixel_height_ == client.bottom &&
+            submitted.pixel_height_ == client.bottom && submitted.scale_ == GetDpiForWindow(native) / 96.f &&
+            submitted.MatchesFrame(window->GetMetrics()) &&
             observer.painting_ && frame.gpu_readback_ == Window::Clock::duration::zero() &&
             (allowRecovery || lastMode == mode) && (!layeredGpu || gpuTiles) &&
             std::abs(bounds.width() * frame.metrics_.scale_ * 2 - frame.metrics_.pixel_width_) <=

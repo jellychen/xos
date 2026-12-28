@@ -70,6 +70,43 @@ auto Denominator(
 }
 
 /**
+ * @brief Accumulates unweighted tensor products in native U-major order.
+ * @param poles Active support with unit weights.
+ * @param width Active U count.
+ * @param height Active V count.
+ * @param u U basis derivatives.
+ * @param v V basis derivatives.
+ * @return A Cartesian jet or no value on overflow.
+ */
+template <bool Second>
+std::optional<SurfaceJet> PolynomialJet(
+    const glm::dvec4*  poles,
+    unsigned           width,
+    unsigned           height,
+    const Derivatives& u,
+    const Derivatives& v) noexcept {
+    SurfaceJet jet;
+    for (unsigned i = 0; i < width; ++i) {
+        for (unsigned j = 0; j < height; ++j) {
+            const glm::dvec3 p(poles[i * height + j]);
+            jet.point_ += (u[0][i] * v[0][j]) * p;
+            jet.du_ += (u[1][i] * v[0][j]) * p;
+            jet.dv_ += (u[0][i] * v[1][j]) * p;
+            if constexpr (Second) {
+                jet.duu_ += (u[2][i] * v[0][j]) * p;
+                jet.duv_ += (u[1][i] * v[1][j]) * p;
+                jet.dvv_ += (u[0][i] * v[2][j]) * p;
+            }
+        }
+    }
+    if (!Finite(jet.point_) || !Finite(jet.du_) || !Finite(jet.dv_) ||
+        (Second && (!Finite(jet.duu_) || !Finite(jet.duv_) || !Finite(jet.dvv_)))) {
+        return {};
+    }
+    return jet;
+}
+
+/**
  * @brief Forms one rational basis jet at a time and immediately accumulates its Cartesian pole.
  * @param poles Active support ordered by U then V.
  * @param width Active U count.
@@ -123,7 +160,19 @@ std::optional<SurfaceJet> Reduce(
 }
 
 /**
- * @brief Accumulates fourth-order rational derivatives in the original pole order.
+ * @brief Validates polynomial form once without inferring it from a local control block.
+ * @param tensor Immutable source control net.
+ * @param form Original representation of the surface.
+ */
+TensorEvaluator::TensorEvaluator(const Tensor& tensor, Form form) noexcept
+    : tensor_(tensor),
+      polynomial_(
+          form == Form::Polynomial &&
+          std::ranges::all_of(tensor.controls_, [](const auto& p) { return p.w == 1.; })) {
+}
+
+/**
+ * @brief Accumulates fourth-order derivatives in the original pole order.
  * @param uv Native coordinates.
  * @param result Zero-initialized triangular output table.
  * @return True when all fifteen vectors are finite.
@@ -138,8 +187,24 @@ bool TensorEvaluator::Partials(glm::dvec2 uv, SurfacePartials& result) noexcept 
     Load(a.Span(uv.x), b.Span(uv.y));
     const auto     u = FourthRows(a, u_span_, uv.x), v = FourthRows(b, v_span_, uv.y);
     const unsigned width = a.Degree() + 1, height = b.Degree() + 1;
-    const auto     d       = Denominator<4>(poles_.data(), width, height, u, v);
-    const double   inverse = 1. / d[0][0];
+    if (polynomial_) {
+        for (unsigned k = 0; k <= 4; ++k) {
+            for (unsigned l = 0; l <= 4 - k; ++l) {
+                auto& value = result[k][l];
+                for (unsigned x = 0; x < width; ++x) {
+                    for (unsigned y = 0; y < height; ++y) {
+                        value += (u[k][x] * v[l][y]) * glm::dvec3(poles_[x * height + y]);
+                    }
+                }
+                if (!Finite(value)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    const auto   d       = Denominator<4>(poles_.data(), width, height, u, v);
+    const double inverse = 1. / d[0][0];
     if (!std::isfinite(inverse) || inverse == 0.) {
         return false;
     }
@@ -213,6 +278,45 @@ std::optional<SurfaceJet> TensorEvaluator::Evaluate(double u, double v, bool sec
     return Extrapolate(u, v, second);
 }
 
+std::optional<SurfaceJet>
+TensorEvaluator::Column(std::size_t span, const Derivatives& rows, double v) noexcept {
+    const auto& [a, b] = tensor_.basis_;
+    if (!std::isfinite(v) || span < a.Degree() || span >= a.Count()) {
+        return {};
+    }
+    v             = std::clamp(v, b.Range().x, b.Range().y);
+    const auto vs = b.Count() == b.Degree() + 1 ? b.Degree() : b.Span(v);
+    if (span != u_span_ || vs != v_span_) {
+        Load(span, vs);
+    }
+
+    /*
+     * Quarter cylinders have one linear generator. Keeping both loop bounds
+     * constant allows the six poles to remain in registers without regrouping
+     * the rational denominator or any of the three Cartesian sums.
+     */
+    Derivatives column;
+    if (polynomial_) {
+        FillShortRows<false, false>(b, vs, v, column);
+        return PolynomialJet<false>(poles_.data(), a.Degree() + 1, b.Degree() + 1, rows, column);
+    }
+    if (a.Degree() == 2 && b.Degree() == 1) {
+        FillKnotRows<false, false>(b.Knots(), 1, vs, v, column);
+        return Reduce<false>(poles_.data(), 3, 2, rows, column);
+    }
+    // Setback and curvature blends reuse these square stencils at every quadrature node.
+    if (a.Degree() == 4 && b.Degree() == 4) {
+        FillKnotRows<false, false>(b.Knots(), 4, vs, v, column);
+        return Reduce<false>(poles_.data(), 5, 5, rows, column);
+    }
+    if (a.Degree() == 5 && b.Degree() == 5) {
+        FillKnotRows<false, false>(b.Knots(), 5, vs, v, column);
+        return Reduce<false>(poles_.data(), 6, 6, rows, column);
+    }
+    FillShortRows<false, false>(b, vs, v, column);
+    return Reduce<false>(poles_.data(), a.Degree() + 1, b.Degree() + 1, rows, column);
+}
+
 /**
  * @brief Evaluates only the point and derivatives along an isoparametric curve.
  * @param axis Fixed coordinate, zero for U or one for V.
@@ -234,7 +338,7 @@ std::optional<std::array<glm::dvec3, 3>> TensorEvaluator::IsoJet(int axis, glm::
      * At a clamped end only one column contributes, provided the end span
      * survives the knot search and its basis value rounds to exactly one.
      */
-    if ((!start && uv[axis] != range.y) || !fixed.IsClamped() || width < 1.e-12 ||
+    if (polynomial_ || (!start && uv[axis] != range.y) || !fixed.IsClamped() || width < 1.e-12 ||
         width * (1. / width) != 1. ||
         fixed.Span(uv[axis]) != (start ? fixed.Degree() : fixed.Count() - 1)) {
         const auto jet = Evaluate(uv.x, uv.y, true);
@@ -286,29 +390,31 @@ std::optional<std::array<glm::dvec3, 3>> TensorEvaluator::IsoJet(int axis, glm::
  * @param u First parameter, including roundoff beyond the outer knots.
  * @param v Second parameter.
  * @param second Include the second derivatives.
+ * @param lower Per-axis lower limits at interior knots.
  * @return Tensor jet or no value on failure.
  */
-std::optional<SurfaceJet> TensorEvaluator::Extrapolate(double u, double v, bool second) noexcept {
+std::optional<SurfaceJet>
+TensorEvaluator::Extrapolate(double u, double v, bool second, glm::bvec2 lower) noexcept {
     const auto& [a, b] = tensor_.basis_;
     if (!std::isfinite(u) || !std::isfinite(v)) {
         return {};
     }
-    if (last_ && last_u_ == u && last_v_ == v && second_ == second) {
+    if (last_ && last_u_ == u && last_v_ == v && second_ == second && last_lower_ == lower) {
         return last_;
     }
-    const auto span = [](const Basis& space, std::size_t previous, double t) {
+    const auto span = [](const Basis& space, std::size_t previous, double t, bool left) {
         const auto knots = space.Knots();
         /*
          * At the domain start the native search can skip a tiny span
          * even when the preceding query was inside that span.
          */
-        if (previous && t > knots[space.Degree()] && knots[previous] <= t &&
-            t < knots[previous + 1]) {
+        if (previous && t > knots[space.Degree()] &&
+            (knots[previous] < t || (!left && knots[previous] == t)) && t < knots[previous + 1]) {
             return previous;
         }
-        return space.Span(t);
+        return space.Span(t, left);
     };
-    const auto us = span(a, u_span_, u), vs = span(b, v_span_, v);
+    const auto us = span(a, u_span_, u, lower.x), vs = span(b, v_span_, v, lower.y);
     if (us != u_span_ || vs != v_span_) {
         Load(us, vs);
     }
@@ -316,12 +422,16 @@ std::optional<SurfaceJet> TensorEvaluator::Extrapolate(double u, double v, bool 
         Derivatives du, dv;
         FillShortRows<false, Second>(a, us, u, du);
         FillShortRows<false, Second>(b, vs, v, dv);
+        if (polynomial_) {
+            return PolynomialJet<Second>(poles_.data(), a.Degree() + 1, b.Degree() + 1, du, dv);
+        }
         return Reduce<Second>(poles_.data(), a.Degree() + 1, b.Degree() + 1, du, dv);
     };
-    last_u_ = u;
-    last_v_ = v;
-    second_ = second;
-    last_   = second ? evaluate.template operator()<true>() : evaluate.template operator()<false>();
+    last_lower_ = lower;
+    last_u_     = u;
+    last_v_     = v;
+    second_     = second;
+    last_ = second ? evaluate.template operator()<true>() : evaluate.template operator()<false>();
     return last_;
 }
 
@@ -371,8 +481,12 @@ bool TensorEvaluator::Grid(
                     if (u_span_ != spans[j] || v_span_ != vs) {
                         Load(spans[j], vs);
                     }
-                    const auto sample = Reduce<Second>(
-                        poles_.data(), a.Degree() + 1, b.Degree() + 1, columns[j], row);
+                    const auto sample =
+                        polynomial_
+                            ? PolynomialJet<Second>(
+                                  poles_.data(), a.Degree() + 1, b.Degree() + 1, columns[j], row)
+                            : Reduce<Second>(
+                                  poles_.data(), a.Degree() + 1, b.Degree() + 1, columns[j], row);
                     if (!sample) {
                         return false;
                     }

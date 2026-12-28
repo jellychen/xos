@@ -561,6 +561,12 @@ public:
     [[nodiscard]] bool Transmissive() const noexcept;
 
     /**
+     * @brief Inspect the fixed topology without scanning the material's closure list.
+     * @return True for a standalone Ray Portal BSDF or a mixture containing one.
+     */
+    [[nodiscard]] bool HasRayPortal() const noexcept;
+
+    /**
      * @brief Resolve the public opacity to the range supported by fixed-function blending.
      * @return The clamped opacity. A NaN uses the default opacity of one.
      */

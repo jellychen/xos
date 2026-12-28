@@ -6,6 +6,8 @@
 
 #include "step-space.h"
 
+#include "solid/runtime/work-scope.h"
+
 #include <unordered_map>
 #include <unordered_set>
 
@@ -355,10 +357,15 @@ bool Build(const Spline& record, const auto& resolve, std::size_t& budget, Geome
  * @param surface Select a tensor instead of a curve.
  * @param budget Remaining control point allocation across the file.
  * @param result Private geometry accumulator.
+ * @param parameter Require a two-dimensional parameter curve.
  * @return True only when the complete record and all referenced controls resolve.
  */
-bool StepSpace::SplineEntity(unsigned id, bool surface, std::size_t& budget, Geometry& result)
-    const {
+bool StepSpace::SplineEntity(
+    unsigned     id,
+    bool         surface,
+    std::size_t& budget,
+    Geometry&    result,
+    bool         parameter) const {
     const auto row = model_.Get(id);
     Spline     entry;
     if (row.type_.empty()) {
@@ -372,8 +379,16 @@ bool StepSpace::SplineEntity(unsigned id, bool surface, std::size_t& budget, Geo
         entry.main_    = row.fields_;
         entry.surface_ = surface;
     }
-    return Build(
-        entry, [this](unsigned key, glm::dvec3& p) { return Point(key, p); }, budget, result);
+    const auto resolve = [&](unsigned key, glm::dvec3& p) {
+        if (!parameter) {
+            return Point(key, p);
+        }
+        auto row = model_.Args(key, "CARTESIAN_POINT");
+        p.z      = 0.;
+        return row.Label() && row.Take("(") && Number(row.Next(), p.x) && row.Take(",") &&
+               Number(row.Next(), p.y) && row.Take(")") && row.Done();
+    };
+    return !(surface && parameter) && Build(entry, resolve, budget, result);
 }
 
 /**
@@ -383,11 +398,18 @@ bool StepSpace::SplineEntity(unsigned id, bool surface, std::size_t& budget, Geo
  * @return Whole-document status.
  */
 ReadStatus ReadStep(std::string_view bytes, Geometry& result) {
+    if (!WorkScope::Report("reading", 0, bytes.size())) {
+        return ReadStatus::CANCELLED;
+    }
     if (bytes.find("MANIFOLD_SOLID_BREP") != bytes.npos ||
         bytes.find("FACETED_BREP") != bytes.npos ||
         bytes.find("SHELL_BASED_SURFACE_MODEL") != bytes.npos) {
-        StepCursor probe(bytes);
+        StepCursor  probe(bytes);
+        std::size_t scanned = 0;
         while (!probe.Done()) {
+            if (++scanned % 4096 == 0 && WorkScope::Cancelled()) {
+                return ReadStatus::CANCELLED;
+            }
             const auto token = probe.Next();
             if (token.empty()) {
                 return ReadStatus::INVALID;
@@ -417,6 +439,10 @@ ReadStatus ReadStep(std::string_view bytes, Geometry& result) {
     std::unordered_set<unsigned>                ids;
     std::vector<std::variant<Spline, Analytic>> records;
     while (!input.Take("ENDSEC")) {
+        if (ids.size() % 256 == 0 &&
+            !WorkScope::Report("reading", bytes.size() - input.Remaining(), bytes.size())) {
+            return ReadStatus::CANCELLED;
+        }
         if (ids.size() >= kMaxRecords) {
             return ReadStatus::LIMIT;
         }
@@ -483,8 +509,14 @@ ReadStatus ReadStep(std::string_view bytes, Geometry& result) {
         point = it->second;
         return true;
     };
-    std::size_t budget = kMaxControls;
+    if (!WorkScope::Report("reading", bytes.size(), bytes.size())) {
+        return ReadStatus::CANCELLED;
+    }
+    std::size_t budget = kMaxControls, converted = 0;
     for (const auto& record : records) {
+        if (!WorkScope::Report("converting", converted++, records.size())) {
+            return ReadStatus::CANCELLED;
+        }
         if (const auto* shape = std::get_if<Analytic>(&record)) {
             auto surface = Axial(*shape, points, directions, placements);
             if (!surface) {
@@ -494,6 +526,9 @@ ReadStatus ReadStep(std::string_view bytes, Geometry& result) {
         } else if (!Build(std::get<Spline>(record), resolve, budget, result)) {
             return ReadStatus::INVALID;
         }
+    }
+    if (!WorkScope::Report("converting", converted, records.size()) || WorkScope::Cancelled()) {
+        return ReadStatus::CANCELLED;
     }
     return ReadStatus::SUCCESS;
 }

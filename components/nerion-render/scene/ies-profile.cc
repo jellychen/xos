@@ -357,6 +357,23 @@ std::shared_ptr<const IesProfile> IesProfile::Parse(std::string text) {
 }
 
 /**
+ * @brief Resolve the two external taps without duplicating the sector and pole rules.
+ * @param polar Select the vertical axis.
+ * @return Original intensity offsets padded for contiguous four-sample stencils.
+ */
+std::vector<std::size_t> IesProfile::PaddedOffsets(bool polar) const {
+    const auto&              axis = polar ? polar_ : azimuth_;
+    std::vector<std::size_t> offsets;
+    offsets.reserve(axis.size() + 2);
+    offsets.push_back(Locate(axis, axis.front().first, polar).offsets_.front());
+    for (const auto& knot : axis) {
+        offsets.push_back(knot.second);
+    }
+    offsets.push_back(Locate(axis, axis.back().first, polar).offsets_.back());
+    return offsets;
+}
+
+/**
  * @brief Reconstruct directional intensity in the photometric frame.
  * @param direction Non-unit local direction.
  * @return Nonnegative radiometric strength, zero for invalid or unmeasured directions.

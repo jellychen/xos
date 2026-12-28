@@ -7,6 +7,7 @@
 #ifndef TS_SOLID_CURVE_PROJECTED_SPLINE_H
 #define TS_SOLID_CURVE_PROJECTED_SPLINE_H
 
+#include "circular-arc.h"
 #include "linear-image.h"
 #include "projected-conic.h"
 #include "projected-ellipse.h"
@@ -28,18 +29,18 @@ struct ProjectedSpline {
     /**
      * @brief Requested degree, potentially larger than the available uniform degree.
      */
-    unsigned degree_;
+    unsigned degree_ = 0;
     /**
      * @brief True if the source had implicit clamped uniform knots.
      */
-    bool implicit_;
+    bool implicit_ = false;
 };
 
 /**
  * @brief Complete planar image classified by its exact geometric representation.
  */
-using SketchProjection =
-    std::variant<glm::dvec2, PlanarLine, ProjectedSpline, ProjectedConic, ProjectedEllipse>;
+using SketchProjection = std::
+    variant<glm::dvec2, PlanarLine, ProjectedSpline, ProjectedConic, ProjectedEllipse, CircularArc>;
 }
 
 #endif

@@ -32,7 +32,7 @@ Plane frame with independent UV scale and a world-space conditioning box.
 
 ### `XOS::TS::Solid::PlanarChart::Properties`
 
-头文件接口 · [face-centroid.cc L268](../../../solid/query/face-centroid.cc#L268) · [planar-chart.h L43](../../../solid/query/planar-chart.h#L43)
+头文件接口 · [face-centroid.cc L193](../../../solid/query/face-centroid.cc#L193) · [planar-chart.h L43](../../../solid/query/planar-chart.h#L43)
 
 ```cpp
 [[nodiscard]] std::optional<std::pair<double, glm::dvec3>> Properties(std::span<const UVSpline> trims) const;

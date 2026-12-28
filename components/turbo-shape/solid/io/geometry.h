@@ -113,13 +113,17 @@ enum class ReadStatus {
     /**
      * @brief All supported data was decoded successfully.
      */
-    SUCCESS
+    SUCCESS,
+    /**
+     * @brief A cooperative stop discarded the entire pending document.
+     */
+    CANCELLED
 };
 
 /**
  * @brief Independent geometry, closed solids and open circular sheets.
- * @details STEP bodies and sheets use millimeters. Independent curves and surfaces retain source
- * units.
+ * @details STEP products use millimeters for bodies, sheets and independent geometric sets.
+ * Geometry-only files without a product context retain source units.
  */
 struct Geometry {
     /**
@@ -208,6 +212,7 @@ TessellateGeometry(const Body& body, double tolerance = 0.01, bool includeUV = f
 
 /**
  * @brief Decodes geometry synchronously, with no retained pointers into the input.
+ * @details STEP observes the current WorkScope while reading and converting.
  * @param bytes Input bytes, up to 64 MiB.
  * @param format Optional encoding override.
  * @return Owned geometry or a diagnostic with empty arrays.

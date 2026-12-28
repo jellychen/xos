@@ -12,6 +12,7 @@
 #include "element-draw-timing.h"
 #include "element.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -22,6 +23,8 @@ namespace XOS::UI {
 
 class Application;
 class ThemeSession;
+class Bindings;
+class DragDrop;
 class WebView;
 struct WindowOptions;
 
@@ -145,6 +148,13 @@ public:
     void OnPointer(PointerEvent event) override;
 
     /**
+     * @brief Check the frontmost target before starting an auxiliary drag.
+     * @param position Logical client point.
+     * @return True when no other gesture or popup owns the pointer.
+     */
+    [[nodiscard]] bool CanStartAuxiliaryDrag(SkPoint position) const override;
+
+    /**
      * @brief Check whether an enabled component opted in at the frontmost hit.
      * @param position Logical window point.
      * @return True when there is an eligible target or ancestor.
@@ -189,6 +199,15 @@ public:
      * @param handler Optional callback. Return true to consume the key before text translation.
      */
     void SetShortcutHandler(std::function<bool(const KeyEvent&)> handler);
+
+    /** Commands run only after focused keys and the application shortcut hook decline. */
+    void SetBindings(std::shared_ptr<Bindings> bindings) { bindings_ = std::move(bindings); }
+
+    /**
+     * @brief Cancel a held shortcut when key-up will go to another window.
+     * @param handler Optional focus-loss callback.
+     */
+    void SetShortcutCancelHandler(std::function<void()> handler);
 
     /**
      * @brief Check for scene content that observes native keyboard focus.
@@ -323,6 +342,10 @@ public:
     bool PerformAccessibilityRowAction(
         Element& list, AccessibilityRowId row, AccessibilityAction action) override;
 
+    /** Apply to subsequent tooltip activations. Zero shows on the next paint. */
+    void SetTooltipDelay(std::chrono::milliseconds delay) noexcept;
+    [[nodiscard]] bool IsTooltipVisible() const noexcept { return tooltip_visible_; }
+
     /** Logical keyboard target, including while the native window is inactive. */
     [[nodiscard]] std::shared_ptr<Element> GetFocusedElement() const noexcept {
         return focused_.lock();
@@ -388,6 +411,7 @@ private:
 
     friend class Element;
     friend class ElementGroup;
+    friend class DragDrop;
     friend class Popup;
     friend class WebView;
 
@@ -551,6 +575,16 @@ private:
      * @param target Deepest geometric hit, or null when the pointer leaves the tree.
      */
     void UpdateHoverState(Element* target);
+    void ArmTooltip(Element* target, bool keyboard);
+    void ClearTooltip() noexcept;
+    void DrawTooltip(SkCanvas& canvas);
+
+    std::weak_ptr<Element> tooltip_anchor_;
+    std::shared_ptr<Element> tooltip_label_;
+    Window::Clock::time_point tooltip_due_{};
+    std::chrono::milliseconds tooltip_delay_{480};
+    bool tooltip_keyboard_ = false;
+    bool tooltip_visible_ = false;
 
     /**
      * @brief Stop contact or inertia owned by the selected subtree.
@@ -804,6 +838,11 @@ private:
      * @brief Optional scene accelerator, retained during dispatch even if the callback is replaced.
      */
     std::shared_ptr<std::function<bool(const KeyEvent&)>> shortcut_handler_;
+    std::shared_ptr<Bindings> bindings_;
+    /**
+     * @brief Optional cancellation for held shortcuts only.
+     */
+    std::shared_ptr<std::function<void()>> shortcut_cancel_;
 };
 
 /**

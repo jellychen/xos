@@ -98,7 +98,7 @@ enum class NodeKind {
     SEPARATE,
 
     /**
-     * @brief Read the first mesh UV set.
+     * @brief Read the primary UV set or generated rest coordinates.
      */
     COORDINATES,
 
@@ -378,6 +378,61 @@ enum class NodeKind {
      * @brief Diffuse or glossy cone with an optional angular falloff.
      */
     TOON,
+
+    /**
+     * @brief Remove camera coverage while retaining opaque geometry for other rays.
+     */
+    HOLDOUT,
+
+    /**
+     * @brief Surface scattering by fine fibers or a velvet distribution.
+     */
+    SHEEN,
+
+    /**
+     * @brief Remove light along paths through a homogeneous medium.
+     */
+    VOLUME_ABSORPTION,
+
+    /**
+     * @brief Directional sky radiance from an analytic daylight distribution.
+     */
+    SKY_TEXTURE,
+
+    /**
+     * @brief Homogeneous participating medium with a selectable angular distribution.
+     */
+    VOLUME_SCATTER,
+
+    /**
+     * @brief Specify independent RGB absorption, scattering and emission per unit distance.
+     */
+    VOLUME_COEFFICIENTS,
+
+    /**
+     * @brief Control scattering, absorption tint and thermal emission in a single volume.
+     */
+    PRINCIPLED_VOLUME,
+
+    /**
+     * @brief Continue a light path from a new world position and direction.
+     */
+    RAY_PORTAL,
+
+    /**
+     * @brief Estimate local visibility over a cosine-weighted hemisphere.
+     */
+    AMBIENT_OCCLUSION,
+
+    /**
+     * @brief Find the closest surface along a world-space ray.
+     */
+    RAYCAST,
+
+    /**
+     * @brief Smooth nearby surface normals without changing geometry.
+     */
+    BEVEL,
 };
 
 }

@@ -98,8 +98,8 @@ local glm_root = get_config("glm_root")
 local stb_root = get_config("stb_root")
 local skia_root = get_config("skia_root")
 local has_skia = raster_target and use.skia and skia_root and skia_root ~= ""
-local bullet_root = get_config("bullet_root")
-local has_bullet = use.bullet and (has_config("bullet") or (bullet_root and bullet_root ~= ""))
+local jolt_root = get_config("jolt_root")
+local has_jolt = use.jolt and (has_config("jolt") or (jolt_root and jolt_root ~= ""))
 local angle_headers = get_config("angle_headers")
 local has_angle_headers = angle_headers and angle_headers ~= ""
 local gles_link = get_config("gles_link") or "auto"
@@ -112,8 +112,9 @@ local desktop_gles = desktop_wsi and
     (has_config("nerion_system_gles_headers") or gles_link == "system")
 local gles_available = raster_target and
     (native_eagl or desktop_gles or has_angle_headers or android_target or ohos_target)
-if nerion_parallel and (not tbb_root or tbb_root == "") and
-    not has_config("common_onetbb") and not has_config("ui_onetbb") then
+local nerion_tbb_package = nerion_parallel and (not tbb_root or tbb_root == "") and
+    not has_config("common_onetbb") and not has_config("ui_onetbb")
+if nerion_tbb_package then
     add_requires("tbb 2022.1.0")
 end
 if not glm_root or glm_root == "" then
@@ -122,11 +123,47 @@ end
 if not stb_root or stb_root == "" then
     add_requires("stb 2026.03.18")
 end
-if has_bullet and (not bullet_root or bullet_root == "") then
-    add_requires("bullet3 3.25", {configs = {shared = false, double_precision = false}})
+if has_jolt and (not jolt_root or jolt_root == "") then
+    add_requires("joltphysics v5.6.0", {configs = {shared = false, rtti = true}})
+end
+
+-- A standalone scene loader only needs the exact kernel and exchange codecs. Share
+-- these objects with Sr3D even when the UI-only build omits the full CAD library.
+local cad = use.cad and not wasm_target and (windows_target or desktop_wsi or system=="macosx" or is_plat("macosx"))
+    and os.isfile(path.join(os.scriptdir(), "../turbo-shape/solid/io/geometry.h"))
+if cad then
+    if not standalone and not has_config("ui_only") and XOS_COMPONENTS and
+        XOS_COMPONENTS["turbo-shape"] and get_config("turbo-shape")~=false and has_config("turbo_shape_solid") then
+        XOS_NERION_CAD_KERNEL = "turbo-shape"
+    else
+        XOS_NERION_CAD_KERNEL = "nerion-cad-kernel"
+        target("nerion-cad-kernel")
+            set_kind("static")
+            set_default(false)
+            set_languages("cxx20")
+            set_exceptions("cxx")
+            add_defines("TS_SERIAL=1","GLM_ENABLE_EXPERIMENTAL")
+            add_includedirs("../turbo-shape")
+            if glm_root and glm_root ~= "" then
+                add_includedirs(path.join(glm_root,"include"))
+            else
+                add_packages("glm")
+            end
+            add_files("../turbo-shape/solid/**.cc","../turbo-shape/base/io/mesh/*.cc")
+        target_end()
+    end
 end
 
 target("nerion")
+    if cad then
+        add_deps(XOS_NERION_CAD_KERNEL)
+        add_files("asset/surface/*.cc", {includedirs=path.join(os.scriptdir(), "../turbo-shape"), defines="GLM_ENABLE_EXPERIMENTAL"})
+        add_installfiles("../turbo-shape/solid/NOTICE", "../turbo-shape/solid/LICENSE",
+            {prefixdir="share/nerion/licenses/turbo-shape-solid"})
+    else
+        add_defines("NXR_DISABLE_CAD", {public=true})
+    end
+    add_headerfiles("(asset/surface/*.h)", {prefixdir="nerion"})
     add_rules("xos.nerion.dependencies")
     add_files("system-support.cc")
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
@@ -212,6 +249,16 @@ target("nerion")
         "scene/camera/*.cc", "scene/light/*.cc", "scene/primitive/*.cc", "scene/query/*.cc",
         "scene/material/*.cc", "scene/helper/*.cc", "renderable/*.cc")
     on_load(function (target)
+        if nerion_tbb_package and target:is_plat("macosx") then
+            local package = target:pkg("tbb")
+            if package then
+                target:add("rpathdirs", path.join(package:installdir(), "lib"), {public = true})
+            end
+        end
+        if has_jolt and jolt_root and jolt_root ~= "" and target:is_plat("windows") and
+            target:has_tool("cxx", "cl") then
+            target:add("defines", "JPH_FLOATING_POINT_EXCEPTIONS_ENABLED")
+        end
         if selection_error then
             raise("%s", selection_error)
         end
@@ -443,17 +490,25 @@ target("nerion")
     add_files("physics/collider.cc", "physics/rigid-body-options.cc")
     add_headerfiles("(physics/collider.h)", "(physics/physics-body-properties.h)",
         "(physics/rigid-body-options.h)", "(physics/world-options.h)", {prefixdir = "nerion"})
-    if has_bullet then
-        add_defines("NXR_HAS_BULLET", {public = true})
+    if has_jolt then
+        add_defines("NXR_HAS_JOLT", {public = true})
         add_files("physics/physics-world.cc", "physics/rigid-body.cc")
         add_headerfiles("(physics/physics-world.h)",
             "(physics/ray-hit.h)", "(physics/rigid-body.h)", {prefixdir = "nerion"})
-        if bullet_root and bullet_root ~= "" then
-            add_sysincludedirs(path.join(bullet_root, "include", "bullet"))
-            add_linkdirs(path.join(bullet_root, "lib"), {public = true})
-            add_links("BulletDynamics", "BulletCollision", "LinearMath", {public = true})
+        if jolt_root and jolt_root ~= "" then
+            -- Match the Release, single-precision CPU ABI of the xmake package.
+            add_sysincludedirs(path.join(jolt_root, "include"))
+            add_defines("JPH_NO_DEBUG", "JPH_PROFILE_ENABLED", "JPH_DEBUG_RENDERER",
+                        "JPH_OBJECT_STREAM", "JPH_USE_CPU_COMPUTE", "JPH_OBJECT_LAYER_BITS=16")
+            if is_plat("windows") then
+                add_syslinks("advapi32", {public = true})
+            elseif is_plat("linux", "macosx", "iphoneos", "bsd") then
+                add_syslinks("pthread", {public = true})
+            end
+            add_linkdirs(path.join(jolt_root, "lib"), {public = true})
+            add_links("Jolt", {public = true})
         else
-            add_packages("bullet3", {public = true})
+            add_packages("joltphysics", {public = true})
         end
     end
     if has_skia then

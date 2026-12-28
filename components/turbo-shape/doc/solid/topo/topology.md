@@ -41,7 +41,6 @@ Numbering checks references. Geometric validity and manifold checks remain separ
 | `Topology` | `std::vector<glm::uvec3> uses_` | 私有　 |
 | `Topology` | `std::vector<std::array<Index, 2>> endpoints_` | 私有　 |
 | `Topology` | `std::size_t material_ = 0, face_shells_ = 0, places_ = 0` | 私有　Cached region, shell and loop counts. |
-| `Solid` | `using Id = HeldTopology::Id` |  |
 | `Solid` | `using Error = TopologyError` |  |
 | `` | `using Loops = std::vector<HeldTopology::Loop>` |  |
 
@@ -50,7 +49,7 @@ Numbering checks references. Geometric validity and manifold checks remain separ
 - [`Canonical`](#h73) · [`Parts`](#h83) · [`SeparateBodies`](#h91) · [`CheckStructure`](#h98) · [`Faces`](#h104) · [`Edges`](#h112)
 - [`Vertices`](#h120) · [`Shells`](#h128) · [`Regions`](#h136) · [`MaterialRegions`](#h144) · [`FaceShells`](#h152) · [`OpenFaceShells`](#h160)
 - [`IsSheet`](#h166) · [`LoopPlaces`](#h172) · [`FaceLoops`](#h181) · [`FaceEdges`](#h188) · [`FaceNeighbours`](#h195) · [`EdgeVertices`](#h202)
-- [`EdgeUses`](#h209) · [`EdgeFacePair`](#h217) · [`EdgeFaces`](#h224) · [`Renumber`](#h233) · [`Build`](#h240) · [`BuildShells`](#h247)
+- [`EdgeUses`](#h209) · [`EdgeFacePair`](#h217) · [`EdgeFaces`](#h224) · [`Renumber`](#h235) · [`Build`](#h242) · [`BuildShells`](#h249)
 - [`ShellKey`](#cc28)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
@@ -71,7 +70,7 @@ Walks oriented shells, then edges and vertices in first-encounter order.
 - **参数**　`error` Optional first failure, reset on success.
 - **返回**　Complete numbering or no result for invalid references or index overflow.
 
-**测试调用**　[solid-body-test.cc L811](../../../../../benchmark/turbo-shape/solid-body-test.cc#L811)
+**测试调用**　[solid-body-test.cc L856](../../../../../benchmark/turbo-shape/solid-body-test.cc#L856)
 
 ```cpp
 decltype(auto) result = Topology::Canonical(held);
@@ -272,7 +271,7 @@ decltype(auto) result = t.FaceShells();
 
 ### `XOS::TS::Solid::Topology::OpenFaceShells`
 
-头文件接口 · [topology.cc L291](../../../solid/topo/topology.cc#L291) · [topology.h L160](../../../solid/topo/topology.h#L160)
+头文件接口 · [topology.cc L310](../../../solid/topo/topology.cc#L310) · [topology.h L160](../../../solid/topo/topology.h#L160)
 
 ```cpp
 [[nodiscard]] std::vector<Index> OpenFaceShells() const;
@@ -291,7 +290,7 @@ decltype(auto) result = t.OpenFaceShells();
 
 ### `XOS::TS::Solid::Topology::IsSheet`
 
-头文件接口 · [topology.cc L313](../../../solid/topo/topology.cc#L313) · [topology.h L166](../../../solid/topo/topology.h#L166)
+头文件接口 · [topology.cc L332](../../../solid/topo/topology.cc#L332) · [topology.h L166](../../../solid/topo/topology.h#L166)
 
 ```cpp
 [[nodiscard]] bool IsSheet() const noexcept;
@@ -329,7 +328,7 @@ decltype(auto) result = t.LoopPlaces();
 
 ### `XOS::TS::Solid::Topology::FaceLoops`
 
-头文件接口 · [topology.cc L332](../../../solid/topo/topology.cc#L332) · [topology.h L181](../../../solid/topo/topology.h#L181)
+头文件接口 · [topology.cc L351](../../../solid/topo/topology.cc#L351) · [topology.h L181](../../../solid/topo/topology.h#L181)
 
 ```cpp
 [[nodiscard]] std::optional<std::span<const Loop>> FaceLoops(std::size_t face) const noexcept;
@@ -349,7 +348,7 @@ decltype(auto) result = t.FaceLoops(f);
 
 ### `XOS::TS::Solid::Topology::FaceEdges`
 
-头文件接口 · [topology.cc L346](../../../solid/topo/topology.cc#L346) · [topology.h L188](../../../solid/topo/topology.h#L188)
+头文件接口 · [topology.cc L365](../../../solid/topo/topology.cc#L365) · [topology.h L188](../../../solid/topo/topology.h#L188)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<Index>> FaceEdges(std::size_t face) const;
@@ -369,7 +368,7 @@ decltype(auto) result = t.FaceEdges(f);
 
 ### `XOS::TS::Solid::Topology::FaceNeighbours`
 
-头文件接口 · [topology.cc L370](../../../solid/topo/topology.cc#L370) · [topology.h L195](../../../solid/topo/topology.h#L195)
+头文件接口 · [topology.cc L389](../../../solid/topo/topology.cc#L389) · [topology.h L195](../../../solid/topo/topology.h#L195)
 
 ```cpp
 [[nodiscard]] std::vector<Index> FaceNeighbours(std::size_t face) const;
@@ -389,7 +388,7 @@ decltype(auto) result = t.FaceNeighbours(f);
 
 ### `XOS::TS::Solid::Topology::EdgeVertices`
 
-头文件接口 · [topology.cc L398](../../../solid/topo/topology.cc#L398) · [topology.h L202](../../../solid/topo/topology.h#L202)
+头文件接口 · [topology.cc L417](../../../solid/topo/topology.cc#L417) · [topology.h L202](../../../solid/topo/topology.h#L202)
 
 ```cpp
 [[nodiscard]] std::optional<std::array<Index, 2>> EdgeVertices(std::size_t edge) const noexcept;
@@ -409,7 +408,7 @@ decltype(auto) result = t.EdgeVertices(e);
 
 ### `XOS::TS::Solid::Topology::EdgeUses`
 
-头文件接口 · [topology.cc L410](../../../solid/topo/topology.cc#L410) · [topology.h L209](../../../solid/topo/topology.h#L209)
+头文件接口 · [topology.cc L429](../../../solid/topo/topology.cc#L429) · [topology.h L209](../../../solid/topo/topology.h#L209)
 
 ```cpp
 [[nodiscard]] std::optional<std::span<const glm::uvec3>> EdgeUses(std::size_t edge) const noexcept;
@@ -429,7 +428,7 @@ decltype(auto) result = t.EdgeUses(e);
 
 ### `XOS::TS::Solid::Topology::EdgeFacePair`
 
-头文件接口 · [topology.cc L423](../../../solid/topo/topology.cc#L423) · [topology.h L217](../../../solid/topo/topology.h#L217)
+头文件接口 · [topology.cc L442](../../../solid/topo/topology.cc#L442) · [topology.h L217](../../../solid/topo/topology.h#L217)
 
 ```cpp
 [[nodiscard]] std::optional<std::array<Index, 2>> EdgeFacePair(std::size_t edge) const noexcept;
@@ -449,7 +448,7 @@ decltype(auto) result = t.EdgeFacePair(e);
 
 ### `XOS::TS::Solid::Topology::EdgeFaces`
 
-头文件接口 · [topology.cc L436](../../../solid/topo/topology.cc#L436) · [topology.h L224](../../../solid/topo/topology.h#L224)
+头文件接口 · [topology.cc L455](../../../solid/topo/topology.cc#L455) · [topology.h L224](../../../solid/topo/topology.h#L224)
 
 ```cpp
 [[nodiscard]] std::vector<Index> EdgeFaces(std::size_t edge) const;
@@ -465,11 +464,11 @@ Collects each incident face once.
 decltype(auto) result = t.EdgeFaces(e);
 ```
 
-<a id="h233"></a>
+<a id="h235"></a>
 
 ### `XOS::TS::Solid::Topology::Renumber`
 
-私有 · [parts.cc L96](../../../solid/topo/parts.cc#L96) · [topology.h L233](../../../solid/topo/topology.h#L233)
+私有 · [parts.cc L96](../../../solid/topo/parts.cc#L96) · [topology.h L235](../../../solid/topo/topology.h#L235)
 
 ```cpp
 [[nodiscard]] std::optional<Topology> Renumber(std::vector<Region> regions) const;
@@ -485,11 +484,11 @@ Renumbers a selected region list and rotates retained radial cycles.
 decltype(auto) result = Renumber(regions_);
 ```
 
-<a id="h240"></a>
+<a id="h242"></a>
 
 ### `XOS::TS::Solid::Topology::Build`
 
-私有 · [topology.cc L67](../../../solid/topo/topology.cc#L67) · [topology.h L240](../../../solid/topo/topology.h#L240)
+私有 · [topology.cc L67](../../../solid/topo/topology.cc#L67) · [topology.h L242](../../../solid/topo/topology.h#L242)
 
 ```cpp
 [[nodiscard]] TopologyError Build(const HeldTopology& input);
@@ -505,11 +504,11 @@ Populates all tables in an unpublished instance.
 decltype(auto) valueFromCall = result.Build(input);
 ```
 
-<a id="h247"></a>
+<a id="h249"></a>
 
 ### `XOS::TS::Solid::Topology::BuildShells`
 
-私有 · [topology.cc L243](../../../solid/topo/topology.cc#L243) · [topology.h L247](../../../solid/topo/topology.h#L247)
+私有 · [topology.cc L262](../../../solid/topo/topology.cc#L262) · [topology.h L249](../../../solid/topo/topology.h#L249)
 
 ```cpp
 [[nodiscard]] bool BuildShells(const HeldTopology& input);
@@ -519,7 +518,7 @@ Stores each shell once and references it from its owning regions.
 - **参数**　`input` Topology with resolved face, edge and vertex ids.
 - **返回**　False if a new shell index exceeds the index type.
 
-**内核调用**　[topology.cc L211](../../../solid/topo/topology.cc#L211)
+**内核调用**　[topology.cc L230](../../../solid/topo/topology.cc#L230)
 
 ```cpp
 decltype(auto) result = BuildShells(input);
@@ -539,7 +538,7 @@ Identifies repeated shell descriptions by kind and their least native member.
 - **参数**　`shell` Shell as seen from one region.
 - **返回**　The least face identifier takes precedence over wires, even where wire ids are smaller.
 
-**内核调用**　[topology.cc L252](../../../solid/topo/topology.cc#L252)
+**内核调用**　[topology.cc L271](../../../solid/topo/topology.cc#L271)
 
 ```cpp
 ShellKey(shell);

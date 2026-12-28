@@ -12,7 +12,7 @@
 namespace XOS::ASM::Detail {
 
 /**
- * @brief Saves FP and LR, spills incoming x0 through x3 and zeroes the remaining frame.
+ * @brief Saves FP and LR, spills live argument pairs and clears observable slots.
  * @param out Native instruction stream.
  */
 inline void Enter(Buffer& out) noexcept {
@@ -20,8 +20,13 @@ inline void Enter(Buffer& out) noexcept {
     out.Put(0xa9bf7bfdu);
     out.Put(0x910003fdu);
     out.Put(0xd10c03ffu);
-    out.Put(0xa90007e0u);
-    out.Put(0xa9010fe2u);
+    if (out.Used(0) || out.Used(1)) {
+        out.Put(0xa90007e0u);
+    }
+    if (out.Used(2) || out.Used(3)) {
+        out.Put(0xa9010fe2u);
+    }
+
     /*
      * Unsigned STR offsets cover the entire frame without signed pair offset limits.
      */
@@ -79,10 +84,11 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
     unsigned   condition = 16;
     switch (op) {
     case Opcode::NOP:
-    case Opcode::LABEL:     return;
+    case Opcode::LABEL: return;
     case Opcode::JUMP_ZERO:
     case Opcode::JUMP_NONZERO:
         ReadSlot(out, 9, left);
+
         /*
          * Invert the condition to skip one long-range branch.
          */
@@ -112,6 +118,21 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
         out.Put(0xd63f0200u);
         out.Put(0xf90003e0u | (unsigned{ins.destination_} << 10));
         return;
+    case Opcode::SELECT:
+        ReadSlot(out, 11, ins.destination_);
+        ReadSlot(out, 9, left);
+        ReadSlot(out, 10, right);
+
+        /*
+         * CMP x11, #0
+         */
+        out.Put(0xf100017fu);
+
+        /*
+         * CSEL x9, x9, x10, NE
+         */
+        out.Put(0x9a8a1129u);
+        break;
     case Opcode::CONSTANT:  Literal(out, 9, ins.value_); break;
     case Opcode::MOVE:      ReadSlot(out, 9, left); break;
     case Opcode::ADD:       binary = 0x8b0a0129; break;
@@ -130,6 +151,12 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
     case Opcode::AND32:     binary = 0x0a0a0129; break;
     case Opcode::OR32:      binary = 0x2a0a0129; break;
     case Opcode::XOR32:     binary = 0x4a0a0129; break;
+    case Opcode::UDIV32:    binary = 0x1aca0929; break;
+    case Opcode::SDIV32:    binary = 0x1aca0d29; break;
+    case Opcode::SHL32:     binary = 0x1aca2129; break;
+    case Opcode::LSHR32:    binary = 0x1aca2529; break;
+    case Opcode::ASHR32:    binary = 0x1aca2929; break;
+    case Opcode::ROTR32:    binary = 0x1aca2d29; break;
     case Opcode::UDIV:      binary = 0x9aca0929; break;
     case Opcode::SDIV:      binary = 0x9aca0d29; break;
     case Opcode::MUL_HIGH:  binary = 0x9bca7d29; break;
@@ -145,26 +172,43 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
     case Opcode::STORE16:   access = 0x7900012a; break;
     case Opcode::STORE32:   access = 0xb900012a; break;
     case Opcode::STORE64:   access = 0xf900012a; break;
-    case Opcode::F32_ADD:   floating = 0x1e212800; break;
-    case Opcode::F64_ADD:   floating = 0x1e612800; break;
-    case Opcode::F32_SUB:   floating = 0x1e213800; break;
-    case Opcode::F64_SUB:   floating = 0x1e613800; break;
-    case Opcode::F32_MUL:   floating = 0x1e210800; break;
-    case Opcode::F64_MUL:   floating = 0x1e610800; break;
-    case Opcode::F32_DIV:   floating = 0x1e211800; break;
-    case Opcode::F64_DIV:   floating = 0x1e611800; break;
-    case Opcode::EQ:        condition = 0; break;
-    case Opcode::NE:        condition = 1; break;
-    case Opcode::ULT:       condition = 3; break;
-    case Opcode::ULE:       condition = 9; break;
-    case Opcode::SLT:       condition = 11; break;
-    case Opcode::SLE:       condition = 13; break;
-    case Opcode::FENCE:     out.Put(0xd5033bbfu); return;
+    case Opcode::F32_ABS:
+    case Opcode::F32_NEG:
+    case Opcode::F64_ABS:
+    case Opcode::F64_NEG:   {
+        const bool wide = op == Opcode::F64_ABS || op == Opcode::F64_NEG;
+        const bool neg  = op == Opcode::F32_NEG || op == Opcode::F64_NEG;
+        out.Put(0xfd4003e0u | (unsigned{left} << 10));
+        out.Put((neg ? 0x1e214000u : 0x1e20c000u) | (wide ? 0x400000u : 0));
+        out.Put(wide ? 0x9e660009u : 0x1e260009u);
+        break;
+    }
+    case Opcode::F32_ADD: floating = 0x1e212800; break;
+    case Opcode::F64_ADD: floating = 0x1e612800; break;
+    case Opcode::F32_SUB: floating = 0x1e213800; break;
+    case Opcode::F64_SUB: floating = 0x1e613800; break;
+    case Opcode::F32_MUL: floating = 0x1e210800; break;
+    case Opcode::F64_MUL: floating = 0x1e610800; break;
+    case Opcode::F32_DIV: floating = 0x1e211800; break;
+    case Opcode::F64_DIV: floating = 0x1e611800; break;
+    case Opcode::EQ32:
+    case Opcode::EQ:      condition = 0; break;
+    case Opcode::NE32:
+    case Opcode::NE:      condition = 1; break;
+    case Opcode::ULT32:
+    case Opcode::ULT:     condition = 3; break;
+    case Opcode::ULE32:
+    case Opcode::ULE:     condition = 9; break;
+    case Opcode::SLT32:
+    case Opcode::SLT:     condition = 11; break;
+    case Opcode::SLE32:
+    case Opcode::SLE:     condition = 13; break;
+    case Opcode::FENCE:   out.Put(0xd5033bbfu); return;
     default:
         out.Put(0x910003e0u);
         Literal(out, 1, Pack(ins));
         Literal(out, 2, ins.value_);
-        Literal(out, 16, reinterpret_cast<Word>(Resolve(op)));
+        Literal(out, 16, out.HelperAddress(op));
         out.Put(0xd63f0200u);
         return;
     }
@@ -173,7 +217,11 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
          * Form the displaced address in x9. A store consumes x10 without a result spill.
          */
         ReadSlot(out, 9, left);
-        if (ins.value_) {
+        const unsigned scale  = access >> 30;
+        const auto     offset = ins.value_ >> scale;
+        if (offset <= 4095 && (offset << scale) == ins.value_) {
+            access |= static_cast<unsigned>(offset) << 10;
+        } else {
             Literal(out, 10, ins.value_);
             out.Put(0x8b0a0129u);
         }
@@ -196,7 +244,7 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
     if (condition != 16) {
         ReadSlot(out, 9, left);
         ReadSlot(out, 10, right);
-        out.Put(0xeb0a013fu);
+        out.Put(op >= Opcode::EQ32 ? 0x6b0a013fu : 0xeb0a013fu);
         out.Put(0x9a9f07e9u | ((condition ^ 1) << 12));
     }
     if (binary) {

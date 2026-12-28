@@ -4,6 +4,7 @@
  */
 
 #include "operations.h"
+#include "surface/mesh.h"
 
 #include "surface/scoped-recycler.h"
 
@@ -64,6 +65,9 @@ bool Eligible(const Mesh& mesh, Edge edge, const Footprint& footprint) {
      * Midpoint queries also reach a coarse edge whose two endpoints miss the footprint.
      */
     for (size_t i = 0; i < footprint.count_; ++i) {
+        if (brush.connected_only_ && !(footprint.reachable_.Get(a.Index()) & (1u << i))) {
+            continue;
+        }
         if (footprint.Weight(midpoint, i) <= 0.0) {
             continue;
         }

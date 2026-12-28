@@ -55,6 +55,7 @@ struct SceneDrawRange {
  * @param traceCapture Capture world-space packets without raster passes or camera culling.
  * @param environmentShadows Allow the View to opt out of distant-source shadow maps.
  * @param volumeExtent Device limit per grid axis. Zero forces portable projection.
+ * @param coordinates Optional output for visible guides on the primary camera only.
  * @return Camera draw count and optional transmission start. The output can also contain
  * standalone shadow caster packets beyond the camera range.
  */
@@ -78,7 +79,8 @@ struct SceneDrawRange {
     const Draw*                  background   = nullptr,
     bool                         traceCapture = false,
     bool                         environmentShadows = true,
-    int                          volumeExtent = 0);
+    int                          volumeExtent = 0,
+    std::vector<CoordinatePass>* coordinates = nullptr);
 
 /**
  * @brief Builds a clip-space rectangle transform while preserving depth and the homogeneous

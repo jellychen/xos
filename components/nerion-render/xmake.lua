@@ -113,9 +113,11 @@ target("nerion-render")
     add_files("system-support.cc", "shader/*.cc", "svm/*.cc", "svm/nodes/*.cc", "svm/forward/*.cc")
     add_headerfiles("(svm/program.h)", "(svm/view-response.h)", "(svm/bake-cache.h)",
         "(svm/baked-map.h)", "(svm/light-path-state.h)", "(svm/shading-point.h)", "(svm/object-field.h)",
-        "(shader/shader-graph.h)", "(shader/shader-input.h)", "(shader/geometry-outputs.h)",
+        "(shader/shader-graph.h)", "(shader/shader-input.h)", "(shader/scatter-phase.h)", "(shader/geometry-outputs.h)",
         "(shader/vertex-color-outputs.h)", "(shader/object-info-outputs.h)", "(shader/shader-node.h)",
-        "(shader/attribute-outputs.h)", "(shader/node-kind.h)", "(shader/ramp-stop.h)",
+        "(shader/attribute-outputs.h)", "(shader/ambient-occlusion-outputs.h)",
+        "(shader/raycast-outputs.h)",
+        "(shader/node-kind.h)", "(shader/ramp-stop.h)", "(shader/curve-mapping.h)",
         {prefixdir = "nerion-render"})
     if is_plat("wasm") then
         add_cxxflags("-fexceptions", {force = true})
@@ -140,7 +142,7 @@ target("nerion-render")
         add_defines("NXR_RENDER_PLATFORM_OHOS", "OHOS_PLATFORM")
     end
     add_installfiles("postprocess/pass/smaa-license.txt", "postprocess/pass/three-license.txt",
-        "adapter/rect-area-ltc-license.txt",
+        "adapter/rect-area-ltc-license.txt", "tracer/sheen-data-license.txt",
         "asset/gltf/cgltf-license.txt", "asset/meshopt/meshoptimizer-license.txt",
         {prefixdir = "share/nerion-render/licenses"})
     add_includedirs("../..", "..", {public = true})

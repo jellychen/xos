@@ -1079,20 +1079,33 @@ private:
             shader = path_features_ ? std::span<const std::uint32_t>{kTraceVulkanPathSoftware}
                                     : std::span<const std::uint32_t>{kTraceVulkanSoftware};
         }
-        constexpr std::array<VkSpecializationMapEntry, 5> entries{
+
+        /*
+         * Keep the specialization IDs in path-trace.comp order. The last four
+         * flags also select the extended material stride for both traversals.
+         */
+        constexpr std::array<VkSpecializationMapEntry, 9> entries{
             {{0, 0, sizeof(VkBool32)},
              {1, sizeof(VkBool32), sizeof(VkBool32)},
              {2, 2 * sizeof(VkBool32), sizeof(VkBool32)},
              {3, 3 * sizeof(VkBool32), sizeof(VkBool32)},
-             {4, 4 * sizeof(VkBool32), sizeof(VkBool32)}}
+             {4, 4 * sizeof(VkBool32), sizeof(VkBool32)},
+             {5, 5 * sizeof(VkBool32), sizeof(VkBool32)},
+             {6, 6 * sizeof(VkBool32), sizeof(VkBool32)},
+             {7, 7 * sizeof(VkBool32), sizeof(VkBool32)},
+             {8, 8 * sizeof(VkBool32), sizeof(VkBool32)}}
         };
         const auto                    flags = path_features_.value_or(0u);
-        const std::array<VkBool32, 5> features{
+        const std::array<VkBool32, 9> features{
             bool(flags & TraceDeviceScene::transmission_feature_),
             bool(flags & TraceDeviceScene::environment_feature_),
             bool(flags & TraceDeviceScene::sky_feature_),
             bool(flags & TraceDeviceScene::rect_light_feature_),
-            bool(flags & TraceDeviceScene::color_map_feature_)};
+            bool(flags & TraceDeviceScene::color_map_feature_),
+            bool(flags & TraceDeviceScene::anisotropy_feature_),
+            bool(flags & TraceDeviceScene::rough_diffuse_feature_),
+            bool(flags & TraceDeviceScene::layered_coat_feature_),
+            bool(flags & TraceDeviceScene::standard_maps_feature_)};
         const VkSpecializationInfo specialization{
             static_cast<std::uint32_t>(entries.size()),
             entries.data(),
@@ -1130,10 +1143,10 @@ private:
         VkPipelineCache                               cache = VK_NULL_HANDLE;
         std::shared_ptr<const std::vector<std::byte>> binary;
         if (path_features_) {
-            /**
-             * Reserve a separate bit for traversal. Bit three selects area lights.
+            /*
+             * Keep traversal out of the low bits used by material specialization.
              */
-            cache_key_.variant_ = *path_features_ | (native_ ? 1u << 7 : 0u);
+            cache_key_.variant_ = *path_features_ | (native_ ? 1u << 31 : 0u);
             binary              = TracePipelineBinary(cache_key_);
             VkPipelineCacheCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
             if (binary) {

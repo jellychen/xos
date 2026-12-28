@@ -63,9 +63,11 @@ bool Inside(const Section& section, unsigned ring, Point p) noexcept {
     return in;
 }
 
+}
+
 /**
  * @brief Rejects crossing, pinched, overlapping or unresolved profile segments.
- * @param section Normalized rings with all edges longer than the resolution.
+ * @param section Nonzero segments with self-indices marking open endpoints.
  * @return True when only consecutive segments touch at their prescribed endpoints.
  */
 bool Separated(Section& section) {
@@ -86,6 +88,9 @@ bool Separated(Section& section) {
     }
     for (unsigned u = 0; u < p.size(); ++u) {
         const auto i = order.empty() ? u : order[u];
+        if (next[i] == i) {
+            continue;
+        }
         const auto a = p[i], b = p[next[i]], c = p[next[next[i]]];
         if (glm::dot(a - b, c - b) > 0.) {
             gap = std::min({gap, Distance2(a, b, c), Distance2(c, a, b)});
@@ -99,7 +104,7 @@ bool Separated(Section& section) {
                     break;
                 }
             }
-            if (j == next[i] || i == next[j]) {
+            if (j == next[j] || j == next[i] || i == next[j]) {
                 continue;
             }
             const auto   d = p[j], e = p[next[j]];
@@ -127,6 +132,7 @@ bool Separated(Section& section) {
     return true;
 }
 
+namespace {
 /**
  * @brief Appends one simple candidate loop and normalizes winding without moving its first point.
  * @param out Flattened profile data.

@@ -43,7 +43,7 @@ Places a directed sketch segment on a world frame.
 - **参数**　`plane` Sketch origin and orthonormal axes.
 - **返回**　Owned line, arc or homogeneous spline, or no value for invalid geometry.
 
-**测试调用**　[solid-patch-test.cc L1867](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1867)
+**测试调用**　[solid-patch-test.cc L1887](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1887)
 
 ```cpp
 SegCurve(*major);
@@ -63,7 +63,7 @@ Converts a placed primitive into an exact unit-domain spline.
 - **参数**　`segment` Owned segment. Move an existing spline to transfer its buffers.
 - **返回**　Spatial spline, or no value for degenerate or unsupported arc geometry.
 
-**测试调用**　[solid-patch-test.cc L1994](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1994)
+**测试调用**　[solid-patch-test.cc L2014](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2014)
 
 ```cpp
 SegmentSpline(*arc);

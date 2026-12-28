@@ -25,6 +25,14 @@ namespace XOS::Common::Threading {
  */
 [[nodiscard]] bool HasOneTbb() noexcept;
 
+/**
+ * @brief Run nested parallel work without letting the caller steal unrelated tasks.
+ * @param work Synchronous callback borrowed until return. May throw.
+ * @details Use inside a one-time initializer whose outer tasks can request the
+ * same resource. Serial builds invoke the callback directly.
+ */
+void RunIsolated(const std::function<void()>& work);
+
 namespace Detail {
 
 /**

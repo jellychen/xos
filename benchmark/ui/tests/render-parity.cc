@@ -40,14 +40,15 @@ enum class Check { Color, Filter, Edge };
 // the area actually changed by the scene, never against empty padding.
 class Comparison {
 public:
-    Comparison(SkCanvas& device, SkColorType type)
-        : info_(SkImageInfo::Make(160, 112, type, kPremul_SkAlphaType, SkColorSpace::MakeSRGB())),
+    Comparison(SkCanvas& device, SkColorType type, int width = 160, int height = 112)
+        : info_(SkImageInfo::Make(width, height, type, kPremul_SkAlphaType, SkColorSpace::MakeSRGB())),
           cpu_(SkSurfaces::Raster(info_)), gpu_(device.makeSurface(info_.makeColorType(kRGBA_8888_SkColorType))) {
         CHECK_PARITY(cpu_ && gpu_ && gpu_->recordingContext() == device.recordingContext());
     }
 
-    void Compare(const char* label, Element& scene, Check check = Check::Color, float scale = 1.f) {
-        scene.Layout({96, 64});
+    void Compare(const char* label, Element& scene, Check check = Check::Color, float scale = 1.f,
+                 SkSize viewport = {96, 64}) {
+        scene.Layout(viewport);
         const auto draw = [&](SkSurface& surface, std::vector<unsigned char>& out, bool paint) {
             auto& canvas = *surface.getCanvas();
             SkAutoCanvasRestore restore(&canvas, true);
@@ -126,6 +127,14 @@ private:
 void TestScenes(SkCanvas& device, SkColorType type) {
     using Kind = BackgroundFill::Kind;
     Comparison test(device, type);
+    // A rectangular view ending on an exact half pixel must cover the same last
+    // scanline on both renderers regardless of whether it uses the plain-fill path.
+    Element plain;
+    plain.SetBackground(0xff14171e);
+    test.Compare("fractional-fill", plain, Check::Color, 1.125f, {92, 76});
+    ElementGroup panel;
+    panel.SetBackground(0xff14171e);
+    test.Compare("fractional-clip", panel, Check::Color, 1.125f, {92, 76});
     auto group = std::make_shared<ElementGroup>();
     auto left = std::make_shared<Element>();
     group->SetBackground(0xff3173d1);
@@ -226,6 +235,71 @@ void TestScenes(SkCanvas& device, SkColorType type) {
     CHECK_PARITY(label.SetAttribute("letter-spacing", "1.5") &&
                  label.SetAttribute("line-height", "150%"));
     test.Compare("text", label, Check::Edge);
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TABLE_VIEW)
+    {
+        auto rows = std::make_shared<DataModel>([](RowId id, std::size_t col) {
+            return col == 0 ? std::string("北") : std::to_string(id % 100);
+        });
+        auto view = std::make_shared<TableView>();
+        view->SetBackground(0xff171717);
+        CHECK_PARITY(rows->ResetRange(1'000'000) && view->SetDataModel(rows) &&
+                     view->SetColumns({{"A", 44}, {"B", 44}, {"C", 44}}) &&
+                     view->SetFrozenColumns(1) && view->SetRowHeight(24) &&
+                     view->SetHeaderHeight(22) && view->SetAttribute("text-color", "#ffffff") &&
+                     view->SetAttribute("row-selection-color", "#253859") && view->SelectCell({900000, 0}));
+        constexpr SkSize viewport{112, 76};
+        view->Layout(viewport);
+        view->ScrollTo(12, 21'600'000);
+        CHECK_PARITY(view->GetViewport().frozen_ == 1);
+        Comparison table(device, type, 256, 180);
+        table.Compare("table", *view, Check::Edge, 1.f, viewport);
+        table.Compare("table-scaled", *view, Check::Edge, 1.25f, viewport);
+        view->ScrollTo(11.75, 21'600'003.5);
+        table.Compare("table-fractional", *view, Check::Edge, 1.125f, viewport);
+        table.Compare("table-150", *view, Check::Edge, 1.5f, viewport);
+        table.Compare("table-retina", *view, Check::Edge, 2.f, viewport);
+        CHECK_PARITY(table.failed_ == 0);
+    }
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_GRID_VIEW)
+    {
+        auto view = std::make_shared<GridView>();
+        auto data = std::make_shared<DataModel>([](RowId id,std::size_t){return std::to_string(id%100);});
+        CHECK_PARITY(data->ResetRange(1'000'000) && data->Selection().Select(900000) &&
+                     view->SetDataModel(data) && view->SetItemSize(30,28) && view->SetItemGap(4) &&
+                     view->SetAttribute("row-text-color","#222225"));
+        constexpr SkSize viewport{112,76};
+        view->Layout(viewport);
+        view->ScrollToIndex(900000);
+        Comparison grid(device,type,256,180);
+        grid.Compare("grid",*view,Check::Edge,1.f,viewport);
+        grid.Compare("grid-fractional",*view,Check::Edge,1.125f,viewport);
+        grid.Compare("grid-125",*view,Check::Edge,1.25f,viewport);
+        grid.Compare("grid-150",*view,Check::Edge,1.5f,viewport);
+        grid.Compare("grid-retina",*view,Check::Edge,2.f,viewport);
+        CHECK_PARITY(grid.failed_==0);
+    }
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
+    {
+        auto view = std::make_shared<TreeTableView>();
+        constexpr TreeNode nodes[] = {{0,0,true}, {1,1,true}, {2,2}, {3,1}, {4,0}, {5,1}};
+        CHECK_PARITY(view->SetColumns({{"Name",130},{"Size",68}}) && view->SetNodes(nodes) &&
+                     view->SetFrozenColumns(1) && view->SetRowHeight(24) &&
+                     view->SetHeaderHeight(22) && view->SelectCell({2,0}));
+        constexpr SkSize viewport{184,119};
+        view->SetBackground(0xfffafafa);
+        view->Layout(viewport);
+        Comparison outline(device, type, 400, 270);
+        outline.Compare("tree-table", *view, Check::Edge, 1.f, viewport);
+        view->ScrollTo(5.5, 13.25);
+        outline.Compare("tree-table-fractional", *view, Check::Edge, 1.125f, viewport);
+        outline.Compare("tree-table-125", *view, Check::Edge, 1.25f, viewport);
+        outline.Compare("tree-table-150", *view, Check::Edge, 1.5f, viewport);
+        outline.Compare("tree-table-retina", *view, Check::Edge, 2.f, viewport);
+        CHECK_PARITY(outline.failed_ == 0);
+    }
 #endif
     CHECK_PARITY(test.failed_ == 0);
 }

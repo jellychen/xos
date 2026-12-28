@@ -6,12 +6,6 @@
 
 本页记录实现文件中的局部类型和辅助函数。它们只能在原作用域中调用。
 
-## 字段、枚举与别名
-
-| 所属类型或作用域 | 声明 | 用途 |
-| --- | --- | --- |
-| `Solid` | `using Ring = std::vector<Point>` |  |
-
 ## 函数索引
 
 - [`InsertRegion`](#cc31) · [`Earlier`](#cc69) · [`Canonicalize`](#cc78) · [`ReadRegions`](#cc107) · [`Unite`](#cc147)

@@ -51,7 +51,7 @@ Computes the two local coordinates and distance in smgu_TrianglePointDistance or
 - **参数**　`point` Test point.
 - **返回**　Local U, V and distance including the singular two-segment branch.
 
-**内核调用**　[polygon-guess.cc L107](../../../solid/query/polygon-guess.cc#L107)
+**内核调用**　[polygon-guess.cc L108](../../../solid/query/polygon-guess.cc#L108)
 
 ```cpp
 Triangle(pole(i, j), b, c, target);
@@ -72,7 +72,7 @@ Evaluates the control station including endpoint conventions.
 - **参数**　`index` Control station.
 - **返回**　Greville parameter.
 
-**内核调用**　[polygon-guess.cc L121](../../../solid/query/polygon-guess.cc#L121)
+**内核调用**　[polygon-guess.cc L125](../../../solid/query/polygon-guess.cc#L125)
 
 ```cpp
 Greville(basis, i);

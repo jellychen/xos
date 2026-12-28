@@ -107,18 +107,20 @@ glm::dvec2 UV(const PlaneForm& frame, Point point) noexcept {
 }
 
 /**
- * @brief Clamps a meridional projection to a disk, annulus or half wall.
+ * @brief Clamps a meridional projection to a disk, annulus or bounded round wall.
  * @param profile Recognized pair of concentric supports.
  * @param face Face number in the split round body.
  * @param point World location.
  * @param outlineOnly Ignore the bore of an annular cap.
+ * @param periodic True for a complete wall without half-turn restrictions.
  * @return Nearest point on this bounded face in model coordinates.
  */
 Point RoundFoot(
     const Detail::RoundProfile& profile,
     std::size_t                 face,
     Point                       point,
-    bool                        outlineOnly) noexcept {
+    bool                        outlineOnly,
+    bool                        periodic) noexcept {
     const auto&  a     = face >= 4 ? *profile.inner_ : *profile.outer_;
     const auto   delta = point - a.origin_, yAxis = glm::cross(a.z_, a.x_);
     const double x = glm::dot(delta, a.x_), y = glm::dot(delta, yAxis), z = glm::dot(delta, a.z_);
@@ -133,7 +135,7 @@ Point RoundFoot(
      * Outside this half turn the nearest azimuth is one of its seam rails.
      * Project onto the corresponding straight generator before clamping height.
      */
-    const bool outside = face % 2 ? y > 0. : y < 0.;
+    const bool outside = !periodic && (face % 2 ? y > 0. : y < 0.);
     if (outside) {
         radial = std::copysign(1., x) * a.x_;
     }
@@ -157,7 +159,7 @@ Point RoundFoot(
 glm::dvec3 Detail::FaceIndex::Foot(std::size_t face, glm::dvec3 point, bool outlineOnly)
     const noexcept {
     if (round_) {
-        return RoundFoot(*round_, face, point, outlineOnly);
+        return RoundFoot(*round_, RoundSlot(face), point, outlineOnly, PeriodicRound());
     }
     const auto& shell     = body_.Shell();
     const auto& frame     = *Plane(face);
@@ -265,7 +267,7 @@ std::optional<glm::dvec2> BodyQuery::FaceUV(std::size_t face, glm::dvec3 point, 
         return {};
     }
     const auto z = std::clamp(glm::dot(foot - wall.origin_, wall.z_), 0., wall.height_);
-    return glm::dvec2(face % 2 && *u == 0. ? 4. : *u, z);
+    return glm::dvec2(index_->RoundSlot(face) % 2 && *u == 0. ? 4. : *u, z);
 }
 
 /**

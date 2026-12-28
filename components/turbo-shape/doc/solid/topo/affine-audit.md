@@ -10,7 +10,8 @@
 
 ## 函数索引
 
-- [`IsSeparatedSkin`](#h19) · [`Position`](#cc25) · [`Walls`](#cc38) · [`Ordered`](#cc80)
+- [`IsSeparatedSkin`](#h19) · [`Position`](#cc27) · [`Walls`](#cc40) · [`Ordered`](#cc82) · [`HalfWall`](#cc162) · [`MatchesRim`](#cc209)
+- [`EllipticWalls`](#cc234)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -18,7 +19,7 @@
 
 ### `XOS::TS::Solid::Detail::IsSeparatedSkin`
 
-实现细节 · [affine-audit.cc L161](../../../solid/topo/affine-audit.cc#L161) · [affine-audit.h L19](../../../solid/topo/affine-audit.h#L19)
+实现细节 · [affine-audit.cc L311](../../../solid/topo/affine-audit.cc#L311) · [affine-audit.h L19](../../../solid/topo/affine-audit.h#L19)
 
 ```cpp
 bool IsSeparatedSkin(const Boundary& shell, double epsilon);
@@ -29,17 +30,17 @@ Proves that parallel or turning affine sections of a skin cannot overlap.
 - **参数**　`epsilon` Spatial resolution.
 - **返回**　True if all cross sections are regular and strictly ordered.
 
-**内核调用**　[patch-audit.cc L673](../../../solid/topo/patch-audit.cc#L673)
+**测试调用**　[solid-placement-compare.cc L178](../../../../../benchmark/turbo-shape/solid-placement-compare.cc#L178)
 
 ```cpp
-IsSeparatedSkin(shell, epsilon);
+Detail::IsSeparatedSkin(shell, 1.e-10);
 ```
 
-<a id="cc25"></a>
+<a id="cc27"></a>
 
 ### `XOS::TS::Solid::Detail::Position`
 
-文件内部 · [affine-audit.cc L25](../../../solid/topo/affine-audit.cc#L25)
+文件内部 · [affine-audit.cc L27](../../../solid/topo/affine-audit.cc#L27)
 
 ```cpp
 Point Position(glm::dvec4 p);
@@ -49,17 +50,17 @@ Projects a positive weight control onto its spatial position.
 - **参数**　`p` Homogeneous control.
 - **返回**　Cartesian point.
 
-**内核调用**　[affine-audit.cc L138](../../../solid/topo/affine-audit.cc#L138)
+**内核调用**　[affine-audit.cc L140](../../../solid/topo/affine-audit.cc#L140)
 
 ```cpp
 Position(p);
 ```
 
-<a id="cc38"></a>
+<a id="cc40"></a>
 
 ### `XOS::TS::Solid::Detail::Walls`
 
-文件内部 · [affine-audit.cc L38](../../../solid/topo/affine-audit.cc#L38)
+文件内部 · [affine-audit.cc L40](../../../solid/topo/affine-audit.cc#L40)
 
 ```cpp
 bool Walls(const Boundary& shell,
@@ -77,17 +78,17 @@ Collects the synchronized side walls in inlet profile order.
 - **参数**　`epsilon` Model resolution.
 - **返回**　True for a simple profile swept between exactly two planar ends.
 
-**内核调用**　[affine-audit.cc L185](../../../solid/topo/affine-audit.cc#L185)
+**内核调用**　[affine-audit.cc L338](../../../solid/topo/affine-audit.cc#L338)
 
 ```cpp
 Walls(shell, inlet, outlet, walls, epsilon);
 ```
 
-<a id="cc80"></a>
+<a id="cc82"></a>
 
 ### `XOS::TS::Solid::Detail::Ordered`
 
-文件内部 · [affine-audit.cc L80](../../../solid/topo/affine-audit.cc#L80)
+文件内部 · [affine-audit.cc L82](../../../solid/topo/affine-audit.cc#L82)
 
 ```cpp
 bool Ordered(std::span<const Tensor* const> walls, Point axis, double epsilon);
@@ -99,8 +100,80 @@ Checks a single affine section law across every control column.
 - **参数**　`epsilon` Spatial resolution.
 - **返回**　True if every section plane strictly separates earlier and later material.
 
-**内核调用**　[affine-audit.cc L189](../../../solid/topo/affine-audit.cc#L189)
+**内核调用**　[affine-audit.cc L342](../../../solid/topo/affine-audit.cc#L342)
 
 ```cpp
 Ordered(walls, glm::cross(plane.du_, plane.dv_), epsilon);
+```
+
+<a id="cc162"></a>
+
+### `XOS::TS::Solid::Detail::HalfWall`
+
+文件内部 · [affine-audit.cc L162](../../../solid/topo/affine-audit.cc#L162)
+
+```cpp
+const Tensor* HalfWall(const Boundary& shell, unsigned face) noexcept;
+```
+
+Checks the topology and knot multiplicities of a complete two-span half wall.
+- **参数**　`shell` Reconstructed and bound shell.
+- **参数**　`face` Wall index in a paired outer or inner cycle.
+- **返回**　Verified net or null for a different trim arrangement.
+
+**内核调用**　[affine-audit.cc L255](../../../solid/topo/affine-audit.cc#L255)
+
+```cpp
+HalfWall(shell, face);
+```
+
+<a id="cc209"></a>
+
+### `XOS::TS::Solid::Detail::MatchesRim`
+
+文件内部 · [affine-audit.cc L209](../../../solid/topo/affine-audit.cc#L209)
+
+```cpp
+bool MatchesRim(const Tensor& net,
+    unsigned end,
+    Point center,
+    Point x,
+    Point y,
+    double epsilon) noexcept;
+```
+
+Tests all five weighted controls against one affine image of two rational quarter arcs.
+- **参数**　`net` Half wall with a linear axial basis.
+- **参数**　`end` Zero for the lower row, one for the upper row.
+- **参数**　`center` Common ellipse center.
+- **参数**　`x` First radius vector.
+- **参数**　`y` Second radius vector.
+- **参数**　`epsilon` Geometric resolution.
+- **返回**　True for the same positive quadratic arc throughout the row.
+
+**内核调用**　[affine-audit.cc L293](../../../solid/topo/affine-audit.cc#L293)
+
+```cpp
+MatchesRim(*walls[i], end, center, scale * x, scale * y, epsilon);
+```
+
+<a id="cc234"></a>
+
+### `XOS::TS::Solid::Detail::EllipticWalls`
+
+文件内部 · [affine-audit.cc L234](../../../solid/topo/affine-audit.cc#L234)
+
+```cpp
+bool EllipticWalls(const Boundary& shell, double epsilon) noexcept;
+```
+
+Certifies the complete affine image of a two-chart frustum with an optional concentric bore.
+- **参数**　`shell` Candidate after edge, side and manifold checks.
+- **参数**　`epsilon` Geometric resolution.
+- **返回**　True when the two independent radius vectors stay separated at every height.
+
+**内核调用**　[affine-audit.cc L314](../../../solid/topo/affine-audit.cc#L314)
+
+```cpp
+EllipticWalls(shell, epsilon);
 ```

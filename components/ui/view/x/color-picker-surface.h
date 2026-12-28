@@ -6,8 +6,11 @@
 #ifndef NXR_UI_VIEW_X_COLOR_PICKER_SURFACE_H
 #define NXR_UI_VIEW_X_COLOR_PICKER_SURFACE_H
 
+#include "backend/accessibility-node.h"
 #include "backend/window-appearance.h"
 #include "view/base/element.h"
+
+#include "include/core/SkShader.h"
 
 #include <array>
 
@@ -73,6 +76,11 @@ public:
     void SetOriginalColor(SkColor color) noexcept;
 
 private:
+
+    /** Expose the one-dimensional channels as adjustable native ranges. */
+    AccessibilityRole GetAccessibilityRole() const noexcept override;
+    void DescribeAccessibility(AccessibilityNode& node) const override;
+    bool SetAccessibleRangeValue(double value) override;
 
     /**
      * @brief Paint the gradient and its visible selection marker.
@@ -176,6 +184,12 @@ private:
      * @brief Colors and contrast policy for outlines and focus.
      */
     WindowAppearance appearance_;
+
+    /** Unit-space color ramp, shared by all marker positions for this hue or RGB. */
+    sk_sp<SkShader> ramp_;
+
+    /** Do not re-sample a grabbed marker on a stationary release. */
+    SkPoint last_pointer_ = SkPoint::Make(0, 0);
 
     /**
      * @brief Distance from the pointer to the grabbed marker in logical pixels.

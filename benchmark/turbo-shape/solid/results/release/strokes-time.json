@@ -1,0 +1,8 @@
+{
+  "rust_ms": 97.158,
+  "native_ms": 69.282,
+  "rust_process_ms": 157.765,
+  "native_process_ms": 230.014,
+  "drawings": 12053,
+  "runs": 5
+}

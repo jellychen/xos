@@ -60,7 +60,7 @@ Bounds planar separation over the common parameter domain.
 - **参数**　`b` Second clamped unit-weight spline.
 - **返回**　An upper bound or no value on incompatible input or overflow.
 
-**测试调用**　[solid-patch-test.cc L2508](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2508)
+**测试调用**　[solid-patch-test.cc L2528](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2528)
 
 ```cpp
 SplineDistanceBound(spline, lower);

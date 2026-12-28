@@ -86,25 +86,41 @@ glm::vec4 ReadTexel(const Texture& texture, int x, int y, bool rgbm) noexcept {
 }
 
 /**
+ * @brief Store linear radiance in the forward environment texture's channel precision.
+ * @param value Decoded texel or interpolated sample.
+ * @return Rounded RGB, preserving the unused coverage channel.
+ */
+glm::vec4 RoundRadiance(glm::vec4 value) noexcept {
+    for (int channel = 0; channel < 3; ++channel) {
+        value[channel] =
+            glm::unpackHalf1x16(glm::packHalf1x16(std::clamp(value[channel], -65504.f, 65504.f)));
+    }
+    return value;
+}
+
+/**
  * @brief Filter texture coordinates in texel units, with integer positions at texel centers.
  * @param texture Immutable input image.
  * @param point Position in texel-center coordinates.
  * @param sampling Edge and filter controls.
  * @param rgbm Whether this is a packed radiance atlas.
+ * @param forward Sample a projected half-float image with fixed-point interpolation weights.
  * @return Linear filtered RGBA.
  */
 glm::vec4 FilterTexels(
     const Texture&         texture,
     glm::vec2              point,
     const TextureSampling& sampling,
-    bool                   rgbm) noexcept {
+    bool                   rgbm,
+    bool                   forward = false) noexcept {
     const auto size = texture.GetImage().size_;
     const auto read = [&](int x, int y) {
-        return ReadTexel(
+        const auto value = ReadTexel(
             texture,
             WrapTexel(x, size.width_, sampling.wrap_u_),
             WrapTexel(y, size.height_, sampling.wrap_v_),
             rgbm);
+        return forward && !texture.IsRgba16f() ? RoundRadiance(value) : value;
     };
     if (sampling.magnification_ == TextureSampling::Filter::NEAREST) {
         return read(
@@ -112,13 +128,17 @@ glm::vec4 FilterTexels(
             static_cast<int>(std::floor(point.y + 0.5f)));
     }
     const auto lower    = glm::floor(point);
-    const auto fraction = point - lower;
-    const int  x        = static_cast<int>(lower.x);
-    const int  y        = static_cast<int>(lower.y);
-    return glm::mix(
+    auto       fraction = point - lower;
+    if (forward) {
+        fraction = glm::roundEven(fraction * 256.f) / 256.f;
+    }
+    const int  x     = static_cast<int>(lower.x);
+    const int  y     = static_cast<int>(lower.y);
+    const auto value = glm::mix(
         glm::mix(read(x, y), read(x + 1, y), fraction.x),
         glm::mix(read(x, y + 1), read(x + 1, y + 1), fraction.x),
         fraction.y);
+    return forward ? RoundRadiance(value) : value;
 }
 
 /**
@@ -143,23 +163,36 @@ float WrapCoordinate(float coordinate, TextureSampling::Wrap wrap) noexcept {
  * @brief Sample a material texture using its UV transform and base-level sampler.
  * @param texture Immutable texture source.
  * @param uv UV on the texture's selected channel.
+ * @param path Select the path tracer's negative-boundary rule for point filtering.
  * @return Linear color or white for an empty source.
  */
-glm::vec4 SampleMaterialTexture(const Texture& texture, glm::vec2 uv) noexcept {
+glm::vec4 SampleMaterialTexture(const Texture& texture, glm::vec2 uv, bool path) noexcept {
     const auto size = texture.GetImage().size_;
     if (size.width_ <= 0 || size.height_ <= 0 || texture.PixelBytes().empty()) {
         return glm::vec4{1};
     }
-    const auto& transform = texture.UvTransform();
-    const auto& sampling  = texture.Sampling();
-    const float s         = transform[0] * uv.x + transform[1] * uv.y + transform[2];
-    const float t         = transform[4] * uv.x + transform[5] * uv.y + transform[6];
-    const auto  point =
-        glm::vec2{
-            WrapCoordinate(s, sampling.wrap_u_) * size.width_,
-            WrapCoordinate(t, sampling.wrap_v_) * size.height_} -
-        0.5f;
-    return FilterTexels(texture, point, sampling, false);
+    const auto&     transform = texture.UvTransform();
+    const auto&     sampling  = texture.Sampling();
+    const float     s         = transform[0] * uv.x + transform[1] * uv.y + transform[2];
+    const float     t         = transform[4] * uv.x + transform[5] * uv.y + transform[6];
+    const glm::vec2 grid{
+        WrapCoordinate(s, sampling.wrap_u_) * size.width_,
+        WrapCoordinate(t, sampling.wrap_v_) * size.height_};
+    if (path && sampling.magnification_ == TextureSampling::Filter::NEAREST) {
+        /*
+         * Cycles selects the lower cell at an exact negative boundary.
+         * Truncate the signed remainder and test the original sign so a
+         * complete negative period still selects the preceding texel.
+         */
+        const int x = static_cast<int>(grid.x) - int(s < 0 && std::isfinite(s));
+        const int y = static_cast<int>(grid.y) - int(t < 0 && std::isfinite(t));
+        return ReadTexel(
+            texture,
+            WrapTexel(x, size.width_, sampling.wrap_u_),
+            WrapTexel(y, size.height_, sampling.wrap_v_),
+            false);
+    }
+    return FilterTexels(texture, grid - 0.5f, sampling, false);
 }
 
 /**
@@ -184,21 +217,7 @@ glm::vec4 SampleProjectedImage(
     }
     const glm::vec2 point{uv.x * size.width_ - 0.5f, uv.y * size.height_ - 0.5f};
     if (!cubic) {
-        if (!forward || sampling.magnification_ == TextureSampling::Filter::NEAREST) {
-            return FilterTexels(texture, point, sampling, false);
-        }
-        /*
-         * The fixed-function sampler uses eight fractional texel bits. The
-         * forward radiance buffer stores the result in half precision. Apply
-         * both only to this raster variant and keep path samples in float.
-         */
-        const auto grid  = glm::roundEven(point * 256.f) / 256.f;
-        auto       value = FilterTexels(texture, grid, sampling, false);
-        for (int channel = 0; channel < 3; ++channel) {
-            value[channel] = glm::unpackHalf1x16(
-                glm::packHalf1x16(std::clamp(value[channel], -65504.f, 65504.f)));
-        }
-        return value;
+        return FilterTexels(texture, point, sampling, false, forward);
     }
     /*
      * Center the support on the two neighboring samples. Decode radiance
@@ -218,7 +237,24 @@ glm::vec4 SampleProjectedImage(
     const auto base       = glm::floor(point);
     const auto horizontal = weights(point.x - base.x);
     const auto vertical   = weights(point.y - base.y);
-    glm::vec4  filtered{};
+    if (forward) {
+        /*
+         * Combine neighboring B-spline taps into four hardware bilinear
+         * samples. Each tap pair has positive mass throughout the interval.
+         * Only the sampler rounds to half, the outer blend stays in float.
+         */
+        const glm::vec2 left{horizontal.x + horizontal.y, vertical.x + vertical.y};
+        const glm::vec2 right{horizontal.z + horizontal.w, vertical.z + vertical.w};
+        const auto      low  = base - 1.f + glm::vec2{horizontal.y, vertical.y} / left;
+        const auto      high = base + 1.f + glm::vec2{horizontal.w, vertical.w} / right;
+        const auto      tap  = [&](float x, float y) {
+            return FilterTexels(texture, {x, y}, sampling, false, true);
+        };
+        const auto top    = left.x * tap(low.x, low.y) + right.x * tap(high.x, low.y);
+        const auto bottom = left.x * tap(low.x, high.y) + right.x * tap(high.x, high.y);
+        return left.y * top + right.y * bottom;
+    }
+    glm::vec4 filtered{};
     for (int row = 0; row < 4; ++row) {
         const int y = WrapTexel(int(base.y) + row - 1, size.height_, sampling.wrap_v_);
         glm::vec4 line{};

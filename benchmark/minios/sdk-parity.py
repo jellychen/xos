@@ -1,6 +1,7 @@
 """Compare native SDK exports against the AArch64 library without assuming POSIX compliance."""
 
 import argparse
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -21,6 +22,50 @@ NETWORK_FUNCTIONS = set((
     "getaddrinfo getnameinfo freeaddrinfo gai_strerror"
 ).split())
 NETWORK_OBJECTS = {"in6addr_any", "in6addr_loopback"}
+WIDE_IO_FUNCTIONS = set((
+    "fwide fgetwc getwc getwchar fputwc putwc putwchar fgetws fputws ungetwc"
+).split())
+C_THREAD_FUNCTIONS = set((
+    "thrd_create thrd_current thrd_equal thrd_detach thrd_exit thrd_join thrd_sleep thrd_yield "
+    "call_once mtx_init mtx_destroy mtx_lock mtx_unlock mtx_trylock mtx_timedlock "
+    "cnd_init cnd_destroy cnd_signal cnd_broadcast cnd_wait cnd_timedwait "
+    "tss_create tss_delete tss_get tss_set timespec_get"
+).split())
+MEMORY_STREAM_FUNCTIONS = {"fmemopen", "open_memstream"}
+SHARED_STREAM_FUNCTIONS = {"open_wmemstream"}
+BYTE_STREAM_FUNCTIONS = set((
+    "fopen fdopen fclose freopen fflush fileno flockfile ftrylockfile funlockfile "
+    "setvbuf setbuf feof ferror clearerr fseeko fseek ftello ftell "
+    "fgetpos fsetpos rewind getc_unlocked fgetc getc getchar getchar_unlocked ungetc "
+    "putc_unlocked fputc putc putchar putchar_unlocked fread fwrite fgets fputs "
+    "puts getdelim getline printf vprintf fprintf vfprintf dprintf vdprintf "
+    "snprintf vsnprintf sprintf vsprintf asprintf vasprintf scanf vscanf fscanf vfscanf sscanf vsscanf"
+).split())
+LOCALE_FUNCTIONS = set((
+    "duplocale freelocale getlocalename_l isalnum_l isalpha_l isblank_l iscntrl_l isdigit_l "
+    "isgraph_l islower_l isprint_l ispunct_l isspace_l isupper_l isxdigit_l localeconv "
+    "newlocale setlocale strcasecmp_l strcoll_l strerror_l strncasecmp_l strxfrm_l tolower_l "
+    "toupper_l uselocale"
+).split())
+LANGINFO_FUNCTIONS = set((
+    "nl_langinfo nl_langinfo_l"
+).split())
+MULTIBYTE_FUNCTIONS = set((
+    "btowc c16rtomb c32rtomb mblen mbrlen mbrtoc16 mbrtoc32 mbrtowc mbsinit mbsnrtowcs "
+    "mbsrtowcs mbstowcs mbtowc wcrtomb wcsnrtombs wcsrtombs wcstombs wctob wctomb"
+).split())
+WIDE_FUNCTIONS = set((
+    "iswalnum iswalpha iswblank iswcntrl iswctype iswdigit iswgraph iswlower iswprint iswpunct "
+    "iswspace iswupper iswxdigit towctrans towlower towupper wcpcpy wcpncpy wcscasecmp wcscat "
+    "wcschr wcscmp wcscoll wcscpy wcscspn wcsdup wcslcat wcslcpy wcslen wcsncasecmp wcsncat "
+    "wcsncmp wcsncpy wcsnlen wcspbrk wcsrchr wcsspn wcsstr wcstok wcstol wcstoll wcstoul "
+    "wcstoull wcswidth wcsxfrm wctrans wctype wcwidth wmemchr wmemcmp wmemcpy wmemmove wmemset"
+).split())
+WIDE_LOCALE_FUNCTIONS = set((
+    "iswalnum_l iswalpha_l iswblank_l iswcntrl_l iswctype_l iswdigit_l iswgraph_l iswlower_l "
+    "iswprint_l iswpunct_l iswspace_l iswupper_l iswxdigit_l towctrans_l towlower_l towupper_l "
+    "wcscasecmp_l wcscoll_l wcsncasecmp_l wcsxfrm_l wctrans_l wctype_l"
+).split())
 
 
 def exports(build, arch, declarations, config=None, network=True):
@@ -61,6 +106,59 @@ def check_network_switch(build, arches, declarations, baseline):
             print(arch, "network on" if enabled else "network off", "PASS")
 
 
+def check_stream_headers(build, arch, config, expected):
+    """Check stream identifiers with the actual compiler flags for this profile."""
+    compiler = make(f"ARCH={arch}", f"BUILD={build}", f"MODULE_CONFIG={config}",
+                    "sdk-compiler", capture=True).splitlines()
+    scope = (BYTE_STREAM_FUNCTIONS | WIDE_IO_FUNCTIONS | MEMORY_STREAM_FUNCTIONS |
+             SHARED_STREAM_FUNCTIONS | {"rename", "renameat"})
+    source = "#include <stdio.h>\n#include <wchar.h>\n"
+    for language, edition in (("c", "c17"), ("c++", "c++20")):
+        flags = [*compiler, "-ffreestanding", "-Werror", "-D_POSIX_C_SOURCE=202405L",
+                 "-I", str(MINIOS / "user/include"), "-x", language, "-std=" + edition]
+        text = subprocess.check_output([*flags, "-E", "-P", "-dD", "-"], cwd=MINIOS,
+                                       text=True, input=source)
+        visible = set(re.findall(r"\b(\w+)\s*\(", text)) & scope
+        if visible != expected & scope:
+            raise AssertionError((arch, edition, "stream declarations",
+                                  sorted(visible ^ (expected & scope))))
+        macros = set(re.findall(r"^#define (stdin|stdout|stderr)\b", text, re.MULTILINE))
+        if macros != ({"stdin", "stdout", "stderr"} if "fopen" in expected else set()):
+            raise AssertionError((arch, edition, "standard streams", sorted(macros)))
+
+
+def check_thread_headers(build, arch, config, expected):
+    """Verify declarations, macros and compiler TLS selection for each pruned profile."""
+    compiler = make(f"ARCH={arch}", f"BUILD={build}", f"MODULE_CONFIG={config}",
+                    "sdk-compiler", capture=True).splitlines()
+    threads = "thrd_create" in expected
+    if ("-femulated-tls" in compiler) != threads:
+        raise AssertionError((arch, "TLS compiler flags", threads))
+    scope = C_THREAD_FUNCTIONS | {"abort"}
+    source = "#include <threads.h>\n#include <stdlib.h>\n#include <assert.h>\n"
+    for language, edition in (("c", "c17"), ("c++", "c++20")):
+        flags = [*compiler, "-ffreestanding", "-Werror", "-D_POSIX_C_SOURCE=202405L",
+                 "-I", str(MINIOS / "user/include"), "-x", language, "-std=" + edition]
+        text = subprocess.check_output([*flags, "-E", "-P", "-dD", "-"], cwd=MINIOS,
+                                       text=True, input=source)
+        visible = set(re.findall(r"\b(\w+)\s*\(", text)) & scope
+        if visible != expected & scope:
+            raise AssertionError((arch, edition, "thread declarations",
+                                  sorted(visible ^ (expected & scope))))
+        macros = set(re.findall(r"^#define (\w+)", text, re.MULTILINE))
+        wanted = {"ONCE_FLAG_INIT", "TIME_UTC", "TSS_DTOR_ITERATIONS"} if threads else set()
+        if threads and language == "c":
+            wanted.add("thread_local")
+        if "abort" in expected:
+            wanted.add("assert")
+        actual = macros & {"thread_local", "ONCE_FLAG_INIT", "TSS_DTOR_ITERATIONS",
+                           "TIME_UTC", "assert"}
+        if actual != wanted:
+            raise AssertionError((arch, edition, "thread macros", sorted(actual ^ wanted)))
+        if ("__STDC_NO_THREADS__" in macros) == threads:
+            raise AssertionError((arch, edition, "C thread availability", threads))
+
+
 def check_io_switch(build, arches, declarations, baseline, option, removed):
     """Verify exact symbol removal and restoration across repeated builds in the same tree."""
     config = build / f"{option}.lua"
@@ -78,6 +176,10 @@ def check_io_switch(build, arches, declarations, baseline, option, removed):
             expected = baseline[arch] if enabled else baseline[arch] - hidden
             if names != expected:
                 raise AssertionError((arch, label, sorted(names ^ expected)))
+            if option in {"c_threads", "assertions"}:
+                check_thread_headers(build, arch, config, expected)
+            if option in {"stdio", "wide_io", "memstream"}:
+                check_stream_headers(build, arch, config, expected)
             print(arch, label, "on" if enabled else "off", "PASS")
 
 
@@ -101,6 +203,56 @@ def header_index(path):
     return set(names)
 
 
+def check_integer_formats(directory):
+    """Ask each target's format checker about every byte, pointer and maximum-width type."""
+    probe = directory / "integer-formats.probe"
+    lines = ["#include <inttypes.h>",
+             "void output(const char*, ...) __attribute__((format(printf, 1, 2)));",
+             "void input(const char*, ...) __attribute__((format(scanf, 1, 2)));",
+             "void formats(void) {"]
+    variants = [(group + str(width), ("_" + group.lower() if group else "") + str(width))
+                for group in ("", "LEAST", "FAST") for width in (8, 16, 32, 64)]
+    for suffix, kind in variants + [("PTR", "ptr"), ("MAX", "max")]:
+        for code in "diouxX":
+            name = ("int" if code in "di" else "uint") + kind + "_t"
+            lines.append(f'output("%" PRI{code}{suffix}, ({name})0);')
+            if code != "X":
+                lines.append(f'input("%" SCN{code}{suffix}, ({name}*)0);')
+    probe.write_text("\n".join(lines + ["}"]) + "\n")
+    return probe
+
+
+def header_scope(directory, missing):
+    """Read whole-header margin codes only, excluding optional content inside base headers."""
+    groups = {}
+    for name in sorted(missing):
+        page = directory / (name.replace("/", "_") + ".html")
+        content = page.read_bytes()
+        source = content.decode("utf-8")
+        section = re.search(r"SYNOPSIS</h4>(.*?)DESCRIPTION</h4>", source, re.DOTALL)
+        if "The Open Group Base Specifications Issue 8" not in source or not section:
+            raise ValueError(f"not an Issue 8 header page: {page}")
+        synopsis = section[1]
+        include = f"&lt;{name}&gt;"
+        if "#include" not in synopsis or synopsis.count(include) != 1:
+            raise ValueError(f"review include spelling in {page}")
+        codes = re.findall(r"open_code\('(\w+)'\)", synopsis)
+        if not codes and "opt-start.gif" not in synopsis and "opt-end.gif" not in synopsis:
+            group = "base"
+        elif (codes in (["XSI"], ["DC"]) and synopsis.count("opt-start.gif") == 1 and
+              synopsis.count("opt-end.gif") == 1 and
+              synopsis.index("opt-start.gif") < synopsis.index("#include") <
+              synopsis.index(include) < synopsis.index("opt-end.gif")):
+            group = codes[0]
+        else:
+            raise ValueError(f"unreviewed whole-header condition in {page}")
+        groups.setdefault(group, set()).add(name)
+        print("Issue 8 synopsis", name, group, sha256(content).hexdigest())
+    for group, names in sorted(groups.items()):
+        print(f"Unavailable {group} headers ({len(names)}):", *sorted(names))
+    return groups
+
+
 def check_headers(build, arches, index, headers):
     """Check standalone and repeated includes with each freestanding target compiler."""
     owned = index & headers.keys()
@@ -112,6 +264,7 @@ def check_headers(build, arches, index, headers):
         file = directory / (name.replace("/", "-") + ".probe")
         file.write_text(f"#include <{name}>\n" * 2)
         probes[name] = file
+    formats = check_integer_formats(directory)
     query = "".join(f'#if __has_include(<{name}>)\n"{name}"\n#endif\n'
                     for name in sorted(index))
     reports = {}
@@ -127,7 +280,7 @@ def check_headers(build, arches, index, headers):
                 raise AssertionError((arch, edition, "header lookup", sorted(owned - found)))
             # Each input is a separate translation unit. A previous header cannot
             # supply a missing type or macro to the next one.
-            subprocess.run([*flags, "-fsyntax-only", *(probes[name] for name in sorted(owned))],
+            subprocess.run([*flags, "-Wformat", "-fsyntax-only", formats, *(probes[name] for name in sorted(owned))],
                            cwd=MINIOS, check=True)
             # Some target compilers ship wrappers that depend on a separate C library.
             # A successful include lookup alone must never count them as available.
@@ -151,7 +304,7 @@ def check_headers(build, arches, index, headers):
         print("Compiler-provided paths:", *sorted(found - owned - dict(incomplete).keys()))
         print("Incomplete wrappers:", *(f"{name} needs {dependency}" for name, dependency in incomplete))
         print("Missing header paths:", *sorted(index - found))
-    return all(found == index and not incomplete for found, incomplete in reports)
+    return set().union(*(index - found | dict(incomplete).keys() for found, incomplete in reports))
 
 
 def report_headers(libraries, headers):
@@ -188,6 +341,16 @@ def main():
                         help="Verify independent removal and restoration of message queues")
     parser.add_argument("--check-symlinks", action="store_true",
                         help="Verify independent removal and restoration of symbolic links")
+    parser.add_argument("--check-c-threads", action="store_true",
+                        help="Check C thread, time, assertion and TLS switches and restoration")
+    parser.add_argument("--check-streams", action="store_true",
+                        help="Verify byte, wide and memory stream declarations, exports and restoration")
+    parser.add_argument("--check-locale", action="store_true",
+                        help="Remove and restore locale, codesets and wide character support")
+    parser.add_argument("--check-numbers", action="store_true",
+                        help="Remove and restore integer arithmetic, inttypes and scanf independently")
+    parser.add_argument("--check-identity", action="store_true",
+                        help="Independently remove and restore identity, libgen and endian interfaces")
     parser.add_argument("--check-select", action="store_true",
                         help="Verify select and pselect can be removed without losing poll or ppoll")
     parser.add_argument("--strict", action="store_true", help="Require identical symbol sets")
@@ -195,6 +358,10 @@ def main():
     parser.add_argument("--group-missing", action="store_true",
                         help="Group missing AArch64 exports by target set and public header")
     parser.add_argument("--header-index", type=Path, help="Local POSIX.1-2024 idx/head.html")
+    parser.add_argument("--header-pages", type=Path,
+                        help="Local basedefs directory with Issue 8 pages for all unavailable paths")
+    parser.add_argument("--require-header-scope", action="append", choices=("base", "XSI", "DC"),
+                        help="Require base header paths plus each selected whole-header option")
     parser.add_argument("--require-headers", action="store_true",
                         help="Fail on unavailable header paths, including optional entries")
     parser.add_argument("--index", type=Path, help="Local POSIX.1-2024 idx/functions.html")
@@ -205,6 +372,10 @@ def main():
         parser.error("--require-index needs --index")
     if args.require_headers and not args.header_index:
         parser.error("--require-headers needs --header-index")
+    if args.header_pages and not args.header_index:
+        parser.error("--header-pages needs --header-index")
+    if args.require_header_scope and not args.header_pages:
+        parser.error("--require-header-scope needs --header-index and --header-pages")
     indexed_headers = header_index(args.header_index) if args.header_index else set()
     standard = function_index(args.index) if args.index else set()
     root = MINIOS / "user/include"
@@ -216,14 +387,10 @@ def main():
     arches = make("list-archs", capture=True).split()
     required = set("open fcntl close dup dup2 read write lseek unlink poll ppoll select pselect fork _Fork pthread_atfork waitpid getpid "
                    "nice getpriority setpriority getrlimit setrlimit prlimit "
+                   "basename dirname uname gethostname be16toh be32toh be64toh le16toh le32toh le64toh "
+                   "htobe16 htobe32 htobe64 htole16 htole32 htole64 "
                    "sched_yield _exit mkdir rmdir fsync mount umount umount2 "
                    "creat pread pwrite fdatasync getppid truncate ftruncate readv writev "
-                   "fopen fdopen fclose freopen fflush fileno flockfile ftrylockfile funlockfile "
-                   "setvbuf setbuf feof ferror clearerr fseeko fseek ftello ftell "
-                   "fgetpos fsetpos rewind getc_unlocked fgetc getc getchar getchar_unlocked ungetc "
-                   "putc_unlocked fputc putc putchar putchar_unlocked fread fwrite fgets fputs "
-                   "puts getdelim getline "
-                   "printf vprintf fprintf vfprintf dprintf vdprintf snprintf vsnprintf sprintf vsprintf asprintf vasprintf "
                    "fnmatch glob globfree opendir fdopendir readdir readdir_r dirfd closedir rewinddir seekdir telldir "
                    "pthread_self pthread_equal pthread_create pthread_exit pthread_join pthread_detach "
                    "pthread_attr_init pthread_attr_destroy pthread_attr_getdetachstate "
@@ -276,13 +443,48 @@ def main():
                    "strxfrm "
                    "isupper islower isalpha isdigit isalnum isblank isspace "
                    "iscntrl isgraph isprint ispunct isxdigit tolower toupper "
+                   "abs labs llabs div ldiv lldiv imaxabs imaxdiv strtoimax strtoumax wcstoimax wcstoumax "
                    "strtol strtoul strtoll strtoull atoi atol atoll "
                    "mq_open mq_close mq_unlink mq_getattr mq_setattr mq_send mq_receive mq_timedsend mq_timedreceive mq_notify "
                    "symlink symlinkat readlink readlinkat "
                    "rename renameat chdir fchdir getcwd stat fstat lstat fstatat openat mkdirat unlinkat".split())
     with tempfile.TemporaryDirectory(prefix="minios-sdk-") as build:
-        complete_headers = not indexed_headers or check_headers(Path(build), arches, indexed_headers, headers)
+        unavailable = check_headers(Path(build), arches, indexed_headers, headers) if indexed_headers else set()
+        groups = header_scope(args.header_pages, unavailable) if args.header_pages else {}
+        scope = {"base", *args.require_header_scope} if args.require_header_scope else set()
         libraries = {arch: exports(Path(build), arch, declarations) for arch in arches}
+        if args.check_c_threads:
+            for option, removed in (("c_threads", C_THREAD_FUNCTIONS), ("assertions", {"abort"})):
+                check_io_switch(Path(build), arches, declarations, libraries, option, removed)
+        if args.check_streams:
+            streams = WIDE_IO_FUNCTIONS | MEMORY_STREAM_FUNCTIONS | SHARED_STREAM_FUNCTIONS
+            for option, removed in (
+                    ("wide_io", WIDE_IO_FUNCTIONS | SHARED_STREAM_FUNCTIONS),
+                    ("memstream", MEMORY_STREAM_FUNCTIONS | SHARED_STREAM_FUNCTIONS),
+                    ("stdio", BYTE_STREAM_FUNCTIONS | streams)):
+                check_io_switch(Path(build), arches, declarations, libraries, option, removed)
+        if args.check_locale:
+            for option, removed in (
+                    ("locale", LOCALE_FUNCTIONS | LANGINFO_FUNCTIONS | WIDE_LOCALE_FUNCTIONS),
+                    ("langinfo", LANGINFO_FUNCTIONS),
+                    ("multibyte", MULTIBYTE_FUNCTIONS),
+                    ("utf8", set()),
+                    ("wide", WIDE_FUNCTIONS | WIDE_LOCALE_FUNCTIONS)):
+                check_io_switch(Path(build), arches, declarations, libraries, option, removed)
+        if args.check_numbers:
+            for option, removed in (
+                    ("inttypes", {"imaxabs", "imaxdiv", "strtoimax", "strtoumax", "wcstoimax", "wcstoumax"}),
+                    ("arithmetic", {"abs", "labs", "llabs", "div", "ldiv", "lldiv"}),
+                    ("float_input", set()),
+                    ("scanf", {"scanf", "vscanf", "fscanf", "vfscanf", "sscanf", "vsscanf"})):
+                check_io_switch(Path(build), arches, declarations, libraries, option, removed)
+        if args.check_identity:
+            for option, removed in (
+                    ("identity", {"uname", "gethostname"}),
+                    ("libgen", {"basename", "dirname"}),
+                    ("endian", {pattern.format(width) for width in (16, 32, 64)
+                                for pattern in ("htobe{}", "htole{}", "be{}toh", "le{}toh")})):
+                check_io_switch(Path(build), arches, declarations, libraries, option, removed)
         if args.check_network:
             check_network_switch(Path(build), arches, declarations, libraries)
         if args.check_named_memory:
@@ -307,9 +509,14 @@ def main():
             check_io_switch(Path(build), arches, declarations, libraries,
                             "select", {"select", "pselect"})
     required.update(LOCAL_FUNCTIONS)
+    required.update(BYTE_STREAM_FUNCTIONS | WIDE_IO_FUNCTIONS | MEMORY_STREAM_FUNCTIONS |
+                    SHARED_STREAM_FUNCTIONS)
+    required.update(C_THREAD_FUNCTIONS | {"abort"})
     required.update(NETWORK_FUNCTIONS)
+    required.update(LOCALE_FUNCTIONS | LANGINFO_FUNCTIONS | MULTIBYTE_FUNCTIONS |
+                    WIDE_FUNCTIONS | WIDE_LOCALE_FUNCTIONS)
     reference = libraries["arm64"]
-    failed = args.require_headers and not complete_headers
+    failed = bool((args.require_headers and unavailable) or scope.intersection(groups))
     for arch, names in libraries.items():
         missing = reference - names
         print(f"{arch}: common={len(names & reference)}/{len(reference)} "

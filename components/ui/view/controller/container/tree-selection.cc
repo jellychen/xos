@@ -53,11 +53,15 @@ bool TreeSelection::SetPoints(std::span<const std::uint32_t> points) {
         }
         next.emplace_hint(next.end(), first, end);
     }
-    if (ranges_ == next) {
+    return SetIntervals(std::move(next), points.size());
+}
+
+bool TreeSelection::SetIntervals(Intervals next, std::size_t count) {
+    if (count_ == count && ranges_ == next) {
         return false;
     }
     ranges_.swap(next);
-    count_ = points.size();
+    count_ = count;
     return true;
 }
 

@@ -78,6 +78,33 @@ struct ShadingPoint {
     glm::vec3 rest_position_{};
 
     /**
+     * @brief Apply path tracing's signed nearest-texel convention to computed UVs.
+     */
+    bool path_sampling_{};
+
+    /**
+     * @brief Opaque scene and sample state borrowed for this hit only.
+     * @details A null callback means the caller has no visibility structure.
+     * The callback receives the context, unit axis, world distance and packed options.
+     */
+    const void* occlusion_context_{};
+    float (*occlusion_)(const void*, glm::vec3, float, unsigned) noexcept {};
+
+    /**
+     * @brief Query the same borrowed endpoint for the nearest surface.
+     * @details Arguments are the occlusion context, origin, direction, maximum
+     * parameter, output selector and locality. Without a callback every ray misses.
+     */
+    float (*raycast_)(const void*, glm::vec3, glm::vec3, float, unsigned, bool) noexcept {};
+
+    /**
+     * @brief Estimate the world-space normal over a same-placement neighborhood.
+     * @details Arguments are the endpoint, shading and geometric normals, radius,
+     * sample count and front-facing state. Standalone evaluation uses the input frame.
+     */
+    glm::vec3 (*bevel_)(const void*, glm::vec3, glm::vec3, float, unsigned, bool) noexcept {};
+
+    /**
      * @brief Resolve a geometry component using the instruction's immediate selector.
      * @param field Immediate selector in the Geometry instruction.
      * @param front True when the unflipped primitive normal faces the incoming ray.

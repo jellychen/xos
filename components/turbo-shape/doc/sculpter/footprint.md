@@ -2,10 +2,10 @@
 
 # sculpter/footprint
 
-[上一级](README.md) · [文档首页](../README.md) · [footprint.cc](../../sculpter/footprint.cc) · [footprint.h](../../sculpter/footprint.h)
+[上一级](README.md) · [文档首页](../README.md) · [footprint.cc](../../sculpter/stroke/footprint.cc) · [footprint.h](../../sculpter/stroke/footprint.h)
 
 ```cpp
-#include <sculpter/footprint.h>
+#include <sculpter/stroke/footprint.h>
 ```
 
 ## `XOS::TS::Sculpter::Detail::Hit`
@@ -52,7 +52,7 @@ Owns the scratch buffers for one query and reuses capacity across samples.
 
 ### `XOS::TS::Sculpter::Detail::Footprint::Prepare`
 
-实现细节 · [footprint.cc L150](../../sculpter/footprint.cc#L150) · [footprint.h L70](../../sculpter/footprint.h#L70)
+实现细节 · [footprint.cc L150](../../sculpter/stroke/footprint.cc#L150) · [footprint.h L70](../../sculpter/stroke/footprint.h#L70)
 
 ```cpp
 [[nodiscard]] bool Prepare(const Surface::Mesh& mesh,
@@ -80,7 +80,7 @@ decltype(auto) result = footprint_.Prepare(*source, *index, *brush_, hit);
 
 ### `XOS::TS::Sculpter::Detail::Footprint::Weight`
 
-实现细节 · [footprint.cc L82](../../sculpter/footprint.cc#L82) · [footprint.h L83](../../sculpter/footprint.h#L83)
+实现细节 · [footprint.cc L82](../../sculpter/stroke/footprint.cc#L82) · [footprint.h L83](../../sculpter/stroke/footprint.h#L83)
 
 ```cpp
 [[nodiscard]] double Weight(const glm::dvec3& point, size_t copy) const noexcept;
@@ -101,7 +101,7 @@ decltype(auto) result = footprint.Weight(center, j);
 
 ### `XOS::TS::Sculpter::Detail::Footprint::Reflect`
 
-实现细节 · [footprint.cc L133](../../sculpter/footprint.cc#L133) · [footprint.h L91](../../sculpter/footprint.h#L91)
+实现细节 · [footprint.cc L133](../../sculpter/stroke/footprint.cc#L133) · [footprint.h L91](../../sculpter/stroke/footprint.h#L91)
 
 ```cpp
 [[nodiscard]] glm::dvec3 Reflect(const Hit& hit, const glm::dvec3& direction) const noexcept;
@@ -122,7 +122,7 @@ decltype(auto) result = footprint.Reflect(hit, footprint.sample_.drag_);
 
 ### `XOS::TS::Sculpter::Detail::Footprint::Freedom`
 
-实现细节 · [footprint.cc L65](../../sculpter/footprint.cc#L65) · [footprint.h L107](../../sculpter/footprint.h#L107)
+实现细节 · [footprint.cc L65](../../sculpter/stroke/footprint.cc#L65) · [footprint.h L107](../../sculpter/stroke/footprint.h#L107)
 
 ```cpp
 [[nodiscard]] double Freedom(double weight) const noexcept;
@@ -142,7 +142,7 @@ decltype(auto) result = footprint.Freedom(mask ? mask[a] : 0.0);
 
 ### `XOS::TS::Sculpter::Detail::IsCloth`
 
-实现细节 · [cloth.cc L21](../../sculpter/brushes/cloth.cc#L21) · [footprint.h L155](../../sculpter/footprint.h#L155)
+实现细节 · [cloth.cc L21](../../sculpter/brushes/cloth.cc#L21) · [footprint.h L155](../../sculpter/stroke/footprint.h#L155)
 
 ```cpp
 bool IsCloth(Tool tool) noexcept;
@@ -162,7 +162,7 @@ IsCloth(tool);
 
 ### `XOS::TS::Sculpter::Detail::IsAttribute`
 
-实现细节 · [paint.cc L170](../../sculpter/brushes/paint.cc#L170) · [footprint.h L162](../../sculpter/footprint.h#L162)
+实现细节 · [paint.cc L170](../../sculpter/brushes/paint.cc#L170) · [footprint.h L162](../../sculpter/stroke/footprint.h#L162)
 
 ```cpp
 bool IsAttribute(Tool tool) noexcept;
@@ -182,7 +182,7 @@ Detail::IsAttribute(tool);
 
 ### `XOS::TS::Sculpter::Detail::Unit`
 
-文件内部 · [footprint.cc L24](../../sculpter/footprint.cc#L24)
+文件内部 · [footprint.cc L24](../../sculpter/stroke/footprint.cc#L24)
 
 ```cpp
 glm::dvec3 Unit(const glm::dvec3& value) noexcept;
@@ -192,7 +192,7 @@ Normalizes a direction without creating NaNs at cancelling fans.
 - **参数**　`value` Accumulated vector.
 - **返回**　Unit direction or zero if there is no usable direction.
 
-**内核调用**　[footprint.cc L93](../../sculpter/footprint.cc#L93)
+**内核调用**　[footprint.cc L93](../../sculpter/stroke/footprint.cc#L93)
 
 ```cpp
 Unit(tangent);
@@ -202,7 +202,7 @@ Unit(tangent);
 
 ### `XOS::TS::Sculpter::Detail::Measure`
 
-文件内部 · [footprint.cc L34](../../sculpter/footprint.cc#L34)
+文件内部 · [footprint.cc L34](../../sculpter/stroke/footprint.cc#L34)
 
 ```cpp
 void Measure(const Surface::Mesh& mesh, Hit& hit);
@@ -212,7 +212,7 @@ Measures the corner normals and boundary-aware one-ring displacement in one pass
 - **参数**　`mesh` Fixed source version for this dab.
 - **参数**　`hit` Vertex and position to measure.
 
-**内核调用**　[footprint.cc L234](../../sculpter/footprint.cc#L234)
+**内核调用**　[footprint.cc L234](../../sculpter/stroke/footprint.cc#L234)
 
 ```cpp
 Measure(mesh, hit);

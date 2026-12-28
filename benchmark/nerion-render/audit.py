@@ -112,6 +112,10 @@ def audit(root, backend="CPU"):
     scene = json.loads((root / "scene.json").read_text(encoding="utf-8"))
     catalog = json.loads((module.parents[1] / "components/nerion-render/shader/node-catalog.json")
                          .read_text(encoding="utf-8"))
+    # The native flat grid excludes interiors and ray exits. Their dedicated
+    # volume and portal fixtures supply closed meshes and visible exit targets.
+    catalog = {key: record for key, record in catalog.items()
+               if "volume" not in record["outputs"].values() and key != "rayPortal"}
     width, height = scene["size"]
     images = [np.fromfile(root / name, "<f4").reshape(height, width, 4).astype(np.float64)
               for name in ("native.bin", "frame.bin")]
@@ -151,6 +155,15 @@ def audit(root, backend="CPU"):
         if a.shape != (extent, extent, 4) or not np.isfinite([a, b]).all():
             raise ValueError(f"Invalid trace data for {key}")
         test["rawMaximum"] = float(np.max(np.abs(a - b)))
+        if key[0] == "skyTexture":
+            # Compare the captured emission in the same range as the other
+            # probes. A clipped target could hide a mismatch in solar radiance.
+            if test["skyType"] != "PREETHAM" or not np.isclose(np.linalg.norm(test["sunDirection"]), 1):
+                raise ValueError(f"Invalid sky model or sun direction for {group}")
+            if any(np.any((rgb <= 0) | (rgb >= 1)) for rgb in (a[..., :3], b[..., :3])):
+                raise ValueError(f"Clipped sky probe {group} at {test['point']}")
+            if encoding == "linear":
+                test["radianceMaximum"] = float(np.max(np.abs(a[..., :3] - b[..., :3])) / test["strength"])
         if backend == "EEVEE":
             # Match the UNORM output format. One code point of error still fails.
             a, b = (np.rint(np.clip(image, 0, 1) * 255) / 255 for image in (a, b))
@@ -189,6 +202,7 @@ def audit(root, backend="CPU"):
     filters = catalog["environmentTexture"]["properties"]
     groups.update(("environmentTexture", "color", projection + "." + interpolation)
                   for projection in filters["projection"] for interpolation in filters["interpolation"])
+    groups.update(("skyTexture", "color", "PREETHAM." + variant) for variant in ("OBLIQUE", "HAZE"))
     modes = catalog["noise"]["properties"]
     groups.update(("noise", output, dimension + "." + kind)
                   for output in catalog["noise"]["outputs"] for dimension in modes["dimensions"]

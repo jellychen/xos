@@ -145,7 +145,7 @@ public:
 
     /**
      * @brief Read the original radiance of a constant sky without atlas quantization.
-     * @return Linear RGB for a one-pixel panorama, empty for a directional environment.
+     * @return Linear RGB for any constant panorama, empty for a directional environment.
      */
     [[nodiscard]] const std::optional<glm::vec3>& UniformRadiance() const noexcept {
         return uniform_radiance_;

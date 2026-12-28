@@ -84,5 +84,5 @@ Prevents views from retaining pointers into a temporary curve.
 **编译期约束**
 
 ```cpp
-static_assert(!std::is_move_constructible_v<RationalCurveView>);
+static_assert(!std::is_constructible_v<RationalCurveView, Curve&&>);
 ```

@@ -18,6 +18,7 @@
 
 namespace XOS::TS::Surface::FaceOps::Detail {
 
+using CutEdges = std::vector<std::array<std::uint32_t, 2>>;
 using Segment  = std::array<glm::dvec3, 2>;
 using Plan     = std::map<size_t, std::vector<Segment>>;
 using Triangle = Surface::Detail::ContactTriangle;
@@ -70,6 +71,12 @@ using Triangle = Surface::Detail::ContactTriangle;
     glm::dvec3                           ray,
     const glm::dvec3*                    eye,
     KnifeOptions                         options);
+
+/** @brief Collect only embedded stroke edges, excluding supports and split perimeter sides. */
+[[nodiscard]] std::shared_ptr<Mesh> Stroke(
+    const Surface::Detail::ContactIndex& index,
+    std::span<const glm::vec3> path, glm::dvec3 ray, const glm::dvec3* eye,
+    KnifeOptions options, CutEdges* edges);
 
 /**
  * @brief Computes a section from a retained or freshly indexed source.
@@ -134,7 +141,8 @@ using Triangle = Surface::Detail::ContactTriangle;
  * @return True if every requested segment is part of the final network.
  */
 [[nodiscard]] bool
-Embed(const Mesh& source, Mesh& candidate, const Plan& plan, std::span<const Triangle> triangles);
+Embed(const Mesh& source, Mesh& candidate, const Plan& plan, std::span<const Triangle> triangles,
+      CutEdges* edges);
 
 }
 

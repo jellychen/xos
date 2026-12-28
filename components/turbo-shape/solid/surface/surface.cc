@@ -6,9 +6,12 @@
 
 #include "surface.h"
 
+#include "solid/blend/variable-chart.h"
+#include "solid/held/proof-definition.h"
 #include "solid/nurbs/homogeneous.h"
 
 #include "solid/query/surface-cell.h"
+#include "solid/query/roll-chart.h"
 
 #include <mutex>
 #include <numbers>
@@ -41,15 +44,21 @@ bool IsAffine(const glm::dmat4& transform) noexcept {
  * @brief Owns immutable geometry and a lazily published sequence of spatial bounds.
  */
 struct Surface::Data {
-    SurfaceForm                              form_;
-    mutable std::once_flag                   once_;
-    mutable std::vector<Detail::SurfaceCell> cells_;
+    SurfaceForm                                    form_;
+    std::unique_ptr<const Detail::RollChart>       roll_;
+    std::unique_ptr<const Detail::ProofDefinition> proof_;
+    std::unique_ptr<const Detail::VariableChart>   variable_;
+    mutable std::once_flag                         once_;
+    mutable std::vector<Detail::SurfaceCell>       cells_;
 
     /**
      * @brief Moves the shape into the shared allocation.
      * @param form Validated surface form.
+     * @param roll Original frame when this wall carries a trimmed fillet.
      */
-    explicit Data(SurfaceForm&& form) : form_(std::move(form)) {
+    explicit Data(SurfaceForm&& form, const Detail::RollChart* roll = nullptr)
+        : form_(std::move(form)),
+          roll_(roll ? std::make_unique<const Detail::RollChart>(*roll) : nullptr) {
     }
 };
 
@@ -59,6 +68,48 @@ struct Surface::Data {
  */
 const SurfaceForm* Surface::Form() const noexcept {
     return form_ ? &form_->form_ : nullptr;
+}
+
+const Detail::VariableChart* Detail::VariableChart::Find(const Surface& band) noexcept {
+    return band.form_ ? band.form_->variable_.get() : nullptr;
+}
+
+Surface Detail::VariableChart::Bind(const Surface& band) const {
+    const auto* tensor = band.ControlNet();
+    if (!tensor || !support_.ControlNet() || !(range_.x < range_.y)) {
+        return {};
+    }
+    auto owner       = std::make_shared<Surface::Data>(SurfaceForm(*tensor));
+    owner->variable_ = std::make_unique<const VariableChart>(*this);
+    auto result      = band;
+    result.form_     = std::move(owner);
+    return result;
+}
+
+/**
+ * @brief Accesses the sampled definition of an immutable support.
+ * @param net Candidate tensor.
+ * @return Its definition or null when no certification was deferred.
+ */
+const Detail::ProofDefinition* Detail::ProofDefinition::Find(const Surface& net) noexcept {
+    return net.form_ ? net.form_->proof_.get() : nullptr;
+}
+
+/**
+ * @brief Keeps proof metadata and spatial caches independent of the input handle.
+ * @param net Checked tensor carrying the intended surface domain.
+ * @return Independent immutable support or failure on a missing tensor.
+ */
+Surface Detail::ProofDefinition::Bind(const Surface& net) const {
+    const auto* tensor = net.ControlNet();
+    if (!tensor) {
+        return {};
+    }
+    auto owner    = std::make_shared<Surface::Data>(SurfaceForm(*tensor));
+    owner->proof_ = std::make_unique<const ProofDefinition>(*this);
+    auto result   = net;
+    result.form_  = std::move(owner);
+    return result;
 }
 
 /**
@@ -191,6 +242,34 @@ Surface Surface::Revolve(Revolution&& revolution) {
  * @return A bounded surface with exact angular parameters, or empty handle.
  */
 Surface Surface::Axial(const AxialForm& form) {
+    return CreateAxial(form, nullptr);
+}
+
+/**
+ * @brief Retains the native cylinder before moving the seam of the topological profile.
+ * @param wall Normalized profile to be validated.
+ * @return A wall sharing the lifetime of its fitted frame.
+ */
+Surface Detail::RollChart::Bind(const AxialForm& wall) const {
+    return Surface::CreateAxial(wall, this);
+}
+
+/**
+ * @brief Retrieves the original fit independently of the seam placement.
+ * @param wall Immutable axial surface.
+ * @return Chart owned by the wall, if present.
+ */
+const Detail::RollChart* Detail::RollChart::Find(const Surface& wall) noexcept {
+    return wall.form_ ? wall.form_->roll_.get() : nullptr;
+}
+
+/**
+ * @brief Normalizes the placement before publishing an axial support.
+ * @param form Requested profile and placement.
+ * @param roll Optional rolling frame used to regenerate the rational measurement support.
+ * @return Validated axial surface or an empty handle.
+ */
+Surface Surface::CreateAxial(const AxialForm& form, const Detail::RollChart* roll) {
     AxialForm a = form;
     if (!Detail::Finite(a.origin_) || !std::isfinite(a.radius_) || !std::isfinite(a.end_radius_) ||
         !std::isfinite(a.height_) || a.radius_ <= 0.) {
@@ -229,7 +308,10 @@ Surface Surface::Axial(const AxialForm& form) {
     } else {
         return {};
     }
-    return Surface(a, domain);
+    Surface result;
+    result.form_   = std::make_shared<const Data>(a, roll);
+    result.domain_ = domain;
+    return result;
 }
 
 /**

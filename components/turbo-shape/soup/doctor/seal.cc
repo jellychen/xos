@@ -58,30 +58,22 @@ bool Boundary(const PolygonMap& map, std::vector<Edge>& openings) {
 }
 
 /**
- * @brief Rejects deletion of the last polygon using a residual vertex.
- * @param map Candidate rings compacted only after marking all surviving vertices.
- * @param discard Predicate selecting collapsed or vanishing polygons.
+ * @brief Validates the surviving support of a fixed set of collapsed polygons.
+ * @param map Original rings with unchanged corner order.
+ * @param removed One bit per polygon, set only for the current removal batch.
+ * @param first First polygon marked for removal.
  * @return False if a remnant would disappear without a surviving neighbor.
  */
-template <class Predicate>
-bool Discard(PolygonMap& map, Predicate discard) {
-    const auto first = std::ranges::find_if(map.polygons_, discard);
-    if (first == map.polygons_.end()) {
-        return true;
-    }
-
-    /*
-     * Preserve isolated slivers for explicit rejection instead of publishing a model
-     * that lost a disconnected component under a scale-dependent tolerance.
-     */
+bool Supported(const PolygonMap& map, const std::vector<bool>& removed, size_t first) {
     std::vector<bool> retained(map.points_.size());
-    for (const auto& polygon : map.polygons_) {
-        if (!discard(polygon)) {
-            for (auto vertex : polygon.ring_) {
+    for (size_t face = 0; face < map.polygons_.size(); ++face) {
+        if (!removed[face]) {
+            for (auto vertex : map.polygons_[face].ring_) {
                 retained[vertex] = true;
             }
         }
     }
+
     /*
      * An attached zero-area fin may be the only user of its tip after fan
      * separation. Removing it is safe only when the entire triangle lies
@@ -92,8 +84,11 @@ bool Discard(PolygonMap& map, Predicate discard) {
         return (uint64_t(std::min(from, to)) << 32) | std::max(from, to);
     };
     std::unordered_map<uint64_t, unsigned> anchors;
-    for (auto candidate = first; candidate != map.polygons_.end(); ++candidate) {
-        const auto& ring = candidate->ring_;
+    for (size_t face = first; face < map.polygons_.size(); ++face) {
+        if (!removed[face]) {
+            continue;
+        }
+        const auto& ring = map.polygons_[face].ring_;
         if (std::ranges::all_of(ring, [&](auto vertex) { return retained[vertex]; })) {
             continue;
         }
@@ -123,12 +118,13 @@ bool Discard(PolygonMap& map, Predicate discard) {
     }
 
     if (!anchors.empty()) {
-        for (const auto& polygon : map.polygons_) {
-            if (discard(polygon)) {
+        for (size_t face = 0; face < map.polygons_.size(); ++face) {
+            if (removed[face]) {
                 continue;
             }
-            auto previous = polygon.ring_.back();
-            for (auto vertex : polygon.ring_) {
+            const auto& ring     = map.polygons_[face].ring_;
+            auto        previous = ring.back();
+            for (auto vertex : ring) {
                 const auto edge = anchors.find(key(previous, vertex));
                 if (edge != anchors.end()) {
                     ++edge->second;
@@ -141,7 +137,43 @@ bool Discard(PolygonMap& map, Predicate discard) {
         }
     }
 
-    std::erase_if(map.polygons_, discard);
+    return true;
+}
+
+/**
+ * @brief Evaluates each geometric removal predicate once, then compacts in original order.
+ * @param map Candidate retaining every original ring until the support check succeeds.
+ * @param discard Predicate selecting collapsed or vanishing polygons.
+ * @return False when the proposed removals would lose a feature or the entire model.
+ */
+template <class Predicate>
+bool Discard(PolygonMap& map, Predicate discard) {
+    auto&      polygons = map.polygons_;
+    const auto found    = std::ranges::find_if(polygons, discard);
+    if (found == polygons.end()) {
+        return true;
+    }
+
+    /*
+     * Only damaged inputs need a mask. Preserve the selection across the
+     * support audit and compaction without recomputing areas and altitudes.
+     */
+    const size_t      first = found - polygons.begin();
+    std::vector<bool> removed(polygons.size());
+    removed[first] = true;
+    for (size_t face = first + 1; face < polygons.size(); ++face) {
+        removed[face] = discard(polygons[face]);
+    }
+    if (!Supported(map, removed, first)) {
+        return false;
+    }
+    size_t written = first;
+    for (size_t face = first + 1; face < polygons.size(); ++face) {
+        if (!removed[face]) {
+            polygons[written++] = std::move(polygons[face]);
+        }
+    }
+    polygons.resize(written);
     return !map.polygons_.empty();
 }
 
@@ -150,14 +182,20 @@ bool Discard(PolygonMap& map, Predicate discard) {
  * @param map Candidate polygon rings.
  * @param vertices Vertex equivalences.
  * @param original First generated cut vertex or the sentinel for ordinary seam operations.
+ * @param anchors Optional measured representative per component for short-edge contractions.
  * @return False if a ring becomes pinched or an entire model collapses.
  */
-bool Apply(PolygonMap& map, Components& vertices, size_t original = SIZE_MAX) {
+bool Apply(
+    PolygonMap&               map,
+    Components&               vertices,
+    size_t                    original = SIZE_MAX,
+    std::span<const uint32_t> anchors  = {}) {
     Ring stamp(map.points_.size(), UINT32_MAX);
     for (uint32_t faceIndex = 0; faceIndex < map.polygons_.size(); ++faceIndex) {
         auto& ring = map.polygons_[faceIndex].ring_;
         for (auto& vertex : ring) {
-            vertex = vertices.Find(vertex);
+            const auto root = vertices.Find(vertex);
+            vertex          = anchors.empty() ? root : anchors[root];
         }
         ring.erase(std::unique(ring.begin(), ring.end()), ring.end());
         if (ring.size() > 1 && ring.front() == ring.back()) {
@@ -196,6 +234,124 @@ bool Apply(PolygonMap& map, Components& vertices, size_t original = SIZE_MAX) {
         ring.assign(walk.begin(), walk.end());
     }
     return Discard(map, [](const Polygon& polygon) { return polygon.ring_.size() < 3; });
+}
+
+/**
+ * @brief Keeps the best supported existing endpoint instead of averaging a feature away.
+ * @param map Private working rings, before any collapse.
+ * @param vertices Equivalence classes of individually short edges.
+ * @param options Feature locks and absolute fidelity limit.
+ * @return False if a chain would carry any endpoint beyond the local length budget.
+ */
+bool ContractShortEdges(PolygonMap& map, Components& vertices, const Options& options) {
+    /*
+     * Prefer a locked endpoint, then the vertex used by more incident
+     * polygons. A tie keeps the lowest original id. This preserves the
+     * measured corner when a stray sample was imported before its neighbors.
+     */
+    Ring              support(map.points_.size());
+    std::vector<bool> locked;
+    if (!options.protected_faces_.empty()) {
+        locked.resize(map.source_faces_.empty() ? 0 : size_t(map.source_faces_.back()) + 1);
+        for (auto face : options.protected_faces_) {
+            if (face < locked.size()) {
+                locked[face] = true;
+            }
+        }
+    }
+    for (const auto& polygon : map.polygons_) {
+        const bool fixed = !locked.empty() && locked[map.source_faces_[polygon.owner_]];
+        for (auto vertex : polygon.ring_) {
+            auto& weight = support[vertex];
+            if (fixed) {
+                weight = UINT32_MAX;
+            } else if (weight != UINT32_MAX) {
+                ++weight;
+            }
+        }
+    }
+
+    Ring anchors(support.size());
+    for (uint32_t i = 0; i < support.size(); ++i) {
+        const auto root = vertices.Find(i);
+        if (i == root || support[i] > support[anchors[root]]) {
+            anchors[root] = i;
+        }
+    }
+
+    /*
+     * Pairwise proximity is not transitive. Reject a connected sequence of
+     * short edges spanning a resolved feature before rewriting any corner.
+     */
+    for (uint32_t i = 0; i < anchors.size(); ++i) {
+        const auto kept = anchors[vertices.Find(i)];
+        if (i != kept) {
+            const double limit = std::min(map.Length(i), options.max_deviation_);
+            const auto   delta = Point(map.points_[i]) - Point(map.points_[kept]);
+            if (Math::Nearest::Squared(delta) > limit * limit) {
+                return false;
+            }
+        }
+    }
+    return Apply(map, vertices, SIZE_MAX, anchors);
+}
+
+/**
+ * @brief Searches only the longest sides of failing triangles for a measured alternative.
+ * @param map Private oriented polygons.
+ * @param thin Local area and altitude predicate with the component's length limit.
+ * @return Number of diagonals changed in disjoint pairs.
+ */
+template <class Predicate>
+size_t RepairFlatPairs(PolygonMap& map, Predicate thin) {
+    /*
+     * Request the opposite directed use of each bad side. Work and storage
+     * stay local to damaged triangles even on a densely sampled solid.
+     */
+    const auto key = [](uint32_t a, uint32_t b) { return (uint64_t(a) << 32) | b; };
+    std::unordered_map<uint64_t, uint32_t> pending;
+    for (uint32_t face = 0; face < map.polygons_.size(); ++face) {
+        const auto& polygon = map.polygons_[face];
+        const auto& ring    = polygon.ring_;
+        if (!thin(polygon, map.Length(ring.front()))) {
+            continue;
+        }
+        double   longest = -1.;
+        uint64_t side    = 0;
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto a = ring[i], b = ring[(i + 1) % 3];
+            const auto length =
+                Math::Nearest::Squared(Point(map.points_[a]) - Point(map.points_[b]));
+            if (length > longest) {
+                longest = length;
+                side    = key(b, a);
+            }
+        }
+        pending.emplace(side, face);
+    }
+    if (pending.empty()) {
+        return 0;
+    }
+
+    /*
+     * Each pair is changed at most once. A new diagonal still participates
+     * in the full incidence, contact and geometry audits before publication.
+     */
+    size_t flips = 0;
+    for (auto& polygon : map.polygons_) {
+        const auto& ring = polygon.ring_;
+        if (ring.size() != 3 || thin(polygon, map.Length(ring.front()))) {
+            continue;
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto hit = pending.find(key(ring[i], ring[(i + 1) % 3]));
+            if (hit != pending.end() && StabilizePair(map, map.polygons_[hit->second], polygon)) {
+                ++flips;
+                break;
+            }
+        }
+    }
+    return flips;
 }
 
 /**
@@ -387,30 +543,29 @@ bool CollapseCuts(PolygonMap& map, size_t original, RepairDetails& details) {
  * @return False if contraction pinches a face or removes an isolated component.
  */
 bool Normalize(PolygonMap& map, const Options& options, RepairDetails& details) {
-    const auto faceCount = map.polygons_.size();
-    Components vertices(map.points_.size());
+    const auto                faceCount = map.polygons_.size();
+    std::optional<Components> vertices;
     for (const auto& polygon : map.polygons_) {
         const auto floor    = map.Length(polygon.ring_.front());
         auto       previous = polygon.ring_.back();
         for (auto vertex : polygon.ring_) {
             if (Math::Nearest::Squared(Point(map.points_[vertex]) - Point(map.points_[previous])) <=
                 floor * floor) {
-                if (vertices.Find(vertex) != vertices.Find(previous)) {
-                    vertices.Join(vertex, previous);
+                if (!vertices) {
+                    vertices.emplace(map.points_.size());
+                }
+                if (vertices->Find(vertex) != vertices->Find(previous)) {
+                    vertices->Join(vertex, previous);
                     ++details.collapsed_edges_;
                 }
             }
             previous = vertex;
         }
     }
-    if (details.collapsed_edges_ && !Apply(map, vertices)) {
+    if (vertices && !ContractShortEdges(map, *vertices, options)) {
         return false;
     }
 
-    /*
-     * A thin triangle can be removed without moving its outer vertices. The residual
-     * boundary must still form simple cycles and pass the full global audit.
-     */
     /*
      * Try to improve the altitude of generated ears at assembly scale before
      * testing actual degeneracy at part scale. A distant component alone
@@ -468,6 +623,9 @@ bool Normalize(PolygonMap& map, const Options& options, RepairDetails& details) 
         }
         discard |= thin(polygon, map.Length(polygon.ring_.front()));
         face = end - 1;
+    }
+    if (discard) {
+        details.flipped_diagonals_ += RepairFlatPairs(map, thin);
     }
     const bool retained = !discard || Discard(map, [&](const Polygon& polygon) {
         return thin(polygon, map.Length(polygon.ring_.front()));

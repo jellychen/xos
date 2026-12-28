@@ -232,11 +232,6 @@ private:
      * @brief True while the splitter owns a drag gesture.
      */
     bool dragging_ = false;
-
-    /**
-     * @brief True when the splitter owns keyboard focus.
-     */
-    bool focused_ = false;
 };
 
 }

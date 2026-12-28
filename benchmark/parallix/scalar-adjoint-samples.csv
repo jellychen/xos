@@ -1,0 +1,39 @@
+symbol,ordinal,signature,inputs,value,dx,dy,dt
+warp.add,2,"(a, b)","a=float32, b=float32",0,1,2,3
+warp.sub,2,"(a, b)","a=float32, b=float32",4,5,6,7
+warp.mul,2,"(a, b)","a=float32, b=float32",8,9,10,11
+warp.div,2,"(a, b)","a=float32, b=float32",12,13,14,15
+warp.mod,2,"(a, b)","a=float32, b=float32",16,17,18,19
+warp.neg,2,(x),x=float32,20,21,22,23
+warp.pos,2,(x),x=float32,24,25,26,27
+warp.abs,2,(x),x=float32,28,29,30,31
+warp.acos,2,(x),x=float32,32,33,34,35
+warp.asin,2,(x),x=float32,36,37,38,39
+warp.atan,2,(x),x=float32,40,41,42,43
+warp.atan2,2,"(y, x)","y=float32, x=float32",44,45,46,47
+warp.cbrt,2,(x),x=float32,48,49,50,51
+warp.clamp,2,"(x, low, high)","x=float32, low=float32, high=float32",52,53,54,55
+warp.copysign,2,"(x, y)","x=float32, y=float32",56,57,58,59
+warp.cos,2,(x),x=float32,60,61,62,63
+warp.cosh,2,(x),x=float32,64,65,66,67
+warp.degrees,2,(x),x=float32,68,69,70,71
+warp.erf,2,(x),x=float32,72,73,74,75
+warp.erfc,2,(x),x=float32,76,77,78,79
+warp.erfcinv,2,(x),x=float32,80,81,82,83
+warp.erfinv,2,(x),x=float32,84,85,86,87
+warp.exp,2,(x),x=float32,88,89,90,91
+warp.lerp,2,"(a, b, t)","a=float32, b=float32, t=float32",92,93,94,95
+warp.log,2,(x),x=float32,96,97,98,99
+warp.log10,2,(x),x=float32,100,101,102,103
+warp.log2,2,(x),x=float32,104,105,106,107
+warp.max,2,"(a, b)","a=float32, b=float32",108,109,110,111
+warp.min,2,"(a, b)","a=float32, b=float32",112,113,114,115
+warp.pow,2,"(x, y)","x=float32, y=float32",116,117,118,119
+warp.radians,2,(x),x=float32,120,121,122,123
+warp.sin,2,(x),x=float32,124,125,126,127
+warp.sinh,2,(x),x=float32,128,129,130,131
+warp.smoothstep,2,"(a, b, x)","a=float32, b=float32, x=float32",132,133,134,135
+warp.sqrt,2,(x),x=float32,136,137,138,139
+warp.tan,2,(x),x=float32,140,141,142,143
+warp.tanh,2,(x),x=float32,144,145,146,147
+warp.value,2,(x),x=float32,148,149,150,151

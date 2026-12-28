@@ -343,6 +343,8 @@ bool ComboBox::SetItems(std::vector<std::string> items) {
     if (items.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) {
         return false;
     }
+    // Rebinding the current model must not interrupt a keyboard preview.
+    if (items_ == items) return true;
     CloseOptions();
     items_ = std::move(items);
     if (selected_ && *selected_ >= items_.size()) {
@@ -475,8 +477,8 @@ bool ComboBox::OpenOptions() {
     }
     auto panel = std::make_shared<ElementGroup>();
     panel->SetBackground(popup_background_);
-    panel->SetCornerRadius(9);
-    panel->SetBorder(1, popup_border_);
+    panel->SetCornerRadius(10);
+    panel->SetPhysicalBorder(1, popup_border_);
     panel->SetClipToOutline(true);
     panel->EditLayout([](YGNodeRef node) { YGNodeStyleSetPadding(node, YGEdgeAll, kPopupInset); });
     auto list = std::make_shared<ListView>();

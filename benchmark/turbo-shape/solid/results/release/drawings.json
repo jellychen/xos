@@ -1,0 +1,63 @@
+{
+  "checks": {
+    "arc_max_error": 2.2737367544323206e-13,
+    "arc_samples": 17316,
+    "fields": 2891867,
+    "line_max_error": 3.972054645195637e-15,
+    "line_samples": 17442,
+    "projection_max_error": 9.25343817704044e-13,
+    "projection_samples": 51021,
+    "split_max_error": 1.1368683772161603e-12,
+    "split_samples": 116232
+  },
+  "differing": 0,
+  "methods": {
+    "classify_pieces": {
+      "images": 7514,
+      "refused": 4986
+    },
+    "classify_pieces_within": {
+      "images": 7514,
+      "refused": 4986
+    },
+    "project_curve": {
+      "empty": 2079,
+      "images": 10433
+    },
+    "project_curve_within": {
+      "empty": 2076,
+      "images": 10436
+    },
+    "projected_edge": {
+      "empty": 2675,
+      "images": 9427,
+      "refused": 398
+    },
+    "projected_edge_within": {
+      "empty": 2675,
+      "images": 9427,
+      "refused": 398
+    },
+    "projected_part": {
+      "empty": 961,
+      "images": 8841,
+      "refused": 2698
+    },
+    "split_spline_at": {
+      "empty": 1093,
+      "images": 10446,
+      "refused": 961
+    }
+  },
+  "queries": 100024,
+  "replays": [
+    "drawing-tbb",
+    "drawing-asan"
+  ],
+  "rounds": 12500,
+  "sha256": {
+    "expected": "410c2eb1b241003df5d782b841dc914187e13857100279a4ada16732ddf37bf4",
+    "inputs": "a674aee1b8e7e11e1c1fe03f212dc908bb457a9ed730ff46d941f09bec7f828b",
+    "reference_inputs": "7f003b81cdead59a8b095aa01f0c13c853fb9238e40a05beeeb43336d7b5b901"
+  }
+}

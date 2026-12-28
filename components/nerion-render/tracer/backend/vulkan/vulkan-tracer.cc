@@ -8,6 +8,7 @@
 #include "../../trace-device-scene.h"
 #include "../../trace-exception.h"
 #include "../../trace-gpu-work.h"
+#include "../../trace-scene-update.h"
 #include <tracer-vulkan/vulkan-path-spirv.h>
 #include "vulkan-trace-buffer.h"
 #include <tracer-vulkan/vulkan-trace-spirv.h>
@@ -19,6 +20,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -355,8 +357,16 @@ public:
      * @brief Transfer the combined storage buffer defined by the path shader.
      * @param scene Packed attributes, light records and radiance atlases.
      * @param options Frame, sample seed and dispatch limits.
+     * @param changes Borrowed edits from an idle worker, null on first upload.
+     * @throws std::length_error If the scene exceeds the adapter storage range.
+     * @throws std::runtime_error On a failed allocation or transfer.
      */
-    void UploadPathScene(const TraceDeviceScene& scene, const TraceOptions& options) {
+    void UploadPathScene(
+        const TraceDeviceScene& scene,
+        const TraceOptions&     options,
+        const TraceSceneUpdate* changes = nullptr) {
+        path_data_.Reset();
+        image_table_word_     = 0;
         const auto sceneBytes = PackTraceDeviceStorage(scene);
         CheckStorageRange(sceneBytes);
         const auto addressBytes = scene.images_.size() * sizeof(VkDeviceAddress);
@@ -364,13 +374,24 @@ public:
         if (addressBytes > storage_limit_ - sceneBytes) {
             throw std::length_error("Vulkan path image table exceeds the storage buffer range");
         }
+
+        /*
+         * Film and lighting edits can relocate the address table without changing
+         * any texels. The previous pages stay valid while all image slots match.
+         */
+        if (!changes || changes->images_ || image_addresses_.size() != scene.images_.size()) {
+            UploadPathImages(scene);
+        }
         const auto        bytes = sceneBytes + addressBytes;
         VulkanTraceBuffer staging;
         auto&             upload = PrepareStorage(path_data_, staging, bytes);
         auto*             data   = static_cast<std::byte*>(upload.mapped_);
         PackTraceDeviceStorage(scene, {data, sceneBytes});
         if (addressBytes) {
-            UploadPathImages(scene, data + sceneBytes);
+            /*
+             * The table starts on a shader word boundary, possibly unaligned for 64 bits.
+             */
+            std::memcpy(data + sceneBytes, image_addresses_.data(), addressBytes);
             image_table_word_ = static_cast<std::uint32_t>(sceneBytes / sizeof(std::uint32_t));
         }
         if (staging.buffer_) {
@@ -382,6 +403,46 @@ public:
         }
         frame_ = {options.size_.width_, options.size_.height_, options.seed_, options.max_bounces_};
         light_count_ = scene.light_count_;
+    }
+
+    /**
+     * @brief Publish the next shading snapshot while preserving traversal buffers.
+     * @param changes New frame records and changed device intervals.
+     * @return False if a different device extension configuration is required.
+     * @throws std::runtime_error If the device rejects a pipeline or transfer.
+     * @throws std::length_error If the new scene exceeds the adapter storage range.
+     */
+    bool UpdatePathScene(const TraceSceneUpdate& changes) {
+        const auto& scene   = changes.scene_;
+        const auto& options = changes.options_;
+        const auto  flags = scene.shader_features_ | (scene.images_.empty() ? 0u : kImageAddresses);
+        /*
+         * Physical buffer addressing is selected at logical device creation.
+         * Other specializations need only a new pipeline for the existing layout.
+         */
+        if ((flags ^ *path_features_) & kImageAddresses) {
+            return false;
+        }
+        if (flags != *path_features_) {
+            GetVulkanTraceApi().vk_destroy_pipeline_(device_, pipeline_, nullptr);
+            pipeline_      = VK_NULL_HANDLE;
+            path_features_ = flags;
+            CreateShader();
+        }
+        if (changes.repack_) {
+            UploadPathScene(scene, options, &changes);
+            if (hits_.buffer_) {
+                UpdateBindings();
+            }
+        } else {
+            if (changes.HasUploads()) {
+                PatchStorage(changes);
+            }
+            frame_ = {
+                options.size_.width_, options.size_.height_, options.seed_, options.max_bounces_};
+            light_count_ = scene.light_count_;
+        }
+        return true;
     }
 
     /**
@@ -831,12 +892,63 @@ private:
     }
 
     /**
+     * @brief Write coherent host memory or perform one transfer of all dirty intervals.
+     * @param changes Same-layout scene edits with word-aligned offsets and lengths.
+     * @throws std::runtime_error If staging or command submission fails.
+     */
+    void PatchStorage(const TraceSceneUpdate& changes) {
+        const auto writes = changes.PackedWrites();
+        if (path_data_.mapped_) {
+            auto* target = static_cast<std::byte*>(path_data_.mapped_);
+            for (const auto& [offset, data] : writes) {
+                if (!data.empty()) {
+                    std::memcpy(target + offset, data.data(), data.size());
+                }
+            }
+            return;
+        }
+
+        /*
+         * Discrete device buffers remain resident. Pack their scattered updates
+         * tightly into one temporary source and submit one copy command.
+         */
+        std::size_t bytes{};
+        for (const auto& write : writes) {
+            bytes += write.data_.size();
+        }
+        VulkanTraceBuffer staging;
+        staging.Create(device_, memory_, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+        auto* target = static_cast<std::byte*>(staging.mapped_);
+        std::array<VkBufferCopy, std::tuple_size_v<decltype(writes)>> copies{};
+        std::uint32_t                                                 count{};
+        std::size_t                                                   position{};
+        for (const auto& [offset, data] : writes) {
+            if (!data.empty()) {
+                std::memcpy(target + position, data.data(), data.size());
+                copies[count++] = {position, offset, data.size()};
+                position += data.size();
+            }
+        }
+        BeginCommand();
+        GetVulkanTraceApi().vk_cmd_copy_buffer_(
+            command_, staging.buffer_, path_data_.buffer_, count, copies.data());
+        FinishStorageTransfer();
+    }
+
+    /**
      * @brief Pool immutable texels into device-addressable pages with one address per source.
      * @param scene Captured material image owners in stable slot order.
-     * @param table Writable address section appended to the scene buffer, possibly unaligned.
      * @throws TraceException When a page cannot be allocated, addressed or uploaded.
      */
-    void UploadPathImages(const TraceDeviceScene& scene, std::byte* table) {
+    void UploadPathImages(const TraceDeviceScene& scene) {
+        /*
+         * No previous tile is in flight. Retire addresses together with their
+         * backing pages, including when the replacement image list is empty.
+         */
+        image_addresses_.clear();
+        image_pages_.clear();
+        image_addresses_.reserve(scene.images_.size());
+
         /*
          * Bound temporary staging memory while allowing one larger image to occupy its own page.
          */
@@ -859,9 +971,7 @@ private:
                 const auto pixels = (*current++)->PixelBytes();
                 std::memcpy(
                     static_cast<std::byte*>(upload.mapped_) + offset, pixels.data(), pixels.size());
-                const VkDeviceAddress address = base + offset;
-                std::memcpy(table, &address, sizeof(address));
-                table += sizeof(address);
+                image_addresses_.push_back(base + offset);
                 offset += pixels.size();
             }
             if (staging.buffer_) {
@@ -1167,6 +1277,14 @@ private:
             GetVulkanTraceApi().vk_allocate_descriptor_sets_(device_, &allocate, &descriptor_set_),
             "vkAllocateDescriptorSets");
 
+        CreateShader();
+    }
+
+    /**
+     * @brief Compile a traversal variant against the existing descriptor and pipeline layout.
+     * @throws std::runtime_error If shader or pipeline creation fails.
+     */
+    void CreateShader() {
         std::span<const std::uint32_t> shader;
         if (path_features_.value_or(0) & kImageAddresses) {
             shader = native_ ? std::span<const std::uint32_t>{kTraceVulkanImagesNative}
@@ -1178,22 +1296,30 @@ private:
             shader = path_features_ ? std::span<const std::uint32_t>{kTraceVulkanPathSoftware}
                                     : std::span<const std::uint32_t>{kTraceVulkanSoftware};
         }
-        constexpr std::array<VkSpecializationMapEntry, 6> entries{
+        /*
+         * Material rays and ambient occlusion share one traversal feature.
+         * New directions, lengths and sample counts keep the same pipeline.
+         */
+        constexpr std::array<VkSpecializationMapEntry, 8> entries{
             {{0, 0, sizeof(VkBool32)},
              {1, sizeof(VkBool32), sizeof(VkBool32)},
              {2, 2 * sizeof(VkBool32), sizeof(VkBool32)},
              {3, 3 * sizeof(VkBool32), sizeof(VkBool32)},
              {4, 4 * sizeof(VkBool32), sizeof(VkBool32)},
-             {5, 5 * sizeof(VkBool32), sizeof(VkBool32)}}
+             {5, 5 * sizeof(VkBool32), sizeof(VkBool32)},
+             {6, 6 * sizeof(VkBool32), sizeof(VkBool32)},
+             {7, 7 * sizeof(VkBool32), sizeof(VkBool32)}}
         };
-        const auto                    flags = path_features_.value_or(0u);
-        const std::array<VkBool32, 6> features{
+        const auto                                 flags = path_features_.value_or(0u);
+        const std::array<VkBool32, entries.size()> features{
             bool(flags & TraceDeviceScene::transmission_feature_),
             bool(flags & TraceDeviceScene::environment_feature_),
             bool(flags & TraceDeviceScene::sky_feature_),
             bool(flags & TraceDeviceScene::rect_light_feature_),
             bool(flags & TraceDeviceScene::color_map_feature_),
-            bool(flags & TraceDeviceScene::closures_feature_)};
+            bool(flags & TraceDeviceScene::closures_feature_),
+            bool(flags & TraceDeviceScene::volume_scatter_feature_),
+            bool(flags & TraceDeviceScene::occlusion_feature_)};
         const VkSpecializationInfo specialization{
             static_cast<std::uint32_t>(entries.size()),
             entries.data(),
@@ -1328,12 +1454,17 @@ private:
     std::optional<unsigned> path_features_;
 
     /**
-     * @brief Each indirect address remains valid until the last tile finishes.
+     * @brief Retained texel pages and slot addresses valid until the image owners change.
      */
     std::deque<VulkanTraceBuffer> image_pages_;
-    std::uint32_t                 image_table_word_{};
-    glm::uvec4                    frame_{};
-    unsigned                      light_count_{};
+    std::vector<VkDeviceAddress>  image_addresses_;
+
+    /**
+     * @brief Current table word offset, frame controls and active emitter count.
+     */
+    std::uint32_t image_table_word_{};
+    glm::uvec4    frame_{};
+    unsigned      light_count_{};
 };
 
 }  // namespace
@@ -1369,16 +1500,20 @@ TraceTileRenderer MakeVulkanPathTracer(
         return {};
     }
     device->UploadPathScene(packed, options);
-    return [device = std::move(device)](
-               std::size_t      pixel,
-               PixelSize        extent,
-               unsigned         first,
-               unsigned         end,
-               std::span<Color> sums,
-               TraceGpuWork&    work,
-               TraceStopToken   token) {
-        device->IntegrateTile(pixel, extent, first, end, sums, work, token);
-    };
+    return {
+        .dispatch_ =
+            [device](
+                std::size_t      pixel,
+                PixelSize        extent,
+                unsigned         first,
+                unsigned         end,
+                std::span<Color> sums,
+                TraceGpuWork&    work,
+                TraceStopToken   token) {
+                device->IntegrateTile(pixel, extent, first, end, sums, work, token);
+            },
+        .update_ =
+            [device](const TraceSceneUpdate& changes) { return device->UpdatePathScene(changes); }};
 }
 
 /**

@@ -39,6 +39,8 @@ enabled.occlusion = enabled.occlusion and enabled.base
 enabled.boolean = enabled.boolean and enabled.bvh and enabled.tessellation
 enabled.subdivision = enabled.subdivision and enabled.base
 enabled.soup = enabled.soup and enabled.tessellation
+enabled.skin = enabled.skin and enabled.soup
+enabled.rig = enabled.rig and enabled.soup
 enabled.lathe = enabled.lathe and enabled.soup
 enabled.surface = enabled.surface and enabled.tessellation
 enabled.modifier = enabled.modifier and enabled.surface
@@ -63,7 +65,7 @@ if enabled.scripter then
     end
 end
 
-if enabled.uv_unfold or enabled.surface then
+if enabled.uv_unfold or enabled.surface or enabled.rig then
     add_requires("eigen 3.4.0")
 end
 if enabled.uv_unfold then
@@ -157,6 +159,8 @@ if enabled.base then
 
         if enabled.surface then
             add_packages("eigen", {public = true})
+        elseif enabled.rig then
+            add_packages("eigen")
         end
         if enabled.uv_unfold then
             add_deps("ts-uv-unfold", {public = true})
@@ -172,7 +176,8 @@ if enabled.base then
                     and name ~= "scripter" then
                     add_files(name .. "/**.cc")
                 end
-                if enabled.scripter and name ~= "solid" and name ~= "occlusion" then
+                if enabled.scripter and name ~= "solid" and name ~= "occlusion"
+                    and name ~= "skin" and name ~= "rig" then
                     local binding = name == "uv_unfold" and "unfold" or name
                     add_files("scripter/" .. binding .. "*.cc")
                 end
@@ -186,8 +191,12 @@ if enabled.base then
             add_conversions()
         end
         exclude_unavailable("base/io/mesh/**.cc", enabled.soup or enabled.solid)
+        exclude_unavailable("solid/mesh/manifold-soup.cc", enabled.soup)
         if enabled.subdivision then
             exclude_unavailable("subdivision/soup-topology.cc", enabled.soup)
+        end
+        if enabled.rig then
+            exclude_unavailable("rig/transfer/surface-edit.cc", enabled.surface)
         end
         if enabled.surface then
             exclude_unavailable("surface/modifier/**.cc", enabled.modifier)
@@ -196,7 +205,9 @@ if enabled.base then
             exclude_unavailable("surface/operator/deformation/op-convex-hull.cc", enabled.bvh)
         end
         if enabled.sculpter then
-            exclude_unavailable("sculpter/voxel-remesh.cc", enabled.voxels and enabled.convert and enabled.bvh)
+            exclude_unavailable("sculpter/adapter/soup.cc", enabled.soup)
+            exclude_unavailable("sculpter/adapter/rebuild.cc", enabled.soup and enabled.voxels and enabled.convert)
+            exclude_unavailable("sculpter/adapter/voxel.cc", enabled.voxels and enabled.convert and enabled.bvh)
         end
         if enabled.soup then
             if has_config("turbo_shape_soup_assist") then

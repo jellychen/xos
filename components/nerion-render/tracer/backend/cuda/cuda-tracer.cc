@@ -8,6 +8,7 @@
 #include "../../trace-device-scene.h"
 #include "../../trace-exception.h"
 #include "../../trace-gpu-work.h"
+#include "../../trace-scene-update.h"
 #include <cuda/shader/trace-sources.h>
 
 #include <cuda.h>
@@ -165,16 +166,63 @@ const std::string& CompileCudaTrace(int capability, bool path) {
 }
 
 /**
- * @brief Retain a primary CUDA context and reusable GPU storage for one trace job.
+ * @brief Restore the caller's CUDA context after each operation, including failed uploads.
+ * @details The retained primary context belongs to the device. Its thread-local stack
+ * entry must end before another renderer copy can borrow the same idle worker.
+ */
+struct CudaContextBinding final {
+    /**
+     * @brief Bind the retained primary context to this thread for a single operation.
+     * @param context Device context retained for the worker lifetime.
+     * @param push Runtime entry point for pushing a context on the current thread.
+     * @param pop Runtime entry point for restoring the previous binding.
+     * @throws TraceException If the driver cannot make this context current.
+     */
+    CudaContextBinding(
+        CUcontext                     context,
+        decltype(&::cuCtxPushCurrent) push,
+        decltype(&::cuCtxPopCurrent)  pop)
+        : pop_(pop) {
+        RequireCuda(push(context), "cuCtxPushCurrent");
+    }
+
+    /**
+     * @brief Leave the calling thread with its previous primary or application context.
+     */
+    ~CudaContextBinding() {
+        CUcontext previous{};
+        (void)pop_(&previous);
+    }
+
+    /**
+     * @brief Keep the thread-local stack entry owned by its original binding.
+     */
+    CudaContextBinding(const CudaContextBinding&) = delete;
+
+    /**
+     * @brief Disallow replacing the pop operation for a live binding.
+     */
+    CudaContextBinding& operator=(const CudaContextBinding&) = delete;
+
+private:
+
+    /**
+     * @brief Versioned driver entry point valid while the owner is alive.
+     */
+    decltype(&::cuCtxPopCurrent) pop_;
+};
+
+/**
+ * @brief Retain a primary CUDA context and reusable GPU storage across compatible frames.
  */
 class CudaTraceDevice final {
 public:
 
     /**
-     * @brief Release context-bound resources on the worker that retained them.
+     * @brief Release context-bound resources even when the cache owner changed threads.
      */
     ~CudaTraceDevice() {
-        if (current_) {
+        if (context_ && cuCtxPushCurrent_(context_) == CUDA_SUCCESS) {
             for (const auto buffer : {rays_, hits_, primitives_, nodes_, path_data_}) {
                 if (buffer) {
                     (void)cuMemFree_(buffer);
@@ -217,9 +265,8 @@ public:
             return;
         }
         RequireCuda(cuDevicePrimaryCtxRetain_(&context_, device_), "cuDevicePrimaryCtxRetain");
-        RequireCuda(cuCtxPushCurrent_(context_), "cuCtxPushCurrent");
-        current_ = true;
-        int major{}, minor{};
+        const CudaContextBinding binding{context_, cuCtxPushCurrent_, cuCtxPopCurrent_};
+        int                      major{}, minor{};
         RequireCuda(
             cuDeviceGetAttribute_(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, device_),
             "cuDeviceGetAttribute");
@@ -282,21 +329,26 @@ public:
                     : TraceDeviceType::UNKNOWN;
             (void)cuDeviceGetName_(name, sizeof(name), device);
             (void)cuDeviceTotalMem_(&bytes, device);
-            devices.push_back(
-                {TraceBackend::CUDA,
-                 static_cast<unsigned>(index),
-                 name[0] ? name : "CUDA GPU",
-                 type,
-                 0x10de,
-                 0,
-                 bytes});
+
+            /*
+             * Preserve the default unknown values for capabilities and identifiers
+             * this enumeration does not query.
+             */
+            auto& info                = devices.emplace_back();
+            info.backend_             = TraceBackend::CUDA;
+            info.index_               = static_cast<unsigned>(index);
+            info.name_                = name[0] ? name : "CUDA GPU";
+            info.type_                = type;
+            info.vendor_id_           = 0x10de;
+            info.device_memory_bytes_ = bytes;
+
             /*
              * CUDA_VISIBLE_DEVICES can reorder the driver ordinals. Match the
              * actual UUID even when two GPUs report the same model name.
              */
             CUuuid id{};
             if (cuDeviceGetUuid_(&id, device) == CUDA_SUCCESS) {
-                auto& uuid = devices.back().uuid_.emplace();
+                auto& uuid = info.uuid_.emplace();
                 static_assert(sizeof(id.bytes) == sizeof(uuid));
                 std::memcpy(uuid.data(), id.bytes, uuid.size());
             }
@@ -317,6 +369,7 @@ public:
         if (rays.empty()) {
             return;
         }
+        const CudaContextBinding binding{context_, cuCtxPushCurrent_, cuCtxPopCurrent_};
         if (capacity_ < rays.size()) {
             if (rays_) {
                 RequireCuda(cuMemFree_(rays_), "cuMemFree rays");
@@ -333,15 +386,48 @@ public:
     }
 
     /**
+     * @brief Capture the per-frame constants and refresh dirty device words on a cache hit.
+     * @param scene Next device shading records.
+     * @param options Resolution, random seed and bounce cap for the frame.
+     * @param changes Borrowed dirty spans, null if the initial scene has already been uploaded.
+     * @throws TraceException If the driver refuses a context, allocation or transfer.
+     * @throws std::length_error If the packed scene exceeds the supported size.
+     */
+    void SetFrame(
+        const TraceDeviceScene& scene,
+        const TraceOptions&     options,
+        const TraceSceneUpdate* changes = nullptr) {
+        frame_ = {options.size_.width_, options.size_.height_, options.seed_, options.max_bounces_};
+        lights_   = scene.light_count_;
+        features_ = scene.shader_features_;
+        if (!changes || !changes->HasUploads()) {
+            return;
+        }
+        const CudaContextBinding binding{context_, cuCtxPushCurrent_, cuCtxPopCurrent_};
+        if (changes->repack_) {
+            std::vector<std::byte> storage(PackTraceDeviceStorage(scene));
+            PackTraceDeviceStorage(scene, storage);
+            RequireCuda(cuMemFree_(path_data_), "cuMemFree trace scene");
+            path_data_ = 0;
+            Upload(path_data_, storage);
+            return;
+        }
+        for (const auto& [offset, data] : changes->PackedWrites()) {
+            if (!data.empty()) {
+                RequireCuda(
+                    cuMemcpyHtoD_(path_data_ + offset, data.data(), data.size()),
+                    "cuMemcpyHtoD trace edit");
+            }
+        }
+    }
+
+    /**
      * @brief Run complete paths and keep tile sums in device memory until the pass finishes.
      * @param firstPixel Offset of the cropped tile in the image.
      * @param extent Tile width and height.
      * @param first Initial sample.
      * @param end Exclusive sample index.
      * @param pixels Frame accumulation target.
-     * @param frame Frame dimensions, seed and bounce cap.
-     * @param lights Number of punctual lights.
-     * @param features Scene feature flags.
      * @param work Adaptive path budget for this device job.
      * @param stop Cancellation checked between batches.
      */
@@ -351,25 +437,23 @@ public:
         unsigned         first,
         unsigned         end,
         std::span<Color> pixels,
-        glm::uvec4       frame,
-        unsigned         lights,
-        unsigned         features,
         TraceGpuWork&    work,
         TraceStopToken   stop) {
-        const auto count   = static_cast<unsigned>(extent.width_) * extent.height_;
-        const auto records = work.OutputCount(count);
-        const auto bytes   = records * sizeof(glm::vec4);
+        const CudaContextBinding binding{context_, cuCtxPushCurrent_, cuCtxPopCurrent_};
+        const auto               count   = static_cast<unsigned>(extent.width_) * extent.height_;
+        const auto               records = work.OutputCount(count);
+        const auto               bytes   = records * sizeof(glm::vec4);
         if (capacity_ < records) {
             AllocateOutput(records, bytes);
         }
         RunTraceGpuBatches(work, count, first, end, stop, [&](unsigned sample, unsigned batch) {
             std::array<glm::uvec4, 3> dispatch{
-                frame,
-                glm::uvec4{static_cast<unsigned>(firstPixel), extent.width_,count,                                              node_count_       },
+                frame_,
+                glm::uvec4{static_cast<unsigned>(firstPixel), extent.width_,count,                                               node_count_       },
                 glm::uvec4{
                            sample,         batch,
-                           work.LightWord(lights),
-                           (features << 1u) | unsigned(sample == first)}
+                           work.LightWord(lights_),
+                           (features_ << 1u) | unsigned(sample == first)}
             };
             void* arguments[]{&path_data_, &hits_, &nodes_, &primitives_, dispatch.data()};
             Dispatch(count, arguments);
@@ -377,8 +461,8 @@ public:
         if (!stop.stop_requested()) {
             tile_.resize(records);
             RequireCuda(cuMemcpyDtoH_(tile_.data(), hits_, bytes), "cuMemcpyDtoH");
-            work.AccumulateGuides(firstPixel, extent, frame.x, tile_.data());
-            AccumulateTraceDeviceTile(firstPixel, extent, frame.x, tile_.data(), pixels);
+            work.AccumulateGuides(firstPixel, extent, frame_.x, tile_.data());
+            AccumulateTraceDeviceTile(firstPixel, extent, frame_.x, tile_.data(), pixels);
         }
     }
 
@@ -487,11 +571,16 @@ private:
 #undef NXR_RENDER_CUDA_DRIVER_FUNCTIONS
 
     /**
-     * @brief Selected device and primary context pushed on the render worker.
+     * @brief Selected device and its retained primary context.
      */
     CUdevice  device_{};
     CUcontext context_{};
-    bool      current_{};
+
+    /**
+     * @brief Per-frame dispatch values independent of traversal buffers.
+     */
+    glm::uvec4 frame_{};
+    unsigned   lights_{}, features_{};
 
     /**
      * @brief Compiled module and its trace kernel.
@@ -502,7 +591,7 @@ private:
     unsigned                                      block_size_{128};
 
     /**
-     * @brief CUDA buffers and logical capacities for the immutable scene and query batches.
+     * @brief CUDA buffers and logical capacities for the scene and query batches.
      */
     CUdeviceptr            rays_{}, hits_{}, primitives_{}, nodes_{}, path_data_{};
     std::size_t            capacity_{};
@@ -512,6 +601,17 @@ private:
 
 }  // namespace
 
+/**
+ * @brief Create a path worker with a reusable CUDA module and triangle hierarchy.
+ * @param primitives Submitted positions in traversal order.
+ * @param packed Initial device shading data.
+ * @param options Initial dispatch controls.
+ * @param nodes Software BVH nodes.
+ * @param index Requested CUDA device ordinal.
+ * @param stop Cancellation checked before driver initialization.
+ * @return A worker or an empty value after cancellation.
+ * @throws TraceException On initialization or scene upload failure.
+ */
 TraceTileRenderer MakeCudaPathTracer(
     std::span<const TracePrimitive> primitives,
     const TraceDeviceScene&         packed,
@@ -524,23 +624,24 @@ TraceTileRenderer MakeCudaPathTracer(
     }
     auto device = std::make_shared<CudaTraceDevice>();
     device->Initialize(primitives, nodes, index, &packed);
-    return
-        [device = std::move(device),
-         frame =
-             glm::uvec4{
-                 options.size_.width_, options.size_.height_, options.seed_, options.max_bounces_},
-         lights   = packed.light_count_,
-         features = packed.shader_features_](
-            std::size_t      pixel,
-            PixelSize        extent,
-            unsigned         first,
-            unsigned         end,
-            std::span<Color> sums,
-            TraceGpuWork&    work,
-            TraceStopToken   token) {
-            device->IntegrateTile(
-                pixel, extent, first, end, sums, frame, lights, features, work, token);
-        };
+    device->SetFrame(packed, options);
+    return {
+        .dispatch_ =
+            [device](
+                std::size_t      pixel,
+                PixelSize        extent,
+                unsigned         first,
+                unsigned         end,
+                std::span<Color> sums,
+                TraceGpuWork&    work,
+                TraceStopToken   token) {
+                device->IntegrateTile(pixel, extent, first, end, sums, work, token);
+            },
+        .update_ =
+            [device](const TraceSceneUpdate& changes) {
+                device->SetFrame(changes.scene_, changes.options_, &changes);
+                return true;
+            }};
 }
 
 /**

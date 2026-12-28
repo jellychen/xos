@@ -92,7 +92,9 @@ LitMaps SurfaceMaps(const MeshMaterial& material, bool cubeActive) {
             ? &standard->view_response_->forward_image_
         : standard ? &standard->specular_intensity_map_
                    : light,
-        standard ? &standard->specular_color_map_ : &material.AlphaMap(),
+        standard && UsesClosureLookup(*standard) ? &ClosureLookup()
+        : standard                               ? &standard->specular_color_map_
+                                                 : &material.AlphaMap(),
         material.Transmissive() ? &standard->transmission_map_ : nullptr,
         material.Transmissive() ? &standard->thickness_map_ : nullptr,
         &surface.displacement_map_};
@@ -218,7 +220,11 @@ LitMaterial PackLighting(
         bump ? 2.0f : (space < 2.f ? space : space + 1.f)};
     const bool secondary = !draw.geometry_->SecondaryUvs().empty();
     for (unsigned slot = 0; slot < LitMaterial::map_count_; ++slot) {
-        if (!layers && !(slot == 4 && result.angular_[0].w == kForwardSingleProgram) &&
+        /*
+         * The GGX lookup is independent of mesh UVs.
+         */
+        const bool lookup = slot == 5 && standard && UsesClosureLookup(*standard);
+        if (!layers && !lookup && !(slot == 4 && result.angular_[0].w == kForwardSingleProgram) &&
             maps[slot] && *maps[slot]) {
             result.maps_[slot]        = 1;
             result.coordinates_[slot] = PackTextureUv(*maps[slot], secondary);
@@ -246,12 +252,12 @@ LitMaterial PackLighting(
         /*
          * Derive normals in the fragment stage from deformed positions.
          */
-        result.raster_.y     = float(standard->flat_shaded_);
-        const bool legacyIor = standard->ior_ == 0;
-        const auto ior =
-            legacyIor
-                ? 1e6f
-                : std::max(IsRefraction(standard->microfacet_) ? 1.e-5f : 1.0f, standard->ior_);
+        result.raster_.y      = float(standard->flat_shaded_);
+        const bool  legacyIor = standard->ior_ == 0;
+        const auto  ior       = legacyIor ? 1e6f
+                                          : std::max(
+                                         IsOpticalBoundary(standard->microfacet_) ? 1.e-5f : 1.0f,
+                                         standard->ior_);
         const auto  amplitude = legacyIor ? 1.0f : 1.0f - 2.0f / (ior + 1.0f);
         const auto& tint      = standard->specular_color_;
         result.surface_       = {
@@ -272,14 +278,13 @@ LitMaterial PackLighting(
              * Thickness follows the model scale, while absorption uses world-space distance.
              * A legacy zero IOR represents a single, nearly normal-incidence ray.
              */
-            const float distance = standard->attenuation_distance_;
-            const auto& color    = standard->attenuation_color_;
-            const auto  spread   = legacyIor ? 0.0f : (ior - 1.0f) * 0.025f * standard->dispersion_;
-            result.volume_       = {
+            const auto& color  = standard->attenuation_color_;
+            const auto  spread = legacyIor ? 0.0f : (ior - 1.0f) * 0.025f * standard->dispersion_;
+            result.volume_     = {
                 standard->transmission_,
                 std::max(0.0f, standard->thickness_),
                 ior,
-                distance > 0.0f ? 1.0f / distance : 0.0f};
+                standard->ForwardAttenuation()};
             result.absorption_  = {color.r_, color.g_, color.b_, std::max(0.0f, spread)};
             result.model_scale_ = {
                 glm::length(glm::vec3(draw.model_[0])),

@@ -39,7 +39,7 @@ endif
 enabled := $(filter-out valid,$(modules))
 .PHONY: list-modules list-module-groups list-programs
 list-programs:
-	@echo $(user_programs) $(if $(foreground_program),hello)
+	@echo $(if $(foreground_program),hello) $(user_programs)
 list-module-groups:
 	@$(PYTHON) tools/modules.py "$(MODULE_CONFIG)" --groups $(profile_disabled)
 
@@ -50,7 +50,7 @@ include arch/$(ARCH)/config.mk
 # On the smallest board keep the raw UART and reserve memory for user pages.
 # An explicit board file can select the full line discipline in adaptive builds.
 ifeq ($(RAM_PROFILE):$(origin MODULE_CONFIG),adaptive:file)
-profile_disabled := desktop pty
+profile_disabled := desktop pty foreground_tools
 enabled := $(filter-out $(profile_disabled),$(enabled))
 endif
 ifneq ($(USB_DISK),)
@@ -90,6 +90,9 @@ $(error VersatilePB supports one CPU)
 endif
 endif
 out := $(BUILD)/$(ARCH)
+common_programs := $(if $(filter shell,$(enabled)),sh) $(if $(filter utilities,$(enabled)),$(filter echo cat wc ls env pwd mkdir mv cp rm rmdir head tail tee printf basename dirname uname,$(enabled)))
+shell_objects := $(patsubst %.cc,$(out)/%.o,$(wildcard user/shell/*.cc))
+$(out)/user/sh.elf: $(shell_objects)
 module_stamp := $(out)/.modules
 # Force relinking even when two changes share a timestamp on older Make versions.
 PYTHON_ELF ?= $(out)/python.elf
@@ -128,7 +131,9 @@ endif
 objects += $(out)/external/driver.o
 endif
 kernel := $(out)/minios.elf
+machine_name ?= $(ARCH)
 common_flags := --target=$(triple) -I"$(CURDIR)" $(cpu) $(defines) -DMINIOS_ARCH_NAME=\"$(ARCH)\"
+common_flags += -DMINIOS_MACHINE_NAME=\"$(machine_name)\"
 cxx_flags := -std=c++20 -O2 -g -Wall -Wextra -Werror -ffreestanding -fno-exceptions \
     -fno-rtti -fno-stack-protector -fno-pic -fno-pie -fno-unwind-tables \
     -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections $(cxx_cpu)
@@ -136,6 +141,9 @@ common_flags += $(foreach module,$(enabled),-DMINIOS_MODULE_$(module)=1)
 common_flags += -DMINIOS_CONFIGURED=1
 ifeq ($(RAM_PROFILE),adaptive)
 cxx_flags += -Os -flto
+# Share identical functions with no observable address in the compact kernel.
+# The translation table must still fit before the four reserved launch pages.
+kernel_link_flags += --icf=safe
 $(out)/kernel/runtime.o: cxx_flags += -fno-lto
 endif
 link_defines := -DMINIOS_LINK_BASE=$(base)
@@ -206,7 +214,13 @@ user_common := $(terminal_object) $(out)/user/foreground-posix.o $(out)/user/lau
 user_common += $(if $(filter named_semaphore,$(enabled)),$(out)/user/named-semaphore.o)
 user_common += $(if $(filter mqueue,$(enabled)),$(out)/user/mqueue.o)
 user_common += $(if $(filter select,$(enabled)),$(out)/user/select.o)
-user_common += $(addprefix $(out)/user/,$(addsuffix .o,$(filter fnmatch glob,$(enabled))))
+user_common += $(addprefix $(out)/user/,$(addsuffix .o,$(filter fnmatch glob libgen endian identity arithmetic inttypes scanf locale langinfo multibyte memstream,$(enabled))))
+user_common += $(if $(filter locale,$(enabled)),$(out)/user/locale-byte.o)
+user_common += $(if $(filter wide_io,$(enabled)),$(out)/user/wide-io.o)
+user_common += $(if $(filter c_threads,$(enabled)),$(out)/user/threads.o $(out)/user/thread-storage.o)
+user_common += $(if $(filter assertions,$(enabled)),$(out)/user/assertions.o)
+user_common += $(if $(filter wide,$(enabled)),$(out)/user/wctype.o $(out)/user/wide.o)
+user_common += $(if $(filter float_input,$(enabled)),$(out)/user/scan-float.o)
 user_common += $(if $(filter stdio,$(enabled)),$(out)/user/stream.o $(out)/user/format.o $(out)/user/format-output.o $(out)/user/format-float.o)
 user_common += $(out)/user/resource.o $(out)/user/creat.o $(out)/user/directory.o $(out)/user/string.o $(out)/user/messages.o
 user_common += $(out)/user/ctype.o $(out)/user/integer.o $(out)/user/thread-attributes.o $(out)/user/signal-set.o $(out)/user/wait.o
@@ -217,6 +231,32 @@ user_library := $(out)/user/libminios-posix.a
 user_objects := $(user_common) $(out)/user/hello.o
 foreground_program := $(if $(filter hello,$(enabled)),$(out)/user/hello.elf)
 foreground_system_files := $(if $(foreground_program),--elf hello "$(foreground_program)",)
+# Share the user-mode utilities and shell while allowing small boards to
+# retain only the monitor and the independent hello executable.
+user_programs := $(if $(filter foreground_tools,$(enabled)),$(common_programs))
+# ARMv6 needs constant division to remain inline. Limit the command
+# footprint without changing the compiler policy for the shared kernel.
+command_optimization := $(if $(filter armv6,$(ARCH)),-Os,-Oz)
+$(out)/user/programs/%.o: cxx_flags += $(command_optimization)
+$(out)/user/shell/%.o: cxx_flags += $(command_optimization)
+$(out)/user/glob.o $(out)/user/fnmatch.o: cxx_flags += -Os
+# Keep scanning and its optional number conversion inside the foreground code window.
+$(out)/user/scanf.o $(out)/user/scan-float.o $(out)/user/multibyte.o: cxx_flags += $(command_optimization)
+$(out)/user/stream.o $(out)/user/wide-io.o $(out)/user/memstream.o: cxx_flags += $(command_optimization)
+# Both Malta byte orders need compact format code to keep the descriptor
+# and memory paths within the 32 KiB text window. ARM keeps shifts inline.
+ifeq ($(platform),mips-common)
+$(out)/user/format.o $(out)/user/format-output.o $(out)/user/format-float.o: cxx_flags += $(command_optimization)
+endif
+user_objects += $(shell_objects)
+user_images := $(addprefix $(out)/user/,$(addsuffix .elf,$(user_programs)))
+user_objects += $(addprefix $(out)/user/programs/,$(addsuffix .o,$(user_programs))) $(out)/user/crt.o
+foreground_system_files += $(foreach program,$(user_programs),--elf $(program) "$(out)/user/$(program).elf")
+
+$(out)/user/%.elf: $(out)/user/programs/%.o $(out)/user/crt.o $(user_library) user/foreground.ld $(module_stamp)
+	$(LD_LLD) --gc-sections --strip-all --build-id=none -z max-page-size=4096 \
+	    -T user/foreground.ld $(filter %.o %.a,$^) -o "$@"
+
 $(out)/user/hello.o: user/programs/foreground-hello.cc $(config_files)
 	@mkdir -p "$(@D)"
 	$(CLANGXX) $(common_flags) $(cxx_flags) -MMD -MP -c "$<" -o "$@"
@@ -249,7 +289,7 @@ $(out)/user/probe-%.elf: $(out)/user/probe-%.o $(user_library) user/foreground.l
 endif
 endif
 
-$(out)/system.img: tools/pack-system.py $(foreground_program) $(config_files)
+$(out)/system.img: tools/pack-system.py $(foreground_program) $(user_images) $(config_files)
 	$(PYTHON) tools/pack-system.py "$@" --capacity $(system_capacity) $(foreground_system_files)
 
 $(out)/fs/embedded-rom.o: fs/embedded-rom.S $(SYSTEM_IMAGE) $(config_files) FORCE_EMBEDDED_SYSTEM
@@ -265,7 +305,7 @@ objects += $(patsubst %.cc,$(out)/%.o,$(filter-out process/foreground.cc,$(wildc
 objects += $(out)/arch/arm64/user-entry.o $(out)/arch/arm64/fpsimd-entry.o
 user_common := $(out)/arch/arm64/tls-resolver.o $(out)/user/dynamic-loader.o $(out)/user/posix.o $(out)/user/terminal.o $(out)/user/launch.o $(out)/user/spawn-options.o $(out)/user/environment.o $(out)/user/dns-wire.o $(out)/user/dns-config.o $(out)/user/dns-client.o $(out)/user/inet.o $(out)/user/netdb.o $(out)/user/name-info.o $(out)/user/network-service.o $(out)/user/heap.o $(out)/user/pthread-sync.o $(out)/user/pthread-group.o $(out)/user/pthread-once.o $(out)/user/pthread-fork.o $(out)/user/scheduling.o $(out)/user/pthread-local.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
 user_common += $(if $(filter network local_sockets,$(enabled)),$(out)/user/socket.o)
-user_programs := $(if $(filter shell,$(enabled)),sh) $(if $(filter utilities,$(enabled)),$(filter echo cat wc ls env pwd mkdir mv cp rm rmdir head tail tee printf,$(enabled)))
+user_programs := $(common_programs)
 user_programs += $(if $(filter network,$(enabled)),$(filter host,$(enabled))) $(if $(filter desktop,$(enabled)),desktop)
 user_programs += $(if $(filter utilities,$(enabled)),$(filter box,$(enabled))) $(if $(filter loader,$(enabled)),ld-mini)
 # Optional implementations leave the link entirely when deselected.
@@ -294,7 +334,13 @@ user_check := $(if $(filter diagnostics,$(enabled)),$(out)/user/check.elf)
 user_common += $(if $(filter named_semaphore,$(enabled)),$(out)/user/named-semaphore.o)
 user_common += $(if $(filter mqueue,$(enabled)),$(out)/user/mqueue.o)
 user_common += $(if $(filter select,$(enabled)),$(out)/user/select.o)
-user_common += $(addprefix $(out)/user/,$(addsuffix .o,$(filter fnmatch glob,$(enabled))))
+user_common += $(addprefix $(out)/user/,$(addsuffix .o,$(filter fnmatch glob libgen endian identity arithmetic inttypes scanf locale langinfo multibyte memstream,$(enabled))))
+user_common += $(if $(filter locale,$(enabled)),$(out)/user/locale-byte.o)
+user_common += $(if $(filter wide_io,$(enabled)),$(out)/user/wide-io.o)
+user_common += $(if $(filter c_threads,$(enabled)),$(out)/user/threads.o $(out)/user/thread-storage.o)
+user_common += $(if $(filter assertions,$(enabled)),$(out)/user/assertions.o)
+user_common += $(if $(filter wide,$(enabled)),$(out)/user/wctype.o $(out)/user/wide.o)
+user_common += $(if $(filter float_input,$(enabled)),$(out)/user/scan-float.o)
 user_common += $(if $(filter stdio,$(enabled)),$(out)/user/stream.o $(out)/user/format.o $(out)/user/format-output.o $(out)/user/format-float.o)
 user_common += $(out)/user/resource.o $(out)/user/creat.o $(out)/user/directory.o $(out)/user/string.o $(out)/user/messages.o
 user_common += $(out)/user/ctype.o $(out)/user/integer.o $(out)/user/thread-attributes.o $(out)/user/signal-set.o $(out)/user/wait.o
@@ -316,8 +362,6 @@ user_check_objects := $(out)/user/check.o $(if $(filter network,$(enabled)),$(ou
 user_objects := $(addprefix $(out)/user/programs/,$(addsuffix .o,$(user_programs)))
 user_objects += $(user_common) $(user_check_objects) $(out)/user/crt.o
 desktop_objects := $(patsubst %.cc,$(out)/%.o,$(wildcard gfx/*.cc user/desktop/*.cc))
-shell_objects := $(patsubst %.cc,$(out)/%.o,$(wildcard user/shell/*.cc))
-$(out)/user/sh.elf: $(shell_objects)
 user_objects += $(shell_objects)
 
 $(out)/user/desktop.elf: $(desktop_objects)
@@ -583,10 +627,14 @@ $(out)/system.img: tools/pack-system.py $(user_images) $(user_check) $(runtime_f
 
 endif
 
+# Explicit compiler TLS uses the same native runtime on all user targets.
+user_tls_flags := $(if $(filter c_threads,$(enabled)),-femulated-tls,-D__STDC_NO_THREADS__=1)
+$(out)/user/%.o: common_flags += $(user_tls_flags)
+
 # Preserve the exact compiler arguments for SDK probes without parsing a shell command.
 .PHONY: sdk-compiler
 sdk-compiler:
-	@printf '%s\n' $(CLANGXX) $(common_flags)
+	@printf '%s\n' $(CLANGXX) $(common_flags) $(user_tls_flags)
 
 user-sdk: $(user_library)
 
@@ -594,7 +642,7 @@ $(user_library): $(user_common) $(config_files)
 	$(LLVM_AR) rcs "$@.$$$$" $(user_common) && mv "$@.$$$$" "$@"
 
 $(kernel): $(objects) $(out)/layout.ld $(module_stamp) $(embedded_relink)
-	$(LD_LLD) --gc-sections $(if $(filter 1,$(STRIP_KERNEL)),--strip-all) --build-id=none -z max-page-size=4096 \
+	$(LD_LLD) --gc-sections $(kernel_link_flags) $(if $(filter 1,$(STRIP_KERNEL)),--strip-all) --build-id=none -z max-page-size=4096 \
 	    -T "$(out)/layout.ld" $(objects) -o "$@"
 
 $(out)/minios.bin: $(kernel) $(module_stamp) $(embedded_relink)
@@ -606,12 +654,38 @@ $(out)/minios.bin: $(kernel) $(module_stamp) $(embedded_relink)
 media-probe: $(out)/media-file.elf $(if $(filter tmpfs,$(enabled)),$(out)/tmp-volume.elf)
 
 thread_probes := life sync keys sem clock fork cancel policy resources pipe heap shared residency sigmask sigwait jobs handlers interrupt sigstack exec mux muxwait
+ifeq ($(words $(filter endian libgen identity,$(enabled))),3)
+thread_probes += identity
+endif
+ifeq ($(words $(filter arithmetic inttypes,$(enabled))),2)
+thread_probes += numbers
+endif
+ifeq ($(words $(filter locale langinfo,$(enabled))),2)
+thread_probes += locale
+endif
+thread_probes += $(if $(filter multibyte,$(enabled)),codec)
+thread_probes += $(if $(filter wide,$(enabled)),wide)
+ifeq ($(words $(filter utf8 stdio,$(enabled))),2)
+thread_probes += utfout
+thread_probes += $(if $(filter scanf,$(enabled)),utfscan)
+endif
+ifeq ($(words $(filter scanf inttypes,$(enabled))),2)
+thread_probes += scan
+endif
+thread_probes += $(if $(filter float_input,$(enabled)),floating)
 thread_probes += $(if $(filter glob,$(enabled)),paths)
 thread_probes += $(if $(filter pty,$(enabled)),terminal)
 thread_probes += $(if $(filter local_sockets,$(enabled)),sockets)
 thread_probes += $(if $(filter mqueue,$(enabled)),messages)
 thread_probes += $(if $(filter symlinks,$(enabled)),links)
 thread_probes += $(if $(filter stdio,$(enabled)),streams format)
+thread_probes += $(if $(filter c_threads,$(enabled)),cthread cwait tlocal)
+thread_probes += $(if $(filter assertions,$(enabled)),assertion)
+thread_probes += $(if $(filter wide_io,$(enabled)),wideio)
+thread_probes += $(if $(filter memstream,$(enabled)),memoryio)
+ifeq ($(words $(filter wide_io memstream,$(enabled))),2)
+thread_probes += widemem
+endif
 thread_probes += $(if $(filter named_semaphore,$(enabled)),gate)
 thread_probes += $(if $(filter named_memory,$(enabled)),named truncate)
 thread_probes += $(if $(filter network,$(enabled)),inet)
@@ -620,12 +694,15 @@ probe_programs := $(out)/thread-reserve $(out)/thread-bank $(out)/thread-budget 
 probe_sources := $(probe_programs) $(out)/exec-receiver $(out)/directory-threads
 -include $(addsuffix .d,$(probe_sources))
 
-.PHONY: thread-check thread-probe
+.PHONY: thread-check thread-probe thread-header-check
 thread-check:
 	$(PYTHON) ../../benchmark/minios/thread-life.py
 
-thread-probe: $(out)/exec-receiver.elf $(addsuffix .elf,$(thread_programs))
-	$(CLANGXX) $(common_flags) -x c -std=c17 -ffreestanding -Werror -fsyntax-only ../../benchmark/minios/thread-headers.h
+thread-probe: $(out)/exec-receiver.elf $(addsuffix .elf,$(thread_programs)) thread-header-check
+
+thread-header-check: $(module_stamp)
+	$(CLANGXX) $(common_flags) $(user_tls_flags) -x c -std=c17 -ffreestanding -Werror \
+	    -fsyntax-only ../../benchmark/minios/thread-headers.h
 
 .PHONY: string-check string-probe
 string-check:
@@ -635,6 +712,15 @@ string-probe: $(out)/string-check.elf
 	$(CLANGXX) $(common_flags) -x c -std=c17 -ffreestanding -Werror -fsyntax-only \
 	    -include user/include/string.h -include user/include/strings.h \
 	    -include user/include/ctype.h -include user/include/stdlib.h /dev/null
+
+$(out)/thread-tlocal.o: common_flags += $(user_tls_flags)
+
+$(out)/thread-tlocal.elf: $(out)/thread-cell.o
+-include $(out)/thread-cell.d
+$(out)/thread-cell.o: ../../benchmark/minios/thread-headers.h $(config_files) $(module_stamp)
+	@mkdir -p "$(@D)"
+	$(CLANGXX) $(common_flags) $(user_tls_flags) -x c -std=c17 -ffreestanding -O2 -Werror \
+	    -DMINIOS_C_THREAD_PROBE -MMD -MP -c "$<" -o "$@"
 
 $(out)/thread-format.o: common_flags := $(filter-out -mgeneral-regs-only,$(common_flags))
 

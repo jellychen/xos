@@ -232,7 +232,7 @@ ElementState Element::GetState() const noexcept {
         return ElementState::DISABLED;
     }
     if (state_preview_) return *state_preview_;
-    if (pointer_pressed_ && (has_pressed_style_ || content_only_)) return ElementState::PRESSED;
+    if (pointer_pressed_ && TracksPress()) return ElementState::PRESSED;
     if (interaction_focused_) {
         return ElementState::FOCUS;
     }
@@ -248,9 +248,9 @@ ElementStates Element::GetStates() const noexcept {
     } else {
         states.Set(ElementState::HOVER, hovered_);
         states.Set(ElementState::FOCUS, interaction_focused_);
-        states.Set(ElementState::PRESSED, pointer_pressed_ && (has_pressed_style_ || content_only_));
+        states.Set(ElementState::PRESSED, pointer_pressed_ && TracksPress());
         states.Set(ElementState::NORMAL, !hovered_ && !interaction_focused_ &&
-                                         !(pointer_pressed_ && (has_pressed_style_ || content_only_)));
+                                         !(pointer_pressed_ && TracksPress()));
     }
     return states;
 }
@@ -280,7 +280,7 @@ void Element::SetPointerPressed(bool pressed) noexcept {
     if (pointer_pressed_ == pressed) return;
     const auto previous = GetStates();
     pointer_pressed_ = pressed;
-    if (has_pressed_style_ || content_only_) UpdateStateTransition(previous);
+    if (TracksPress()) UpdateStateTransition(previous);
 }
 
 /**
@@ -292,16 +292,15 @@ void Element::SetHovered(bool hovered) noexcept {
         const auto previous = GetStates();
         hovered_            = hovered;
         UpdateStateTransition(previous);
-        if (!hovered) {
-            OnPointerLeave();
-        }
+        if (hovered) OnPointerEnter();
+        else OnPointerLeave();
     }
 }
 
 void Element::SetPointerFocus(bool pointer) noexcept {
     if (pointer_focus_ == pointer) return;
     pointer_focus_ = pointer;
-    if (content_only_ && interaction_focused_) InvalidateAppearance();
+    if (interaction_focused_) InvalidateAppearance();
 }
 
 /**

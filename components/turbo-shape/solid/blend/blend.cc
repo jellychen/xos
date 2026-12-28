@@ -93,7 +93,7 @@ Body BlendEdges(const Body& body, std::span<const EdgeBlend> edits) {
     if (!body || edits.empty() || edits.size() > body.Shell().edges_.size()) {
         return {};
     }
-    if (auto profile = Detail::ReadRoundProfile(body)) {
+    if (auto profile = Detail::ReadCompleteRoundProfile(body)) {
         return Detail::BlendRims(body, *profile, edits);
     }
     return Detail::BlendStraight(body, edits);

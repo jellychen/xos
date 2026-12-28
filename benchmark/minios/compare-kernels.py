@@ -94,7 +94,7 @@ def prepare(args, build):
 
     low = []
     make(*settings, f"SYSTEM_IMAGE={image}", "size-check")
-    boot((*settings, f"SYSTEM_IMAGE={image}"), "run-command", 30,
+    boot((*settings, f"SYSTEM_IMAGE={image}"), "run-command", args.boot_timeout,
          lambda console: run_mini(console, low), ["-accel", "tcg,thread=single"])
     print("MiniOS 1 vCPU 8 MiB (excluded from ratios):", low[0], flush=True)
     return run_mini
@@ -114,7 +114,7 @@ def compare(args, build, cpus, run_mini):
 
     def run_reference():
         output = subprocess.run(reference, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                timeout=60, check=True).stdout.decode(errors="replace")
+                                timeout=args.boot_timeout, check=True).stdout.decode(errors="replace")
         if "events OK" not in output or "Kernel panic" in output:
             raise RuntimeError(output[-1800:])
         if not results["Reference"]:
@@ -132,7 +132,7 @@ def compare(args, build, cpus, run_mini):
             if system == "Reference":
                 run_reference()
             else:
-                boot((*settings, f"SYSTEM_IMAGE={image}"), "run-command", 30,
+                boot((*settings, f"SYSTEM_IMAGE={image}"), "run-command", args.boot_timeout,
                      lambda console: run_mini(console, results["MiniOS"]), accel)
             print(system, results[system][-1], flush=True)
     print("Median ns/op                  Reference    MiniOS  Reference/MiniOS")
@@ -159,9 +159,11 @@ if __name__ == "__main__":
     parser.add_argument("--zig", default=os.getenv("ZIG", "zig"))
     parser.add_argument("--cpus", type=int, nargs="+", default=[1], help="CPU counts to test on both systems")
     parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--boot-timeout", type=int, default=180,
+                        help="Wall-clock watchdog in seconds for slow emulators, outside guest timing")
     parser.add_argument("--target", type=float, default=3, help="Minimum speedup for each kernel workload")
     args = parser.parse_args()
-    if min(args.cpus) < 1 or args.runs < 1 or not math.isfinite(args.target) or args.target <= 0:
+    if min(args.cpus) < 1 or args.boot_timeout < 1 or args.runs < 1 or not math.isfinite(args.target) or args.target <= 0:
         parser.error("cpus, runs and target must be positive")
     with tempfile.TemporaryDirectory() as tmp:
         build = Path(tmp)

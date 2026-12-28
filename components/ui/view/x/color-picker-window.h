@@ -39,8 +39,17 @@ public:
      */
     using Completion = std::function<void(std::optional<SkColor>)>;
 
+    /** Opaque blue for a fresh picker. A supplied color always wins, including ARGB zero. */
+    static constexpr SkColor kDefaultColor = 0xFF2865E6;
+
+    /** Open with the default color and an optional live preview. */
+    [[nodiscard]] static std::shared_ptr<Window> Open(
+        Application& app, WindowOptions options, Completion completed, Preview preview = {});
+
     /**
-     * @brief Open an activating, owner-modal tool window.
+     * @brief Open an activating, owner-modal tool window with a client-painted, draggable heading.
+     * @details The heading uses the body palette. AppKit keeps the native corners and shadow
+     *          and can show native buttons when custom_title_bar_ is requested explicitly.
      * @param app Application that owns the native window.
      * @param options Window options including the owner, title and preferred renderer.
      * @param initial Initial color including alpha.
@@ -51,9 +60,13 @@ public:
     [[nodiscard]] static std::shared_ptr<Window> Open(
         Application&  app,
         WindowOptions options,
-        SkColor       initial,
+        SkColor       initial   = kDefaultColor,
         Completion    completed = {},
         Preview       preview   = {});
+
+    /** Embed a fresh picker with an application callback. */
+    [[nodiscard]] static std::shared_ptr<ElementGroup> CreateContent(
+        Completion completed, Preview preview = {}, WindowAppearance appearance = {});
 
     /**
      * @brief Build the picker for use inside another view tree.
@@ -64,13 +77,13 @@ public:
      * @return Detached content, or null if construction fails.
      */
     [[nodiscard]] static std::shared_ptr<ElementGroup> CreateContent(
-        SkColor          initial,
+        SkColor          initial    = kDefaultColor,
         Completion       completed  = {},
         Preview          preview    = {},
         WindowAppearance appearance = {});
 
     /**
-     * @brief Get the tool window's content dimensions in logical pixels.
+     * @brief Get the embedded content size without the window heading, in logical pixels.
      * @return Fixed layout size.
      */
     [[nodiscard]] static SkISize GetContentSize() noexcept;

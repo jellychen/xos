@@ -1,0 +1,119 @@
+{
+  "examples": [],
+  "groups": {
+    "alternating": {
+      "accepted": 8,
+      "exact": 18,
+      "poles": 68,
+      "rejected": 10,
+      "rows": 18
+    },
+    "bezier": {
+      "accepted": 8334,
+      "exact": 8334,
+      "poles": 194614,
+      "rows": 8334
+    },
+    "close": {
+      "accepted": 8333,
+      "exact": 8333,
+      "poles": 336294,
+      "rows": 8333
+    },
+    "constant": {
+      "accepted": 8334,
+      "exact": 8334,
+      "poles": 284159,
+      "rows": 8334
+    },
+    "elevate": {
+      "accepted": 8333,
+      "exact": 8333,
+      "poles": 234394,
+      "rows": 8333
+    },
+    "insert": {
+      "accepted": 8333,
+      "exact": 8333,
+      "poles": 446442,
+      "rows": 8333
+    },
+    "interval": {
+      "accepted": 8333,
+      "exact": 8333,
+      "poles": 245296,
+      "rows": 8333
+    },
+    "line": {
+      "accepted": 8333,
+      "exact": 8333,
+      "poles": 98552,
+      "rows": 8333
+    },
+    "mixed": {
+      "accepted": 8333,
+      "exact": 8333,
+      "poles": 731087,
+      "rows": 8333
+    },
+    "polynomial": {
+      "accepted": 8334,
+      "exact": 8334,
+      "poles": 281374,
+      "rows": 8334
+    },
+    "prune": {
+      "accepted": 8333,
+      "exact": 8333,
+      "poles": 194887,
+      "rows": 8333
+    },
+    "rational": {
+      "accepted": 8334,
+      "exact": 8334,
+      "poles": 285182,
+      "rows": 8334
+    },
+    "repeat": {
+      "accepted": 3,
+      "exact": 18,
+      "poles": 12,
+      "rejected": 15,
+      "rows": 18
+    },
+    "short": {
+      "accepted": 3,
+      "exact": 18,
+      "poles": 12,
+      "rejected": 15,
+      "rows": 18
+    },
+    "stationary": {
+      "accepted": 8333,
+      "exact": 8333,
+      "poles": 196144,
+      "rows": 8333
+    },
+    "unequal": {
+      "accepted": 10,
+      "exact": 18,
+      "poles": 80,
+      "rejected": 8,
+      "rows": 18
+    },
+    "zero": {
+      "accepted": 3,
+      "exact": 18,
+      "poles": 12,
+      "rejected": 15,
+      "rows": 18
+    }
+  },
+  "rows": 100090,
+  "sha256": {
+    "input": "eeb11318f89b07cf351d5fca24ba0586cefdbcadb1e8a0949c18b9d228fb571b",
+    "parallel": "5110721d65b2059d87151f4910bbd07ebf379cbe2a9ad9d301748309829a440a",
+    "serial": "5110721d65b2059d87151f4910bbd07ebf379cbe2a9ad9d301748309829a440a",
+    "smlib": "5110721d65b2059d87151f4910bbd07ebf379cbe2a9ad9d301748309829a440a"
+  }
+}

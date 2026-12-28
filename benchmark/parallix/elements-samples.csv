@@ -1,0 +1,6 @@
+program,symbol,ordinal,signature,inputs
+vector,warp.tile_extract,4,"(a, i, j, k, l, m)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, k=int32, l=int32, m=int32"
+row,warp.tile_extract,4,"(a, i, j, k, l, m)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, k=int32, l=int32, m=int32"
+component,warp.tile_extract,4,"(a, i, j, k, l, m)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, k=int32, l=int32, m=int32"
+matrix,warp.tile_extract,5,"(a, i, j, k, l, m, n)","a=tile(shape=tuple[int, int, int, int], dtype=Any), i=int32, j=int32, k=int32, l=int32, m=int32, n=int32"
+scalar,warp.tile_extract,4,"(a, i, j, k, l, m)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, k=int32, l=int32, m=int32"

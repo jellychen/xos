@@ -74,6 +74,13 @@ struct ScreenSpaceIndirectLightOptions {
      * reuses the hit albedo and does not allocate another irradiance buffer.
      */
     bool screen_diffuse_multibounce_{};
+
+    /**
+     * @brief Approximate dense, uniformly emitting opaque surfaces with area samples.
+     * @details Only affects the bounded world-space gather. Exact small emitters take
+     * priority. Textured, deforming and over-budget meshes retain screen-space transport.
+     */
+    bool sample_dense_emitters_{};
 };
 
 }  // namespace XOS::Nerion

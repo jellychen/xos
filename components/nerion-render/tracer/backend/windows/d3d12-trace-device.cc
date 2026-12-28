@@ -7,6 +7,7 @@
 #include "directx-tracer.h"
 #include "../../trace-exception.h"
 #include "../../trace-gpu-work.h"
+#include "../../trace-scene-update.h"
 
 #include <algorithm>
 #include <array>
@@ -183,6 +184,83 @@ void D3D12TraceDevice::Finish() {
     if (fence_->GetCompletedValue() == std::numeric_limits<UINT64>::max()) {
         RequireDirectX(device_->GetDeviceRemovedReason(), "Trace device removed");
     }
+}
+
+/**
+ * @brief Refresh shading data on the same queue after the preceding readback has completed.
+ * @param changes Next scene, frame parameters and non-overlapping dirty intervals.
+ * @throws TraceException If the upload allocation, mapping or copy fails.
+ * @throws std::length_error If the replacement scene exceeds the shader address range.
+ */
+void D3D12TraceDevice::Update(const TraceSceneUpdate& changes) {
+    const auto& scene   = changes.scene_;
+    const auto& options = changes.options_;
+    frame_    = {options.size_.width_, options.size_.height_, options.seed_, options.max_bounces_};
+    lights_   = scene.light_count_;
+    features_ = scene.shader_features_;
+    if (changes.repack_) {
+        /*
+         * The previous frame has retired and a failed update discards this worker.
+         * Release the old SRV before allocating the replacement on a crowded device.
+         */
+        std::vector<std::byte> storage(PackTraceDeviceStorage(scene));
+        PackTraceDeviceStorage(scene, storage);
+        scene_.Reset();
+        scene_ = Upload(storage);
+        return;
+    }
+    if (!changes.HasUploads()) {
+        return;
+    }
+
+    /*
+     * All regions share a single upload heap allocation and fence. Every source
+     * is consumed before the worker can commit its new scene to the cache.
+     */
+    const auto  writes = changes.PackedWrites();
+    std::size_t bytes{};
+    for (const auto& write : writes) {
+        bytes += write.data_.size();
+    }
+
+    /*
+     * Camera, lighting and scalar socket edits share one committed upload page.
+     * Release larger transient uploads after this copy to bound retained memory.
+     */
+    constexpr UINT64 kPageBytes = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    Buffer           transient;
+    auto&            staging = bytes <= kPageBytes ? edit_upload_ : transient;
+    if (!staging) {
+        staging = Allocate(
+            std::max<UINT64>(bytes, kPageBytes),
+            D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ);
+    }
+    Begin();
+    Transition(
+        *commands_.Get(),
+        *scene_.Get(),
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+        D3D12_RESOURCE_STATE_COPY_DEST);
+    const D3D12_RANGE empty{};
+    void*             mapped{};
+    RequireDirectX(staging->Map(0, &empty, &mapped), "Map trace edits");
+    std::size_t position{};
+    for (const auto& [offset, data] : writes) {
+        if (!data.empty()) {
+            std::memcpy(static_cast<std::byte*>(mapped) + position, data.data(), data.size());
+            commands_->CopyBufferRegion(scene_.Get(), offset, staging.Get(), position, data.size());
+            position += data.size();
+        }
+    }
+    const D3D12_RANGE written{0, position};
+    staging->Unmap(0, &written);
+    Transition(
+        *commands_.Get(),
+        *scene_.Get(),
+        D3D12_RESOURCE_STATE_COPY_DEST,
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Finish();
 }
 
 /**

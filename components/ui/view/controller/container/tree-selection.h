@@ -38,6 +38,10 @@ public:
      * @return True when the stored intervals changed.
      */
     bool SetPoints(std::span<const std::uint32_t> points);
+    using Intervals = std::map<std::uint32_t, std::uint32_t>;
+    /** Half-open preorder spans. Count excludes disabled and collapsed members. */
+    bool SetIntervals(Intervals next, std::size_t count);
+    [[nodiscard]] const Intervals& GetIntervals() const noexcept { return ranges_; }
 
     /**
      * @brief Toggle an existing interactive position.
@@ -94,7 +98,7 @@ private:
     /**
      * @brief Ordered, nonoverlapping preorder spans with exclusive ends.
      */
-    std::map<std::uint32_t, std::uint32_t> ranges_;
+    Intervals ranges_;
 
     /**
      * @brief Actual interactive rows covered by ranges, excluding hidden and disabled rows.

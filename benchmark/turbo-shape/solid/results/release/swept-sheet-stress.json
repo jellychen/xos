@@ -1,0 +1,62 @@
+{
+  "count": 100000,
+  "examples": {},
+  "groups": {
+    "closed": {
+      "count": 16667,
+      "exact": 16667,
+      "exact_poles": 16667,
+      "exact_vertices": 16667,
+      "faces": 66668,
+      "topology": 16667
+    },
+    "conic": {
+      "count": 16667,
+      "exact": 16667,
+      "exact_poles": 16667,
+      "exact_vertices": 16667,
+      "faces": 58045,
+      "topology": 16667
+    },
+    "cubic": {
+      "count": 16666,
+      "exact": 16666,
+      "exact_poles": 16666,
+      "exact_vertices": 16666,
+      "faces": 58333,
+      "topology": 16666
+    },
+    "mixed": {
+      "count": 16666,
+      "exact": 16666,
+      "exact_poles": 16666,
+      "exact_vertices": 16666,
+      "faces": 58445,
+      "topology": 16666
+    },
+    "oblique": {
+      "count": 16667,
+      "exact": 16667,
+      "exact_poles": 16667,
+      "exact_vertices": 16667,
+      "faces": 58493,
+      "topology": 16667
+    },
+    "open": {
+      "count": 16667,
+      "exact": 16667,
+      "exact_poles": 16667,
+      "exact_vertices": 16667,
+      "faces": 58358,
+      "topology": 16667
+    }
+  },
+  "input": "872ba7c5189a2f368ad272553b2821d31ab16df9b8eb86e6bbed9184338b278c",
+  "modes": 2,
+  "native": "3507b05c5bf3b9cb996f18d2d4ba00175a466736da9fef68dc7dfa637e3b365a",
+  "peaks": {
+    "poles": 0.0,
+    "vertices": 0.0
+  },
+  "reference": "3507b05c5bf3b9cb996f18d2d4ba00175a466736da9fef68dc7dfa637e3b365a"
+}

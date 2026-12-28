@@ -51,10 +51,10 @@ Binds the maximum accumulated angle and leaf consumer for this traversal.
 - **参数**　`degrees` Angular tolerance in degrees.
 - **参数**　`visitor` Borrowed consumer called in increasing native parameter order.
 
-**内核调用**　[cubic.cc L164](../../../solid/curve/cubic.cc#L164)
+**内核调用**　[plane-drop.cc L123](../../../solid/construct/plane-drop.cc#L123)
 
 ```cpp
-auto instance = Detail::CurvePartition(15., visit);
+auto instance = CurvePartition(15., append);
 ```
 
 <a id="h44"></a>
@@ -73,10 +73,10 @@ Extracts consecutive Bezier polygons with shared inserted controls.
 - **参数**　`divisor` Ratio of the five-chord length to the chord height limit.
 - **返回**　False for a discontinuous interior knot.
 
-**内核调用**　[sheet-boundary.cc L95](../../../solid/construct/sheet-boundary.cc#L95)
+**内核调用**　[wall-sampling.cc L70](../../../solid/held/wall-sampling.cc#L70)
 
 ```cpp
-decltype(auto) result = split.Build(edge, range, 5. * diameter / limit);
+decltype(auto) result = split.Build(*curve, range, length / limit);
 ```
 
 <a id="h169"></a>

@@ -151,7 +151,8 @@ void Geometry::PublishAttributes(const Geometry& replacement) const noexcept {
  * @return Copy that excludes the generated closing index of a line loop.
  */
 std::vector<std::uint32_t> Geometry::CopyAuthoredIndices() const {
-    auto indices = attributes_->indices_;
+    const auto stream = Indices();
+    std::vector<std::uint32_t> indices(stream.begin(), stream.end());
     if (topology_ == PrimitiveTopology::LINE_LOOP && !indices.empty()) {
         indices.pop_back();
     }

@@ -29,10 +29,10 @@ An immutable rational curve, with homogeneous controls ordered by increasing par
 
 ## 函数索引
 
-- [`Create`](#h49) · [`Adopt`](#h59) · [`Line`](#h69) · [`LineFromVector`](#h77) · [`LineChecked`](#h87) · [`Arc` 1](#h100)
-- [`Arc` 2](#h111) · [`Space`](#h122) · [`Controls`](#h130) · [`IsClosed`](#h138) · [`Point`](#h145) · [`Jet`](#h155)
-- [`Sides`](#h162) · [`Insert`](#h169) · [`Segment`](#h177) · [`Split`](#h184) · [`Restart`](#h191) · [`BezierPieces`](#h197)
-- [`ReversedData`](#h203) · [`Reversed`](#h210) · [`ReversedChecked`](#h217) · [`Curve`](#h226)
+- [`Create`](#h49) · [`FromEuclidean`](#h59) · [`Adopt`](#h69) · [`Line`](#h79) · [`LineFromVector`](#h87) · [`LineChecked`](#h97)
+- [`Arc` 1](#h110) · [`Arc` 2](#h121) · [`Space`](#h132) · [`Controls`](#h140) · [`IsClosed`](#h148) · [`Point`](#h155)
+- [`Jet`](#h165) · [`Sides`](#h172) · [`Insert`](#h179) · [`Segment`](#h187) · [`Split`](#h194) · [`Restart`](#h201)
+- [`BezierPieces`](#h207) · [`ReversedData`](#h213) · [`Reversed`](#h220) · [`ReversedChecked`](#h227) · [`Curve`](#h236)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -52,17 +52,38 @@ Copies a spline profile in homogeneous coordinates.
 - **参数**　`controls` Entries (xw, yw, zw, w) in control order.
 - **返回**　An owned curve for a matching finite polygon.
 
-**测试调用**　[solid-patch-test.cc L811](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L811)
+**测试调用**　[solid-drawing-compare.cc L302](../../../../../benchmark/turbo-shape/solid-drawing-compare.cc#L302)
 
 ```cpp
-decltype(auto) result = Curve::Create(basis, net);
+decltype(auto) result = Curve::Create(basis, h);
 ```
 
 <a id="h59"></a>
 
-### `XOS::TS::Solid::Curve::Adopt`
+### `XOS::TS::Solid::Curve::FromEuclidean`
 
 头文件接口 · [curve.cc L56](../../../solid/curve/curve.cc#L56) · [curve.h L59](../../../solid/curve/curve.h#L59)
+
+```cpp
+[[nodiscard]] static std::optional<Curve> FromEuclidean(Basis basis, std::vector<glm::dvec4> controls);
+```
+
+Creates a clamped curve from Euclidean controls, dropping exactly constant weights.
+- **参数**　`basis` Full parameter space with no internal breaks.
+- **参数**　`controls` Unweighted XYZ and weight W, each weight in [0.001, 100].
+- **返回**　Owned curve or no value for unsupported input.
+
+**测试调用**　[solid-loft-test.cc L75](../../../../../benchmark/turbo-shape/solid-loft-test.cc#L75)
+
+```cpp
+decltype(auto) result = Curve::FromEuclidean( *Basis::Uniform(1), { {0., 0., 0., 0.}, {1., 1., 1., 1.} });
+```
+
+<a id="h69"></a>
+
+### `XOS::TS::Solid::Curve::Adopt`
+
+头文件接口 · [curve.cc L89](../../../solid/curve/curve.cc#L89) · [curve.h L69](../../../solid/curve/curve.h#L69)
 
 ```cpp
 [[nodiscard]] static std::optional<Curve> Adopt(Basis&& basis, std::vector<glm::dvec4>&& controls);
@@ -73,17 +94,17 @@ Validates and transfers a complete basis and homogeneous polygon.
 - **参数**　`controls` Weighted coordinates in knot order.
 - **返回**　Curve retaining both allocations or no value if validation fails.
 
-**测试调用**　[solid-elevation-compare.cc L305](../../../../../benchmark/turbo-shape/solid-elevation-compare.cc#L305)
+**测试调用**　[solid-operation-compare.cc L384](../../../../../benchmark/turbo-shape/solid-operation-compare.cc#L384)
 
 ```cpp
-decltype(auto) result = Curve::Adopt(std::move(*a), std::move(controls));
+decltype(auto) result = Curve::Adopt(std::move(space), ReadControls(n));
 ```
 
-<a id="h69"></a>
+<a id="h79"></a>
 
 ### `XOS::TS::Solid::Curve::Line`
 
-头文件接口 · [curve.cc L69](../../../solid/curve/curve.cc#L69) · [curve.h L69](../../../solid/curve/curve.h#L69)
+头文件接口 · [curve.cc L102](../../../solid/curve/curve.cc#L102) · [curve.h L79](../../../solid/curve/curve.h#L79)
 
 ```cpp
 [[nodiscard]] static std::optional<Curve> Line(const glm::dvec3& from, const glm::dvec3& to);
@@ -100,11 +121,11 @@ Constructs a polynomial line segment over the unit interval.
 decltype(auto) result = Curve::Line(a, b);
 ```
 
-<a id="h77"></a>
+<a id="h87"></a>
 
 ### `XOS::TS::Solid::Curve::LineFromVector`
 
-头文件接口 · [curve.cc L87](../../../solid/curve/curve.cc#L87) · [curve.h L77](../../../solid/curve/curve.h#L77)
+头文件接口 · [curve.cc L120](../../../solid/curve/curve.cc#L120) · [curve.h L87](../../../solid/curve/curve.h#L87)
 
 ```cpp
 [[nodiscard]] static std::optional<Curve> LineFromVector(const glm::dvec3& from,
@@ -122,11 +143,11 @@ Constructs a raw unit-domain line from a position and displacement.
 decltype(auto) result = Curve::LineFromVector(a, b);
 ```
 
-<a id="h87"></a>
+<a id="h97"></a>
 
 ### `XOS::TS::Solid::Curve::LineChecked`
 
-头文件接口 · [curve.cc L97](../../../solid/curve/curve.cc#L97) · [curve.h L87](../../../solid/curve/curve.h#L87)
+头文件接口 · [curve.cc L130](../../../solid/curve/curve.cc#L130) · [curve.h L97](../../../solid/curve/curve.h#L97)
 
 ```cpp
 [[nodiscard]] static std::optional<Curve> LineChecked(const glm::dvec3& from, const glm::dvec3& to);
@@ -143,11 +164,11 @@ Constructs a noncollapsed segment for modeling.
 decltype(auto) result = Curve::LineChecked(a, b);
 ```
 
-<a id="h100"></a>
+<a id="h110"></a>
 
 ### `XOS::TS::Solid::Curve::Arc`
 
-头文件接口 · [curve.cc L109](../../../solid/curve/curve.cc#L109) · [curve.h L100](../../../solid/curve/curve.h#L100)
+头文件接口 · [curve.cc L142](../../../solid/curve/curve.cc#L142) · [curve.h L110](../../../solid/curve/curve.h#L110)
 
 ```cpp
 [[nodiscard]] static std::optional<Curve> Arc(const glm::dvec3& center,
@@ -163,17 +184,17 @@ Constructs an exact circular arc composed of rational quadratic spans.
 - **参数**　`angle` Signed turn in radians, at most one revolution.
 - **返回**　Curve over [0,1] or no curve for invalid axes, radius or angle.
 
-**测试调用**　[solid-patch-test.cc L3081](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3081)
+**测试调用**　[solid-patch-test.cc L3101](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3101)
 
 ```cpp
 decltype(auto) result = Curve::Arc(center, radial, z, angle);
 ```
 
-<a id="h111"></a>
+<a id="h121"></a>
 
 ### `XOS::TS::Solid::Curve::Arc`
 
-头文件接口 · [curve.cc L130](../../../solid/curve/curve.cc#L130) · [curve.h L111](../../../solid/curve/curve.h#L111)
+头文件接口 · [curve.cc L163](../../../solid/curve/curve.cc#L163) · [curve.h L121](../../../solid/curve/curve.h#L121)
 
 ```cpp
 [[nodiscard]] static std::optional<Curve> Arc(const glm::dvec3& center,
@@ -191,17 +212,17 @@ Constructs an arc with an explicit rational parameterization.
 - **参数**　`spans` One to four spans, each shorter than half a turn.
 - **返回**　A unit-domain spline or no value for invalid geometry or subdivision.
 
-**测试调用**　[solid-patch-test.cc L2210](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2210)
+**测试调用**　[solid-patch-test.cc L2230](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2230)
 
 ```cpp
 decltype(auto) result = Curve::Arc(Point(0.), Point(2., 0., 0.), Point(0., 0., 1.), 2. * std::numbers::pi, 4);
 ```
 
-<a id="h122"></a>
+<a id="h132"></a>
 
 ### `XOS::TS::Solid::Curve::Space`
 
-头文件接口 · [curve.h L122](../../../solid/curve/curve.h#L122)
+头文件接口 · [curve.h L132](../../../solid/curve/curve.h#L132)
 
 ```cpp
 [[nodiscard]] const Basis& Space() const noexcept;
@@ -216,11 +237,11 @@ Reads the knot space.
 decltype(auto) result = a.Space();
 ```
 
-<a id="h130"></a>
+<a id="h140"></a>
 
 ### `XOS::TS::Solid::Curve::Controls`
 
-头文件接口 · [curve.h L130](../../../solid/curve/curve.h#L130)
+头文件接口 · [curve.h L140](../../../solid/curve/curve.h#L140)
 
 ```cpp
 [[nodiscard]] std::span<const glm::dvec4> Controls() const noexcept;
@@ -229,17 +250,17 @@ decltype(auto) result = a.Space();
 Reads the homogeneous coordinates.
 - **返回**　Borrow valid until this curve is modified or destroyed.
 
-**测试调用**　[solid-patch-test.cc L5547](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5547)
+**测试调用**　[solid-patch-test.cc L5573](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5573)
 
 ```cpp
 decltype(auto) result = rim.Controls();
 ```
 
-<a id="h138"></a>
+<a id="h148"></a>
 
 ### `XOS::TS::Solid::Curve::IsClosed`
 
-头文件接口 · [curve.cc L177](../../../solid/curve/curve.cc#L177) · [curve.h L138](../../../solid/curve/curve.h#L138)
+头文件接口 · [curve.cc L210](../../../solid/curve/curve.cc#L210) · [curve.h L148](../../../solid/curve/curve.h#L148)
 
 ```cpp
 [[nodiscard]] bool IsClosed() const noexcept;
@@ -248,17 +269,17 @@ decltype(auto) result = rim.Controls();
 Tests the end controls and their weights at the control polygon scale.
 - **返回**　True if an angular sweep may wrap its profile parameter.
 
-**测试调用**　[solid-patch-test.cc L2004](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2004)
+**测试调用**　[solid-patch-test.cc L2024](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2024)
 
 ```cpp
 decltype(auto) result = round->IsClosed();
 ```
 
-<a id="h145"></a>
+<a id="h155"></a>
 
 ### `XOS::TS::Solid::Curve::Point`
 
-头文件接口 · [curve.cc L199](../../../solid/curve/curve.cc#L199) · [curve.h L145](../../../solid/curve/curve.h#L145)
+头文件接口 · [curve.cc L232](../../../solid/curve/curve.cc#L232) · [curve.h L155](../../../solid/curve/curve.h#L155)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> Point(double t) const noexcept;
@@ -274,11 +295,11 @@ Evaluates one position with end-span continuation.
 decltype(auto) result = a.Point(t);
 ```
 
-<a id="h155"></a>
+<a id="h165"></a>
 
 ### `XOS::TS::Solid::Curve::Jet`
 
-头文件接口 · [curve.cc L189](../../../solid/curve/curve.cc#L189) · [curve.h L155](../../../solid/curve/curve.h#L155)
+头文件接口 · [curve.cc L222](../../../solid/curve/curve.cc#L222) · [curve.h L165](../../../solid/curve/curve.h#L165)
 
 ```cpp
 [[nodiscard]] std::optional<std::array<glm::dvec3, 5>> Jet(double t,
@@ -298,11 +319,11 @@ Computes the position and rational derivatives through the requested order.
 decltype(auto) result = curve.Jet(kNaN);
 ```
 
-<a id="h162"></a>
+<a id="h172"></a>
 
 ### `XOS::TS::Solid::Curve::Sides`
 
-头文件接口 · [curve.cc L208](../../../solid/curve/curve.cc#L208) · [curve.h L162](../../../solid/curve/curve.h#L162)
+头文件接口 · [curve.cc L241](../../../solid/curve/curve.cc#L241) · [curve.h L172](../../../solid/curve/curve.h#L172)
 
 ```cpp
 [[nodiscard]] std::optional<std::pair<glm::dvec3, glm::dvec3>> Sides(double t) const noexcept;
@@ -318,11 +339,11 @@ Reads both limiting first derivatives, including at tangent breaks.
 decltype(auto) result = curve->Sides(t);
 ```
 
-<a id="h169"></a>
+<a id="h179"></a>
 
 ### `XOS::TS::Solid::Curve::Insert`
 
-头文件接口 · [curve.cc L221](../../../solid/curve/curve.cc#L221) · [curve.h L169](../../../solid/curve/curve.h#L169)
+头文件接口 · [curve.cc L254](../../../solid/curve/curve.cc#L254) · [curve.h L179](../../../solid/curve/curve.h#L179)
 
 ```cpp
 [[nodiscard]] std::optional<Curve> Insert(double t) const;
@@ -332,17 +353,17 @@ Refines the polygon without changing the curve.
 - **参数**　`t` Knot to insert inside the active interval.
 - **返回**　Refined curve or no value for an unsupported multiplicity.
 
-**测试调用**　[solid-patch-test.cc L528](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L528)
+**测试调用**　[solid-loft-test.cc L54](../../../../../benchmark/turbo-shape/solid-loft-test.cc#L54)
 
 ```cpp
-decltype(auto) result = source.Insert(t);
+decltype(auto) result = line.Insert(.25);
 ```
 
-<a id="h177"></a>
+<a id="h187"></a>
 
 ### `XOS::TS::Solid::Curve::Segment`
 
-头文件接口 · [curve.cc L241](../../../solid/curve/curve.cc#L241) · [curve.h L177](../../../solid/curve/curve.h#L177)
+头文件接口 · [curve.cc L274](../../../solid/curve/curve.cc#L274) · [curve.h L187](../../../solid/curve/curve.h#L187)
 
 ```cpp
 [[nodiscard]] std::optional<Curve> Segment(double start, double end) const;
@@ -359,11 +380,11 @@ Extracts a piece without rescaling its parameter.
 decltype(auto) result = curve.Segment(0., d);
 ```
 
-<a id="h184"></a>
+<a id="h194"></a>
 
 ### `XOS::TS::Solid::Curve::Split`
 
-头文件接口 · [curve.cc L260](../../../solid/curve/curve.cc#L260) · [curve.h L184](../../../solid/curve/curve.h#L184)
+头文件接口 · [curve.cc L293](../../../solid/curve/curve.cc#L293) · [curve.h L194](../../../solid/curve/curve.h#L194)
 
 ```cpp
 [[nodiscard]] std::optional<std::pair<Curve, Curve>> Split(double t) const;
@@ -379,11 +400,11 @@ Cuts at the first knot within one millionth of the domain length or at t.
 decltype(auto) result = circle.Split(0.);
 ```
 
-<a id="h191"></a>
+<a id="h201"></a>
 
 ### `XOS::TS::Solid::Curve::Restart`
 
-头文件接口 · [curve.cc L328](../../../solid/curve/curve.cc#L328) · [curve.h L191](../../../solid/curve/curve.h#L191)
+头文件接口 · [curve.cc L361](../../../solid/curve/curve.cc#L361) · [curve.h L201](../../../solid/curve/curve.h#L201)
 
 ```cpp
 [[nodiscard]] std::optional<Curve> Restart(double start) const;
@@ -393,17 +414,17 @@ Relocates a closed curve's seam while retaining its native period and shape.
 - **参数**　`start` Interior parameter at which to begin the new turn.
 - **返回**　One clamped turn or failure if the seam is open or cannot be represented.
 
-**测试调用**　[solid-patch-test.cc L4875](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4875)
+**测试调用**　[solid-patch-test.cc L4901](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4901)
 
 ```cpp
 decltype(auto) result = line.Restart(.5);
 ```
 
-<a id="h197"></a>
+<a id="h207"></a>
 
 ### `XOS::TS::Solid::Curve::BezierPieces`
 
-头文件接口 · [curve.cc L390](../../../solid/curve/curve.cc#L390) · [curve.h L197](../../../solid/curve/curve.h#L197)
+头文件接口 · [curve.cc L423](../../../solid/curve/curve.cc#L423) · [curve.h L207](../../../solid/curve/curve.h#L207)
 
 ```cpp
 [[nodiscard]] std::vector<Curve> BezierPieces() const;
@@ -418,11 +439,11 @@ Extracts the exact rational Bezier spans in increasing parameter order.
 decltype(auto) result = circle.BezierPieces();
 ```
 
-<a id="h203"></a>
+<a id="h213"></a>
 
 ### `XOS::TS::Solid::Curve::ReversedData`
 
-头文件接口 · [curve.cc L410](../../../solid/curve/curve.cc#L410) · [curve.h L203](../../../solid/curve/curve.h#L203)
+头文件接口 · [curve.cc L443](../../../solid/curve/curve.cc#L443) · [curve.h L213](../../../solid/curve/curve.h#L213)
 
 ```cpp
 [[nodiscard]] CurveData ReversedData() const;
@@ -437,11 +458,11 @@ Returns the full reversed spline before validating its knot vector.
 decltype(auto) result = tiny.ReversedData();
 ```
 
-<a id="h210"></a>
+<a id="h220"></a>
 
 ### `XOS::TS::Solid::Curve::Reversed`
 
-头文件接口 · [curve.cc L423](../../../solid/curve/curve.cc#L423) · [curve.h L210](../../../solid/curve/curve.h#L210)
+头文件接口 · [curve.cc L456](../../../solid/curve/curve.cc#L456) · [curve.h L220](../../../solid/curve/curve.h#L220)
 
 ```cpp
 [[nodiscard]] Curve Reversed() const;
@@ -451,17 +472,17 @@ Reverses the polygon and reflects knots within the outer knot interval.
 - **返回**　The SMLib curve with the original outermost knots.
 - **异常**　`std::domain_error` If the reflected knots cannot form a valid basis.
 
-**测试调用**　[solid-test.cc L344](../../../../../benchmark/turbo-shape/solid-test.cc#L344)
+**测试调用**　[solid-partition-test.cc L84](../../../../../benchmark/turbo-shape/solid-partition-test.cc#L84)
 
 ```cpp
-decltype(auto) result = tiny.Reversed();
+decltype(auto) result = e.Reversed();
 ```
 
-<a id="h217"></a>
+<a id="h227"></a>
 
 ### `XOS::TS::Solid::Curve::ReversedChecked`
 
-头文件接口 · [curve.cc L435](../../../solid/curve/curve.cc#L435) · [curve.h L217](../../../solid/curve/curve.h#L217)
+头文件接口 · [curve.cc L468](../../../solid/curve/curve.cc#L468) · [curve.h L227](../../../solid/curve/curve.h#L227)
 
 ```cpp
 [[nodiscard]] std::optional<Curve> ReversedChecked() const;
@@ -476,11 +497,11 @@ Checks that reversal preserves distinct intervals and endpoint support.
 decltype(auto) result = tiny.ReversedChecked();
 ```
 
-<a id="h226"></a>
+<a id="h236"></a>
 
 ### `XOS::TS::Solid::Curve::Curve`
 
-私有 · [curve.cc L33](../../../solid/curve/curve.cc#L33) · [curve.h L226](../../../solid/curve/curve.h#L226)
+私有 · [curve.cc L33](../../../solid/curve/curve.cc#L33) · [curve.h L236](../../../solid/curve/curve.h#L236)
 
 ```cpp
 Curve(Basis basis, std::vector<glm::dvec4>&& controls);
@@ -490,7 +511,7 @@ Adopts validated spline data.
 - **参数**　`basis` Space of the supplied control polygon.
 - **参数**　`controls` Homogeneous points transferred into the curve.
 
-**内核调用**　[curve.cc L320](../../../solid/curve/curve.cc#L320)
+**内核调用**　[curve.cc L353](../../../solid/curve/curve.cc#L353)
 
 ```cpp
 auto instance = Curve(std::move(*left), std::move(head));

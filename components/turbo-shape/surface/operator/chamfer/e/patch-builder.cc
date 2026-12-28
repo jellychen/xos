@@ -1265,6 +1265,15 @@ std::optional<BevelVertexResult> BevelEndVertex(BuildState* state, const VertexI
     return result;
 }
 
+/** @brief An inward vector from the local winding also works outside the face centroid. */
+glm::vec3 CornerInward(const BuildState* state, Face face, Vertex corner, Vertex neighbor) {
+    const auto& loop = state->source_face_loops_.at(face.Index());
+    const auto pos = std::find(loop.begin(), loop.end(), corner) - loop.begin();
+    const float sign = loop[(pos + 1) % loop.size()] == neighbor ? 1.f : -1.f;
+    return sign * glm::cross(WorldFaceNormal(state, face),
+                             WorldDirectionBetween(state, corner, neighbor));
+}
+
 /**
  * @brief Applies the bevel corner vertex operation to the current selection.
  * @param state State shared by the current operation.
@@ -1306,7 +1315,7 @@ std::optional<BevelVertexResult> BevelCornerVertex(BuildState* state, const Vert
             bisector    = glm::cross(normal, dir1);
             bisector    = NormalizeOrZero(&bisector);
         }
-        const auto inward = FaceCenterWorld(state, face) - WorldPoint(state, info.vertex_);
+        const auto inward = CornerInward(state, face, info.vertex_, v1);
         if (glm::dot(bisector, inward) < 0.0f) {
             bisector *= -1.0f;
         }
@@ -1418,12 +1427,13 @@ std::optional<BevelVertexResult> BevelJunctionVertex(BuildState* state, const Ve
                     auto normal = WorldFaceNormal(state, face);
                     direction   = glm::cross(normal, dirA);
                     direction   = NormalizeOrZero(&direction);
-                    if (glm::dot(
-                            direction,
-                            FaceCenterWorld(state, face) - WorldPoint(state, info.vertex_)) <
-                        0.0f) {
-                        direction *= -1.0f;
-                    }
+                }
+                // A multi-strip miter in an acute reentrant notch can fold
+                // back over its neighbors. Keep the conservative join there.
+                const bool acute = glm::dot(dirA, dirB) > kGeometryRelativeEpsilon;
+                if ((!acute || state->segments_count_ == 1) &&
+                    glm::dot(direction, CornerInward(state, face, info.vertex_, vA)) < 0.f) {
+                    direction *= -1.f;
                 }
 
                 const Edge      constraints[] = {edgeA, edgeB};
@@ -1625,6 +1635,7 @@ BuildSegmentChain(BuildState* state, Vertex start, Vertex end, const glm::vec3& 
     chain.reserve(state->segments_count_ + 1);
     const auto midpoint = glm::mix(
         ToVec3(&state->out_->GetPosition(start)), ToVec3(&state->out_->GetPosition(end)), 0.5f);
+    auto origins = state->out_->GetVertexProperty<Base::VertexStencil>(Base::kVertexStencil);
     for (size_t i = 1; i < state->segments_count_; ++i) {
         const auto vertex  = state->out_->AddVertex(ToPoint(&midpoint));
         const auto originA = VertexOrigin(state, start);
@@ -1632,6 +1643,11 @@ BuildSegmentChain(BuildState* state, Vertex start, Vertex end, const glm::vec3& 
         if (originA.IsValid() && originA == originB) {
             state->out_->CopyVertexCustomProperties(originA, vertex);
             SetVertexOrigin(state, vertex, originA);
+        }
+        if (origins) {
+            const double                             t = double(i) / state->segments_count_;
+            const std::array<Base::VertexStencil, 2> endpoints{origins[start], origins[end]};
+            origins.Set(vertex, Base::VertexStencil::Blend(endpoints, std::array{1 - t, t}));
         }
         state->segment_data_[vertex.Index()] = SegmentData{vertex, start, end, i, edgeDirection};
         chain.push_back(vertex);
@@ -2241,6 +2257,127 @@ void SolveBevelScales(BuildState* state) {
     }
 }
 
+/** @brief A rim sample moves linearly from its source corner to the proposed bevel. */
+struct RimMotion {
+    Vertex source_;
+    glm::dvec3 start_;
+    glm::dvec3 delta_;
+};
+
+/**
+ * @brief First contact of a moving notch with a nonincident moving segment.
+ * The signed projected area of the three samples is quadratic in the fraction
+ * of the requested width. Test both roots and reject contacts outside the
+ * finite segment or at different elevations on a nonplanar polygon.
+ */
+double NotchContact(const RimMotion& p, const RimMotion& a, const RimMotion& b,
+                    glm::dvec3 normal, double limit) {
+    if (p.source_ == a.source_ || p.source_ == b.source_) {
+        return limit;
+    }
+    const auto u = b.start_ - a.start_, du = b.delta_ - a.delta_;
+    const auto v = p.start_ - a.start_, dv = p.delta_ - a.delta_;
+    const double c0 = glm::dot(normal, glm::cross(u, v));
+    const double c1 = glm::dot(normal, glm::cross(du, v) + glm::cross(u, dv));
+    const double c2 = glm::dot(normal, glm::cross(du, dv));
+    const double disc = c1 * c1 - 4 * c0 * c2;
+    if (disc < 0) {
+        return limit;
+    }
+    const auto check = [&](double t) {
+        if (!(t > 0 && t < limit)) {
+            return;
+        }
+        const auto edge = u + du * t, point = v + dv * t;
+        const double span = glm::dot(edge, edge);
+        const double dot = glm::dot(edge, point);
+        if (span > 0 && dot >= 0 && dot <= span &&
+            glm::length(point - edge * (dot / span)) <= kGeometryRelativeEpsilon * std::sqrt(span)) {
+            limit = t;
+        }
+    };
+    const double q = -.5 * (c1 + std::copysign(std::sqrt(disc), c1));
+    if (c2 != 0) {
+        check(q / c2);
+    }
+    if (q != 0) {
+        check(c0 / q);
+    }
+    return limit;
+}
+
+/** @brief Limit inward corners of a concave polygon before they cut through its opposite rim. */
+float LimitSweptRims(const BuildState& state, float width) {
+    const double clearance = std::sqrt(kGeometryRelativeEpsilon);
+    double hit = 1. / (1. - clearance);
+    // On intersecting loops a middle profile sample can run past the next
+    // corner while both outer rails are still valid. Test longitudinal spans
+    // of the generated strip as well as the original polygon edges.
+    for (const auto& quad : state.bridge_faces_) {
+        if (quad.size() != 4) {
+            continue;
+        }
+        const auto a = VertexOrigin(&state, quad[0]);
+        const auto b = VertexOrigin(&state, quad[1]);
+        if (!a.IsValid() || !b.IsValid() || a == b ||
+            a != VertexOrigin(&state, quad[3]) || b != VertexOrigin(&state, quad[2])) {
+            continue;
+        }
+        const glm::dvec3 initial = WorldPoint(&state, b) - WorldPoint(&state, a);
+        const double span = glm::dot(initial, initial);
+        for (size_t i : {0u, 3u}) {
+            const auto& left = state.out_->GetPosition(quad[i]);
+            const auto& right = state.out_->GetPosition(quad[i == 0 ? 1 : 2]);
+            const glm::dvec3 delta = glm::mat3(state.world_) * (ToVec3(&right) - ToVec3(&left));
+            const double closing = span - glm::dot(initial, delta);
+            if (closing > 0) {
+                hit = std::min(hit, span / closing);
+            }
+        }
+    }
+    std::vector<RimMotion> ring;
+    std::unordered_set<IndexType> reflex;
+    for (const auto& [source, face] : state.rebuilt_source_faces_) {
+        const auto& loop = state.source_face_loops_.at(source.Index());
+        if (loop.size() < 4) {
+            continue;
+        }
+        const glm::dvec3 normal = WorldFaceNormal(&state, source);
+        reflex.clear();
+        for (size_t i = 0; i < loop.size(); ++i) {
+            const auto prev = WorldPoint(&state, loop[(i + loop.size() - 1) % loop.size()]);
+            const auto here = WorldPoint(&state, loop[i]);
+            const auto next = WorldPoint(&state, loop[(i + 1) % loop.size()]);
+            const glm::dvec3 turn = glm::cross(here - prev, next - here);
+            if (glm::dot(normal, turn) < 0) {
+                reflex.insert(loop[i].Index());
+            }
+        }
+        if (reflex.empty()) {
+            continue;
+        }
+        ring.clear();
+        for (auto vertex : state.out_->Vertices(face)) {
+            const auto origin = VertexOrigin(&state, vertex);
+            if (!origin.IsValid()) {
+                ring.clear();
+                break;
+            }
+            const glm::dvec3 start = WorldPoint(&state, origin);
+            const glm::dvec3 end = TransformPoint(state.world_, ToVec3(&state.out_->GetPosition(vertex)));
+            ring.push_back({origin, start, end - start});
+        }
+        for (const auto& point : ring) {
+            if (reflex.contains(point.source_.Index())) {
+                for (size_t i = 0; i < ring.size(); ++i) {
+                    hit = NotchContact(point, ring[i], ring[(i + 1) % ring.size()], normal, hit);
+                }
+            }
+        }
+    }
+    return width * float(hit * (1. - clearance));
+}
+
 /**
  * @brief Applies the limit miter width operation to the current selection.
  * @param state State shared by the current operation.
@@ -2287,19 +2424,13 @@ float LimitMiterWidth(const BuildState* state, float requestedWidth) {
             }
 
             const auto  relativeVelocity = velocityB - velocityA;
-            const float speedSquared     = glm::dot(relativeVelocity, relativeVelocity);
-            if (!std::isfinite(speedSquared) || speedSquared <= 0.0f) {
-                continue;
-            }
-            const float collisionWidth = -glm::dot(sourceDelta, relativeVelocity) / speedSquared;
-            if (!std::isfinite(collisionWidth) || collisionWidth <= 0.0f) {
-                continue;
-            }
-            const auto  closestDelta = sourceDelta + relativeVelocity * collisionWidth;
-            const float clearance    = sourceLength * relativeClearance;
-            if (glm::dot(closestDelta, closestDelta) <= clearance * clearance &&
-                requestedWidth >= collisionWidth) {
-                limitedWidth = std::min(limitedWidth, collisionWidth * (1.0f - relativeClearance));
+            // A rail loses its orientation once its signed span reaches zero.
+            // The endpoints can pass one another without meeting in 3D when
+            // the two neighboring miters also slide sideways.
+            const float closing = -glm::dot(sourceDelta / sourceLength, relativeVelocity);
+            if (closing > 0.f) {
+                const float safe = (sourceLength / closing) * (1.f - relativeClearance);
+                limitedWidth = std::min(limitedWidth, safe);
             }
         }
     }
@@ -2416,12 +2547,141 @@ bool StylePatch(BuildState& state, const BevelOptions& style) {
 }
 
 /**
+ * @brief Continue the quadratic strip across a three-way junction.
+ * For a unit direction d in a coordinate plane, the quadratic strip satisfies
+ * (x-y)^2 + 2(x+y) = 3. Its positive radial root depends only on p = dx*dy.
+ * Extending p symmetrically keeps every boundary exact and the transverse
+ * derivative zero at the seams with the extruded strips.
+ */
+glm::vec3 QuadraticOctant(glm::vec3 d) {
+    const float p = glm::length(glm::vec3(d.x * d.y, d.y * d.z, d.z * d.x));
+    return d * (3.f / (std::sqrt(1.f + 2.f * p) + 2.f * std::sqrt(1.f - p)));
+}
+
+using Sector = std::vector<std::vector<glm::vec3>>;
+
+/**
+ * @brief Relax one sector on the unit sphere and rotate it for the other two.
+ * Row k spans the two adjacent cube faces between their symmetry seams.
+ * Fixed rim samples preserve the Layer3D strip and all shared vertex ids.
+ */
+Sector JunctionSector(size_t n) {
+    const auto slope = [n](size_t k) {
+        const float t = float(k) / n;
+        return t * (2 - t) / (1 - t * t);
+    };
+    Sector rows(n / 2 + 1);
+    for (size_t k = 0; k < rows.size(); ++k) {
+        for (size_t u = k; u <= n - k; ++u) {
+            const auto d = 2 * u <= n ? glm::vec3(1, slope(u), slope(k))
+                                      : glm::vec3(slope(n - u), 1, slope(k));
+            rows[k].push_back(glm::normalize(d));
+        }
+    }
+    auto next = rows;
+    for (size_t pass = 0; pass < std::min<size_t>(32, 2 * n); ++pass) {
+        for (size_t k = 1; 2 * k < n; ++k) {
+            const auto& row = rows[k];
+            auto& out = next[k];
+            const size_t span = n - 2 * k;
+            // Two of the four neighbors at the seam mirror across y=z.
+            const auto pair = rows[k - 1][1] + row[1];
+            out[0] = glm::normalize(pair + glm::vec3(pair.x, pair.z, pair.y));
+            out[span] = {out[0].y, out[0].x, out[0].z};
+            for (size_t j = 1; j < span; ++j) {
+                out[j] = glm::normalize(row[j - 1] + row[j + 1] +
+                                        rows[k - 1][j + 1] + rows[k + 1][j - 1]);
+            }
+        }
+        rows.swap(next);
+    }
+    for (auto& row : rows) {
+        for (auto& d : row) {
+            d = QuadraticOctant(d);
+        }
+    }
+    return rows;
+}
+
+/** @brief Only replace the interior of a verified orthogonal three-rail junction. */
+bool BlendJunction(BuildState& state, const CornerInsetPatch& patch, Sector& sector) {
+    const auto& rim = patch.layers_.front();
+    const size_t n = state.segments_count_;
+    if (rim.size() != 6 || n < 2) {
+        return false;
+    }
+    const auto position = [&](Vertex v) {
+        return TransformPoint(state.world_, ToVec3(&state.out_->GetPosition(v)));
+    };
+    const auto tip = TransformPoint(state.world_, ToVec3(&patch.target_position_));
+    std::array<glm::vec3, 3> axes;
+    for (size_t i = 0; i < 3; ++i) {
+        const auto* v = std::get_if<Vertex>(&rim[2 * i]);
+        if (!v) {
+            return false;
+        }
+        const auto it = state.move_data_.find(v->Index());
+        if (it == state.move_data_.end() || it->second.valence_ != 3) {
+            return false;
+        }
+        axes[i] = position(*v) - tip;
+    }
+    const auto offset = (axes[0] + axes[1] + axes[2]) * .5f;
+    const auto center = tip + offset;
+    for (auto& axis : axes) {
+        axis -= offset;
+    }
+    const float radius = glm::length(axes[0]);
+    if (!(radius > 0)) {
+        return false;
+    }
+    for (size_t i = 0; i < 3; ++i) {
+        const auto& a = axes[i];
+        const auto& b = axes[(i + 1) % 3];
+        const auto* chain = std::get_if<std::vector<Vertex>>(&rim[2 * i + 1]);
+        if (!chain || chain->size() != n - 1 ||
+            std::abs(glm::length(a) - radius) > radius * 1e-4f ||
+            std::abs(glm::dot(a, b)) > radius * radius * 1e-4f) {
+            return false;
+        }
+        for (size_t j = 1; j < n; ++j) {
+            const float t = float(j) / n;
+            const auto expected = center + a * (1 - t * t) + b * (t * (2 - t));
+            if (glm::distance(position((*chain)[j - 1]), expected) > radius * 2e-4f) {
+                return false;
+            }
+        }
+    }
+    if (sector.empty()) {
+        sector = JunctionSector(n);
+    }
+    for (size_t k = 1; k < sector.size(); ++k) {
+        const auto& ring = patch.layers_[k];
+        const size_t span = n - 2 * k;
+        for (size_t i = 0; i < (span ? 3 : 1); ++i) {
+            const size_t index = span > 1 ? 2 * i : i;
+            for (size_t j = 0; j < std::max<size_t>(1, span); ++j) {
+                const auto v = j ? std::get<std::vector<Vertex>>(ring[index + 1])[j - 1]
+                                 : std::get<Vertex>(ring[index]);
+                const auto w = sector[k][j];
+                const auto p = center + axes[i] * w.x + axes[(i + 1) % 3] * w.y +
+                               axes[(i + 2) % 3] * w.z;
+                const auto local = TransformPoint(state.inverse_world_, p);
+                state.out_->SetPosition(v, ToPoint(&local));
+            }
+        }
+    }
+    return true;
+}
+
+/**
  * @brief Applies the width.
  * @param state State shared by the current operation.
  * @param width Width in model units.
  * @param samples Shared rail weights. Empty requests the original quadratic.
+ * @param blend Fit compatible quadratic junctions to the shared octant.
  */
-void ApplyWidth(BuildState* state, float width, std::span<const glm::vec2> samples) {
+void ApplyWidth(BuildState* state, float width, std::span<const glm::vec2> samples, bool blend) {
     for (auto& [vertexId, data] : state->move_data_) {
         (void)vertexId;
         const auto worldPosition =
@@ -2466,7 +2726,11 @@ void ApplyWidth(BuildState* state, float width, std::span<const glm::vec2> sampl
         state->out_->SetPosition(data.vertex_, ToPoint(&local));
     }
 
+    Sector sector;
     for (auto& patch : state->corner_inset_patches_) {
+        if (blend && samples.empty() && BlendJunction(*state, patch, sector)) {
+            continue;
+        }
         UpdateInsetSubdivideVertices(
             state->out_,
             &patch.layers_,
@@ -2614,7 +2878,17 @@ std::shared_ptr<Mesh> PatchBuilder::Build(
     if (limitedWidth <= 0.0f) {
         return nullptr;
     }
-    ApplyWidth(&state, limitedWidth, samples);
+    const bool blend = style && style->smooth_junctions_;
+    ApplyWidth(&state, limitedWidth, samples, blend);
+    if (clampOverlap) {
+        const float safe = LimitSweptRims(state, limitedWidth);
+        if (!(safe > 0)) {
+            return nullptr;
+        }
+        if (safe < limitedWidth) {
+            ApplyWidth(&state, safe, samples, blend);
+        }
+    }
     if (!JoinedPatch(state)) {
         return nullptr;
     }

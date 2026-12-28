@@ -14,6 +14,9 @@
 #include "solid/topo/topology.h"
 
 namespace XOS::TS::Solid {
+namespace Detail {
+struct PlanarEdit;
+}
 
 /**
  * @brief Immutable open faces sharing a support plane and their original spatial curves.
@@ -35,6 +38,22 @@ public:
      */
     [[nodiscard]] std::span<const Curve> Edges() const noexcept {
         return edges_;
+    }
+
+    /**
+     * @brief Looks up the original endpoint that established a shared vertex.
+     * @param vertex Canonical vertex index.
+     * @return Position of the owning endpoint or no value for an invalid index.
+     */
+    [[nodiscard]] std::optional<glm::dvec3> VertexPoint(std::size_t vertex) const noexcept {
+        const auto ids = topology_.Vertices().Ids();
+        if (vertex >= ids.size()) {
+            return {};
+        }
+        const auto endpoint = ids[vertex];
+        const auto poles    = edges_[endpoint / 2].Controls();
+        const auto p        = endpoint % 2 ? poles.back() : poles.front();
+        return glm::dvec3(p) / p.w;
     }
 
     /**
@@ -79,6 +98,18 @@ public:
 
 private:
 
+    friend struct Detail::PlanarEdit;
+
+    /**
+     * @brief Builds bounded faces on a retained chart or fits a new support.
+     * @param edges Spatial curves in input order.
+     * @param support Existing chart to preserve, or null to infer a plane.
+     * @param single Use the single-face constructor's loop start.
+     * @return Checked sheet or no value if projection or nesting fails.
+     */
+    [[nodiscard]] static std::optional<PlanarSheet>
+    Build(std::vector<Curve> edges, const PlanarChart* support, bool single = false);
+
     friend std::optional<PlanarSheet> PlanarFaces(std::span<const PlacedSegment>);
 
     /**
@@ -107,6 +138,12 @@ private:
      * @brief Maximum join gap and projection residual reserved for tessellation.
      */
     double residual_ = 0.;
+
+    /**
+     * @brief Fitted sheets retain the support's natural domain after trimming.
+     * Planar solid faces and extended rims instead use their own parameter extent.
+     */
+    bool natural_domain_ = true;
 };
 
 /**

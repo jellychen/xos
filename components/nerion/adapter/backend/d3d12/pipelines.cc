@@ -33,6 +33,7 @@
 #include "shader/vertex-height.h"
 #include "../../../scene/vertex.h"
 #include "shader/postprocess/bokeh.h"
+#include "shader/postprocess/coordinate.h"
 #include "shader/postprocess/color-effects.h"
 #include "shader/postprocess/lut.h"
 #include "shader/postprocess/occlusion.h"
@@ -308,7 +309,9 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
     constexpr unsigned kOutputCopyEntry       = kMirroredResolveEntry + 1;
     constexpr unsigned kVolumeSlot            = kOutputCopySlot + 1;
     constexpr unsigned kVolumeEntry           = kOutputCopyEntry + 1;
-    static_assert(kVolumeSlot + 1 < std::tuple_size_v<decltype(shaders_)>);
+    constexpr unsigned kCoordinateSlot        = kVolumeSlot + 2;
+    constexpr unsigned kCoordinateEntry       = kVolumeEntry + 2;
+    static_assert(kCoordinateSlot < std::tuple_size_v<decltype(shaders_)>);
     static constexpr unsigned kLitShaderIndices[]{10, 11, 17, 18, 20, 21, 22, 23};
     const auto         shader = [&](unsigned cacheSlot) -> D3D12_SHADER_BYTECODE {
         const bool substrate = cacheSlot >= kSubstrateShaderBase && cacheSlot < kColorEffectShader;
@@ -423,7 +426,8 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
             "MirroredResolveFragment",
             "OutputCopyFragment",
             "VolumeVertex",
-            "VolumeFragment"};
+            "VolumeFragment",
+            "CoordinateFragment"};
         const bool vertex = index == kVolumeEntry || index < 3 || index == 9 || (index >= 12 && index <= 14) ||
                             (index >= 42 && index <= 45) || index == 48 || index == 50 ||
                             index == 51 || index == kShadowAlphaEntry ||
@@ -524,6 +528,8 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
                  * its own declaration so no Texture2D alias can be sampled.
                  */
                 source = kMirroredResolveShader;
+            } else if (index == kCoordinateEntry) {
+                source.append(kCoordinateShader);
             } else if (index >= kVolumeEntry) {
                 source.append(kVolumeShader);
             } else if (index == kOutputCopyEntry) {
@@ -806,8 +812,9 @@ ComPtr<ID3D12PipelineState> Pipelines::Build(const PipelineKey& key) {
         kSceneSsrSlot + 1,
         kMirroredResolveSlot,
         kOutputCopySlot,
-        kVolumeSlot + 1};
-    static_assert(std::size(kFragmentEntry) == unsigned(Program::VOLUME) + 1);
+        kVolumeSlot + 1,
+        kCoordinateSlot};
+    static_assert(std::size(kFragmentEntry) == unsigned(Program::COORDINATE) + 1);
     if (key.program_ != Program::SHADOW) {
         const unsigned mapped = unsigned(key.program_ == Program::LIT_MAPPED);
         const unsigned litVariant =

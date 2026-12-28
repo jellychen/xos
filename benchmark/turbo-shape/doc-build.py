@@ -46,6 +46,7 @@ TITLES = {
     "solid/boolean": "实体与平面布尔",
     "solid/split": "实体分割与平面裁剪",
     "solid/datum": "基准几何与点测量",
+    "solid/mesh": "网格修复与实体重建",
     "solid/construct": "曲面与实体构造", "solid/tessellation": "显示网格",
     "solid/topo": "实体边界与拓扑", "solid/historical": "实体编辑历史",
     "base": "基础设施", "surface": "半边网格与多边形编辑", "soup": "多边形汤",
@@ -236,9 +237,22 @@ def snippet(row):
     owner = row["scope"][-1] if row["scope"] else ""
     args = argument_names(row)
     if re.search(r"=\s*delete\b", sig):
-        trait = "assignable" if name == "operator=" else "constructible"
-        move = "move" if "&&" in sig else "copy"
-        return f"static_assert(!std::is_{move}_{trait}_v<{owner}>);"
+        # A view can be movable yet reject borrowing from an rvalue owner.
+        types = [re.sub(r"\s+(&&?)$", r"\1", typ) for _, typ in row["args"]]
+        if row["kind"] == 24:
+            params = ", ".join([owner, *types])
+            return f"static_assert(!std::is_constructible_v<{params}>);"
+        if name == "operator=":
+            return f"static_assert(!std::is_assignable_v<{owner}&, {types[0]}>);"
+        # Make the call dependent so a deleted overload fails the requirement
+        # without making the surrounding example ill-formed.
+        qualifiers = sig.rsplit(")", 1)[-1].split("=", 1)[0]
+        cv = "const " if "const" in qualifiers else ""
+        ref = "&&" if "&&" in qualifiers else "&"
+        values = ", ".join(f"std::declval<{typ}>()" for typ in types)
+        return (f"static_assert(![]<class T>() {{\n"
+                f"    return requires {{ std::declval<{cv}T{ref}>().{name}({values}); }};\n"
+                f"}}.operator()<{owner}>());")
     if row["kind"] == 25:
         return f"static_assert(std::is_destructible_v<{owner}>);"
     if row["kind"] == 24 or (row["kind"] == 30 and name.split("<")[0] == owner):
@@ -261,11 +275,12 @@ def snippet(row):
     if name.startswith("operator") and symbol in {
         "+", "-", "*", "/", "==", "!=", "=", "<", ">", "+=", "-=", "*=", "/=", "<<", ">>"
     }:
+        prefix = "auto result = " if symbol in {"==", "!=", "<", ">"} else ""
         if not method and len(args.split(", ")) == 2:
             left, right = args.split(", ")
-            return f"{left} {symbol} {right};"
+            return f"{prefix}{left} {symbol} {right};"
         if method and len(row["args"]) == 1:
-            return f"self {symbol} {args};"
+            return f"{prefix}self {symbol} {args};"
     if row["kind"] == 30 and re.search(r"template\s*<", sig):
         keys = re.findall(r"(?:class|typename|int|size_t|bool)\s+(\w+)", sig.split(">", 1)[0])
         if keys and "=" not in sig.split(">", 1)[0] and not re.search(r"\.\.\.", sig):

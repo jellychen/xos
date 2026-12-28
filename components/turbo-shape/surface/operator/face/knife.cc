@@ -405,6 +405,13 @@ std::shared_ptr<Mesh> Detail::Stroke(
     Vector                               ray,
     const Vector*                        eye,
     KnifeOptions                         options) {
+    return Stroke(index, path, ray, eye, options, nullptr);
+}
+
+std::shared_ptr<Mesh> Detail::Stroke(
+    const Surface::Detail::ContactIndex& index,
+    std::span<const glm::vec3> path, Vector ray, const Vector* eye,
+    KnifeOptions options, CutEdges* edges) {
     const auto& mesh = *index.source_;
     if (!ValidPath(path, ray, eye, options)) {
         return {};
@@ -439,7 +446,7 @@ std::shared_ptr<Mesh> Detail::Stroke(
         }
         const auto& reference = refined ? split : index;
         candidate             = reference.source_->MakeSnapshot();
-        if (!Embed(*reference.source_, *candidate, plan, reference.triangles_)) {
+        if (!Embed(*reference.source_, *candidate, plan, reference.triangles_, edges)) {
             return {};
         }
     } catch (const TopologyException&) {

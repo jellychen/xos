@@ -16,6 +16,7 @@
 #include <limits>
 #include <numbers>
 #include <glm/geometric.hpp>
+#include <glm/matrix.hpp>
 
 namespace XOS::TS::Solid {
 namespace Detail {
@@ -49,13 +50,20 @@ RenderMesh BallForm::Mesh(double tolerance, const glm::dvec3& origin) const {
      * rounding before selecting the two angular step counts.
      */
     using Point = glm::dvec3;
-    const Point  x(place_[0]), y(place_[1]), z(place_[2]);
-    const Point  center = center_.x * x + center_.y * y + center_.z * z + Point(place_[3]) - origin;
-    const double r      = radius_ * std::max({glm::length(x), glm::length(y), glm::length(z)});
-    const double extent = glm::length(center) + r;
-    const double packing = std::numeric_limits<float>::epsilon() * extent;
-    const double error   = .5 * (tolerance - packing);
-    RenderMesh   mesh;
+    const Point x(place_[0]), y(place_[1]), z(place_[2]);
+    const Point center = center_.x * x + center_.y * y + center_.z * z + Point(place_[3]) - origin;
+    /*
+     * The maximum absolute row sum of the Gram matrix bounds the squared
+     * stretch even when the three placed radius vectors are oblique.
+     */
+    const glm::dmat3 linear(place_);
+    const auto       gram    = glm::transpose(linear) * linear;
+    const auto       sum     = glm::abs(gram[0]) + glm::abs(gram[1]) + glm::abs(gram[2]);
+    const double     r       = radius_ * std::sqrt(std::max({sum.x, sum.y, sum.z}));
+    const double     extent  = glm::length(center) + r;
+    const double     packing = std::numeric_limits<float>::epsilon() * extent;
+    const double     error   = .5 * (tolerance - packing);
+    RenderMesh       mesh;
     if (!(error > 0.) || extent > std::numeric_limits<float>::max()) {
         mesh.status_ = MeshStatus::PRECISION;
         return mesh;
@@ -76,15 +84,17 @@ RenderMesh BallForm::Mesh(double tolerance, const glm::dvec3& origin) const {
     grid.Allocate(mesh, options);
     mesh.deviation_ = packing + Sag(r, 2. * kPi / nx) + Sag(r, kPi / ny);
     /*
-     * Normals use inverse scales. Compute each longitude once, leaving
+     * Normals use the inverse transpose. Compute each longitude once, leaving
      * contiguous rows for independent workers and the common weld pass.
      */
-    const Point        a = x / glm::dot(x, x), b = y / glm::dot(y, y), c = z / glm::dot(z, z);
+    const auto         directions = glm::transpose(glm::inverse(linear));
+    const Point        a = directions[0], b = directions[1], c = directions[2];
     std::vector<Point> radial(nx + 1), normal(nx + 1);
     std::vector<float> u(nx + 1);
+    const bool         reflected = glm::determinant(linear) < 0.;
     for (std::size_t i = 0; i <= nx; ++i) {
-        const double f  = double(i) / nx;
-        const double t  = i == nx ? 0. : 2. * kPi * f;
+        const double f  = double(reflected ? nx - i : i) / nx;
+        const double t  = (i == 0 || i == nx) ? 0. : 2. * kPi * f;
         const double cs = std::cos(t), sn = std::sin(t);
         radial[i] = cs * x + sn * y;
         normal[i] = cs * a + sn * b;

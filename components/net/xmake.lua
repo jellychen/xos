@@ -5,13 +5,14 @@ end
 includes("xmake.config.lua")
 
 local platform = NET_TARGET.platform
-local native_downloads = NET_TARGET.native
 local ssh_root = get_config("libssh2_root") or ""
 local smb_root = get_config("libsmb2_root") or ""
-local media_http_only = (has_config("audio_only") or has_config("av_only") or
-    (has_config("ui_only") and has_config("ui_video"))) and
+local media_http_only = (has_config("audio_only") or has_config("av_only") or has_config("ui_only")) and
     not has_config("net_only") and
     get_config("net") ~= true and not has_config("net_full")
+-- The standalone desktop editor needs only HTTPS. Keep explicit curl SDKs and media builds intact.
+local native_downloads = NET_TARGET.native or (media_http_only and has_config("ui_only") and
+    not has_config("ui_video") and is_plat("macosx") and (get_config("libcurl_root") or "") == "")
 local native_features = {http = true, ping = true, arp = true, icmp = true}
 local legacy_options = {ssh = "net_ssh", smb = "net_smb", capture = "net_capture"}
 
@@ -22,7 +23,7 @@ for name, enabled in pairs(NET_PROTOCOLS) do
     if type(override) == "boolean" then
         enabled = override
     end
-    -- Audio and AV only use the HTTP client and downloader in their standalone builds.
+    -- Standalone media and UI clients only consume HTTP.
     NET_ENABLED[name] = not NET_TARGET.query_only and enabled == true and
         (not media_http_only or name == "http") and
         (name ~= "ssh" or NET_TARGET.managed or ssh_root ~= "") and

@@ -84,7 +84,7 @@ Attempts consecutive copies at one knot with the SMLib per-pass test.
 - **参数**　`removed` Optional destination for the accepted count, zero on failure.
 - **返回**　Raw candidate, possibly unchanged, or no value for invalid input.
 
-**测试调用**　[solid-patch-test.cc L768](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L768)
+**测试调用**　[solid-patch-test.cc L788](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L788)
 
 ```cpp
 RemoveKnot(source, .5, 2, 1., &removed);
@@ -105,7 +105,7 @@ Removes knots in increasing residual order using the SMLib per-span budget.
 - **参数**　`tolerance` Finite nonnegative native tolerance.
 - **返回**　Raw candidate or no value on failure. Check Cartesian displacement before editing.
 
-**测试调用**　[solid-patch-test.cc L776](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L776)
+**测试调用**　[solid-patch-test.cc L796](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L796)
 
 ```cpp
 RemoveKnots(source, -1.);
@@ -129,7 +129,7 @@ Removes knots outside the support of point and tangent constraints.
 - **参数**　`tolerance` Finite nonnegative native tolerance.
 - **返回**　Raw candidate or no value for invalid input or failed computation.
 
-**测试调用**　[solid-patch-test.cc L789](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L789)
+**测试调用**　[solid-patch-test.cc L809](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L809)
 
 ```cpp
 RemoveKnotsConstrained(source, locked, 2.);
@@ -150,7 +150,7 @@ Attempts one native removal per copy at each original full interior joint.
 - **参数**　`tolerance` Finite nonnegative tolerance applied independently to each removal.
 - **返回**　Raw candidate or no value for invalid input. Displacements can accumulate.
 
-**测试调用**　[solid-patch-test.cc L825](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L825)
+**测试调用**　[solid-patch-test.cc L845](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L845)
 
 ```cpp
 RemoveSmoothJoints(split, 1.e-7);
@@ -177,7 +177,7 @@ Checks point and derivative constraints at both parameter limits without editing
 - **参数**　`constraints` Optional original parameters to verify with the native point and jet evaluator.
 - **返回**　False for failed constraints, incompatible geometry or an inconclusive bound.
 
-**测试调用**　[solid-patch-test.cc L771](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L771)
+**测试调用**　[solid-patch-test.cc L791](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L791)
 
 ```cpp
 IsKnotRemovalWithin(source, *line, 2.);
@@ -198,7 +198,7 @@ Removes redundant knot copies while bounding motion of the positive-weight curve
 - **参数**　`tolerance` Finite nonnegative distance budget.
 - **返回**　Edited curve and motion bound, or no value for invalid input.
 
-**测试调用**　[solid-patch-test.cc L2477](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2477)
+**测试调用**　[solid-patch-test.cc L2497](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2497)
 
 ```cpp
 WithoutSmoothJoints(first, -1.);
@@ -220,7 +220,7 @@ Very short spans may amplify roundoff. Check the result before editing a body.
 - **参数**　`degree` Requested degree from the original through sixteen.
 - **返回**　Elevated spline or no value if unsupported.
 
-**测试调用**　[solid-patch-test.cc L2421](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2421)
+**测试调用**　[solid-patch-test.cc L2441](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2441)
 
 ```cpp
 ElevateDegree(line, 5);
@@ -242,7 +242,7 @@ Returns the unmodified elevation only if the displacement bound holds over every
 - **参数**　`tolerance` Positive maximum displacement in model units.
 - **返回**　Verified elevation or no value if the bound cannot be proved.
 
-**测试调用**　[solid-patch-test.cc L2355](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2355)
+**测试调用**　[solid-patch-test.cc L2375](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2375)
 
 ```cpp
 ElevateDegreeChecked(broken, 3, 1.e-7);
@@ -265,7 +265,7 @@ The native residual is homogeneous for rational data. Check shape and weights be
 - **参数**　`error` Optional destination for the largest charged residual, including a rejected attempt.
 - **返回**　Raw reduced spline or no value if invalid, unsupported or over budget.
 
-**测试调用**　[solid-patch-test.cc L2427](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2427)
+**测试调用**　[solid-patch-test.cc L2447](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2447)
 
 ```cpp
 ReduceDegreeOnce(cut, 1.);
@@ -286,7 +286,7 @@ Repeatedly lowers the degree while the SMLib tolerance budget remains.
 - **参数**　`tolerance` Finite nonnegative tolerance for the complete operation.
 - **返回**　Last accepted curve, including the original when no step succeeds, or no value on invalid input.
 
-**测试调用**　[solid-patch-test.cc L2427](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2427)
+**测试调用**　[solid-patch-test.cc L2447](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2447)
 
 ```cpp
 ReduceDegree(cut, 1.);
@@ -307,7 +307,7 @@ Accepts a single reduction only when its Cartesian displacement is certified.
 - **参数**　`tolerance` Positive maximum displacement in model units.
 - **返回**　Unmodified reduced curve or no value on refusal or uncertainty.
 
-**测试调用**　[solid-patch-test.cc L2387](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2387)
+**测试调用**　[solid-patch-test.cc L2407](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2407)
 
 ```cpp
 ReduceDegreeOnceChecked(source, 0.);
@@ -328,7 +328,7 @@ Verifies the entire repeated reduction against the original curve.
 - **参数**　`tolerance` Positive maximum displacement in model units.
 - **返回**　Unmodified candidate, possibly unchanged, or no value on failure or uncertainty.
 
-**测试调用**　[solid-patch-test.cc L2380](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2380)
+**测试调用**　[solid-patch-test.cc L2400](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2400)
 
 ```cpp
 ReduceDegreeChecked(source, 2.1);
@@ -348,7 +348,7 @@ Reduces a clamped planar polynomial spline by one degree without a distance limi
 - **参数**　`spline` Planar spline of degree at least two.
 - **返回**　Reduced spline or no value for unsupported input.
 
-**测试调用**　[solid-patch-test.cc L2506](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2506)
+**测试调用**　[solid-patch-test.cc L2526](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2526)
 
 ```cpp
 DegreeReduced(spline);

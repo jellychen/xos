@@ -9,6 +9,7 @@
 #include "brush.h"
 
 #include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
 
 namespace XOS::TS::Sculpter::Detail {
 
@@ -76,6 +77,11 @@ struct Input {
      * @brief Masked radial coefficient for pinching independent of the relief magnitude.
      */
     double pinch_;
+
+    /**
+     * @brief Fitted height gradients on either side of a double-plane scrape.
+     */
+    glm::dvec2 slopes_{0.0};
 };
 
 using Kernel = glm::dvec3 (*)(const Input&) noexcept;

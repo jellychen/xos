@@ -69,7 +69,6 @@ TopologyError Topology::Build(const HeldTopology& input) {
     std::unordered_map<Id, const Loops*>      faceTable;
     std::unordered_map<Id, std::array<Id, 2>> edgeTable;
     faceTable.reserve(input.faces_.size());
-    edgeTable.reserve(input.edges_.size());
     std::size_t loopCount = 0;
     for (const auto& [id, loops] : input.faces_) {
         loopCount += loops.size();
@@ -77,14 +76,25 @@ TopologyError Topology::Build(const HeldTopology& input) {
             return Error::DUPLICATE_FACE;
         }
     }
-    for (const auto& [id, vertices] : input.edges_) {
-        if (!edgeTable.emplace(id, vertices).second) {
-            return Error::DUPLICATE_EDGE;
+    /*
+     * The native planar builders store the endpoints directly at the edge id.
+     */
+    std::size_t ordered = 0;
+    while (ordered < input.edges_.size() && input.edges_[ordered].first == ordered) {
+        ++ordered;
+    }
+    const bool dense = ordered == input.edges_.size();
+    if (!dense) {
+        edgeTable.reserve(input.edges_.size());
+        for (const auto& [id, vertices] : input.edges_) {
+            if (!edgeTable.emplace(id, vertices).second) {
+                return Error::DUPLICATE_EDGE;
+            }
         }
     }
 
     faces_.Reserve(faceTable.size());
-    edges_.Reserve(edgeTable.size());
+    edges_.Reserve(input.edges_.size());
     std::vector<std::pair<const Loops*, bool>> walk;
     walk.reserve(faceTable.size());
     for (const auto& region : input.regions_) {
@@ -117,7 +127,7 @@ TopologyError Topology::Build(const HeldTopology& input) {
     loops_.reserve(loopCount);
     loop_offsets_.reserve(walk.size() + 1);
     loop_offsets_.push_back(0);
-    use_offsets_.reserve(edgeTable.size() + 1);
+    use_offsets_.reserve(input.edges_.size() + 1);
     use_offsets_.push_back(0);
     for (std::size_t f = 0; f < walk.size(); ++f) {
         const auto& rings = *walk[f].first;
@@ -174,18 +184,27 @@ TopologyError Topology::Build(const HeldTopology& input) {
     endpoints_.reserve(edges_.Ids().size());
     vertices_.Reserve(edges_.Ids().size());
     for (Id e : edges_.Ids()) {
-        const auto it = edgeTable.find(e);
-        if (it == edgeTable.end()) {
-            return Error::MISSING_EDGE;
+        std::array<Id, 2> pair;
+        if (dense) {
+            if (e >= input.edges_.size()) {
+                return Error::MISSING_EDGE;
+            }
+            pair = input.edges_[e].second;
+        } else {
+            const auto it = edgeTable.find(e);
+            if (it == edgeTable.end()) {
+                return Error::MISSING_EDGE;
+            }
+            pair = it->second;
         }
-        const auto [a, b] = it->second;
+        const auto [a, b] = pair;
         const auto start = vertices_.Meet(a), end = vertices_.Meet(b);
         if (!start || !end) {
             return Error::INDEX_LIMIT;
         }
         endpoints_.push_back({*start, *end});
     }
-    if (endpoints_.size() != edgeTable.size()) {
+    if (endpoints_.size() != input.edges_.size()) {
         return Error::UNUSED_EDGE;
     }
     std::size_t index = 0;

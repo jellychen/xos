@@ -73,7 +73,7 @@ Tests whether a line can be perpendicular to a contained normal.
 - **参数**　`direction` Unit line direction.
 - **返回**　True if additional intersection candidates must be considered.
 
-**内核调用**　[surface-line.cc L484](../../../solid/query/surface-line.cc#L484)
+**内核调用**　[surface-line.cc L490](../../../solid/query/surface-line.cc#L490)
 
 ```cpp
 decltype(auto) result = cell.polar_.HasPerpendicular(unit_);

@@ -45,8 +45,14 @@ inline void Enter(Buffer& out) noexcept {
     out.Bytes({0xf3, 0x0f, 0x1e, 0xfa, 0x48, 0x81, 0xec});
     out.Put(kHome + 776);
     for (unsigned i = 0; i < 4; ++i) {
-        AccessSlot(out, kArguments[i], i, true);
+        if (out.Used(i)) {
+            AccessSlot(out, kArguments[i], i, true);
+        }
     }
+    if (!out.NeedsZero()) {
+        return;
+    }
+
     /*
      * Zero the remaining slots with a volatile XMM register.
      */
@@ -103,7 +109,7 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
     std::uint8_t condition = 0;
     switch (op) {
     case Opcode::NOP:
-    case Opcode::LABEL:     return;
+    case Opcode::LABEL: return;
     case Opcode::JUMP:
     case Opcode::JUMP_ZERO:
     case Opcode::JUMP_NONZERO:
@@ -225,7 +231,7 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
         out.Bytes({0x24, static_cast<std::uint8_t>(kHome)});
         Literal(out, kArguments[1], Pack(ins));
         Literal(out, kArguments[2], ins.value_);
-        Literal(out, 0, reinterpret_cast<Word>(Resolve(op)));
+        Literal(out, 0, out.HelperAddress(op));
         out.Bytes({0xff, 0xd0});
         return;
     }

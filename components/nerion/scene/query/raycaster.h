@@ -7,17 +7,19 @@
 #define NXR_SCENE_QUERY_RAYCASTER_H
 
 #include "../layers.h"
-#include "../camera/pose.h"
+#include "../camera/viewport.h"
 #include "../../core/spatial/ray.h"
 #include "intersection.h"
 
 #include <limits>
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace XOS::Nerion {
 
 class Camera;
+class RaycastIndex;
 
 /**
  * @brief Select scene geometry using a ray without submitting work to a graphics device.
@@ -69,6 +71,23 @@ public:
     void SetCamera(const Camera& camera);
 
     /**
+     * @brief Configure a ray that can also hit constant-size transformer handles.
+     * @param coordinates Normalized device coordinates with positive Y pointing up.
+     * @param camera Camera supplying the resolved pose and projection.
+     * @param viewport Logical width and height of the receiving view.
+     * @throws std::invalid_argument If the coordinates or dimensions are invalid.
+     */
+    void SetFromCamera(Vec2 coordinates, const Camera& camera, PixelSize viewport);
+
+    /**
+     * @brief Supply a pixel projection for an existing world-space ray.
+     * @param camera Camera displaying the control.
+     * @param viewport Logical width and height of the receiving view.
+     * @throws std::invalid_argument If either dimension is nonpositive.
+     */
+    void SetCamera(const Camera& camera, PixelSize viewport);
+
+    /**
      * @brief Test one scene or scene node, optionally visiting all descendants.
      * @param object Scene or the node that roots the visual query.
      * @param recursive Whether to include descendants.
@@ -77,6 +96,15 @@ public:
     [[nodiscard]] std::vector<RayIntersection> IntersectObject(
         const Object3D& object,
         bool            recursive = true) const;
+
+    /**
+     * @brief Find only the nearest visible intersection, retaining authored tie order.
+     * @param object Root borrowed for this query, including its descendants.
+     * @param index Reusable local triangle bounds shared by the viewport's queries.
+     * @return The same first hit as IntersectObject, or no value on a miss.
+     */
+    [[nodiscard]] std::optional<RayIntersection> IntersectFirst(
+        const Object3D& object, RaycastIndex& index) const;
 
     /**
      * @brief Test one owned node while retaining hits on that node and its descendants.
@@ -146,9 +174,7 @@ private:
     /**
      * @brief Last copied camera pose and projection state, used for billboards and LOD.
      */
-    std::optional<CameraPose> camera_pose_;
-    float                     camera_zoom_{1};
-    bool                      camera_orthographic_{};
+    std::optional<Detail::CameraViewport> camera_;
 
     /**
      * @brief Ray in world coordinates, with a unit-length direction.

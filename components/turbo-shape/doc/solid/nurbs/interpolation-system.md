@@ -68,8 +68,8 @@ Solves one axis in place with the two separately rounded point products.
 - **参数**　`stride` Offset between neighbors on the active axis.
 - **返回**　False when a row or pivot is unusable.
 
-**内核调用**　[interpolate.cc L105](../../../solid/nurbs/interpolate.cc#L105)
+**内核调用**　[skin.cc L175](../../../solid/construct/skin.cc#L175)
 
 ```cpp
-Detail::SolveAxis<Point>(axis, false, false, band, matrix, net, 1);
+SolveAxis<Control>(axis, false, false, band, factors, rows, width);
 ```

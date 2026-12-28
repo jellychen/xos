@@ -148,11 +148,23 @@ struct LayoutNode {
     LayoutNode&& Value(float value) && { return std::move(Value(value)); }
     LayoutNode& SelectedIndex(int value) & { return Attr("selected-index", value); }
     LayoutNode&& SelectedIndex(int value) && { return std::move(SelectedIndex(value)); }
+    LayoutNode& Tooltip(std::string_view text) & { return Attr("tooltip", text); }
+    LayoutNode&& Tooltip(std::string_view text) && { return std::move(Tooltip(text)); }
 
     LayoutNode& Id(std::string_view value) & { return Attr("id", value); }
     LayoutNode&& Id(std::string_view value) && { return std::move(Id(value)); }
     LayoutNode& Style(std::string_view value) & { return Attr("style", value); }
     LayoutNode&& Style(std::string_view value) && { return std::move(Style(value)); }
+    LayoutNode& Model(std::string_view name) & { return Attr("bind-model", name); }
+    LayoutNode&& Model(std::string_view name) && { return std::move(Model(name)); }
+    LayoutNode& ItemTemplate(std::string_view name) & { return Attr("item-template", name); }
+    LayoutNode&& ItemTemplate(std::string_view name) && { return std::move(ItemTemplate(name)); }
+    LayoutNode& Selection(std::string_view name) & { return Attr("bind-selection", name); }
+    LayoutNode&& Selection(std::string_view name) && { return std::move(Selection(name)); }
+    LayoutNode& Command(std::string_view name) & { return Attr("bind-command", name); }
+    LayoutNode&& Command(std::string_view name) && { return std::move(Command(name)); }
+    LayoutNode& DragGroup(std::string_view name) & { return Attr("bind-drag", name); }
+    LayoutNode&& DragGroup(std::string_view name) && { return std::move(DragGroup(name)); }
     LayoutNode& Controller(std::string_view value) & { return Attr("bind-controller", value); }
     LayoutNode&& Controller(std::string_view value) && { return std::move(Controller(value)); }
     LayoutNode& Background(std::string_view value) & { return Attr("background", value); }
@@ -197,6 +209,8 @@ struct LayoutNode {
     LayoutNode&& Borderless(bool enabled = true) && { return std::move(Borderless(enabled)); }
     LayoutNode& IconSize(float size) & { return Attr("icon-size", size); }
     LayoutNode&& IconSize(float size) && { return std::move(IconSize(size)); }
+    LayoutNode& AutoIconSize() & { return Attr("icon-size", "auto"); }
+    LayoutNode&& AutoIconSize() && { return std::move(AutoIconSize()); }
     LayoutNode& IconGap(float gap) & { return Attr("icon-gap", gap); }
     LayoutNode&& IconGap(float gap) && { return std::move(IconGap(gap)); }
     LayoutNode& Icon(std::string_view nameOrFile) &;

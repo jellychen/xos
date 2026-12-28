@@ -8,6 +8,10 @@
 #include "surface-topology.h"
 
 #include <sculpter/sculpter.h>
+#if defined(TS_HAS_SOUP)
+#include <sculpter/adapter/rebuild.h>
+#include <soup/soup.h>
+#endif
 #include <surface/doctor/doctor.h>
 
 #include <algorithm>
@@ -22,6 +26,35 @@ using namespace XOS::TS;
 using namespace XOS::TS::Surface;
 using namespace XOS::TS::Sculpter;
 using namespace XOS::TS::Test;
+
+#if defined(TS_HAS_SOUP)
+/** @brief Check the reusable packed Soup entry point without a document or display. */
+void CheckSoupRebuild() {
+    Soup soup(8, 0, 0, 0, 0, 24, 0, 6, 0);
+    for (unsigned i = 0; i < 8; ++i) {
+        soup.Vertices().View()[i] = {float(i & 1), float((i >> 1) & 1), float(i >> 2)};
+    }
+    constexpr uint32_t sides[] = {0, 2, 3, 1, 4, 5, 7, 6, 0, 1, 5, 4,
+                                  2, 6, 7, 3, 0, 4, 6, 2, 1, 3, 7, 5};
+    std::copy_n(sides, 24, soup.FacesIndices().View().begin());
+    std::fill_n(soup.FacesVerticesCount().View().begin(), 6, 4);
+    const auto candidate = Rebuild(soup, .08f, false);
+    RequireSurface(
+        candidate.mesh_ && candidate.error_ == RebuildResult::Error::NONE &&
+            Doctor::Inspect(*candidate.mesh_).IsClean(),
+        "Failed to rebuild packed Soup");
+    const auto       faces = candidate.mesh_->FacesCount();
+    std::stop_source stop;
+    stop.request_stop();
+    RequireSurface(
+        !Rebuild(soup, .08f, true, false, stop.get_token()).mesh_,
+        "Cancelled rebuild returned a mesh");
+    soup.FacesIndices().View()[4] = 99;
+    RequireSurface(
+        !Rebuild(soup, .08f, true).mesh_ && candidate.mesh_->FacesCount() == faces,
+        "Invalid Soup changed an earlier candidate");
+}
+#endif
 
 /**
  * @brief Validates a colored cube, its sculpt baseline and both branches of history.
@@ -133,6 +166,9 @@ void CheckObliqueSolids() {
  */
 int main() {
     try {
+#if defined(TS_HAS_SOUP)
+        CheckSoupRebuild();
+#endif
         for (auto spacing : {.16f, .125f, .093f, .06f}) {
             CheckRebuild(spacing);
         }

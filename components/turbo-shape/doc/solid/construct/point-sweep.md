@@ -53,7 +53,7 @@ Sweeps a section along a spatial sketch, sharing a single section at each mitre.
 - **参数**　`options` Frame, twist, end scale or guide rails.
 - **返回**　Checked closed body, empty when the sweep cannot be certified.
 
-**测试调用**　[solid-patch-test.cc L3527](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3527)
+**测试调用**　[solid-patch-test.cc L3547](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3547)
 
 ```cpp
 SweepPoints(std::array{circle}, std::array{PointPiece{elbow}});
@@ -77,7 +77,7 @@ Sweeps a section along a spatial sketch, sharing a single section at each mitre.
 - **参数**　`options` Frame, twist, end scale or guide rails.
 - **返回**　Checked closed body, empty when the sweep cannot be certified.
 
-**测试调用**　[solid-patch-test.cc L3546](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3546)
+**测试调用**　[solid-patch-test.cc L3566](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3566)
 
 ```cpp
 SweepPoints(r, mixed);
@@ -101,7 +101,7 @@ Sweeps a polygonal sketch along straight segments between consecutive points.
 - **参数**　`options` Optional placement controls.
 - **返回**　Checked solid or failure.
 
-**测试调用**　[solid-patch-test.cc L3627](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3627)
+**测试调用**　[solid-patch-test.cc L3647](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3647)
 
 ```cpp
 SweepPoints(r, bad);

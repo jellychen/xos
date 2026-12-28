@@ -50,7 +50,7 @@ constexpr double ZoneTolerance() noexcept;
 Returns the default model distance for coincidence tests.
 - **返回**　Zone radius in model units.
 
-**测试调用**　[solid-patch-test.cc L1126](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1126)
+**测试调用**　[solid-edge-patch-test.cc L77](../../../../../benchmark/turbo-shape/solid-edge-patch-test.cc#L77)
 
 ```cpp
 ZoneTolerance();
@@ -74,7 +74,7 @@ Resolves plane crossings, tangencies and coplanar portions without tessellation.
 - **参数**　`limits` Optional ordered interval within the native domain.
 - **返回**　Section including an empty miss, or no value for invalid or unresolved geometry.
 
-**测试调用**　[solid-patch-test.cc L2623](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2623)
+**测试调用**　[solid-patch-test.cc L2643](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2643)
 
 ```cpp
 SectionByPlane(line, plane);

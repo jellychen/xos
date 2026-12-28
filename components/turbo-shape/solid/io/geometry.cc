@@ -7,6 +7,8 @@
 #include "geometry.h"
 #include "scan.h"
 
+#include "solid/runtime/work-scope.h"
+
 #include <fstream>
 #include <string>
 
@@ -125,6 +127,11 @@ Geometry LoadGeometryFile(const std::filesystem::path& path, GeometryFormat form
     if (size > std::streamoff(Detail::kMaxBytes)) {
         return Failure(ReadStatus::LIMIT, format);
     }
+    if ((format == GeometryFormat::STEP ||
+         (format == GeometryFormat::AUTO && Detail::Format(path) == GeometryFormat::STEP)) &&
+        WorkScope::Cancelled()) {
+        return Failure(ReadStatus::CANCELLED, GeometryFormat::STEP);
+    }
     std::string bytes(std::size_t(size), '\0');
     if (!input.seekg(0) || !input.read(bytes.data(), size) ||
         input.peek() != std::char_traits<char>::eof()) {
@@ -150,8 +157,12 @@ bool SaveGeometry(const Geometry& data, GeometryFormat format, std::string& outp
     const auto* assembly = data.assembly_.parts_.empty() ? nullptr : &data.assembly_;
     if (assembly || !data.bodies_.empty() || !data.circular_sheets_.empty()) {
         return format == GeometryFormat::STEP && data.mesh_.Empty() && data.cloud_.Empty() &&
-               data.curves_.empty() && data.surfaces_.empty() &&
-               Detail::WriteStepBodies(data.bodies_, output, data.circular_sheets_, assembly);
+               Detail::WriteStepBodies(
+                   data.bodies_,
+                   output,
+                   data.circular_sheets_,
+                   assembly,
+                   data.curves_.empty() && data.surfaces_.empty() ? nullptr : &data);
     }
     if (!data.mesh_.Empty()) {
         return data.curves_.empty() && data.surfaces_.empty() && data.cloud_.Empty() &&

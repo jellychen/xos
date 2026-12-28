@@ -63,6 +63,35 @@ namespace XOS::ASM::Detail {
 }
 
 /**
+ * @brief Nontrapping vector operations may be dropped but never folded as scalar words.
+ * @param op Validated operation code.
+ * @return True for a side-effect-free integer vector definition.
+ */
+[[nodiscard]] constexpr bool PureVector(Opcode op) noexcept {
+    using enum Opcode;
+    return op == V_COPY || (op >= V_SPLAT && op <= V_EXTRACT_SIGNED);
+}
+
+/**
+ * @brief Recognizes definitions that may be removed when none of their output words are live.
+ * @param op Validated operation code.
+ * @return True when the unused definition can be discarded.
+ */
+[[nodiscard]] constexpr bool Discardable(Opcode op) noexcept {
+    return IsPure(op) || PureVector(op);
+}
+
+/**
+ * @brief The second source spans an entire vector, rather than one word.
+ * @param op Validated operation code.
+ * @return True when the second operand spans the full layout.
+ */
+[[nodiscard]] constexpr bool VectorRight(Opcode op) noexcept {
+    using enum Opcode;
+    return op == V_STORE || op == V_SHUFFLE || (op >= V_ADD && op <= V_XOR) || op >= V_FADD;
+}
+
+/**
  * @brief Identifies atomic operations sharing one width-independent layout.
  * @param op Atomic opcode from ATOMIC_LOAD8 through ATOMIC_CAS64.
  * @return Zero for load, one for store, two for exchange, three for add and four for CAS.
@@ -72,9 +101,19 @@ namespace XOS::ASM::Detail {
 }
 
 /**
+ * @brief Mask for one validated vector group, including the last word of a partial overlap.
+ * @param ins Validated instruction to lower.
+ * @param start First slot in the validated vector group.
+ * @return Mask including every word touched by the group.
+ */
+[[nodiscard]] constexpr Word VectorGroup(const Instruction& ins, unsigned start) noexcept {
+    return (Bit((ins.value_ & 255) / sizeof(Word)) - 1) << start;
+}
+
+/**
  * @brief Describes registers written on fallthrough.
  * @param ins Validated instruction.
- * @return Destination set. Vector operations conservatively invalidate all scalar facts.
+ * @return Destination set, including grouped vector outputs.
  */
 [[nodiscard]] constexpr Word Writes(const Instruction& ins) noexcept {
     using enum Opcode;
@@ -85,7 +124,13 @@ namespace XOS::ASM::Detail {
         return 0;
     }
     if (op >= V_COPY) {
-        return ~Word{0};
+        if (op == V_STORE) {
+            return 0;
+        }
+        if (op == V_EXTRACT || op == V_EXTRACT_SIGNED || op == V_SIGN) {
+            return Bit(ins.destination_);
+        }
+        return VectorGroup(ins, ins.destination_);
     }
     return Bit(ins.destination_) | (UsesCarry(op) ? Bit(63) : 0);
 }
@@ -93,7 +138,7 @@ namespace XOS::ASM::Detail {
 /**
  * @brief Collects dependencies including old destinations, carry and grouped arguments.
  * @param ins Validated instruction.
- * @return Registers needed before the operation. Vectors keep every source live.
+ * @return Registers needed before the operation, including both vector source groups.
  */
 [[nodiscard]] constexpr Word Reads(const Instruction& ins) noexcept {
     using enum Opcode;
@@ -101,7 +146,20 @@ namespace XOS::ASM::Detail {
     const Word a  = Bit(ins.left_);
     const Word b  = Bit(ins.right_);
     if (op >= V_COPY) {
-        return ~Word{0};
+        if (op == V_LOAD || op == V_SPLAT) {
+            return a;
+        }
+        if (op == V_STORE) {
+            return a | VectorGroup(ins, ins.right_);
+        }
+        const Word left = VectorGroup(ins, ins.left_);
+        if (op == V_INSERT) {
+            return left | b;
+        }
+        if (VectorRight(op)) {
+            return left | VectorGroup(ins, ins.right_);
+        }
+        return left;
     }
     if (op >= ATOMIC_LOAD8) {
         const auto kind = AtomicKind(op);

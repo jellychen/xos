@@ -1,0 +1,69 @@
+{
+  "count": 1000,
+  "input_sha256": "f62373bef7871e47882ba01aff731a463c921bd85724dafe303d25b5a71e987c",
+  "interleaved": {
+    "chunk": 100,
+    "operation_ns_speedup": 1.0469776367202042,
+    "process_cpu_ns_speedup": 1.028661987970879,
+    "times": {
+      "before": [
+        {
+          "operation_ns": 3230504801,
+          "process_cpu_ns": 4617224000
+        },
+        {
+          "operation_ns": 1978757453,
+          "process_cpu_ns": 3096031000
+        },
+        {
+          "operation_ns": 1963095960,
+          "process_cpu_ns": 3070919000
+        },
+        {
+          "operation_ns": 1957656201,
+          "process_cpu_ns": 3065028000
+        }
+      ],
+      "serial": [
+        {
+          "operation_ns": 3170458425,
+          "process_cpu_ns": 4509147000
+        },
+        {
+          "operation_ns": 1899463489,
+          "process_cpu_ns": 3028333000
+        },
+        {
+          "operation_ns": 1865519902,
+          "process_cpu_ns": 2966785000
+        },
+        {
+          "operation_ns": 1850280072,
+          "process_cpu_ns": 2954631000
+        }
+      ]
+    }
+  },
+  "operation_ns": {
+    "before": [
+      9829765589,
+      2048953296,
+      2005428753,
+      1993769937,
+      2017580294
+    ],
+    "serial": [
+      3705660641,
+      3533166783,
+      3666414649,
+      4176452682,
+      1843479571
+    ]
+  },
+  "outputs": {
+    "before": "05bc2c6fedbf7bc230f427bd61d0cecc3aca293f2f1aedbee51e4027148421fd",
+    "serial": "03a32b6ac28684aa1f88fd505f03e2677dc120ca3d05c4a5c37874d4f804838a"
+  },
+  "platform": "Darwin arm64",
+  "speedup": 0.5502869934665702
+}

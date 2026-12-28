@@ -52,7 +52,7 @@ Builds a torus around the positive Z axis.
 - **参数**　`center` Torus center.
 - **返回**　Ring torus or an invalid surface.
 
-**测试调用**　[solid-patch-test.cc L2916](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2916)
+**测试调用**　[solid-patch-test.cc L2936](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2936)
 
 ```cpp
 Torus(5., 2.);

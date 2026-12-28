@@ -1,0 +1,14 @@
+{
+  "smlib": {
+    "chamfer": {
+      "within": 4091,
+      "max_scaled_error": 6.410793094205433e-13,
+      "outside": 0,
+      "bits": 4
+    }
+  },
+  "rows": 4095,
+  "smlib_cases": 4095,
+  "smlib_hash": "0abd40e396dd3d8319a4f4b9fd375ca8bdf4df1eae5a3c787c01c030b77ade62",
+  "local_hash": "cab72a9f049982343ffbd3e178a973103a9b7d9b6a7021263f0da2f7f00b3f9c"
+}

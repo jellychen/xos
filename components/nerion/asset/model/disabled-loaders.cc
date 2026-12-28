@@ -7,10 +7,23 @@
 #include "../gaussian/gaussian-splat-loader.h"
 #include "../gltf/gltf-loader.h"
 #include "../obj/obj-loader.h"
+#include "../surface/surface-loader.h"
 
 #include <stdexcept>
 
 namespace XOS::Nerion {
+
+#if defined(NXR_DISABLE_CAD)
+ModelAsset SurfaceLoader::Load(const std::filesystem::path&, double) const {
+    throw std::runtime_error("CAD support is disabled in this Nerion build");
+}
+std::shared_ptr<const TS::Solid::Geometry> SurfaceLoader::Decode(std::string_view) {
+    return {};
+}
+bool SurfaceLoader::HasPatches(const std::filesystem::path&) {
+    return false;
+}
+#endif
 
 #if defined(NXR_DISABLE_FBX)
 /**

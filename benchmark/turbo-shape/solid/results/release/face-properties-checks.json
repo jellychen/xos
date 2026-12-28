@@ -1,0 +1,170 @@
+{
+  "asan_ubsan": {
+    "after": "cb798faf000c854720c17e6a85cb8123230cca4887387f2cbafd1ca674cd4a7c",
+    "before": "f4dc3add75342cafd5d485e348e991970172bb58a97880b1db86f2432932b5ae",
+    "build": "Apple Clang 21 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all",
+    "faces": 4000,
+    "prior_affected_pairs": [
+      148,
+      928,
+      4960,
+      8254,
+      8272,
+      8776,
+      9922,
+      11146,
+      11200
+    ],
+    "selection_faces": 268,
+    "selection_method": "Every 16th pair plus all eight UV gaps and pair 6118",
+    "selection_native": "86bdefcaa22a4ae430a3a624b6bb9f73c1996c8b68814e89feff35231ca44cba",
+    "selection_result": "f0de56ec033df8e0943082254c955a1e7e97d5d17ecb755eae274bee6eaca277",
+    "selection_source": "a217eb1024d404e1ce12288ec41a6677a5ff1d90d806f5d422cd22c7d77096be"
+  },
+  "cache_corruption_refused": true,
+  "charts": "aa928df1f1cdef06bf1f76b97026eb4d93a2d498ae37b1edb909dacb8b3e0928",
+  "full_report": "83f3c985e1f899d939fe01312b5b1a1cc95cf9374ac6f8b4b5c1fb141ea595a3",
+  "integration_cpu": {
+    "faces": 4000,
+    "median": {
+      "initial": 4.610160500000003,
+      "op-guarded": 4.459398500000001
+    },
+    "method": "Single serial process, CPU user + system seconds, full --integrate-mitres including startup, validation and text I/O, one warmup each, four alternating rounds",
+    "output": "cb798faf000c854720c17e6a85cb8123230cca4887387f2cbafd1ca674cd4a7c",
+    "pairs": 2000,
+    "ratio": 1.0338076985046307,
+    "seconds": {
+      "initial": [
+        4.582958000000001,
+        4.637363000000004,
+        4.6560219999999966,
+        4.556685999999999
+      ],
+      "op-guarded": [
+        4.3985749999999975,
+        4.4027449999999995,
+        4.516052000000002,
+        4.632041999999998
+      ]
+    },
+    "source": "25fe0636edc4aff909ad5f5db42f475967590f3a78b7c39b76584f9ee1cc193b"
+  },
+  "mitres": "87149c5683a750420cc16345e1a01ab6b1c02fd306541549e762bbb72ac9909d",
+  "prior_integration_cpu": {
+    "faces": 4000,
+    "median": {
+      "initial": 4.126500000000002,
+      "op-fixed": 3.524065499999999
+    },
+    "method": "Single serial process, CPU user + system seconds, full --integrate-mitres including startup, validation and text I/O, one warmup each, four alternating rounds",
+    "output": "cb798faf000c854720c17e6a85cb8123230cca4887387f2cbafd1ca674cd4a7c",
+    "pairs": 2000,
+    "ratio": 1.1709487238531755,
+    "seconds": {
+      "initial": [
+        4.491645,
+        3.8015360000000022,
+        3.4078659999999985,
+        4.451464000000001
+      ],
+      "op-fixed": [
+        4.26571,
+        3.7104469999999985,
+        3.3376839999999994,
+        3.2977980000000002
+      ]
+    },
+    "source": "25fe0636edc4aff909ad5f5db42f475967590f3a78b7c39b76584f9ee1cc193b"
+  },
+  "prior_measurement": {
+    "quick_report": "bf00a2e4447e95a9c57c16232742d6504c2b51adcc9c5e0afca57b08590f2379",
+    "timings": [
+      {
+        "cache": false,
+        "cpu_seconds": 54.188435,
+        "wall_seconds": 86.25222641596338
+      },
+      {
+        "cache": true,
+        "cpu_seconds": 20.044533,
+        "wall_seconds": 36.20912075001979
+      }
+    ],
+    "workers": 2
+  },
+  "quick": {
+    "counts": {
+      "full_bit_equal": 278,
+      "full_refused": 8,
+      "invalid_both": 858,
+      "prior_error_bit_equal": 33,
+      "prior_error_refused": 1,
+      "selected_bit_equal": 17514,
+      "selected_refused": 504
+    },
+    "faces": 286,
+    "fields": 26,
+    "hashes": {
+      "charts": "942912dd0647f887fce835cfc21ee71fe90759a193aaa2e3c344c6498a5bf01d",
+      "groups": "451ede868e3e9a972b2903ef856850e5f2b5312cedb9fb4d303dbb7a89cd785c",
+      "inputs": "333b58d84d6fcbaad65746b91e2c8c5612884d0b740eea8c60144e4ea2977217",
+      "serial": "11f379e1e8160228be9beb491392b7d2bf117aadd2cde81ade52a0f5da1f578e",
+      "serial_groups": "4ee44304a8c0c50da25a25daca5ea979a4959586111894acf37ce06e7e20ace6",
+      "supports": "ef6ebb0ba3a9eee90cdb1acfb1be249d28fe51a9fb05fd5b2b1aee7e5f101992",
+      "tbb": "11f379e1e8160228be9beb491392b7d2bf117aadd2cde81ade52a0f5da1f578e",
+      "tbb_groups": "4ee44304a8c0c50da25a25daca5ea979a4959586111894acf37ce06e7e20ace6"
+    },
+    "prior_integrals_only_by_axis": {
+      "z": 28
+    },
+    "rejected_uv_gaps": {
+      "1258/5": 1.0907844058027948e-12,
+      "256/5": 1.0744992893725114e-12,
+      "5350/5": 1.1674370606344533e-12,
+      "5758/5": 1.1675375390707884e-12,
+      "6712/5": 1.1673320433720703e-12,
+      "9202/4": 1.7239594126233185e-12,
+      "9514/4": 1.7282929005205908e-12,
+      "982/5": 1.077906596716905e-12
+    },
+    "samples": 143,
+    "seed": 711309,
+    "selections": 63
+  },
+  "quick_measurement": {
+    "quick_report": "bf00a2e4447e95a9c57c16232742d6504c2b51adcc9c5e0afca57b08590f2379",
+    "timings": [
+      {
+        "cache": false,
+        "cpu_seconds": 50.846489000000005,
+        "wall_seconds": 58.24799241696019
+      },
+      {
+        "cache": true,
+        "cpu_seconds": 18.86389399999999,
+        "wall_seconds": 16.32606329099508
+      }
+    ],
+    "workers": 2
+  },
+  "release": {
+    "serial": {
+      "chamfers": "vertex chamfer ok 5000",
+      "leak_faces": 268,
+      "leaks": "0 leaks for 0 total leaked bytes.",
+      "masks": "0f167d73ea7bc7bd51522e8e53f05d9beec28bf90685e5041eb23e0fa6a9b3a3",
+      "mitres": "mitre ok 10000",
+      "views": "cb798faf000c854720c17e6a85cb8123230cca4887387f2cbafd1ca674cd4a7c"
+    },
+    "tbb": {
+      "chamfers": "vertex chamfer ok 5000",
+      "leak_faces": 268,
+      "leaks": "0 leaks for 0 total leaked bytes.",
+      "masks": "0f167d73ea7bc7bd51522e8e53f05d9beec28bf90685e5041eb23e0fa6a9b3a3",
+      "mitres": "mitre ok 10000",
+      "views": "cb798faf000c854720c17e6a85cb8123230cca4887387f2cbafd1ca674cd4a7c"
+    }
+  },
+  "ruled_faces": "959b62b3b1f213aac9414568952b0702c76265cac2ec4121f063bab022eb94e3"
+}

@@ -27,15 +27,37 @@ Stores symbol ranges of each length in canonical prefix order.
 
 ## 函数索引
 
-- [`Inflate`](#h20) · [`Get`](#cc29) · [`Codes`](#cc49) · [`Symbol`](#cc73) · [`Dynamic`](#cc101)
+- [`InflateBounded`](#h21) · [`Inflate`](#h29) · [`Get`](#cc29) · [`Codes`](#cc49) · [`Symbol`](#cc73) · [`Dynamic`](#cc101)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h20"></a>
+<a id="h21"></a>
+
+### `XOS::TS::Detail::Model::InflateBounded`
+
+实现细节 · [inflate.cc L139](../../../../base/io/mesh/inflate.cc#L139) · [inflate.h L21](../../../../base/io/mesh/inflate.h#L21)
+
+```cpp
+std::string InflateBounded(std::string_view bytes, size_t limit);
+```
+
+Expands one raw DEFLATE stream without a declared output length.
+- **参数**　`bytes` Entire compressed payload without a container header.
+- **参数**　`limit` Maximum number of decoded bytes.
+- **返回**　All decoded bytes, including an empty string for an empty stream.
+- **异常**　`std::invalid_argument` On malformed data, trailing bytes or a limit violation.
+
+**测试调用**　[solid-mesh-io-test.cc L48](../../../../../../benchmark/turbo-shape/solid-mesh-io-test.cc#L48)
+
+```cpp
+InflateBounded(empty, 0);
+```
+
+<a id="h29"></a>
 
 ### `XOS::TS::Detail::Model::Inflate`
 
-实现细节 · [inflate.cc L138](../../../../base/io/mesh/inflate.cc#L138) · [inflate.h L20](../../../../base/io/mesh/inflate.h#L20)
+实现细节 · [inflate.cc L210](../../../../base/io/mesh/inflate.cc#L210) · [inflate.h L29](../../../../base/io/mesh/inflate.h#L29)
 
 ```cpp
 std::string Inflate(std::string_view bytes, size_t size);
@@ -46,10 +68,10 @@ Inflates a single raw DEFLATE stream against an expected byte count.
 - **参数**　`size` Expected output length, already checked against caller limits.
 - **返回**　Fully decoded data, never a partial prefix.
 
-**内核调用**　[package.cc L87](../../../../base/io/mesh/package.cc#L87)
+**测试调用**　[solid-mesh-io-test.cc L51](../../../../../../benchmark/turbo-shape/solid-mesh-io-test.cc#L51)
 
 ```cpp
-Inflate(part, raw);
+Inflate(fixed, 12);
 ```
 
 <a id="cc29"></a>
@@ -127,7 +149,7 @@ Expands run-length encoded literal and distance code lengths.
 - **参数**　`literalCount` Output size of the first alphabet.
 - **返回**　Concatenated canonical lengths.
 
-**内核调用**　[inflate.cc L168](../../../../base/io/mesh/inflate.cc#L168)
+**内核调用**　[inflate.cc L169](../../../../base/io/mesh/inflate.cc#L169)
 
 ```cpp
 Dynamic(bits, split);

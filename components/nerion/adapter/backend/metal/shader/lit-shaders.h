@@ -10,6 +10,7 @@
 #include "depth-material-shading.h"
 #include "environment-box-shading.h"
 #include "environment-shadow-shading.h"
+#include "inspect-shading.h"
 #include "matcap-shading.h"
 #include "pbr-shading.h"
 #include "punctual-light-shading.h"
@@ -129,6 +130,7 @@ float NxrReadBlockerDepth(depth2d<float> shadowMap, float2 uv) {
         .append(kMetalBasicCubeShading)
         .append(kMetalEnvironmentBoxShading)
         .append(kMetalTransmissionShadingFunctions)
+        .append(kMetalInspectShading)
         .append(kMetalMatcapShading)
         .append(kMetalToonShading)
         .append(kMetalPunctualLightShading)

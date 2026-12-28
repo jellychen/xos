@@ -5,6 +5,7 @@
 
 #include "optimizer.h"
 
+#include "checkpoint.h"
 #include "effects.h"
 #include "target.h"
 #include "passes.h"
@@ -15,7 +16,7 @@ namespace XOS::ASM::Detail {
 namespace {
 
 /**
- * @brief Removes dead integer definitions locally, keeping all jump targets conservative.
+ * @brief Removes dead register definitions locally, keeping all jump targets conservative.
  * @param program Slots with stable branch positions.
  * @param level FAST discards only dead constants created or exposed by folding.
  */
@@ -30,9 +31,9 @@ void Eliminate(std::span<Instruction> program, Optimization level) noexcept {
         if (Stops(ins.opcode_)) {
             live = 0;
         }
-        const Word written = Writes(ins);
-        const bool removable =
-            level == Optimization::FAST ? ins.opcode_ == Opcode::CONSTANT : IsPure(ins.opcode_);
+        const Word written   = Writes(ins);
+        const bool removable = level == Optimization::FAST ? ins.opcode_ == Opcode::CONSTANT
+                                                           : Discardable(ins.opcode_);
         if (removable && !(live & written)) {
             ins = {};
         } else {
@@ -68,7 +69,8 @@ void ReuseRegisters(std::span<Instruction> program) noexcept {
     };
     for (std::size_t i = program.size(); i-- > 0;) {
         auto& ins = program[i];
-        if (i && (ins.opcode_ == Opcode::UDIV || ins.opcode_ == Opcode::UREM)) {
+        if (i && (ins.opcode_ == Opcode::UDIV || ins.opcode_ == Opcode::UREM ||
+                  ins.opcode_ == Opcode::UDIV32 || ins.opcode_ == Opcode::UREM32)) {
             ReduceDivision(program[i - 1], ins, live);
         }
         const auto d       = ins.destination_;
@@ -164,11 +166,19 @@ Status OptimizeValidated(
                     break;
                 }
             }
+            XOS_ASM_CHECKPOINT(TRIM, program, targets);
+            PromoteLocals(program);
+            XOS_ASM_CHECKPOINT(LOCALS, program, targets);
+            PackStores(program);
+            XOS_ASM_CHECKPOINT(PACK, program, targets);
         }
         Simplify(program, level);
+        XOS_ASM_CHECKPOINT(SIMPLIFY, program, targets);
         Eliminate(program, level);
+        XOS_ASM_CHECKPOINT(ELIMINATE, program, targets);
     }
     const bool scalar = Compact(program, targets);
+    XOS_ASM_CHECKPOINT(COMPACT, program, targets);
     if (level == Optimization::AGGRESSIVE && program.size() > 1) {
         /*
          * Discard a structural return only when its predecessor already terminates
@@ -178,10 +188,13 @@ Status OptimizeValidated(
         if (previous == Opcode::RETURN || previous == Opcode::TAIL_CALL) {
             program = program.first(program.size() - 1);
         }
+        XOS_ASM_CHECKPOINT(EXIT, program, targets);
     }
     if (level >= Optimization::BALANCED && scalar) {
         ReuseRegisters(program);
+        XOS_ASM_CHECKPOINT(REGISTERS, program, targets);
         SelectReturn(program);
+        XOS_ASM_CHECKPOINT(RESULT, program, targets);
     }
     return Status::READY;
 }

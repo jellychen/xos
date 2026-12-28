@@ -48,7 +48,7 @@ Tests a unit sweep against a plane or a cylinder generator.
 - **参数**　`direction` Unit sweep vector.
 - **返回**　True for a surface along which the sweep runs.
 
-**内核调用**　[edge-end.cc L139](../../../solid/query/edge-end.cc#L139)
+**内核调用**　[edge-end.cc L140](../../../solid/query/edge-end.cc#L140)
 
 ```cpp
 RunsAlong(*index_, f, d);

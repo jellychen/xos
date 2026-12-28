@@ -27,6 +27,7 @@ namespace Detail {
  * @param limit Maximum chord height in model space.
  * @param rings Destination samples.
  * @param error Largest accepted chord error.
+ * @param open One flag per chain, omitted for a set of closed rings.
  * @return True if the chord projections are monotone and the budget was met.
  */
 bool SheetBoundary(
@@ -35,7 +36,11 @@ bool SheetBoundary(
     std::span<const PlaneLoops::Cycle>    cycles,
     double                                limit,
     std::vector<std::vector<glm::dvec2>>& rings,
-    double&                               error) {
+    double&                               error,
+    std::span<const unsigned char>        open) {
+    if (!open.empty() && open.size() != cycles.size()) {
+        return false;
+    }
     rings.resize(cycles.size());
     std::size_t         total = 0;
     std::vector<double> turns;
@@ -48,6 +53,9 @@ bool SheetBoundary(
             const auto point = [&](glm::dvec4 p) { return SheetPoint(chart, glm::dvec3(p) / p.w); };
             const auto poles = edge.Controls();
             if (poles.size() == 2) {
+                if (total + ring.size() >= 262144) {
+                    return false;
+                }
                 turns.push_back(0.);
                 ring.push_back(point(forward ? poles.front() : poles.back()));
                 continue;
@@ -101,11 +109,21 @@ bool SheetBoundary(
                 std::reverse(ring.begin() + first, ring.end());
             }
         }
-        /* Adjacent hulls must lie on opposite sides of their common vertex. */
-        if (ring.size() < 3) {
+        /*
+         * Adjacent hulls must lie on opposite sides of their common vertex.
+         */
+        const bool closed = open.empty() || !open[i];
+        if (ring.empty() || (closed && ring.size() < 3)) {
             return false;
         }
-        for (std::size_t j = 0; j < ring.size(); ++j) {
+        if (!closed) {
+            const auto [id, forward] = cycles[i].back();
+            const auto poles         = edges[id].Controls();
+            const auto p             = forward ? poles.back() : poles.front();
+            ring.push_back(SheetPoint(chart, glm::dvec3(p) / p.w));
+        }
+        const auto joins = closed ? ring.size() : ring.size() - 2;
+        for (std::size_t j = 0; j < joins; ++j) {
             const auto next = (j + 1) % ring.size();
             if (turns[j] == 0. && turns[next] == 0.) {
                 continue;
@@ -137,7 +155,9 @@ RenderMesh PlanarSheet::Triangulate(double tolerance) const {
         return empty;
     };
 
-    /* Validate holes and islands together before filling the separate faces. */
+    /*
+     * Validate holes and islands together before filling the separate faces.
+     */
     std::vector<Detail::PlaneLoops::Cycle> cycles;
     std::vector<unsigned>                  offsets;
     const auto                             ids = topology_.Edges().Ids();

@@ -22,6 +22,7 @@
 #define _SC_THREAD_KEYS_MAX 74
 #define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84
+#define _SC_HOST_NAME_MAX 180
 
 #define _POSIX_VDISABLE 0
 #define CLOSE_RANGE_CLOEXEC 4
@@ -33,6 +34,14 @@
 #define SEEK_END 2
 
 MINIOS_POSIX_BEGIN
+
+/**
+ * @brief Reads the node name, truncating without a terminator when the buffer is too short.
+ * @param name Writable destination, unused when namelen is zero.
+ * @param namelen Number of writable bytes in name.
+ * @return Zero on success, including truncation, or -1 with errno set.
+ */
+int gethostname(char* name, size_t namelen) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Adds a signed adjustment to the current process's nice value.

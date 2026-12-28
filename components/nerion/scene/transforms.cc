@@ -16,6 +16,9 @@
 #include "../renderable/line.h"
 #include "../renderable/line-2.h"
 #include "../renderable/points.h"
+#include "../renderable/editor-guide.h"
+#include "../renderable/guide-frame.h"
+#include "../../../common/container/inlined-vector.h"
 #include "../renderable/volume.h"
 #include "../adapter/volume-draw.h"
 #include "../renderable/reflector.h"
@@ -93,6 +96,20 @@ struct CameraMaterial {
      * @brief Use procedural volume packets only on compatible camera passes.
      */
     int volume_extent_{};
+
+    /**
+     * @brief Guide destination, adjusted projection, logical raster height and output scale.
+     */
+    std::vector<CoordinatePass>* coordinates_{};
+    const Matrix*                projection_{};
+    float                        height_{};
+    float                        pixel_ratio_{};
+
+    /**
+     * @brief Keep the usual cursor, selection box and interactive controls inline.
+     * The container can grow without imposing a limit on the number of guides.
+     */
+    XOS::Common::SmallVector<std::pair<const EditorGuide*, float>, 6> guides_;
 
     /**
      * @brief Find the camera replacement for an authored material.
@@ -1453,6 +1470,24 @@ void Collect(
         recordMesh(mesh);
     } else if (const auto* batch = dynamic_cast<const BatchedMesh*>(&node); batch && match) {
         batch->ForEachGroup([&](const InstancedMesh& mesh, auto) { recordMesh(&mesh); });
+    } else if (const auto* grid = dynamic_cast<const Coordinate*>(&node);
+               grid && match && cameraMaterial.coordinates_) {
+        /*
+         * Collect guides in the existing visibility and LOD traversal. They stay
+         * outside the mesh, reflection, shadow and transparent sorting queues.
+         */
+        if (const auto pass = CoordinatePass::Prepare(
+                *grid, lighting.world_to_view_ * world, *cameraMaterial.projection_,
+                cameraMaterial.height_, cameraMaterial.pixel_ratio_, nodeOpacity)) {
+            cameraMaterial.coordinates_->push_back(*pass);
+        }
+    } else if (const auto* control = dynamic_cast<const EditorGuide*>(&node);
+               control && match && nodeOpacity > 0 && cameraMaterial.coordinates_) {
+        /*
+         * Only the visible camera supplies a guide destination. Exclude depth,
+         * reflections, cube faces, shadow and path tracing captures.
+         */
+        cameraMaterial.guides_.emplace_back(control, nodeOpacity);
     } else if (const auto* volume = dynamic_cast<const Volume*>(&node); volume && match) {
         /*
          * Submit the actual intersection positions. Ordinary opaque meshes
@@ -1604,7 +1639,7 @@ void Collect(
         material.depth_func_  = authored.depth_func_;
         material.color_write_ = authored.color_write_;
         material.opacity_     = authored.opacity_;
-        material.transparent_ = authored.transparent_;
+        material.transparent_ = authored.transparent_ || authored.surface_marker_;
         material.blending_    = authored.blending_;
         material.custom_blend_ = authored.custom_blend_;
         material.opacity_ = material.Opacity() * nodeOpacity;
@@ -1632,6 +1667,7 @@ void Collect(
                     authored.vertex_colors_,
                     authored.depth_write_,
                     authored.force_quads_,
+                    authored.surface_marker_,
                     authored.alpha_map_};
                 auto recorded = DrawMaterial{
                     std::move(material),
@@ -1789,6 +1825,7 @@ void Collect(
  * @param traceCapture Capture world-space packets without raster passes or camera culling.
  * @param environmentShadows Allow the View to opt out of distant-source shadow maps.
  * @param volumeExtent Device limit per grid axis. Zero forces portable projection.
+ * @param coordinates Optional output for visible guides on the primary camera only.
  * @return Camera count and transmission start, without any shadow-only packets.
  */
 SceneDrawRange AppendSceneDraws(
@@ -1811,7 +1848,8 @@ SceneDrawRange AppendSceneDraws(
     const Draw*                  background,
     bool                         traceCapture,
     bool                         environmentShadows,
-    int                          volumeExtent) {
+    int                          volumeExtent,
+    std::vector<CoordinatePass>* coordinates) {
     if (!coverageOnly && scene.environment_) {
         const auto lookup = EnvironmentLookup(scene.EnvironmentRotation());
         lighting.environment_ = {
@@ -1852,6 +1890,7 @@ SceneDrawRange AppendSceneDraws(
     const auto   rasterProjection =
         reflected ? reflected->ClipProjection(projection, lighting.world_to_view_) : projection;
     const Matrix viewProjection = viewportAdjust * (rasterProjection * lighting.world_to_view_);
+    const Matrix adjusted       = viewportAdjust * rasterProjection;
     lighting.world_to_clip_     = viewProjection;
     if (background) {
         // Project a unit cube centered on the eye. Local cube positions supply the world
@@ -1882,7 +1921,7 @@ SceneDrawRange AppendSceneDraws(
     }
     if (!coverageOnly) {
         lighting.raster_.fog_ = PackSceneFog(
-            scene, camera.IsOrthographic(), viewportAdjust * rasterProjection, targetSize);
+            scene, camera.IsOrthographic(), adjusted, targetSize);
     }
     const CameraFrustum frustum{viewProjection, raster};
     // A sampled pass can rasterize into a smaller scratch target. Bound each axis by the
@@ -1896,7 +1935,9 @@ SceneDrawRange AppendSceneDraws(
                                     ? &scene.override_material_->Published()
                                     : nullptr;
     CameraMaterial cameraMaterial{
-        override, {}, override || coverageOnly || traceCapture ? 0 : volumeExtent};
+        override, {}, override || coverageOnly || traceCapture ? 0 : volumeExtent,
+        coverageOnly || traceCapture || reflected ? nullptr : coordinates,
+        &adjusted, targetSize.height_ / pixelRatio, pixelRatio, {}};
     DrawMaterialPool materialPool;
     // Cache frame-local pose data before any camera or light pass can borrow its storage.
     JointPaletteCache      jointPalettes;
@@ -1934,7 +1975,7 @@ SceneDrawRange AppendSceneDraws(
          * a path tracer captures the scene without allocating shadow maps.
          */
         scene.IsHighQualityRenderingEnabled());
-    const auto count = draws.size() - first;
+    auto count = draws.size() - first;
     if (traceCapture) {
         // The integrator traces secondary rays in world space and applies clipping at each hit.
         for (auto& draw : std::span{draws}.subspan(first)) {
@@ -1944,7 +1985,7 @@ SceneDrawRange AppendSceneDraws(
         }
         return {count, std::nullopt};
     }
-    if (count == 0) {
+    if (count == 0 && cameraMaterial.guides_.empty()) {
         return {std::size_t(background != nullptr), std::nullopt};
     }
     // Update a disjoint range so oneTBB tasks can write directly into the output.
@@ -1998,7 +2039,7 @@ SceneDrawRange AppendSceneDraws(
     }
 
     // Alpha blending is ordered after all depth writers and remains stable at equivalent depths.
-    const auto pass = std::span{draws}.subspan(first);
+    auto pass = std::span{draws}.subspan(first);
     /*
      * Give authored shadow maps priority when the atlas is nearly full.
      */
@@ -2024,6 +2065,30 @@ SceneDrawRange AppendSceneDraws(
         transmissionStart.reset();
     } else if (transmissionStart) {
         *transmissionStart += first;
+    }
+    /*
+     * Controls are already projected and cannot enter the opaque background
+     * used for glass. Append before assigning indices to shadow-only geometry.
+     * Reacquire the span because the frame vector may grow during submission.
+     */
+    if (!cameraMaterial.guides_.empty()) {
+        const GuideFrame frame{
+            {camera, aspect, {aspect * logicalHeight, logicalHeight}},
+            viewportAdjust, viewProjection, pixelRatio, draws, scene.guide_depth_};
+
+        /*
+         * Keep dashed selection edges below handles, regardless of DOM insertion
+         * order. Preserve sibling order within each layer without sorting or copying.
+         */
+        for (bool depth : {true, false}) {
+            for (const auto& [guide, opacity] : cameraMaterial.guides_) {
+                if (guide->UsesSceneDepth() == depth) {
+                    guide->Record(frame, opacity);
+                }
+            }
+        }
+        pass  = std::span{draws}.subspan(first);
+        count = pass.size();
     }
     bool hasAuthoredCasters = false;
     if (shadows || !cameraMaterial.overrides_.empty()) {
@@ -2105,7 +2170,8 @@ SceneDrawRange AppendSceneDraws(
     }
     const auto allDraws = std::span{draws}.subspan(first);
     // All placements in the one-group case share the same clipping and coverage controls.
-    const auto coverage = orderedBatch && allDraws.size() == count ? allDraws.first(1) : allDraws;
+    const auto coverage = orderedBatch && cameraMaterial.guides_.empty() && allDraws.size() == count
+                              ? allDraws.first(1) : allDraws;
     if (scene.local_clipping_enabled_ || std::ranges::any_of(coverage, &Draw::HasRasterCoverage)) {
         PackRasterMaterials(
             allDraws,
@@ -2153,13 +2219,14 @@ std::optional<SceneBounds> SceneBounds::From(const Object3D& root) {
  * @brief Measure visible base geometry while ignoring an optional helper subtree.
  * @param root Node to traverse, including the transforms of its ancestors.
  * @param excluded Optional subtree excluded before its children enter the work list.
- * @return World bounds or no value if every drawable is hidden or excluded.
+ * @param singleTransform When supplied, measure only root in this frame, even if hidden.
+ * @return Bounds or no value if there is no matching geometry.
  */
-std::optional<SceneBounds> SceneBounds::From(const Object3D& root, const Object3D* excluded) {
-    // Start from the actual parent transform so the result is in world space.
-    const auto*                                             parent = root.Parent();
+static std::optional<SceneBounds> MeasureBounds(
+    const Object3D& root, const Object3D* excluded, const glm::mat4* singleTransform) {
+    const auto* parent = root.Parent();
     std::vector<std::pair<const Object3D*, Detail::Matrix>> pending{
-        {&root, parent ? Detail::WorldTransform(*parent) : Detail::Matrix{1}}
+        {&root, !singleTransform && parent ? Detail::WorldTransform(*parent) : Detail::Matrix{1}}
     };
     constexpr float infinity = std::numeric_limits<float>::infinity();
     glm::vec3       minimum{infinity};
@@ -2169,10 +2236,11 @@ std::optional<SceneBounds> SceneBounds::From(const Object3D& root, const Object3
     while (!pending.empty()) {
         const auto [node, parentMatrix] = pending.back();
         pending.pop_back();
-        if (node == excluded || !node->visible_) {
+        if (!singleTransform && (node == excluded || !node->visible_)) {
             continue;
         }
-        const auto world = parentMatrix * Detail::LocalTransform(*node);
+        const auto world = singleTransform ? *singleTransform
+                                           : parentMatrix * Detail::LocalTransform(*node);
         const auto extend = [&](Vec3 local) {
             const glm::vec3 point{world * glm::vec4{local.x_, local.y_, local.z_, 1}};
             minimum = glm::min(minimum, point);
@@ -2251,8 +2319,10 @@ std::optional<SceneBounds> SceneBounds::From(const Object3D& root, const Object3
                 extend(point.position_);
             }
         }
-        for (const auto& child : node->Children()) {
-            pending.emplace_back(child.get(), world);
+        if (!singleTransform) {
+            for (const auto& child : node->Children()) {
+                pending.emplace_back(child.get(), world);
+            }
         }
     }
     if (minimum.x == infinity) {
@@ -2262,6 +2332,26 @@ std::optional<SceneBounds> SceneBounds::From(const Object3D& root, const Object3
         {minimum.x, minimum.y, minimum.z},
         {maximum.x, maximum.y, maximum.z}
     };
+}
+
+/**
+ * @brief Measure visible geometry under the root in world coordinates.
+ * @param root First node in the measured subtree.
+ * @param excluded Subtree to ignore, or null to include every visible descendant.
+ * @return World bounds or no value when empty.
+ */
+std::optional<SceneBounds> SceneBounds::From(const Object3D& root, const Object3D* excluded) {
+    return MeasureBounds(root, excluded, nullptr);
+}
+
+/**
+ * @brief Measure one element without folding children into its collision volume.
+ * @param node Element whose base geometry is measured.
+ * @param transform Transform from geometry coordinates to the body's local frame.
+ * @return Bounds or no value when empty.
+ */
+std::optional<SceneBounds> Detail::ObjectBounds(const Object3D& node, const glm::mat4& transform) {
+    return MeasureBounds(node, nullptr, &transform);
 }
 
 }  // namespace XOS::Nerion

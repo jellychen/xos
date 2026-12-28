@@ -150,20 +150,34 @@ void PrepareTraceGgx(
         const auto [ax, ay] = GgxWidths(r, surface.anisotropy_);
         r                   = std::sqrt(std::sqrt(ax * ay));
     }
-    const float mu = std::clamp(cosine, 0.f, 1.f);
-    if (model == MicrofacetModel::GLASS) {
+    const float mu         = std::clamp(cosine, 0.f, 1.f);
+    const bool  mixedGlass = model == MicrofacetModel::PRINCIPLED && surface.transmission_ > 0.f &&
+                            !surface.thin_walled_;
+    if (IsGlass(model) || mixedGlass) {
         /*
          * A ray leaving the medium can encounter total internal reflection.
          * Each interface orientation therefore has its own integrated data.
          */
-        if (multiple) {
-            const float z        = std::sqrt(std::abs((surface.ior_ - 1) / (surface.ior_ + 1)));
-            const bool  entering = surface.front_ == (surface.ior_ >= 1.f);
-            const float e        = Volume(entering ? kEnter : kExit, r, mu, z);
-            const float average  = Plane<16>(entering ? kEnterAverage : kExitAverage, r, z);
-            surface.gloss_scale_ = Recover(surface.color_, e, average);
+        const float amplitude = (surface.ior_ - 1.f) / (surface.ior_ + 1.f);
+        if (mixedGlass) {
+            surface.glass_f0_ = glm::clamp(tint * (amplitude * amplitude), 0.f, 1.f);
         }
-        return;
+        if (multiple && (model == MicrofacetModel::GLASS || mixedGlass)) {
+            const float z        = std::sqrt(std::abs(amplitude));
+            const bool  entering = surface.front_ == (surface.ior_ >= 1.f);
+            const float width    = mixedGlass ? surface.roughness_ : r;
+            const float e        = Volume(entering ? kEnter : kExit, width, mu, z);
+            const float average  = Plane<16>(entering ? kEnterAverage : kExitAverage, width, z);
+            if (mixedGlass) {
+                surface.glass_scale_ =
+                    Recover(glm::sqrt(glm::clamp(surface.color_, 0.f, 1.f)), e, average);
+            } else {
+                surface.gloss_scale_ = Recover(surface.color_, e, average);
+            }
+        }
+        if (!mixedGlass) {
+            return;
+        }
     }
 
     if (IsRefraction(model) || model == MicrofacetModel::DIFFUSE ||

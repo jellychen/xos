@@ -8,7 +8,26 @@
 
 #include "animation/animate.h"
 #include "animation/timeline.h"
+#include "model/bindings.h"
+#include "model/command-history.h"
+#include "model/data-model.h"
+#include "model/drag-drop.h"
 #include "system-support.h"
+#if !defined(XOS_UI_DISABLE_VIEW_TOOL_BAR) || !defined(XOS_UI_DISABLE_VIEW_MENU_BAR)
+#include "controller/basic/command-bar.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_SEGMENTED_CONTROL)
+#include "controller/basic/segmented-control.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_BREADCRUMB)
+#include "controller/basic/breadcrumb.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TOAST)
+#include "x/toast.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_NOTIFICATION)
+#include "x/notification.h"
+#endif
 #include "base/hairline.h"
 #include "controller/container/sliding-pane.h"
 #if !defined(XOS_UI_DISABLE_VIEW_CAROUSEL)
@@ -50,8 +69,17 @@
 #if !defined(XOS_UI_DISABLE_VIEW_TAB_VIEW)
 #include "controller/container/tab-view.h"
 #endif
+#if !defined(XOS_UI_DISABLE_VIEW_GRID_VIEW)
+#include "controller/container/grid-view.h"
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_LIST_VIEW)
 #include "controller/container/list-view.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TABLE_VIEW)
+#include "controller/container/table-view.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
+#include "controller/container/tree-table-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TREE_VIEW)
 #include "controller/container/tree-view.h"

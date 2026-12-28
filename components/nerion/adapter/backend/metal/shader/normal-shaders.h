@@ -62,6 +62,42 @@ struct NormalColorFragmentVarying {
 using NormalColorFragmentVarying = NormalColorVarying;
 #endif
 
+// Share the exact derivative and facing rules with the studio viewport.
+float3 NxrSolidNormal(NormalColorFragmentVarying input, bool front, bool flatNormal,
+                      thread float3& worldPosition) {
+    float3 normal;
+#if __METAL_VERSION__ >= 230
+    worldPosition = input.worldPosition.interpolate_at_center();
+    const float3 worldNormal = input.worldNormal.interpolate_at_center();
+    if (flatNormal) {
+        // Match the forward path's samples on this primitive to keep hard edges stable.
+        const float3 left = input.worldPosition.interpolate_at_offset(float2(0.0, 0.5));
+        const float3 top = input.worldPosition.interpolate_at_offset(float2(0.5, 0.0));
+        normal = NxrUnit(cross(worldPosition - left, top - worldPosition));
+    } else
+#else
+    worldPosition = input.worldPosition;
+    const float3 worldNormal = input.worldNormal;
+#endif
+    {
+        normal = NxrNormal(flatNormal ? float3(0.0) : worldNormal, worldPosition, front ? 1.0 : -1.0);
+    }
+    return normal;
+}
+
+// Unmapped editor surfaces need just position and normal. Keep the existing four
+// lights and opacity, with no coverage discard to inhibit hardware depth rejection.
+fragment float4 InspectColorFragment(NormalColorFragmentVarying input [[stage_in]],
+        bool front [[front_facing]], constant float4* controls [[buffer(0)]],
+        constant Lighting& lighting [[buffer(1)]]) {
+    float3 position;
+    float3 normal = NxrSolidNormal(input, front, controls[1].w != 0.0, position);
+    float3 rgb = NxrInspectColor(controls[0].rgb, position, normal, lighting.worldToView,
+                                 lighting.eyeDirection.w > 0.0, controls[1].xyz);
+    float alpha = controls[0].a;
+    return NxrFogged(float4(rgb * alpha, alpha), lighting.raster.fog, 1.0);
+}
+
 fragment float4 NormalColorFragment(NormalColorFragmentVarying input [[stage_in]],
         bool front [[front_facing]], constant float2& controls [[buffer(0)]],
         constant Lighting& lighting [[buffer(1)]],
@@ -72,24 +108,8 @@ fragment float4 NormalColorFragment(NormalColorFragmentVarying input [[stage_in]
     if (clipCoverage == 0.0) {
         discard_fragment();
     }
-    const bool flatNormal = controls.y != 0.0;
-    float3 normal;
-#if __METAL_VERSION__ >= 230
-    const float3 worldPosition = input.worldPosition.interpolate_at_center();
-    const float3 worldNormal = input.worldNormal.interpolate_at_center();
-    if (flatNormal) {
-        // Match the forward path's samples on this primitive to keep hard edges stable.
-        const float3 left = input.worldPosition.interpolate_at_offset(float2(0.0, 0.5));
-        const float3 top = input.worldPosition.interpolate_at_offset(float2(0.5, 0.0));
-        normal = NxrUnit(cross(worldPosition - left, top - worldPosition));
-    } else
-#else
-    const float3 worldPosition = input.worldPosition;
-    const float3 worldNormal = input.worldNormal;
-#endif
-    {
-        normal = NxrNormal(flatNormal ? float3(0.0) : worldNormal, worldPosition, front ? 1.0 : -1.0);
-    }
+    float3 worldPosition;
+    float3 normal = NxrSolidNormal(input, front, controls.y != 0.0, worldPosition);
     float3 encoded = NxrUnit((lighting.worldToView * float4(normal, 0.0)).xyz) * 0.5 + 0.5;
     float opacity = controls.x;
     float alpha = alphaToCoverage ? opacity * clipCoverage : opacity;

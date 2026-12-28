@@ -1,0 +1,17 @@
+# Rational biquadratic saddle, row-major with U varying fastest.
+o Saddle
+v -36 -28 16 1
+v   0 -28  0 1
+v  36 -28 -16 1
+v -36   0  0 1
+v   0   0 10 1.4
+v  36   0  0 1
+v -36  28 -16 1
+v   0  28  0 1
+v  36  28 16 1
+cstype rat bspline
+deg 2 2
+surf 0 1 0 1 -9 -8 -7 -6 -5 -4 -3 -2 -1
+parm u 0 0 0 1 1 1
+parm v 0 0 0 1 1 1
+end

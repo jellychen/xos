@@ -219,6 +219,17 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
             SetNativeBackdrop(options.backdrop_, WindowBackdropProvider::X11_KDE);
         }
     }
+    /*
+     * A zero initial user time asks the window manager to leave focus on
+     * the window holding the pointer grab until the drag is committed.
+     */
+    if (options.show_without_activation_) {
+        if (const auto time = backend_.GetAtom("_NET_WM_USER_TIME")) {
+            constexpr std::uint32_t kNoActivation = 0;
+            xcb_change_property(
+                native, XCB_PROP_MODE_REPLACE, xid_, time, XCB_ATOM_CARDINAL, 32, 1, &kNoActivation);
+        }
+    }
     file_drop_ = std::make_unique<X11FileDrop>(native, xid_, screen->root);
     xi_pointer_ = backend_.SelectPointerInput(xid_);
     gc_  = xcb_generate_id(native);
@@ -553,6 +564,14 @@ void X11Window::Dispatch(XEvent& event) {
 void X11Window::ForwardPointer(PointerEvent event) {
     event.x_ /= metrics_.scale_;
     event.y_ /= metrics_.scale_;
+    event.control_ = event.toggle_selection_;
+    if (event.button_ != PointerEvent::Button::PRIMARY) {
+        if (DispatchAuxiliaryButton(event) || event.type_ == PointerEvent::Type::UP ||
+            event.button_ == PointerEvent::Button::MIDDLE) {
+            return;
+        }
+        event.type_ = PointerEvent::Type::CONTEXT_MENU;
+    }
     DispatchPointer(event);
 }
 
@@ -592,8 +611,8 @@ void X11Window::ForwardButton(
             return;
         }
         ForwardPointer(event);
-    } else if (button == 3 && event.type_ == PointerEvent::Type::DOWN) {
-        event.type_ = PointerEvent::Type::CONTEXT_MENU;
+    } else if (button == 2 || button == 3) {
+        event.button_ = button == 2 ? PointerEvent::Button::MIDDLE : PointerEvent::Button::SECONDARY;
         ForwardPointer(event);
     } else if (event.type_ == PointerEvent::Type::DOWN && button >= 4 && button <= 7) {
         event.type_          = PointerEvent::Type::SCROLL;
@@ -1297,6 +1316,17 @@ bool X11Window::SetDesktopPosition(int x, int y) {
     XMoveWindow(backend_.display_, xid_, x, y);
     XFlush(backend_.display_);
     return true;
+}
+
+std::optional<SkRect> X11Window::GetDesktopClientBounds() const {
+    int x = 0, y = 0;
+    ::Window child{};
+    if (IsClosed() || !mapped_ || !xid_ ||
+        !XTranslateCoordinates(backend_.display_, xid_, DefaultRootWindow(backend_.display_),
+                               0, 0, &x, &y, &child)) {
+        return std::nullopt;
+    }
+    return SkRect::MakeXYWH(x, y, metrics_.pixel_width_, metrics_.pixel_height_);
 }
 
 /**

@@ -8,6 +8,7 @@
 #include "tracer/trace-frame.h"
 #include "tracer/trace-frame-cache.h"
 
+#include <atomic>
 #include <stdexcept>
 #include <utility>
 
@@ -23,7 +24,8 @@ Renderer::Renderer() : cache_(std::make_shared<Detail::TraceFrameCache>()) {
  * @brief Drop this renderer's reference to the previously uploaded scene.
  */
 void Renderer::ClearCache() {
-    cache_ = std::make_shared<Detail::TraceFrameCache>();
+    std::atomic_store_explicit(
+        &cache_, std::make_shared<Detail::TraceFrameCache>(), std::memory_order_release);
 }
 
 /**
@@ -68,7 +70,12 @@ TraceResult Renderer::Render(const Scene& scene, const Camera& camera) const {
         throw Detail::TraceException{
             TraceError::UNSUPPORTED, "Use Renderer::RenderAsync on a cooperative event loop"};
 #else
-        return Detail::RenderTraceFrame(scene, camera, options_, cache_.get());
+        /*
+         * Keep the slot alive through capture, upload and readback. ClearCache
+         * can detach the renderer while an earlier call still owns this lease.
+         */
+        const auto cache = std::atomic_load_explicit(&cache_, std::memory_order_acquire);
+        return Detail::RenderTraceFrame(scene, camera, options_, cache.get());
 #endif
     } catch (const Detail::TraceException& error) {
         failure.error_code_ = error.code_;

@@ -13,7 +13,7 @@
 | [codec](codec.md) | `Encoding`、`Geometry` | 18 |
 | [data](data.md) | `MeshData` | 1 |
 | [gltf](gltf.md) | `Accessor` | 5 |
-| [inflate](inflate.md) | `Bits`、`Codes` | 5 |
+| [inflate](inflate.md) | `Bits`、`Codes` | 6 |
 | [json](json.md) | `Json` | 4 |
 | [manufacturing](manufacturing.md) | `Object` | 2 |
 | [package](package.md) | `Unpack`、`Pack`、`Checksum` | 3 |

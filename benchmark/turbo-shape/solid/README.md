@@ -1,6 +1,46 @@
 # Solid 三方验证
 
+[平面直轨桥接](bridge-smlib-results.md)采用 SMLib 作为同类入口基准，保留 [SolidCore 站点法](bridge-results.md) 用于重放。SolidCraft 的其他扩展见[网格修复与重建](mesh-fit-results.md)、[偏移面证明](proof-face-bounds.md)、[双参考面形变](morph-surface.md)和[焊脚](foot-results.md)。
+
+[倒圆与分段边的并行复测](round-checks.md)列出原版夹具、成品差异、单进程与并行重放耗时。半径规律、截面和成品分别验收。
+
 以下记录适用于 [Solid 内核](../../../components/turbo-shape/doc/solid/README.md)。[SolidCraft 命令索引](solidcraft.csv)、[公开方法](../solid-api.csv) 与 [Plasticity 对照](plasticity.csv) 用于追踪缺项。只有实际执行过的用例才进入测试结论。
+
+[后端记录和精确壳交换](backend-checks.md)区分常规记录、精确数据与支持等级。[实体接触与穿透](contact-body.md)核对相切、重叠和预算扣减。[连续性与版本](capabilities.md)区分本地已验证的构造等级与上游矩阵。[导入检查与缓存](import-checks.md)验证取消、等待和双向读取。[导轨初值](rail-seeds.md)和[滚动面步进](roll-stations.md)分别对照原始箱体和已求出接触线的圆柱面。
+
+[顶点倒角](corner.md)分别核对 SolidCore 的选点规划和 SMLib 的实体差集，检查每个有向面环、坐标和体积。[逐边半径倒圆](radii.md)保留首轮基线。[不等半径相邻倒圆](mitres.md)对比原版有向面环、完整交线和质量属性。[面属性分组](face-properties.md)用相同的成品曲面和有向裁剪环核对全部 63 种选择。
+
+[曲面公共法线与有向距离](surface-pairs.md)核对四种局部求解、解析倒圆面和普通控制网的结果。完整倒圆的曲线及质量属性差异单独记录。[轨迹到倒圆面](fillet-rolls.md)验证双端延长、极坐标系、解析位置和公共法线的搜索范围。[联合三角化](planar-union.md)比较区域的材料面积、定向边界和三角形编号。
+
+[图案填充与消隐调度](hatch.md)逐位核对实体绘图中的裁剪线段、点标记、笔宽圆盘和拒绝原因，另查工作线程的启动、异常和等待行为。
+
+[有限片体裁剪](sheet-cut.md)对照 SMLib 的有向面环和 SolidCore 的分区与拾取结果，区分切开、未分开和拒绝。
+
+[放样曲面与片体](loft-sheet.md)对比截面插值、分面、缝合、开口边界和渲染，保留危险轮廓与周期接缝的原始记录。
+
+[路径扫掠片体](path-sheet.md)对比原始平移控制网、直线跟随、路径参数域和焊接三角化，单列复合轮廓与安全拒绝的复现输入。
+
+[圆柱倒角曲面](rails.md)拆开比较接触轨迹、控制网、成品面采样和显示网格。[倒角质量属性](rim-integrals.md)逐面检查有向裁剪环积分和完整面集的面积、体积及重心。[倒角实体](rim-shell.md)对照缝合后的有向拓扑、逐边容差、空间曲线和 UV，并检查焊接网格。[倒角 STEP 交换](step-contacts.md)对照公开拾取、撤销重做、内存与文件回读和独立导入。
+
+[曲面拆分与缝合](sheet-edits.md)对照五种拓扑操作，列出八面体在原版成功但本地为防止夹点而拒绝的选面集合。[跨实体缝合](sewing.md)单列有向面环、T 形分边、开壳和间隙差异。[保留几何对照](seam-geometry.py)另查顶点、空间边、局部容差和支撑面中心，对全部 29,968 组输入核对有向面环或开壳拒绝，并独立验证每个闭壳的顶点单环和体积范围。
+
+[共面合并](merge-faces.md)按指定边消除分界线，比较剩余有向面环、空间边、顶点、局部容差及支撑面域中心，另验通孔和撤销重做。
+
+[切线连续选边](chains.md)逐边核对 SMLib 的有向边链，另列 SolidCore 的选边集合和顺序差异。
+
+[持有实体布尔与边编辑](operations.md)以 SMLib 为准核对布尔、倒角和倒圆，并遍历长方体所有非空选边集合。
+
+[实体移动与仿射变换](placements.md)核对刚体移动、缩放、镜像和剪切，另列球体控制网和圆柱积分差异。
+
+[持有实体与记录交换](held.md)检查完整重建、实体编号、构造入口和错误隔离。[实体缓存](stored-checks.md)核对平面闭壳的 SCBREP05 双向读写。[钻孔延伸段](proof-run-on.md)分开检查相同记录和独立造型。
+[空间曲线投影](drawings.md)核对区间、实体边、工作量和样条切分，并用独立求值检查形状。
+[投影轮廓](strokes.md)核对二次曲线化简、圆弧端点、吸附、邻近、重合区间和内部连线。
+
+[螺纹几何](threads.md)对照目录顺序、多线标注、配合、分级公差、攻丝底孔与刀具截面。
+
+[平直边细分](flat.md)对照逐顶点属性和面序，另列紧预算下原版出现的未配对边。
+
+[回转轴、截面与轮廓](axes.md)核对 SMLib 共轴判断、SolidCore 有序交点、拔模角和沿边轮廓覆盖。
 
 [贴合接触与平面质心](flush.md)分别核对实体接触点、原版定向 UV 积分、长方体及圆柱和圆台端面的独立构造、线段求交。
 
@@ -48,6 +88,20 @@
 
 [移除节点和光顺接头](smlib-knots.md)核对单点、多重、全局和约束移除，以及已有累计位移保护与逐次调用的差别。
 
+[逐面拼装](assemble-checks.md)核对规范编号、反向面域与来源历史。[支撑面延伸倒角](carry-results.md)区分直接成功、延伸裁剪及拒绝。[显示计划](display-plan.md)分别检查共享参数数据和独立生成网格的结果。
+
+[倒圆面母线和积分](mitre-support.md)在 4,000 张面上核对 26 个积分量，并用两个独立比较器交叉核实结果。[双半径倒圆整件复验](mitre-march.md)核对固定组、随机尺寸、朝向和双向选边，保留[旧版差异](mitre-boundary.md)。[倒圆截面迭代](roll-step.md)从预测参数开始核对法平面求交。[边界候选校正](roll-correction.md)单独检查后续的两次求解、间隙和最终判定。
+
+[管网和控制笼](pipe.md)逐项核对 7 种查询，并检查扫掠和接头控制网的边界与顶点扇区。[运行时错误与恢复](runtime-failures.md)核对 9 个接口的状态和错误传播。
+
+[任务取消与进度](runtime.md)核对组合令牌和嵌套任务的行为，在 STEP、布尔及片体建模中逐个中断并检查恢复结果。
+
+[旋转片体](revolved-sheet.md)分别核对旋转控制网、原库有向面环、周期接缝拆分、极点、嵌套壳和渲染焊接。
+
+[无端盖拉伸片体](swept-sheet.md)核对 10 万组有向拓扑与加权控制点，另列几何接触和周期缝的差异。
+
+[平面片体编辑](planar-edit.md)核对建面、取消裁剪与平面偏移，另测延伸、加厚和来源追踪。
+
 [平面片体](planar.md)核对支撑平面、有向环、孔洞与嵌套岛，另测面积、形心和渲染边界。
 
 [球体构造](balls.md)核对单面实体、极点、经线、完整控制网和变换后的曲面。
@@ -56,7 +110,7 @@
 
 [曲面控制网](nets.md)对比控制点、闭合接缝、塌缩边界、近邻点、折痕异常与可删除节点。
 
-[DXF 几何](dxf.md)逐项核对单位换算、轴向、角度、凸度弧和支撑包围盒。
+[DXF 几何](dxf.md)逐项核对单位换算、轴向、角度、凸度弧、保守包围盒、完整曲线识别及路径转换。
 
 [记录求值与轮廓分段](records.md)核对开口草图、裁剪结果、两曲面交线、四阶偏导与点投影，另从原生 SMLib 读取椭圆控制网。
 
@@ -225,9 +279,15 @@ for mode in serial pool tbb; do
         --turbo_shape_threads="$threads" --common_onetbb="$onetbb" \
         --turbo_shape_tests=y --turbo_shape_benchmarks=y -- bash -ec '
         xmake build -j 6 ts-solid-test ts-solid-io-test ts-solid-scan-test ts-solid-mesh-io-test \
+            ts-solid-corner-test ts-solid-corner-compare ts-solid-mitre-test \
             ts-solid-segment-compare ts-solid-flush-compare ts-solid-round-compare \
-            ts-solid-piece-compare ts-solid-split-test ts-solid-wire-test ts-solid-division-test ts-solid-system-test ts-solid-level-compare ts-solid-region-compare ts-solid-record-compare ts-solid-dxf-compare ts-solid-net-compare ts-solid-refit-compare ts-solid-edit-test ts-solid-crossing-compare ts-solid-ball-compare ts-solid-planar-compare \
-            ts-solid-allocations ts-solid-pick-compare ts-solid-compare ts-solid-curve-compare ts-solid-topology-compare ts-solid-edge-compare ts-solid-plane-compare ts-solid-closest-compare ts-solid-point-set-compare ts-solid-cubic-compare ts-solid-property-compare ts-solid-length-compare ts-solid-projection-compare ts-solid-interpolation-compare ts-solid-end-fit-compare ts-solid-elevation-compare ts-solid-knot-compare ts-solid-io-stress ts-solid-body-test ts-solid-step-test ts-solid-patch-test ts-solid-body-compare ts-solid-fit-time ts-solid-region-stress ts-solid-query-scale
+            ts-solid-piece-compare ts-solid-split-test ts-solid-wire-test ts-solid-division-test ts-solid-system-test ts-solid-thread-compare ts-solid-stroke-compare ts-solid-drawing-compare ts-solid-hatch-compare ts-solid-pair-compare ts-solid-roll-compare \
+            ts-solid-proof-compare ts-solid-stored-compare \
+            ts-solid-assemble-compare ts-solid-carry-compare ts-solid-display-compare \
+            ts-solid-capabilities ts-solid-contact-compare ts-solid-import-compare ts-solid-backend-compare ts-solid-roll-station \
+            ts-solid-roll-step ts-solid-roll-correction ts-solid-pipe-compare ts-solid-runtime-failure-compare \
+            ts-solid-union-compare ts-solid-runtime-test ts-solid-held-compare ts-solid-operation-compare ts-solid-rail-compare ts-solid-flat-test ts-solid-axis-compare ts-solid-axis-test ts-solid-outline-compare ts-solid-level-compare ts-solid-region-compare ts-solid-record-compare ts-solid-dxf-compare ts-solid-dxf-path-compare ts-solid-net-compare ts-solid-refit-compare ts-solid-edit-test ts-solid-crossing-compare ts-solid-ball-compare ts-solid-planar-compare \
+            ts-solid-allocations ts-solid-pick-compare ts-solid-compare ts-solid-curve-compare ts-solid-topology-compare ts-solid-edge-compare ts-solid-plane-compare ts-solid-closest-compare ts-solid-point-set-compare ts-solid-cubic-compare ts-solid-property-compare ts-solid-length-compare ts-solid-projection-compare ts-solid-interpolation-compare ts-solid-end-fit-compare ts-solid-elevation-compare ts-solid-knot-compare ts-solid-io-stress ts-solid-body-test ts-solid-step-test ts-solid-patch-test ts-solid-body-compare ts-solid-placement-compare ts-solid-placement-time ts-solid-fit-time ts-solid-region-stress ts-solid-query-scale
         bin="$NXR_TEST_RUN_DIR/build/macosx/arm64/release"
         leaks --atExit -- "$bin/ts-solid-test"
         leaks --atExit -- "$bin/ts-solid-body-test"
@@ -243,10 +303,43 @@ for mode in serial pool tbb; do
         cp "$bin/ts-solid-wire-test" "$OUT/wire-$MODE"
         cp "$bin/ts-solid-division-test" "$OUT/division-$MODE"
         cp "$bin/ts-solid-system-test" "$OUT/system-$MODE"
+        cp "$bin/ts-solid-stroke-compare" "$OUT/stroke-$MODE"
+        cp "$bin/ts-solid-drawing-compare" "$OUT/drawing-$MODE"
+        cp "$bin/ts-solid-pair-compare" "$OUT/pair-$MODE"
+        cp "$bin/ts-solid-capabilities" "$OUT/capabilities-$MODE"
+        cp "$bin/ts-solid-contact-compare" "$OUT/contact-compare-$MODE"
+        cp "$bin/ts-solid-proof-compare" "$OUT/proof-compare-$MODE"
+        cp "$bin/ts-solid-stored-compare" "$OUT/stored-compare-$MODE"
+        cp "$bin/ts-solid-assemble-compare" "$OUT/assemble-compare-$MODE"
+        cp "$bin/ts-solid-carry-compare" "$OUT/carry-compare-$MODE"
+        cp "$bin/ts-solid-display-compare" "$OUT/display-compare-$MODE"
+        cp "$bin/ts-solid-import-compare" "$OUT/import-compare-$MODE"
+        cp "$bin/ts-solid-backend-compare" "$OUT/backend-compare-$MODE"
+        cp "$bin/ts-solid-roll-station" "$OUT/roll-station-$MODE"
+        cp "$bin/ts-solid-roll-step" "$OUT/roll-step-$MODE"
+        cp "$bin/ts-solid-roll-correction" "$OUT/roll-correction-$MODE"
+        cp "$bin/ts-solid-pipe-compare" "$OUT/pipe-$MODE"
+        cp "$bin/ts-solid-runtime-failure-compare" "$OUT/runtime-failure-$MODE"
+        cp "$bin/ts-solid-roll-compare" "$OUT/roll-$MODE"
+        cp "$bin/ts-solid-union-compare" "$OUT/union-$MODE"
+        cp "$bin/ts-solid-hatch-compare" "$OUT/hatch-$MODE"
+        cp "$bin/ts-solid-runtime-test" "$OUT/runtime-test-$MODE"
+        cp "$bin/ts-solid-held-compare" "$OUT/held-$MODE"
+        cp "$bin/ts-solid-corner-test" "$OUT/corner-test-$MODE"
+        cp "$bin/ts-solid-mitre-test" "$OUT/mitre-test-$MODE"
+        cp "$bin/ts-solid-corner-compare" "$OUT/corner-$MODE"
+        cp "$bin/ts-solid-operation-compare" "$OUT/operation-$MODE"
+        cp "$bin/ts-solid-rail-compare" "$OUT/rail-$MODE"
+        cp "$bin/ts-solid-thread-compare" "$OUT/threads-$MODE"
+        cp "$bin/ts-solid-flat-test" "$OUT/flat-$MODE"
+        cp "$bin/ts-solid-axis-compare" "$OUT/axes-$MODE"
+        cp "$bin/ts-solid-axis-test" "$OUT/axisbody-$MODE"
+        cp "$bin/ts-solid-outline-compare" "$OUT/outline-$MODE"
         cp "$bin/ts-solid-level-compare" "$OUT/levels-$MODE"
         cp "$bin/ts-solid-region-compare" "$OUT/regions-$MODE"
         cp "$bin/ts-solid-record-compare" "$OUT/records-$MODE"
         cp "$bin/ts-solid-dxf-compare" "$OUT/dxf-$MODE"
+        cp "$bin/ts-solid-dxf-path-compare" "$OUT/dxf-path-$MODE"
         cp "$bin/ts-solid-planar-compare" "$OUT/planar-$MODE"
         cp "$bin/ts-solid-ball-compare" "$OUT/balls-$MODE"
         "$bin/ts-solid-edit-test"
@@ -258,6 +351,8 @@ for mode in serial pool tbb; do
         cp "$bin/ts-solid-flush-compare" "$OUT/flush-$MODE"
         cp "$bin/ts-solid-patch-test" "$OUT/generator-$MODE"
         cp "$bin/ts-solid-fit-time" "$OUT/fit-$MODE"
+        cp "$bin/ts-solid-placement-time" "$OUT/placement-time-$MODE"
+        cp "$bin/ts-solid-placement-compare" "$OUT/placement-$MODE"
         cp "$bin/ts-solid-body-compare" "$OUT/body-$MODE"
         leaks --atExit -- "$bin/ts-solid-io-test" "$OUT/$MODE.step"
         leaks --atExit -- "$bin/ts-solid-scan-test" "$OUT/open3d.pcd"

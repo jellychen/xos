@@ -39,7 +39,7 @@ struct CurveSample {
  * @param curve Spatial spline borrowed for this call.
  * @param range Optional ordered limits within the native domain.
  * @param accuracy Positive relative integration budget divided among leaves.
- * @return Length or no value for invalid input. An ODE failure contributes zero as in SMLib.
+ * @return Length or no value for invalid input or an unresolved integration failure.
  */
 [[nodiscard]] std::optional<double> ArcLength(
     const Curve&              curve,

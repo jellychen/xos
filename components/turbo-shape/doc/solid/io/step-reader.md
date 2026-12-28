@@ -22,16 +22,16 @@ Simple and complex STEP records share a single set of borrowed attributes.
 
 ## 函数索引
 
-- [`Axial`](#cc44) · [`Items`](#cc81) · [`Cartesian`](#cc97) · [`Complex`](#cc117) · [`Space`](#cc169) · [`Matrix`](#cc201)
-- [`Build`](#cc240)
+- [`Axial`](#cc46) · [`Items`](#cc83) · [`Cartesian`](#cc99) · [`Complex`](#cc119) · [`Space`](#cc171) · [`Matrix`](#cc203)
+- [`Build`](#cc242)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc44"></a>
+<a id="cc46"></a>
 
 ### `XOS::TS::Solid::Detail::Axial`
 
-文件内部 · [step-reader.cc L44](../../../solid/io/step-reader.cc#L44)
+文件内部 · [step-reader.cc L46](../../../solid/io/step-reader.cc#L46)
 
 ```cpp
 Surface Axial(const Analytic& entity,
@@ -47,17 +47,17 @@ Resolves a sphere or ring torus from its local placement.
 - **参数**　`placements` Triples of origin, axis and radial direction identifiers.
 - **返回**　Bounded surface or an empty handle on an invalid frame or reference.
 
-**内核调用**　[step-reader.cc L489](../../../solid/io/step-reader.cc#L489)
+**内核调用**　[step-reader.cc L521](../../../solid/io/step-reader.cc#L521)
 
 ```cpp
 Axial(*shape, points, directions, placements);
 ```
 
-<a id="cc81"></a>
+<a id="cc83"></a>
 
 ### `XOS::TS::Solid::Detail::Items`
 
-文件内部 · [step-reader.cc L81](../../../solid/io/step-reader.cc#L81)
+文件内部 · [step-reader.cc L83](../../../solid/io/step-reader.cc#L83)
 
 ```cpp
 bool Items(View content, const auto& consume);
@@ -68,17 +68,17 @@ Reads a comma-separated list and checks both syntax and capacity.
 - **参数**　`consume` Reads one item and returns its validity.
 - **返回**　True if at least one item was consumed and no trailing text remained.
 
-**内核调用**　[step-reader.cc L204](../../../solid/io/step-reader.cc#L204)
+**内核调用**　[step-reader.cc L206](../../../solid/io/step-reader.cc#L206)
 
 ```cpp
 Items(text, [&](StepCursor& item) { return visit(item, width++, 0); });
 ```
 
-<a id="cc97"></a>
+<a id="cc99"></a>
 
 ### `XOS::TS::Solid::Detail::Cartesian`
 
-文件内部 · [step-reader.cc L97](../../../solid/io/step-reader.cc#L97)
+文件内部 · [step-reader.cc L99](../../../solid/io/step-reader.cc#L99)
 
 ```cpp
 bool Cartesian(View fields, glm::dvec3& point);
@@ -89,17 +89,17 @@ Reads a Cartesian control in its original model units.
 - **参数**　`point` World vector with implicit zero Z for planar curves.
 - **返回**　True for exactly two or three finite components.
 
-**内核调用**　[step-reader.cc L441](../../../solid/io/step-reader.cc#L441)
+**内核调用**　[step-reader.cc L467](../../../solid/io/step-reader.cc#L467)
 
 ```cpp
 Cartesian(fields, point);
 ```
 
-<a id="cc117"></a>
+<a id="cc119"></a>
 
 ### `XOS::TS::Solid::Detail::Complex`
 
-文件内部 · [step-reader.cc L117](../../../solid/io/step-reader.cc#L117)
+文件内部 · [step-reader.cc L119](../../../solid/io/step-reader.cc#L119)
 
 ```cpp
 bool Complex(View fields, Spline& shape);
@@ -110,17 +110,17 @@ Parses one rational complex entity by explicit component names.
 - **参数**　`shape` Borrowed attributes to populate.
 - **返回**　True only for a consistent pair of matching spline and knot components.
 
-**内核调用**　[step-reader.cc L430](../../../solid/io/step-reader.cc#L430)
+**内核调用**　[step-reader.cc L456](../../../solid/io/step-reader.cc#L456)
 
 ```cpp
 Complex(fields, record);
 ```
 
-<a id="cc169"></a>
+<a id="cc171"></a>
 
 ### `XOS::TS::Solid::Detail::Space`
 
-文件内部 · [step-reader.cc L169](../../../solid/io/step-reader.cc#L169)
+文件内部 · [step-reader.cc L171](../../../solid/io/step-reader.cc#L171)
 
 ```cpp
 std::optional<Basis> Space(unsigned degree, std::size_t count, View multiples, View values);
@@ -133,17 +133,17 @@ Expands distinct STEP knots and multiplicities directly into the owned basis.
 - **参数**　`values` Strictly increasing knots.
 - **返回**　Active B-spline space for exactly the requested control count.
 
-**内核调用**　[step-reader.cc L299](../../../solid/io/step-reader.cc#L299)
+**内核调用**　[step-reader.cc L301](../../../solid/io/step-reader.cc#L301)
 
 ```cpp
 Space(degree[0], nu, repeats[0], values[0]);
 ```
 
-<a id="cc201"></a>
+<a id="cc203"></a>
 
 ### `XOS::TS::Solid::Detail::Matrix`
 
-文件内部 · [step-reader.cc L201](../../../solid/io/step-reader.cc#L201)
+文件内部 · [step-reader.cc L203](../../../solid/io/step-reader.cc#L203)
 
 ```cpp
 std::pair<std::size_t, std::size_t> Matrix(View text, bool surface, const auto& visit);
@@ -161,11 +161,11 @@ Reads a curve polygon or one rectangular surface array.
 decltype(auto) result = XOS::TS::Solid::Detail::Matrix(text, surface, visit);
 ```
 
-<a id="cc240"></a>
+<a id="cc242"></a>
 
 ### `XOS::TS::Solid::Detail::Build`
 
-文件内部 · [step-reader.cc L240](../../../solid/io/step-reader.cc#L240)
+文件内部 · [step-reader.cc L242](../../../solid/io/step-reader.cc#L242)
 
 ```cpp
 bool Build(const Spline& record, const auto& resolve, std::size_t& budget, Geometry& result);
@@ -178,8 +178,8 @@ Resolves control references, validates both knot directions and converts to U-fa
 - **参数**　`result` Candidate geometry.
 - **返回**　True after creating a complete curve or surface.
 
-**内核调用**　[step-reader.cc L494](../../../solid/io/step-reader.cc#L494)
+**内核调用**　[step-reader.cc L391](../../../solid/io/step-reader.cc#L391)
 
 ```cpp
-Build(std::get<Spline>(record), resolve, budget, result);
+Build(entry, resolve, budget, result);
 ```

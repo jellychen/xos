@@ -18,6 +18,8 @@ struct MeshStandardParameters;
 
 namespace Detail {
 struct ClosureSet;
+struct SignalOutputs;
+struct ViewResponse;
 
 /**
  * @brief Material tags in the first angular control. The interval (-1, 0)
@@ -38,11 +40,15 @@ inline constexpr float kForwardSingleProgram = -0.875f;
  * @brief Append scattering and view-dependent inputs for a single forward surface.
  * @param surface Standard parameters or null for a native non-standard material.
  * @param rows Shared forward storage.
+ * @param camera Shorter closure programs when camera predicates can be folded.
+ * @param outputs Optional shared register selection instead of embedded channel instructions.
  * @return Signed one-based response offset and dielectric reflectance.
  */
 [[nodiscard]] glm::vec2 PackForwardResponse(
     const MeshStandardParameters* surface,
-    std::vector<glm::vec4>&       rows);
+    std::vector<glm::vec4>&       rows,
+    const ViewResponse*           camera  = nullptr,
+    const SignalOutputs*          outputs = nullptr);
 
 /**
  * @brief Reuse image uploads across edits and closure rows across instances in a frame.

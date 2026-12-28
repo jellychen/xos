@@ -1,0 +1,9 @@
+rows=9476 jobs=1 elapsed_s=16.209299
+rows=9476 jobs=8 elapsed_s=4.275306
+rows=9476 jobs=12 elapsed_s=4.021864
+rows=9476 jobs=8 elapsed_s=4.030918
+rows=9476 jobs=12 elapsed_s=5.337932
+rows=9476 jobs=1 elapsed_s=31.966371
+rows=9476 jobs=12 elapsed_s=3.767570
+rows=9476 jobs=1 elapsed_s=16.049104
+rows=9476 jobs=8 elapsed_s=3.285745

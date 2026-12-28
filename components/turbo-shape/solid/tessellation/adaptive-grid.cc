@@ -15,17 +15,16 @@
 namespace XOS::TS::Solid {
 
 namespace Detail {
-namespace {
+
 /**
  * @brief Adds mandatory knot locations and samples within polynomial spans.
  * @param surface Exact shape.
- * @param grid Native parameter limits and minimum spacing requests.
  * @param d Parameter axis.
  * @return Sorted grid lines, empty when a full break would connect separate sheets.
  */
-std::vector<double> Initial(const Surface& surface, const Grid& grid, int d) {
-    const auto          r = grid.bounds_[d];
-    const auto          n = grid.steps_[d];
+std::vector<double> Grid::Initial(const Surface& surface, int d) const {
+    const auto          r = bounds_[d];
+    const auto          n = steps_[d];
     std::vector<double> result;
     result.reserve(n + 1);
     for (std::size_t i = 0; i <= n; ++i) {
@@ -63,6 +62,7 @@ std::vector<double> Initial(const Surface& surface, const Grid& grid, int d) {
     return result;
 }
 
+namespace {
 /**
  * @brief Inserts common edge midpoints on every marked strip.
  * @param lines Parameter values to refine.
@@ -168,8 +168,8 @@ MeshStatus SamplePatch(
     auto&                              u     = lines[0];
     auto&                              v     = lines[1];
     if (u.empty() && v.empty()) {
-        u = Initial(surface, grid, 0);
-        v = Initial(surface, grid, 1);
+        u = grid.Initial(surface, 0);
+        v = grid.Initial(surface, 1);
     }
     if (u.empty() || v.empty()) {
         return MeshStatus::TOPOLOGY;

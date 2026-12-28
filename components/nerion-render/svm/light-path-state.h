@@ -32,6 +32,16 @@ struct LightPathState {
     unsigned flags_ = kCamera, diffuse_ = 0, glossy_ = 0, transmission_ = 0, transparent_ = 0;
 
     /**
+     * @brief Medium collisions contribute to total depth independently of all surface counters.
+     */
+    unsigned volume_{};
+
+    /**
+     * @brief Portal crossings count as transparent events, independently of ordinary scattering.
+     */
+    unsigned portal_{};
+
+    /**
      * @brief Compact spatial differential at this hit and angular growth per world unit.
      */
     float footprint_{}, spread_{};
@@ -55,6 +65,14 @@ struct LightPathState {
     }
 
     /**
+     * @brief Commit an outgoing phase sample and retain the previous surface depths.
+     */
+    void ScatterVolume() noexcept {
+        flags_ = kVolume;
+        ++volume_;
+    }
+
+    /**
      * @brief Visit a directly sampled emitter without consuming a scattering lobe.
      * @return A separate state for the light connection.
      */
@@ -68,7 +86,7 @@ struct LightPathState {
      * @brief Read one selected output of a Light Path instruction.
      * @param socket Zero-based output in shader declaration order.
      * @param distance Length of the current ray segment in scene units.
-     * @return Scalar signal. Portal depth stays zero on surface-only paths.
+     * @return Scalar signal or zero for an unknown socket.
      */
     [[nodiscard]] float Read(unsigned socket, float distance) const noexcept {
         if (socket < kRayLength) {
@@ -78,11 +96,13 @@ struct LightPathState {
         case kRayLength: return distance;
         case 9:
             return float(
-                diffuse_ + glossy_ + transmission_ + ((flags_ & (kShadow | kEmission)) != 0));
+                diffuse_ + glossy_ + transmission_ + volume_ +
+                ((flags_ & (kShadow | kEmission)) != 0));
         case 10: return float(diffuse_);
         case 11: return float(glossy_);
         case 12: return float(transparent_);
         case 13: return float(transmission_);
+        case 14: return float(portal_);
         default: return 0.f;
         }
     }

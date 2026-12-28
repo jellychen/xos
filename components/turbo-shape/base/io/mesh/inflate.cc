@@ -132,15 +132,16 @@ std::vector<unsigned> Dynamic(Bits& bits, unsigned& literalCount) {
 /**
  * @brief Decodes complete blocks while enforcing size and window constraints before each copy.
  * @param bytes Compressed payload.
- * @param size Uncompressed byte budget.
+ * @param limit Uncompressed byte budget.
  * @return Exact expanded data.
+ * @throws std::invalid_argument On malformed data, trailing bytes or a limit violation.
  */
-std::string Inflate(std::string_view bytes, size_t size) {
+std::string InflateBounded(std::string_view bytes, size_t limit) {
     constexpr unsigned kLength[] = {3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
                                     31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
     Bits               bits{bytes};
     std::string        output;
-    output.reserve(std::min(size, bytes.size() * 4));
+    output.reserve(std::min(limit, bytes.size() * 4));
     bool last = false;
     while (!last) {
         last            = bits.Get(1);
@@ -149,7 +150,7 @@ std::string Inflate(std::string_view bytes, size_t size) {
             bits.offset_   = (bits.offset_ + 7) & ~size_t(7);
             const size_t n = bits.Get(16);
             Check(
-                (n ^ bits.Get(16)) == 65535 && n <= size - output.size() &&
+                (n ^ bits.Get(16)) == 65535 && n <= limit - output.size() &&
                 bits.offset_ / 8 + n <= bytes.size());
             output += bytes.substr(bits.offset_ / 8, n);
             bits.offset_ += n * 8;
@@ -175,7 +176,7 @@ std::string Inflate(std::string_view bytes, size_t size) {
                 break;
             }
             if (symbol < 256) {
-                Check(output.size() < size);
+                Check(output.size() < limit);
                 output += char(symbol);
                 continue;
             }
@@ -188,16 +189,27 @@ std::string Inflate(std::string_view bytes, size_t size) {
             const size_t distance =
                 id < 4 ? id + 1 : 1 + ((2 + (id & 1)) << extra) + bits.Get(extra);
             Check(
-                distance <= output.size() && length <= size - output.size(),
+                distance <= output.size() && length <= limit - output.size(),
                 "Invalid compressed back reference");
             for (unsigned j = 0; j < length; ++j) {
                 output += output[output.size() - distance];
             }
         }
     }
-    Check(
-        output.size() == size && (bits.offset_ + 7) / 8 == bytes.size(),
-        "Wrong inflated byte count");
+    Check((bits.offset_ + 7) / 8 == bytes.size(), "Wrong inflated byte count");
+    return output;
+}
+
+/**
+ * @brief Requires an exact size when the enclosing package declares one.
+ * @param bytes Raw compressed payload.
+ * @param size Expected number of decoded bytes.
+ * @return Complete expanded member.
+ * @throws std::invalid_argument On a decoding error or inconsistent declared length.
+ */
+std::string Inflate(std::string_view bytes, size_t size) {
+    auto output = InflateBounded(bytes, size);
+    Check(output.size() == size, "Wrong inflated byte count");
     return output;
 }
 

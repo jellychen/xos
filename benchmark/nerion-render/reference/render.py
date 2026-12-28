@@ -151,12 +151,19 @@ def read_image(stream, info):
         if info["srgb"]:
             rgb = pixels[:, :, :3]
             rgb[:] = np.where(rgb <= 0.04045, rgb/12.92, ((rgb + 0.055)/1.055)**2.4)
-    return image(pixels)
+    result = image(pixels)
+    # Preserve the source sampler even when a graph lives inside a node group.
+    if "linear" in info and "wrap" in info:
+        result["nxr_filter"] = "Linear" if info["linear"] else "Closest"
+        result["nxr_wrap"] = ("EXTEND", "REPEAT", "MIRROR")[info["wrap"]]
+    return result
 
 
 def world(scene, packet, stream):
     """Choose independent camera and lighting radiance, including rotated panorama maps."""
     scene.world = bpy.data.worlds.new("World")
+    if "aoDistance" in packet:
+        scene.world.light_settings.distance = packet["aoDistance"]
     scene.world.use_nodes = True
     tree = scene.world.node_tree
     new, link = tree.nodes.new, tree.links.new
@@ -237,11 +244,18 @@ OPERATORS = {
     "principled": "ShaderNodeBsdfPrincipled",
     "diffuse": "ShaderNodeBsdfDiffuse",
     "toon": "ShaderNodeBsdfToon",
+    "sheen": "ShaderNodeBsdfSheen",
+    "volumeAbsorption": "ShaderNodeVolumeAbsorption",
+    "volumeScatter": "ShaderNodeVolumeScatter",
+    "volumeCoefficients": "ShaderNodeVolumeCoefficients",
+    "principledVolume": "ShaderNodeVolumePrincipled",
     "translucent": "ShaderNodeBsdfTranslucent",
     "glass": "ShaderNodeBsdfGlass",
     "refraction": "ShaderNodeBsdfRefraction",
     "glossy": "ShaderNodeBsdfAnisotropic",
     "metallic": "ShaderNodeBsdfMetallic",
+    "holdout": "ShaderNodeHoldout",
+    "rayPortal": "ShaderNodeBsdfRayPortal",
     "transparent": "ShaderNodeBsdfTransparent",
     "emission": "ShaderNodeEmission",
     "mixSurface": "ShaderNodeMixShader",
@@ -258,12 +272,16 @@ OPERATORS = {
     "mapping": "ShaderNodeMapping",
     "image": "ShaderNodeTexImage",
     "environmentTexture": "ShaderNodeTexEnvironment",
+    "skyTexture": "ShaderNodeTexSky",
     "iesTexture": "ShaderNodeTexIES",
     "lightPath": "ShaderNodeLightPath",
     "attribute": "ShaderNodeAttribute",
     "vertexColor": "ShaderNodeVertexColor",
     "objectInfo": "ShaderNodeObjectInfo",
     "wireframe": "ShaderNodeWireframe",
+    "ambientOcclusion": "ShaderNodeAmbientOcclusion",
+    "raycast": "ShaderNodeRaycast",
+    "bevel": "ShaderNodeBevel",
     "geometry": "ShaderNodeNewGeometry",
     "cameraData": "ShaderNodeCameraData",
     "lightFalloff": "ShaderNodeLightFalloff",
@@ -312,12 +330,20 @@ SOCKETS = {
     "facing": "Facing",
     "fresnel": "Fresnel",
     "surface": "Surface",
+    "volume": "Volume",
+    "density": "Density",
+    "absorptionColor": "Absorption Color",
+    "blackbodyIntensity": "Blackbody Intensity",
+    "blackbodyTint": "Blackbody Tint",
+    "diameter": "Diameter",
+    "backscatter": "Backscatter",
     "first": "Shader",
     "second": "Shader_001",
     "color": "Color",
     "colorA": "Color1",
     "colorB": "Color2",
     "factor": "Fac",
+    "ao": "AO",
     "value": "Value",
     "b": "Value_001",
     "c": "Value_002",
@@ -328,6 +354,7 @@ SOCKETS = {
     "y": "Y",
     "z": "Z",
     "uv": "UV",
+    "generated": "Generated",
     "tangent": "Tangent",
     "scale": "Scale",
     "offset": "Location",
@@ -435,24 +462,67 @@ PROPERTIES = {
     "rotationType": "rotation_type",
     "normalize": "normalize"
 }
+VOLUME_ATTRIBUTES = {
+    "colorAttribute": "Color Attribute",
+    "densityAttribute": "Density Attribute",
+    "temperatureAttribute": "Temperature Attribute",
+}
 
 
 def properties(node, record):
     """Translate editor enums and color stops into the reference engine."""
     kind = record["type"]
-    if "curves" in record:
+    if kind == "principledVolume":
+        # These grid names are string socket defaults. Leave omitted names at
+        # the host defaults and preserve an explicit empty string verbatim.
+        for name, value in record.get("properties", {}).items():
+            if name not in VOLUME_ATTRIBUTES or not isinstance(value, str):
+                raise ValueError(f"Invalid Principled Volume attribute {name}={value!r}")
+            node.inputs[VOLUME_ATTRIBUTES[name]].default_value = value
+        return
+    if kind in ("volumeScatter", "volumeCoefficients"):
+        settings = record.get("properties", {})
+        phase = settings.get("phase", "HENYEY_GREENSTEIN")
+        if set(settings) - {"phase"} or phase not in {
+            "HENYEY_GREENSTEIN", "DRAINE", "MIE", "FOURNIER_FORAND", "RAYLEIGH"
+        }:
+            raise ValueError(f"Unsupported volume phase settings {settings}")
+        node.phase = phase
+        return
+    if kind == "skyTexture":
+        # A new Blender sky defaults to multiple scattering. Select the authored
+        # model first, including for a record with no explicit properties.
+        settings = record.get("properties", {})
+        model = settings.get("skyType", "PREETHAM")
+        extra = set(settings) - {"skyType", "sunDirection", "turbidity"}
+        if model != "PREETHAM" or extra:
+            raise ValueError(f"Unsupported sky model {model} or properties {sorted(extra)}")
+        node.sky_type = model
+        direction = settings.get("sunDirection", (0.0, 0.0, 1.0))
+        norm = math.hypot(*direction)
+        if not 0.0 < norm < math.inf:
+            raise ValueError("Sky Texture requires a finite nonzero sun direction")
+        node.sun_direction = tuple(axis / norm for axis in direction)
+        node.turbidity = settings.get("turbidity", 2.2)
+        return
+    if "curves" in record or "curveExtension" in record:
         mapping = node.mapping
         mapping.initialize()
         mapping.use_clip = False
-        mapping.extend = "EXTRAPOLATED"
-        for channel, points in record["curves"].items():
+        mapping.extend = record.get("curveExtension", "EXTRAPOLATED")
+        handles = record.get("curveHandles", {})
+        curves = record.get("curves", {})
+        if set(handles) - set(curves):
+            raise ValueError("Handle list without an authored curve")
+        for channel, points in curves.items():
             curve = mapping.curves[int(channel)]
             curve.points[0].location = points[0]
             curve.points[-1].location = points[-1]
             for x, y in points[1:-1]:
                 curve.points.new(x, y)
-            for point in curve.points:
-                point.handle_type = "VECTOR"
+            modes = handles.get(channel, ["VECTOR"] * len(points))
+            for point, mode in zip(curve.points, modes, strict=True):
+                point.handle_type = mode
         mapping.update()
     if "ramp" in record:
         elements = node.color_ramp.elements
@@ -465,6 +535,12 @@ def properties(node, record):
     for name, value in record.get("properties", {}).items():
         if kind == "wireframe" and name == "usePixelSize":
             node.use_pixel_size = value
+        elif kind == "raycast":
+            node.only_local = value
+        elif kind == "bevel" and name == "samples":
+            node.samples = value
+        elif kind == "ambientOcclusion":
+            setattr(node, {"samples": "samples", "inside": "inside", "onlyLocal": "only_local"}[name], value)
         elif kind == "attribute":
             setattr(node, {"attributeName": "attribute_name", "attributeType": "attribute_type"}[name], value)
         elif kind == "tangent":
@@ -545,6 +621,9 @@ def populate_tree(tree, records, textures, arguments):
             node.node_tree = group_tree(record["definition"], textures)
         if record["image"] is not None:
             node.image = textures[record["image"]]
+            if record["type"] == "image":
+                node.interpolation = node.image["nxr_filter"]
+                node.extension = node.image["nxr_wrap"]
         properties(node, record)
         inputs = {key: item for item in node.inputs for key, ref in SOCKETS.items()
                   if ref == item.identifier}
@@ -553,6 +632,13 @@ def populate_tree(tree, records, textures, arguments):
         if record["type"] in {"noise", "voronoi", "gradient", "wave", "luminance", "mapRange","clamp"}:
             sources["value"] = node.outputs["Fac"] if record["type"] in {"gradient", "wave"} else node.outputs[0]
         kind = record["type"]
+        if kind in {"rayPortal", "raycast"}:
+            inputs.update(position=node.inputs["Position"], direction=node.inputs["Direction"])
+        if kind == "raycast":
+            inputs["length"] = node.inputs["Length"]
+            sources.update(isHit=node.outputs["Is Hit"], selfHit=node.outputs["Self Hit"],
+                           hitDistance=node.outputs["Hit Distance"],
+                           hitPosition=node.outputs["Hit Position"], hitNormal=node.outputs["Hit Normal"])
         if kind == "objectInfo":
             sources.update(location=node.outputs["Location"], color=node.outputs["Color"],
                            alpha=node.outputs["Alpha"], objectIndex=node.outputs["Object Index"],
@@ -582,7 +668,13 @@ def populate_tree(tree, records, textures, arguments):
                            width=node.outputs["Segment Width"], rotation=node.outputs["Segment Rotation"])
         if kind == "voronoi" and node.feature == "SMOOTH_F1":
             inputs["smoothness"] = next(item for item in node.inputs if item.identifier == "Smoothness")
-        if kind == "metallic":
+        if kind == "volumeCoefficients":
+            inputs.update(absorption=node.inputs["Absorption Coefficients"],
+                          scatter=node.inputs["Scatter Coefficients"],
+                          emission=node.inputs["Emission Coefficients"])
+        if kind in ("metallic", "principledVolume") or (
+                kind in ("volumeScatter", "volumeCoefficients") and
+                node.phase in ("HENYEY_GREENSTEIN", "DRAINE")):
             inputs["anisotropy"] = node.inputs["Anisotropy"]
         if kind == "gabor":
             inputs.update(anisotropy=node.inputs[3], angle=node.inputs[4], direction=node.inputs[5])
@@ -608,8 +700,21 @@ def populate_tree(tree, records, textures, arguments):
             inputs = {socket.name: socket for socket in node.inputs}
             sources = {socket.name: socket for socket in node.outputs}
         elif node.outputs and node.outputs[0].type == 'SHADER':
-            sources["surface"] = node.outputs[0]
+            volume = kind in ("volumeAbsorption", "volumeScatter", "volumeCoefficients",
+                              "principledVolume")
+            sources["volume" if volume else "surface"] = node.outputs[0]
         for name, value in record.get("inputs", {}).items():
+            if ((kind in {"rayPortal", "raycast"} and name in ("position", "direction"))
+                    or (kind in {"ambientOcclusion", "bevel"} and name == "normal")):
+                # These hidden inputs use built-ins when unlinked. A literal
+                # vector needs a real producer, including an explicit origin.
+                if name not in record["links"]:
+                    xyz = tree.nodes.new("ShaderNodeCombineXYZ")
+                    for axis, component in enumerate(value):
+                        xyz.inputs[axis].default_value = component
+                    if not tree.links.new(xyz.outputs[0], inputs[name]).is_valid:
+                        raise ValueError(f"Disconnected {kind} {name}")
+                continue
             if kind == "radialTiling" and name == "vector":
                 value = value[:2]
             inputs[name].default_value = value

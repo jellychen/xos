@@ -5,6 +5,8 @@
 
 #include "user/format.h"
 
+#include "user/character.h"
+#include "user/decimal.h"
 #include "user/include/errno.h"
 #include "user/include/limits.h"
 #include "user/include/string.h"
@@ -302,19 +304,6 @@ int Collect(const char* format, va_list& list, Operand* values) noexcept {
 }
 
 /**
- * @brief Divides by ten using two 32-bit halves, including on targets without a division ABI.
- */
-unsigned PopDigit(uint64_t& value) noexcept {
-    const uint32_t high   = value >> 32;
-    const uint32_t low    = static_cast<uint32_t>(value);
-    const uint32_t carry  = high % 10;
-    const uint32_t middle = (carry << 16) | (low >> 16);
-    const uint32_t last   = (middle % 10 << 16) | (low & 65535);
-    value = (static_cast<uint64_t>(high / 10) << 32) | (middle / 10 << 16) | (last / 10);
-    return last % 10;
-}
-
-/**
  * @brief Handles signs, alternate prefixes, precision zeros and field justification.
  */
 bool Integer(FormatOutput& out, const FormatField& field, uint64_t value) noexcept {
@@ -373,27 +362,37 @@ bool Integer(FormatOutput& out, const FormatField& field, uint64_t value) noexce
 }
 
 /**
- * @brief Converts narrow text or the single-byte C locale subset of wide characters.
+ * @brief Pads in bytes and truncates wide strings only at complete character boundaries.
  */
 bool Text(FormatOutput& out, const FormatField& field, Operand value) noexcept {
     const bool   wide   = field.length_ == 'l';
     const bool   single = field.code_ == 'c';
     const size_t limit  = field.precision_ < 0 ? SIZE_MAX : static_cast<size_t>(field.precision_);
     size_t       length = 1;
-    char         byte;
-    const char*  text = &byte;
+    const bool   utf8   = wide && UsesUtf8();
+    char         bytes[4];
+    const char*  text  = bytes;
+    size_t       units = 0;
     if (single) {
-        if (wide && value.bits_ > 127) {
-            return out.Fail(EILSEQ);
-        }
-        byte = static_cast<char>(value.bits_);
-    } else if (wide) {
-        length = 0;
-        while (length < limit && value.wide_[length]) {
-            if (static_cast<uint32_t>(value.wide_[length]) > 127) {
+        bytes[0] = static_cast<char>(value.bits_);
+        if (wide) {
+            length = Encode(bytes, static_cast<uint32_t>(value.bits_), utf8);
+            if (!length) {
                 return out.Fail(EILSEQ);
             }
-            ++length;
+        }
+    } else if (wide) {
+        length = 0;
+        while (length < limit && value.wide_[units]) {
+            const auto count = Encode(bytes, value.wide_[units], utf8);
+            if (!count) {
+                return out.Fail(EILSEQ);
+            }
+            if (count > limit - length) {
+                break;
+            }
+            length += count;
+            ++units;
         }
     } else {
         text   = value.text_;
@@ -405,9 +404,9 @@ bool Text(FormatOutput& out, const FormatField& field, Operand value) noexcept {
         return false;
     }
     if (wide && !single) {
-        for (size_t i = 0; i < length; ++i) {
-            byte = static_cast<char>(value.wide_[i]);
-            if (!out.Append(&byte, 1)) {
+        for (size_t i = 0; i < units; ++i) {
+            const auto count = Encode(bytes, value.wide_[i], utf8);
+            if (!out.Append(bytes, count)) {
                 return false;
             }
         }

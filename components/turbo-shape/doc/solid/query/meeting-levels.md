@@ -10,20 +10,19 @@
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
-| `Solid` | `using Values = std::vector<double>` |  |
 | `Solid` | `using Roots = std::array<double, 11>` | At most five cubic candidates and eleven quartic candidates before merging. |
 
 ## 函数索引
 
-- [`Evaluate`](#cc32) · [`Merge`](#cc47) · [`RealRoots`](#cc71) · [`Quadratic`](#cc154) · [`Levels`](#cc182)
+- [`Evaluate`](#cc33) · [`Merge`](#cc48) · [`RealRoots`](#cc72) · [`Quadratic`](#cc155) · [`Levels`](#cc183)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc32"></a>
+<a id="cc33"></a>
 
 ### `XOS::TS::Solid::Evaluate`
 
-文件内部 · [meeting-levels.cc L32](../../../solid/query/meeting-levels.cc#L32)
+文件内部 · [meeting-levels.cc L33](../../../solid/query/meeting-levels.cc#L33)
 
 ```cpp
 glm::dvec2 Evaluate(std::span<const double> c, double t) noexcept;
@@ -34,17 +33,17 @@ Evaluates a polynomial and the absolute Horner bound in coefficient order.
 - **参数**　`t` Evaluation parameter.
 - **返回**　Value and bound.
 
-**内核调用**　[meeting-levels.cc L127](../../../solid/query/meeting-levels.cc#L127)
+**内核调用**　[meeting-levels.cc L128](../../../solid/query/meeting-levels.cc#L128)
 
 ```cpp
 Evaluate(c, lo);
 ```
 
-<a id="cc47"></a>
+<a id="cc48"></a>
 
 ### `XOS::TS::Solid::Merge`
 
-文件内部 · [meeting-levels.cc L47](../../../solid/query/meeting-levels.cc#L47)
+文件内部 · [meeting-levels.cc L48](../../../solid/query/meeting-levels.cc#L48)
 
 ```cpp
 std::size_t Merge(std::span<double> out, double eps);
@@ -55,17 +54,17 @@ Sorts roots in total order and merges near duplicates in place.
 - **参数**　`eps` Relative coalescing threshold.
 - **返回**　Number of retained roots.
 
-**内核调用**　[meeting-levels.cc L144](../../../solid/query/meeting-levels.cc#L144)
+**内核调用**　[meeting-levels.cc L145](../../../solid/query/meeting-levels.cc#L145)
 
 ```cpp
 Merge(std::span(out).first(n), 1.e-9);
 ```
 
-<a id="cc71"></a>
+<a id="cc72"></a>
 
 ### `XOS::TS::Solid::RealRoots`
 
-文件内部 · [meeting-levels.cc L71](../../../solid/query/meeting-levels.cc#L71)
+文件内部 · [meeting-levels.cc L72](../../../solid/query/meeting-levels.cc#L72)
 
 ```cpp
 std::size_t RealRoots(std::span<const double> c, Roots& out);
@@ -76,17 +75,17 @@ Isolates the real roots of a polynomial of degree at most four.
 - **参数**　`out` Candidate root storage.
 - **返回**　Number of real roots including near-tangent contacts.
 
-**内核调用**　[meeting-levels.cc L222](../../../solid/query/meeting-levels.cc#L222)
+**内核调用**　[meeting-levels.cc L224](../../../solid/query/meeting-levels.cc#L224)
 
 ```cpp
 RealRoots(c, roots);
 ```
 
-<a id="cc154"></a>
+<a id="cc155"></a>
 
 ### `XOS::TS::Solid::Quadratic`
 
-文件内部 · [meeting-levels.cc L154](../../../solid/query/meeting-levels.cc#L154)
+文件内部 · [meeting-levels.cc L155](../../../solid/query/meeting-levels.cc#L155)
 
 ```cpp
 void Quadratic(double a, double b, double c, Values& out);
@@ -98,17 +97,17 @@ Appends roots of a quadratic in the order used by the extrusion query.
 - **参数**　`c` Constant term.
 - **参数**　`out` Accumulated finite offsets.
 
-**内核调用**　[meeting-levels.cc L212](../../../solid/query/meeting-levels.cc#L212)
+**内核调用**　[meeting-levels.cc L214](../../../solid/query/meeting-levels.cc#L214)
 
 ```cpp
 Quadratic(1., h, square - r2, out);
 ```
 
-<a id="cc182"></a>
+<a id="cc183"></a>
 
 ### `XOS::TS::Solid::Levels`
 
-文件内部 · [meeting-levels.cc L182](../../../solid/query/meeting-levels.cc#L182)
+文件内部 · [meeting-levels.cc L183](../../../solid/query/meeting-levels.cc#L183)
 
 ```cpp
 Values Levels(const FaceSurface& s, const PlaneForm& plane, std::span<const Point> points, bool exact);
@@ -121,7 +120,7 @@ Computes normal offsets to the surface before clipping by face trims.
 - **参数**　`exact` Whether a torus requires actual crossings.
 - **返回**　Ordered offsets in model units.
 
-**内核调用**　[meeting-levels.cc L259](../../../solid/query/meeting-levels.cc#L259)
+**内核调用**　[meeting-levels.cc L261](../../../solid/query/meeting-levels.cc#L261)
 
 ```cpp
 Levels(surface, plane, points, true);

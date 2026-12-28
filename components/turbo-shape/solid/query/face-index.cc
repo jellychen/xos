@@ -61,7 +61,7 @@ bool FaceBox::Reached(glm::dvec3 origin, glm::dvec3 direction, double pad, doubl
  * @brief Includes vertex and positive homogeneous control hulls in conservative face boxes.
  * @param body Valid source snapshot.
  */
-FaceIndex::FaceIndex(const Body& body) : body_(body), round_(ReadRoundProfile(body)) {
+FaceIndex::FaceIndex(const Body& body) : body_(body), round_(ReadCompleteRoundProfile(body)) {
     const auto&          shell = body.Shell();
     const auto&          g     = shell.geometry_;
     const auto           count = shell.faces_.size();
@@ -69,6 +69,7 @@ FaceIndex::FaceIndex(const Body& body) : body_(body), round_(ReadRoundProfile(bo
     normals_.resize(count);
     polygon_.resize(count);
     if (g && !round_) {
+        sweep_ = SweepQuery::Read(body);
         projectors_.resize(count);
     }
     for (std::size_t f = 0; f < count; ++f) {

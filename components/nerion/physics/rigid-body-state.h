@@ -1,6 +1,6 @@
 /**
  * @file rigid-body-state.h
- * @brief Internal Bullet ownership shared by the body and its simulation world.
+ * @brief Internal Jolt ownership shared by the body and its simulation world.
  */
 
 #ifndef NXR_PHYSICS_RIGID_BODY_STATE_H
@@ -9,13 +9,15 @@
 #include "rigid-body-options.h"
 #include "../scene/object-3d.h"
 
-#include <btBulletDynamicsCommon.h>
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyInterface.h>
 #include <glm/mat3x3.hpp>
 
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Keep the Bullet shape and motion state alive longer than the native body.
+ * @brief Bridge an independent public handle to a world-owned Jolt body.
  */
 struct RigidBodyState {
     /**
@@ -44,35 +46,32 @@ struct RigidBodyState {
     bool matrix_authored_{};
 
     /**
-     * @brief Whether the native body is attached to an owning world.
+     * @brief Creation data exists only until the prepared body is registered.
      */
-    bool attached_{};
+    std::unique_ptr<JPH::BodyCreationSettings> pending_;
 
     /**
-     * @brief Geometry read by collision queries and contact generation.
+     * @brief Borrow the world's interface while the registered ID is valid.
      */
-    std::unique_ptr<btCollisionShape> shape_;
+    JPH::BodyInterface* bodies_{};
+    JPH::BodyID         id_{};
 
     /**
-     * @brief Pose supplied to Bullet when the body is driven by the scene.
+     * @brief Read-only snapshots retained after removing the solver body.
      */
-    std::unique_ptr<btDefaultMotionState> motion_state_;
-
-    /**
-     * @brief Native solver body borrowing shape and motionState.
-     */
-    std::unique_ptr<btRigidBody> native_;
+    Vec3 position_{};
+    Vec3 velocity_{};
 };
 
 /**
- * @brief Convert an NXR vector to Bullet after checking its coordinates.
+ * @brief Convert an NXR vector to Jolt after checking its coordinates.
  */
-[[nodiscard]] btVector3 ToBullet(Vec3 value);
+[[nodiscard]] JPH::Vec3 ToJolt(Vec3 value);
 
 /**
- * @brief Copy a Bullet vector into an NXR public vector.
+ * @brief Copy a Jolt vector into an NXR public vector.
  */
-[[nodiscard]] Vec3 FromBullet(const btVector3& value) noexcept;
+[[nodiscard]] Vec3 FromJolt(const JPH::Vec3& value) noexcept;
 
 }  // namespace XOS::Nerion::Detail
 #endif

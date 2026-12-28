@@ -1,8 +1,26 @@
 # 曲线测量与 SMLib 逐位核对
 
-**逐位对照通过，独立几何精度检查失败。** 固定 [NVIDIA USD BRep v1.0.1](https://github.com/NVIDIA-Omniverse/usd-brep/tree/3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5/source/SMLib) 为参考。[同一测试入口](../solid-length-compare.cc)分别链接原版和本地实现，生产组件不链接原库。[重放命令](README.md)包含两批随机曲线、边界集和计时。
+**SOLID-009 修复后保留已验证的原版差异。** 固定 [NVIDIA USD BRep v1.0.1](https://github.com/NVIDIA-Omniverse/usd-brep/tree/3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5/source/SMLib) 为参考。[同一测试入口](../solid-length-compare.cc)分别链接原版和本地实现，生产组件不链接原库。[重放命令](README.md)包含两批随机曲线、边界集和计时。
 
-## 已有实现与原版的差别
+## SOLID-009 的积分失败与回归
+
+原版和修复前的内核在三重节点处有相同的漏算。原版将积分器失败的整个区间计为零。正向复现的两个区间为 [1/4, 1/3] 和 [2/3, 5/6]。前者的右端与下一段有不同的单侧速度，后者从接近零的速度开始。[原版与新实现的相同输入](arc-stationary-native.csv)包含两种方向和裁剪范围。
+
+保留原有 Cash–Karp 六次求值顺序、精度、数值重合分支和成功结果。若迭代失败，裁出该叶区间重新积分，使两端导数来自区间内部。仍失败时反向重试，不能收敛则整次测量返回空。这个重试是明确的安全差异。没有改动原库、牛顿定位算法和旧逐位验收阈值。
+
+[独立回归](arc-stationary.cc)检查精确零与近零切线，分别核对十个区间的正向、反向、裁剪后长度，检查分段可加性和 30,000 段弦长下界。[结果](arc-stationary.csv)中原例正反向分别为 17.936651370427334 和 17.936651370471875 mm，直接用三个多项式的导数做复合 Simpson 积分得到 17.936651370438948 mm。串行、默认编译和 Clang 21 ASan 加 UBSan 回归输出一致。leaks 报告零字节泄漏。
+
+[全量复测](arc-recovery.py)直接运行两套二进制，使用独立 Python de Boor 递推建立弦长下界。[全部变化行及原输入](arc-recovery.csv)共 775 条。种子 76121、89761 及边界集分别有 364、399、8 个弧长差异。771 条均满足原值小于下界且新值大于等于下界。下界检查不能证明达到指定相对误差。共有 674 个中点、2 个反求参数发生变化，其中种子 76121 的 4796、5435、8047、8669 只改变中点或反求参数。[独立位置检查](arc-location.py)在每个参数段上分别取 2,048 和 8,192 段弦，按累计距离插值，[误差记录](arc-location.csv)同时列出加密前后的变化。4796、5435 的中点及 8669 的参数更接近加密估计。8047 的中点误差由 2.44×10⁻¹⁰ 增至 4.18×10⁻⁹，仍有退步。89761 的 4375 号参数差小于加密前后的变化，无法分辨优劣。上述估计不构成误差证明。
+
+原严格比对会报告差异，不应把旧的逐位一致结论或计时沿用到当前实现。
+
+```sh
+python3 -B "$SUITE/arc-recovery.py" "$OUT/length-serial" "$OUT/smlib-lengths" changes.csv
+cmp changes.csv "$SUITE/arc-recovery.csv"
+```
+
+## 修复前的历史基线
+
 
 - [ArcLength](../../../components/turbo-shape/solid/curve/arc-length.cc) 原来按节点做 Gauss–Kronrod 积分。现在按 SmCurve::Length 的五段弦长估计、贝塞尔控制多边形弦高和累计转角建立有序区间。一次样条累加端点距离。高次样条走 SmIntegrator::IntegrateIt 实际启用的 Cash–Karp 五阶路径。原版的 Romberg 分支已被预处理排除。精度参数由调用者传入，原 C++ 入口省略时采用 10⁻¹⁰，均分到叶区间。
 - [FindParameterAtArcLength](../../../components/turbo-shape/solid/curve/arc-parameter.cc) 对应 SmCurve 的同名函数。它从任意域内参数出发，合并近重节点，沿指定方向扣除弧长，再按原版做牛顿迭代。旧实现从低端累计并把迭代约束在当前节点区间。原版使用整个参数域、反向步长减半和无符号越界计数。

@@ -40,6 +40,96 @@ __device__ __forceinline__ bool IntersectsBounds(TraceNode node, TraceRay ray, T
     return nearDistance <= farDistance;
 }
 
+/**
+ * @brief Measure one oriented edge independently of the opposite vertex.
+ * @param a First endpoint relative to the ray origin.
+ * @param b Second endpoint in the same frame.
+ * @param direction Ray direction used to project the signed area.
+ * @return Projected area with the opposite sign when the endpoints are swapped.
+ */
+__device__ __forceinline__ float TraceEdgeArea(TraceFloat3 a, TraceFloat3 b, TraceFloat3 direction) {
+    const TraceFloat3 sum{a.x + b.x, a.y + b.y, a.z + b.z};
+    return dot(cross(a - b, sum), direction);
+}
+
+/**
+ * @brief Recheck a rejected edge using the original endpoints of the triangle.
+ * @param ray Query whose plane distance has already passed both limits.
+ * @param primitive Candidate triangle in world space.
+ * @param u Receives the vertex B weight on success.
+ * @param v Receives the vertex C weight on success.
+ * @return True for consistent oriented areas with a finite, nonzero sum.
+ */
+__device__ __forceinline__ bool TraceSharedEdge(
+    TraceRay ray, const TracePrimitive& primitive, float& u, float& v) {
+    const TraceFloat3 origin    = TraceXyz(ray.origin);
+    const TraceFloat3 direction = TraceXyz(ray.direction);
+    const TraceFloat3 a         = TraceXyz(primitive.a) - origin;
+    const TraceFloat3 b         = TraceXyz(primitive.b) - origin;
+    const TraceFloat3 c         = TraceXyz(primitive.c) - origin;
+    const float       areaB     = TraceEdgeArea(c, a, direction);
+    const float       areaC     = TraceEdgeArea(a, b, direction);
+    const float       areaA     = TraceEdgeArea(b, c, direction);
+    const float       total     = areaB + areaC + areaA;
+    if (!(fabsf(total) > 0.f && fabsf(total) <= 3.402823466e+38f)) {
+        return false;
+    }
+
+    /*
+     * One unit of relative roundoff covers either winding. Clip the
+     * second weight to the remaining interval to keep A nonnegative.
+     */
+    const float tolerance = 1.1920928955078125e-7f * fabsf(total);
+    if (min(areaB, min(areaC, areaA)) < -tolerance &&
+        max(areaB, max(areaC, areaA)) > tolerance) {
+        return false;
+    }
+    u = min(1.f, max(0.f, areaB / total));
+    v = min(1.f - u, max(0.f, areaC / total));
+    return true;
+}
+
+/**
+ * @brief Test the same half-open interval and shared edges in both query modes.
+ * @param ray World-space ray including the inclusive near bound.
+ * @param primitive Candidate triangle.
+ * @param id Stable primitive index in the scene.
+ * @param hit Current exclusive upper bound, replaced on a closer intersection.
+ * @return True if this triangle is a blocker.
+ */
+__device__ __forceinline__ bool TraceTriangle(
+    TraceRay ray, const TracePrimitive& primitive, unsigned id, TraceHit& hit) {
+    const TraceFloat3 a  = TraceXyz(primitive.a);
+    const TraceFloat3 ab = TraceXyz(primitive.b) - a;
+    const TraceFloat3 ac = TraceXyz(primitive.c) - a;
+    const TraceFloat3 p  = cross(TraceXyz(ray.direction), ac);
+    const float determinant = dot(ab, p);
+    if (determinant == 0.f) {
+        return false;
+    }
+    const TraceFloat3 delta = TraceXyz(ray.origin) - a;
+    const TraceFloat3 q     = cross(delta, ab);
+    float u = dot(delta, p) / determinant;
+    float v = dot(TraceXyz(ray.direction), q) / determinant;
+    const float t = dot(ac, q) / determinant;
+    if (!(t >= ray.origin.w && t < hit.distance)) {
+        return false;
+    }
+    if (!(u >= 0.f && v >= 0.f && u + v <= 1.f)) {
+        /*
+         * Most rejected candidates are well outside the triangle.
+         * Only a band of 32 float epsilons warrants the edge test.
+         */
+        constexpr float kMargin = 32.f * 1.1920928955078125e-7f;
+        if (!(u >= -kMargin && v >= -kMargin && 1.f - u - v >= -kMargin) ||
+            !TraceSharedEdge(ray, primitive, u, v)) {
+            return false;
+        }
+    }
+    hit = {t, u, v, id};
+    return true;
+}
+
 __device__ __forceinline__ TraceHit QueryClosest(TraceRay ray, unsigned size, const TraceNode* nodes, const TracePrimitive* primitives) {
     TraceHit hit;
     hit.distance = ray.direction.w;
@@ -58,26 +148,7 @@ __device__ __forceinline__ TraceHit QueryClosest(TraceRay ray, unsigned size, co
         if (id == 0xffffffffu) {
             continue;
         }
-        TracePrimitive primitive = primitives[id];
-        TraceFloat3 a = TraceXyz(primitive.a);
-        TraceFloat3 ab = TraceXyz(primitive.b) - a;
-        TraceFloat3 ac = TraceXyz(primitive.c) - a;
-        TraceFloat3 p = cross(TraceXyz(ray.direction), ac);
-        float determinant = dot(ab, p);
-        if (determinant == 0.0) {
-            continue;
-        }
-        TraceFloat3 delta = TraceXyz(ray.origin) - a;
-        TraceFloat3 q = cross(delta, ab);
-        float u = dot(delta, p) / determinant;
-        float v = dot(TraceXyz(ray.direction), q) / determinant;
-        float t = dot(ac, q) / determinant;
-        if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= ray.origin.w && t < hit.distance) {
-            hit.distance = t;
-            hit.u = u;
-            hit.v = v;
-            hit.primitiveIndex = id;
-        }
+        TraceTriangle(ray, primitives[id], id, hit);
     }
     return hit;
 }

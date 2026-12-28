@@ -1,0 +1,94 @@
+{
+  "cases": {
+    "A": 7342,
+    "E": 17435,
+    "M": 67610,
+    "N": 7613,
+    "empty": 7813,
+    "marks": 844744
+  },
+  "checked": [
+    "serial",
+    "tbb",
+    "asan+ubsan"
+  ],
+  "count": 100000,
+  "different": 0,
+  "drawing_workers": {
+    "parallel_matches": 189,
+    "serial_matches": 189
+  },
+  "input_sha256": "c18b7c451c85dca6d5b593298c4f5dee975763fc4e5f6f249d6877e9db6e92ef",
+  "reference_sha256": "cb95964dce3a47f25e63cabba7676f5b1aef460efe2c3cb28fb1c65b0cfd5522",
+  "refusals": {
+    "a nonempty dash sequence must have a positive finite period": 2,
+    "a polygon loop needs at least three edges": 4,
+    "angle must be finite and within +/-1000000 radians": 1,
+    "arc radius": 2,
+    "boundary event budget exhausted": 1,
+    "boundary is not a simple loop": 4982,
+    "candidate line budget exhausted": 3,
+    "circular hatch boundary exceeds coordinate limit": 1,
+    "circular hatch hole must be strictly inside outer circle": 1,
+    "collapsed curve": 3,
+    "dash lengths must be finite and within +/-100000 mm": 1,
+    "dash or gap loses numeric progress on its line": 3260,
+    "dash step budget exhausted": 1,
+    "deltas must be finite and within +/-100000 mm": 1,
+    "geometry work budget exhausted": 3,
+    "hatch boundary must be exactly closed": 4983,
+    "hatch line or cycle index is not safely representable": 1,
+    "hatch phase exceeds exact arithmetic envelope": 23,
+    "holes must not overlap or nest": 1,
+    "input piece budget exhausted": 1,
+    "more than 6 dash entries": 1,
+    "more than 64 line families": 1,
+    "non-finite or excessive coordinate": 4,
+    "nonfinite hatch arithmetic": 1,
+    "not supported yet: eccentric circular hatch hole": 1,
+    "not supported yet: free-form hatch boundary": 2,
+    "not supported yet: multiple circular hatch holes": 1,
+    "not supported yet: noncanonical circular hatch boundary": 7,
+    "origin must be finite and within +/-100000 mm": 1,
+    "output mark budget exhausted": 1,
+    "perpendicular spacing must be nonzero": 1,
+    "region boundaries touch or intersect": 2,
+    "too many region holes": 1,
+    "unresolved clipping arithmetic": 4136
+  },
+  "seed": 317850,
+  "serial_exit_leaked_bytes": 0,
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "timing": {
+    "hatch-compare-serial": {
+      "median_ms": 654.894,
+      "ms": [
+        647.47,
+        681.908,
+        651.652,
+        670.254,
+        654.894
+      ]
+    },
+    "hatch-compare-tbb": {
+      "median_ms": 651.066,
+      "ms": [
+        704.644,
+        674.867,
+        651.066,
+        634.669,
+        636.062
+      ]
+    },
+    "hatch-reference": {
+      "median_ms": 1362.304,
+      "ms": [
+        1329.46,
+        1422.521,
+        1361.121,
+        1374.009,
+        1362.304
+      ]
+    }
+  }
+}

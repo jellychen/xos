@@ -44,7 +44,7 @@ Encodes one or more tagged bodies as a 3MF package with deterministic ordering.
 - **参数**　`output` Receives the entire binary archive only on success.
 - **返回**　False for invalid topology, tags, encoding or size.
 
-**测试调用**　[solid-mesh-io-test.cc L216](../../../../../benchmark/turbo-shape/solid-mesh-io-test.cc#L216)
+**测试调用**　[solid-mesh-io-test.cc L253](../../../../../benchmark/turbo-shape/solid-mesh-io-test.cc#L253)
 
 ```cpp
 SaveTagged3mf(bodies, second);
@@ -65,7 +65,7 @@ Publishes a complete tagged 3MF to a single file.
 - **参数**　`path` Exact destination file.
 - **返回**　False without replacing the destination when validation or writing fails.
 
-**测试调用**　[solid-mesh-io-test.cc L224](../../../../../benchmark/turbo-shape/solid-mesh-io-test.cc#L224)
+**测试调用**　[solid-mesh-io-test.cc L261](../../../../../benchmark/turbo-shape/solid-mesh-io-test.cc#L261)
 
 ```cpp
 SaveTagged3mfFile(bodies, output);

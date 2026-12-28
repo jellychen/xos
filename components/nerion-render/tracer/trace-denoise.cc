@@ -8,6 +8,7 @@
 #ifdef NXR_RENDER_TRACER_HAS_OIDN
 #include <OpenImageDenoise/oidn.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -55,16 +56,36 @@ int FilterAdapter(const TraceDeviceInfo& trace) {
         }
         if (trace.luid_ && device.get<bool>("luidSupported")) {
             const auto [bytes, size] = device.getData("luid");
-            if (bytes && size == trace.luid_->size() &&
-                std::memcmp(bytes, trace.luid_->data(), size) == 0) {
-                return index;
+            if (bytes && size == trace.luid_->size()) {
+                if (std::memcmp(bytes, trace.luid_->data(), size) == 0) {
+                    return index;
+                }
+#if defined(__APPLE__) && OIDN_VERSION >= 20300
+                /*
+                 * MoltenVK and Metal OIDN can serialize the same registry
+                 * identifier in opposite byte orders. Require the entire
+                 * identifier and the integrated Apple adapter name to match.
+                 */
+                const bool vulkan = trace.backend_ == TraceBackend::VULKAN_COMPUTE ||
+                                    trace.backend_ == TraceBackend::VULKAN_RAY_TRACING;
+                if (vulkan && trace.vendor_id_ == 0x106b &&
+                    trace.type_ == TraceDeviceType::INTEGRATED_GPU &&
+                    type == oidn::DeviceType::Metal &&
+                    device.get<std::string>("name") == trace.name_ &&
+                    std::equal(
+                        trace.luid_->rbegin(),
+                        trace.luid_->rend(),
+                        static_cast<const unsigned char*>(bytes))) {
+                    return index;
+                }
+#endif
             }
             continue;
         }
 #if defined(__APPLE__) && OIDN_VERSION >= 20300
         /*
-         * Apple Silicon exposes neither a UUID nor a Windows LUID through OIDN.
-         * Accept only a unique Metal match for the SoC, including MoltenVK.
+         * When the tracing API and OIDN share no identifier, accept
+         * only a unique integrated Metal adapter for the named SoC.
          */
         if (type == oidn::DeviceType::Metal && trace.type_ == TraceDeviceType::INTEGRATED_GPU &&
             device.get<std::string>("name") == trace.name_) {

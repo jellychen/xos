@@ -19,6 +19,7 @@
 namespace XOS::Nerion::Detail {
 
 struct TraceDeviceScene;
+struct TraceSceneUpdate;
 class TraceGpuWork;
 
 /**
@@ -31,7 +32,7 @@ using TraceQueries = std::function<void(std::span<const TraceRay>, std::span<Tra
  * @details Commit the slice only after all its samples have been integrated and read back.
  *          Leave the frame sums untouched on failure so the scheduler can retry the slice.
  */
-using TraceTileRenderer = std::function<void(
+using TraceTileDispatch = std::function<void(
     std::size_t,
     PixelSize,
     unsigned,
@@ -39,6 +40,31 @@ using TraceTileRenderer = std::function<void(
     std::span<Color>,
     TraceGpuWork&,
     TraceStopToken)>;
+
+/**
+ * @brief Own the device worker and optionally refresh its shading state between frames.
+ * @details Both callbacks refer to the same worker. Only a synchronous cache holder may
+ * update it, after every dispatch and readback of the previous frame has completed.
+ */
+struct TraceTileRenderer {
+    /**
+     * @brief Dispatch fresh paths and merge the completed tile into the caller's output.
+     */
+    TraceTileDispatch dispatch_;
+
+    /**
+     * @brief Update shading only. Return false when the device must be recreated.
+     */
+    std::function<bool(const TraceSceneUpdate&)> update_{};
+
+    /**
+     * @brief Check whether the worker initialized successfully.
+     * @return True if a tile submission is available.
+     */
+    explicit operator bool() const noexcept {
+        return bool(dispatch_);
+    }
+};
 
 /**
  * @brief Create a Metal device integrator for scenes supported by its material and light kernels.

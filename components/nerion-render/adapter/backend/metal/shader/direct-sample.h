@@ -12,6 +12,17 @@ namespace XOS::Nerion::Detail {
  * @brief Keep the selected chromaticity and uncolored direct lighting until the last branch.
  */
 inline constexpr auto kMetalDirectSample = R"msl(
+/*
+ * Convert raster coordinates to bottom-up film space. A single Principled
+ * leaf and its equivalent layered graph must use the same first sample.
+ */
+float NxrFilmRank(texture2d<float> lookup, float2 position, float inverseHalfHeight) {
+    uint2 pixel = uint2(position);
+    uint height = uint(round(2.0f / inverseHalfHeight));
+    uint2 tile = uint2(pixel.x, height - 1u - pixel.y) & 63u;
+    return fract(lookup.read(tile).a + 1.0f / 3.0f);
+}
+
 struct NxrDirectSample {
     float3 chroma;
     float3 incident;

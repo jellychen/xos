@@ -154,9 +154,10 @@ bool Accumulate(const Curve& curve, bool forward, Point& normal, Point& sum, uns
 /**
  * @brief Orders endpoint pairs, accumulates oriented plane samples and fits the shared support.
  * @param edges Valid clamped spatial curves in input order.
+ * @param support Optional fixed support for retrimming an existing sheet.
  * @return True when every curve belongs to one unambiguous planar cycle.
  */
-bool PlaneLoops::Order(std::span<const Curve> edges) {
+bool PlaneLoops::Order(std::span<const Curve> edges, const PlanarChart* support) {
     auto& low  = chart_.low_;
     auto& high = chart_.high_;
     low        = Point(1.e9);
@@ -210,7 +211,9 @@ bool PlaneLoops::Order(std::span<const Curve> edges) {
         return false;
     }
 
-    /* Each unseen seed starts in its native direction. */
+    /*
+     * Each unseen seed starts in its native direction.
+     */
     std::vector<unsigned char> seen(edges.size());
     Point                      base{}, normal{};
     unsigned                   count = 0;
@@ -238,39 +241,54 @@ bool PlaneLoops::Order(std::span<const Curve> edges) {
                      ? local
                      : .5 * (glm::dot(normal, local) < 0. ? normal - local : normal + local);
     }
-    if (!count || !Unitize(normal)) {
-        return false;
-    }
-    base /= double(count);
-    /* Each point sequence normalizes the shared plane normal in place. */
-    for (std::size_t i = 0; i < cycles_.size(); ++i) {
-        if (!Unitize(normal)) {
+    if (support) {
+        chart_.frame_     = support->frame_;
+        chart_.scale_     = support->scale_;
+        chart_.minimum_v_ = support->minimum_v_;
+        corners_[0]       = chart_.frame_.origin_;
+    } else {
+        if (!count || !Unitize(normal)) {
             return false;
         }
+        base /= double(count);
+        /*
+         * Each point sequence normalizes the shared plane normal in place.
+         */
+        for (std::size_t i = 0; i < cycles_.size(); ++i) {
+            if (!Unitize(normal)) {
+                return false;
+            }
+        }
+        Point dummy = normal, x{}, y{};
+        if (!OrthogonalFrame(dummy, x, y)) {
+            return false;
+        }
+        if (glm::dot(normal, glm::cross(x, y)) < 0.) {
+            y = -y;
+        }
+        x *= (1.1 * radius);
+        y *= (1.1 * radius);
+        const auto origin = center - glm::dot(center - base, normal) * normal;
+        corners_          = {origin - x - y, origin + x - y, origin - x + y, origin + x + y};
+        auto u = corners_[1] - corners_[0], v = corners_[2] - corners_[0];
+        chart_.scale_ = {glm::length(u), glm::length(v)};
+        if (!Unitize(u) || !Unitize(v) || std::abs(glm::dot(u, v)) > 1.e-10) {
+            return false;
+        }
+        chart_.frame_ = {corners_[0], u, v};
     }
-    Point dummy = normal, x{}, y{};
-    if (!OrthogonalFrame(dummy, x, y)) {
-        return false;
-    }
-    if (glm::dot(normal, glm::cross(x, y)) < 0.) {
-        y = -y;
-    }
-    x *= (1.1 * radius);
-    y *= (1.1 * radius);
-    const auto origin = center - glm::dot(center - base, normal) * normal;
-    corners_          = {origin - x - y, origin + x - y, origin - x + y, origin + x + y};
-    auto u = corners_[1] - corners_[0], v = corners_[2] - corners_[0];
-    chart_.scale_ = {glm::length(u), glm::length(v)};
-    if (!Unitize(u) || !Unitize(v) || std::abs(glm::dot(u, v)) > 1.e-10) {
-        return false;
-    }
-    chart_.frame_ = {corners_[0], u, v};
-    /* The analytic plane regenerates its net by evaluating the unit domain. */
+    const auto& u = chart_.frame_.du_;
+    const auto& v = chart_.frame_.dv_;
+    /*
+     * The analytic plane regenerates its net by evaluating the unit domain.
+     */
     corners_[1] = corners_[0] + u * chart_.scale_.x;
     corners_[2] = corners_[0] + v * chart_.scale_.y;
     corners_[3] = corners_[1] + v * chart_.scale_.y;
 
-    /* Reserve the actual inverse projection error in the rendering budget. */
+    /*
+     * Reserve the actual inverse projection error in the rendering budget.
+     */
     double error = 0.;
     for (const auto& curve : edges) {
         for (const auto p : curve.Controls()) {

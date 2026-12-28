@@ -8,6 +8,7 @@
 #include "file-picker-design.h"
 #include "file-picker-model.h"
 #include "file-picker-row.h"
+#include "window-controls.h"
 #include "view/attr/attributes.h"
 #include "view/attr/theme-session.h"
 #include "builder/layout-builder.h"
@@ -19,7 +20,6 @@
 #include "view/controller/basic/button.h"
 #include "view/controller/basic/check-box.h"
 #include "view/controller/basic/combo-box.h"
-#include "view/controller/basic/image.h"
 #include "view/controller/basic/text-field.h"
 
 #include "common/files/util.h"
@@ -31,6 +31,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <deque>
+#include <limits>
+#include <ranges>
 #include <set>
 #include <utility>
 
@@ -117,11 +121,19 @@ Common::TaskThread* GetFilePickerWorker() {
 }
 
 /** @brief Decode a bounded thumbnail outside the event and painting paths. */
-PickerThumbnail ReadPickerThumbnail(const FS::path& path) {
-    constexpr auto  maxBytes  = 16 * 1024 * 1024;
-    constexpr auto  maxPixels = 24 * 1024 * 1024;
+PickerThumbnail ReadPickerThumbnail(const FS::path& path, bool miniature = false) {
+    const auto maxBytes = miniature ? Detail::FilePickerRow::kThumbnailByteLimit : 16u * 1024 * 1024;
+    const auto maxPixels = (miniature ? 8 : 24) * 1024 * 1024;
     std::error_code error;
-    if (!FS::is_regular_file(path, error)) {
+    if (miniature) {
+        // Browsing must not implicitly follow links or hydrate offline files.
+#if defined(_WIN32)
+        const auto flags = GetFileAttributesW(path.c_str());
+        if (flags == INVALID_FILE_ATTRIBUTES ||
+            (flags & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_REPARSE_POINT))) return {};
+#endif
+        if (!FS::is_regular_file(FS::symlink_status(path, error))) return {};
+    } else if (!FS::is_regular_file(path, error)) {
         return {};
     }
     auto data = Common::ReadFile(path, maxBytes);
@@ -130,8 +142,9 @@ PickerThumbnail ReadPickerThumbnail(const FS::path& path) {
     }
     const auto& bytes = data.GetValue();
     PickerThumbnail result;
-    result.image_ = Detail::DecodeThumbnail(
-        {reinterpret_cast<const char*>(bytes.data()), bytes.size()}, maxPixels, &result.dimensions_);
+    result.image_ = Detail::DecodePreview(
+        {reinterpret_cast<const char*>(bytes.data()), bytes.size()},
+        maxPixels, miniature ? 64 : 576, &result.dimensions_);
     return result;
 }
 
@@ -161,12 +174,16 @@ public:
         FilePickerOptions                          options,
         FilePickerWindow::Completion               completed,
         WindowAppearance                           appearance,
-        std::optional<Common::SequencedTaskRunner> origin = {})
+        std::optional<Common::SequencedTaskRunner> origin = {},
+        BackendKind                                backend = BackendKind::AUTOMATIC)
         : options_(std::move(options)),
           completed_(std::move(completed)),
           places_(options_.places_ ? options_.places_ : std::make_shared<FilePickerPlaces>()),
           origin_(std::move(origin)),
-          chinese_(UsesChinese(options_)) {
+          backend_(backend),
+          chinese_(UsesChinese(options_)),
+          dark_(options_.dark_.value_or(appearance.dark_)) {
+        appearance.dark_ = dark_;
         Theme theme;
         Detail::InstallFilePickerTheme(theme, appearance);
         theme_ = std::make_shared<ThemeSession>(std::move(theme));
@@ -175,6 +192,7 @@ public:
     /** @brief Cancel queued work and stop scanning when a picker is dismissed. */
     ~FilePickerContent() {
         StopRead();
+        miniature_ticket_.Cancel();
         preview_ticket_.Cancel();
     }
 
@@ -192,20 +210,31 @@ public:
             return {};
         }
         root_ = root;
+        ConfigureWindowControls();
         ApplyCaptions();
-        UpdateTitleBar(false);
-        if (UsesAppKitTitleBar()) {
-            Find<Element>("titlebar")->SetAttribute("padding-left", "84");
-        }
-        if (origin_ && !options_.window_.layered_) {
-            // The native compositor owns the outer shape of an opaque window.
+        UpdateTitleBar(false, {});
+        if (backend_ != BackendKind::AUTOMATIC && !options_.window_.layered_) {
+            // Paint through to the outside pixel. Only the native frame clips the corners.
             static_cast<void>(root->SetCornerRadius(0));
         }
         Find<Element>("recent")->SetVisible(false);
-        Find<Element>("thumbnail")->SetVisible(false);
+        Find<Element>("no-recent")->SetVisible(false);
+        Find<Element>("clear-query")->SetVisible(false);
+        caption_art_->SetSymbol(Detail::PickerSymbol::FOLDER);
+        for (const auto& art : {preview_art_, empty_art_, caption_art_}) {
+            art->SetDark(dark_);
+            art->SetAttribute("width", "100%");
+            art->SetAttribute("height", "100%");
+        }
+        const auto captionFrame = Find<ElementGroup>("caption-art");
+        captionFrame->SetVisible(!UsesAppKitTitleBar());
+        captionFrame->AddChild(caption_art_);
+        Find<ElementGroup>("preview-art")->AddChild(preview_art_);
+        Find<ElementGroup>("empty-art")->AddChild(empty_art_);
+        preview_art_->SetSymbol(Detail::PickerSymbol::BROWSE);
         Find<Element>("preview-details")->SetVisible(false);
         SetLocationEditing(false);
-        for (const auto id : {"caption", "preview-name", "status", "selection-summary"}) {
+        for (const auto id : {"caption", "status", "selection-summary"}) {
             Find<Label>(id)->SetTextEllipsis(true);
         }
         Find<CheckBox>("hidden")->SetChecked(options_.show_hidden_);
@@ -217,8 +246,9 @@ public:
         static_cast<void>(Find<TextField>("filename")->SetText(PickerPathText(options_.filename_)));
         auto list = Find<ListView>("entries");
         list->SetFocusable(true);
+        list->SetRowHeight(Detail::kPickerRowHeight);
         Find<Element>("columns")->EditLayout([](YGNodeRef node) {
-            YGNodeStyleSetPadding(node, YGEdgeRight, 18 + ListView::kScrollbarGutterWidth);
+            YGNodeStyleSetPadding(node, YGEdgeRight, 12 + ListView::kScrollbarGutterWidth);
         });
         const auto owner = weak_from_this();
         list->SetAccessibleRows(
@@ -238,7 +268,7 @@ public:
             captions.push_back(option.label_);
         }
         const bool hasFilters = !captions.empty() && !Folders();
-        filter->SetVisible(!Folders());
+        filter->SetVisible(!Folders() && (hasFilters || !options_.extensions_.empty()));
         filter->SetEnabled(hasFilters);
         if (!hasFilters) {
             captions = {
@@ -275,11 +305,16 @@ public:
     }
 
     /** @brief Update both XML bindings and the recycled Skia rows on a system theme change. */
-    void SetAppearance(WindowAppearance appearance) {
-        UpdateTitleBar(appearance.client_title_bar_required_);
+    void SetAppearance(WindowAppearance appearance, bool material, SkRect controls) {
+        dark_ = options_.dark_.value_or(appearance.dark_);
+        appearance.dark_ = dark_;
+        for (const auto& art : {preview_art_, empty_art_, caption_art_}) {
+            art->SetDark(dark_);
+        }
         Theme theme = theme_->GetTheme();
-        Detail::SetFilePickerColors(theme, appearance);
+        Detail::SetDialogColors(theme, appearance, material);
         static_cast<void>(theme_->SetTheme(std::move(theme)));
+        UpdateTitleBar(appearance.client_title_bar_required_, controls);
         ApplyStatusTone();
         if (!focused_field_frame_.empty()) {
             SetFieldFocus(focused_field_frame_, true);
@@ -293,30 +328,56 @@ public:
 
 private:
 
-    /**
-     * @brief Identify a custom title area that shares AppKit's native controls.
-     * @return True for the opt-in AppKit title-bar extension.
-     */
+    /** @brief Use the platform's own caption layout while keeping one shared file browser. */
+    void ConfigureWindowControls() {
+        if (backend_ == BackendKind::WINDOWS) {
+            auto toolbar = Find<ElementGroup>("toolbar");
+            auto close = std::make_shared<CaptionButton>(CaptionButton::Glyph::Close, "close", "Close");
+            close->SetAttribute("id", "close");
+            close->SetAttribute("align-self", "flex-start");
+            toolbar->SetAttribute("padding-right", "0");
+            static_cast<void>(toolbar->RemoveChild(*Find<Button>("close")));
+            static_cast<void>(toolbar->AddChild(close));
+        } else if (backend_ == BackendKind::X11 || backend_ == BackendKind::WAYLAND) {
+            Find<Button>("close")->SetCornerRadius(14);
+        }
+    }
+
+    /** @brief AppKit draws real window controls over the leading inset. */
     bool UsesAppKitTitleBar() const noexcept {
-#if defined(__APPLE__)
-        return origin_.has_value() && options_.window_.extend_content_into_titlebar_ &&
-               !options_.window_.borderless_ && !options_.window_.layered_;
-#else
-        return false;
-#endif
+        const auto& frame = options_.window_;
+        return backend_ == BackendKind::APPKIT && (frame.custom_title_bar_ || frame.extend_content_into_titlebar_) &&
+               !frame.borderless_ && !frame.layered_;
     }
 
     /**
      * @brief Show exactly one title bar after native decoration negotiation.
      * @param clientRequired True when the compositor delegates the title bar.
+     * @param controls Native controls in client coordinates, when available.
      */
-    void UpdateTitleBar(bool clientRequired) {
+    void UpdateTitleBar(bool clientRequired, SkRect controls) {
         const bool nativeControls = UsesAppKitTitleBar();
-        const bool visible = !origin_ || options_.window_.borderless_ ||
+        if (nativeControls) {
+            // The 11 pt sidebar inset leaves a gap after the native traffic lights.
+            const int inset = controls.isEmpty() ? 76 : static_cast<int>(std::ceil(controls.right()));
+            Find<Element>("titlebar")->SetAttribute("padding-left", std::to_string(inset));
+            Find<Element>("caption")->SetAttribute("font-size", "14");
+        }
+        if (backend_ == BackendKind::WINDOWS) {
+            Find<CaptionButton>("close")->Update(dark_, false);
+        } else if (backend_ == BackendKind::X11 || backend_ == BackendKind::WAYLAND) {
+            const auto& theme = theme_->GetTheme();
+            auto close = Find<Button>("close");
+            close->SetAttribute("button-color", theme.Resolve("@color/hover").value_or("transparent"));
+            close->SetAttribute("hover-background", theme.Resolve("@color/pressed").value_or("transparent"));
+        }
+        const bool embedded = backend_ == BackendKind::AUTOMATIC;
+        const bool visible = embedded || options_.window_.borderless_ ||
                              options_.window_.layered_ || nativeControls || clientRequired;
         Find<Element>("titlebar")->SetVisible(visible);
-        Find<Element>("titlebar-divider")->SetVisible(visible);
-        Find<Element>("close")->SetVisible(!origin_ && options_.window_.closable_);
+        Find<Element>("sidebar-scroll")->SetAttribute("padding-top", visible ? "0" : "10");
+        Find<Element>("close")->SetVisible((embedded || clientRequired) && !nativeControls &&
+                                           options_.window_.closable_);
     }
 
     /** @brief Retrieve a named widget in the live browser. */
@@ -374,7 +435,7 @@ private:
         if (glyph == Detail::kPickerIcons.end()) {
             return;
         }
-        const auto color = theme_->GetTheme().Resolve(paint).value_or("#708293");
+        const auto color = theme_->GetTheme().Resolve(paint).value_or("#808080");
         static_cast<void>(button.SetSvgIcon(
             "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>"
             "<path fill='none' stroke='" +
@@ -385,26 +446,27 @@ private:
     /** @brief Set navigation glyphs and preserve the current bookmark action. */
     void SetIcons() {
         for (const auto& [id, path] : Detail::kPickerIcons) {
+            if (id == "toggle-preview" || (id == "close" && backend_ == BackendKind::WINDOWS)) continue;
             if (auto button = Find<Button>(id)) {
                 const bool inactive =
                     !button->IsEnabled() && std::ranges::find(kNavigation, id) != kNavigation.end();
-                SetIcon(*button, id, inactive ? "@color/inactive-glyph" : "@color/muted");
+                SetIcon(*button, id, inactive ? "@color/inactive-glyph" : "@color/glyph");
             }
         }
-        SetIcon(*Find<Button>("cancel"), "close", "@color/ink");
-        UpdateConfirmIcon();
+        UpdatePreviewButton(true);
     }
 
-    /** @brief Match the confirmation glyph and ink to the current action. */
-    void UpdateConfirmIcon() {
-        const auto button = Find<Button>("confirm");
-        SetIcon(
-            *button,
-            replace_    ? "reload"
-            : Save()    ? "save"
-            : Folders() ? "folder"
-                        : "open-file",
-            button->IsEnabled() ? "@color/action-text" : "@color/disabled-ink");
+    /** @brief The split-pane glyph also discloses the current action to assistive technology. */
+    void UpdatePreviewButton(bool refresh = false) {
+        const bool available = model_.Count() != 0;
+        const bool visible = show_preview_ && available;
+        const auto pane = Find<Element>("preview-pane");
+        const auto button = Find<Button>("toggle-preview");
+        if (!refresh && pane->IsVisible() == visible && button->IsEnabled() == available) return;
+        pane->SetVisible(visible);
+        button->SetEnabled(available);
+        SetIcon(*button, "toggle-preview", visible ? "@color/mark" : "@color/glyph");
+        button->SetAttribute("accessibility-label", Text(visible ? "Hide preview" : "Show preview"));
     }
 
     /** @brief Give composite path and search fields one visible outer focus border. */
@@ -445,7 +507,9 @@ private:
     /** @brief Apply all static and accessible captions for the session language. */
     void ApplyCaptions() {
         constexpr auto labels = std::to_array<std::pair<std::string_view, std::string_view>>({
-            { "locations-label",                        "Locations"},
+            { "locations-label",                         "Favorites"},
+            {   "volumes-label",                        "Locations"},
+            {       "no-recent",               "No recent folders"},
             { "bookmarks-label",                        "Bookmarks"},
             {   "recent-toggle",                           "Recent"},
             {      "new-folder",                       "New folder"},
@@ -473,6 +537,7 @@ private:
                 {   "location",        "Folder path"},
                 {  "edit-path",      "Edit location"},
                 {"search-icon", "Search this folder"},
+                {"clear-query", "Clear search"},
                 {      "query", "Search this folder"},
                 {"folder-name",        "Folder name"},
                 {   "filename",          "File name"},
@@ -483,9 +548,9 @@ private:
             Find<Element>(id)->SetAttribute("accessibility-label", Text(text));
         }
         for (const auto& id : {"query", "folder-name", "filename"}) {
-            const auto name = id == std::string_view("query")         ? "Search this folder"
+            const auto name = id == std::string_view("query")         ? "Search"
                               : id == std::string_view("folder-name") ? "Folder name"
-                                                                      : "File name";
+                                                                      : "Enter a file name";
             Find<TextField>(id)->SetAttribute("placeholder", Text(name));
         }
     }
@@ -496,11 +561,13 @@ private:
         const auto location = Find<TextField>("location");
         location->SetVisible(editing);
         Find<Element>("breadcrumbs")->SetVisible(!editing);
+        if (!editing) SetFieldFocus("address", false);
         if (editing) {
             if (const auto root = root_.lock()) {
                 root->Layout(SkSize::Make(root->GetBounds().width(), root->GetBounds().height()));
             }
             static_cast<void>(location->RequestFocus());
+            location->SetSelection(0, std::numeric_limits<std::size_t>::max());
         }
     }
 
@@ -542,11 +609,26 @@ private:
                 SetIcon(*button, "folder");
             }
             if (index == 1) {
+                // Shorten the ancestors first. Keep the current folder readable at minimum width.
+                button->SetAttribute("flex-shrink", "0");
+                button->SetAttribute("max-width", paths.size() == 1 ? "100%" : "50%");
                 button->SetAttribute("font-weight", "600");
+                button->SetFontSize(14);
+            } else {
+                if (index == 2 && paths.size() == 3) {
+                    button->SetAttribute("max-width", "26%");
+                    button->SetAttribute("flex-shrink", "0");
+                }
+                button->SetAttribute("text-color",
+                    theme_->GetTheme().Resolve("@color/muted").value_or("#808080"));
             }
             button->SetOnClick([owner = weak_from_this(), path] {
-                if (const auto state = owner.lock(); state && path != state->model_.Directory()) {
-                    state->Navigate(path);
+                if (const auto state = owner.lock()) {
+                    if (path == state->model_.Directory()) {
+                        state->SetLocationEditing(true);
+                    } else {
+                        state->Navigate(path);
+                    }
                 }
             });
             crumbs->AddChild(button);
@@ -626,6 +708,10 @@ private:
             Status(kPathUnavailable, true);
             return;
         }
+        miniature_ticket_.Cancel();
+        ++snapshot_;
+        miniature_busy_ = false;
+        miniatures_.clear();
         model_ = std::move(model);
         if (history) {
             history_index_ = *history;
@@ -654,7 +740,7 @@ private:
             if (button->IsEnabled() != navigationEnabled[index]) {
                 button->SetEnabled(navigationEnabled[index]);
                 SetIcon(
-                    *button, id, button->IsEnabled() ? "@color/muted" : "@color/inactive-glyph");
+                    *button, id, button->IsEnabled() ? "@color/glyph" : "@color/inactive-glyph");
             }
         }
         Find<Button>("new-folder")->SetEnabled(true);
@@ -663,8 +749,10 @@ private:
 
     /** @brief Rebuild the virtual projection after filtering, sorting or reading a folder. */
     void Project() {
+        const auto query = Find<TextField>("query")->GetText();
+        Find<Element>("clear-query")->SetVisible(!query.empty());
         model_.Project(
-            Find<TextField>("query")->GetText(),
+            query,
             Find<CheckBox>("hidden")->IsChecked(),
             Folders(),
             Filter(),
@@ -680,6 +768,7 @@ private:
                 const auto& entry = model_.At(index);
                 if (!entry.directory_ && entry.filename_ == options_.filename_) {
                     selection_.insert(entry.filename_);
+                    cursor_ = index;
                     break;
                 }
             }
@@ -689,7 +778,6 @@ private:
         initial_name_ = false;
         ClearOverwrite();
         auto list = Find<ListView>("entries");
-        list->ScrollTo(0);
         const auto owner = weak_from_this();
         static_cast<void>(list->SetItems(
             model_.Count(),
@@ -704,29 +792,62 @@ private:
             [owner](Element& view, std::size_t index) {
                 if (const auto state = owner.lock()) {
                     const auto& entry = state->model_.At(index);
-                    static_cast<Detail::FilePickerRow&>(view).Bind(
+                    auto& row = static_cast<Detail::FilePickerRow&>(view);
+                    row.Bind(
                         index,
                         entry,
                         state->selection_.contains(entry.filename_),
                         state->cursor_ == index,
                         state->theme_->GetTheme(),
-                        state->chinese_);
+                        state->chinese_,
+                        state->dark_);
+                    state->BindMiniature(row);
                 }
             }));
-        list->SetVisible(model_.Count() != 0);
+        // The empty-state overlay keeps the list in the focus chain for parent navigation.
+        // Rebind the model before scrolling. A filtered projection may be shorter
+        // than the old viewport, even when it is scrolled all the way to the end.
+        list->ScrollToIndex(cursor_.value_or(0));
+        UpdatePreviewButton();
         auto empty = Find<Label>("empty");
-        empty->SetVisible(model_.Count() == 0);
-        empty->SetText(
-            Text(Find<TextField>("query")->GetText().empty() ? kEmptyDirectory : kNoMatches));
+        Find<Element>("empty-state")->SetVisible(model_.Count() == 0);
+        if (!model_.Count()) {
+            const bool searching = !query.empty();
+            empty_art_->SetSymbol(searching ? Detail::PickerSymbol::SEARCH : Detail::PickerSymbol::FOLDER);
+            empty->SetText(Text(searching ? kNoMatches : kEmptyDirectory));
+        }
         UpdateHeader();
         UpdateSelection();
     }
 
-    /** @brief Set an ascending or descending details sort. */
+    /** Sort in place without clearing the user's selection, preview or save draft. */
     void Sort(PickerSort sort) {
+        const auto* current = cursor_ ? &model_.At(*cursor_) : nullptr;
+        const auto* anchor = anchor_ ? &model_.At(*anchor_) : nullptr;
         reverse_ = sort_ == sort && !reverse_;
-        sort_    = sort;
-        Project();
+        sort_ = sort;
+        model_.Sort(sort_, reverse_);
+        cursor_.reset();
+        anchor_.reset();
+        for (std::size_t i = 0; i < model_.Count() && (current || anchor); ++i) {
+            const auto* entry = &model_.At(i);
+            if (entry == current) {
+                cursor_ = i;
+                current = nullptr;
+            }
+            if (entry == anchor) {
+                anchor_ = i;
+                anchor = nullptr;
+            }
+        }
+        last_clicked_.clear();
+        ClearOverwrite();
+        const auto list = Find<ListView>("entries");
+        if (cursor_) Reveal(*list, *cursor_);
+        else list->ScrollTo(0);
+        RefreshRows();
+        UpdateHeader();
+        UpdateSelection();
     }
 
     /** @brief Identify the active column and sort direction in the header. */
@@ -785,7 +906,58 @@ private:
         const bool enabled = !reading_ && !model_.Directory().empty() && hasTarget;
         if (confirm->IsEnabled() != enabled) {
             confirm->SetEnabled(enabled);
-            UpdateConfirmIcon();
+        }
+    }
+
+    /** @brief Cache at most 64 small rasters per snapshot, including failed lookups. */
+    void RememberMiniature(FS::path name, sk_sp<SkImage> image) {
+        if (miniatures_.size() == 64) miniatures_.pop_back();
+        miniatures_.emplace_front(std::move(name), std::move(image));
+    }
+
+    /** @brief One outstanding read. On completion consult the current rows, never a stale queue. */
+    void BindMiniature(Detail::FilePickerRow& row) {
+        const auto index = row.PendingThumbnail();
+        if (!index || *index >= model_.Count() || finished_) return;
+        const auto& name = model_.At(*index).filename_;
+        for (const auto& [cached, image] : miniatures_) {
+            if (cached == name) {
+                row.SetThumbnail(image);
+                return;
+            }
+        }
+        if (miniature_busy_) return;
+        const auto path = model_.Directory() / name;
+        if (!origin_) {
+            // Detached, synchronous content has no UI task runner to receive a reply.
+            auto thumb = ReadPickerThumbnail(path, true);
+            RememberMiniature(name, thumb.image_);
+            row.SetThumbnail(std::move(thumb.image_));
+            return;
+        }
+        auto* worker = GetFilePickerWorker();
+        if (!worker) return;
+        auto job = Common::PostTaskAndReplyWithResult<PickerThumbnail, PickerThumbnail>(
+            worker->GetTaskRunner(),
+            *origin_,
+            Common::OnceCallback<PickerThumbnail()>([path] { return ReadPickerThumbnail(path, true); }),
+            Common::OnceCallback<void(PickerThumbnail)>(
+                [owner = weak_from_this(), name, snapshot = snapshot_](PickerThumbnail thumb) {
+                    auto state = owner.lock();
+                    if (!state || state->finished_ || state->snapshot_ != snapshot) return;
+                    state->miniature_busy_ = false;
+                    state->RememberMiniature(name, std::move(thumb.image_));
+                    if (const auto list = state->Find<ListView>("entries")) {
+                        for (const auto& item : list->GetChildren()) {
+                            if (auto* visible = dynamic_cast<Detail::FilePickerRow*>(item.get())) {
+                                state->BindMiniature(*visible);
+                            }
+                        }
+                    }
+                }));
+        if (job) {
+            miniature_busy_ = true;
+            miniature_ticket_ = std::move(job.GetValue());
         }
     }
 
@@ -795,9 +967,8 @@ private:
             return;
         }
         const auto size  = thumbnail.dimensions_;
-        const auto image = Find<ImageView>("thumbnail");
-        image->SetImage(std::move(thumbnail.image_));
-        image->SetVisible(true);
+        // Preserve the inspector's geometry when the asynchronous image arrives.
+        preview_art_->SetPhoto(std::move(thumbnail.image_));
         Find<Label>("dimensions-value")
             ->SetText(std::to_string(size.width()) + " × " + std::to_string(size.height()));
         Find<Element>("preview-dimensions")->SetVisible(true);
@@ -806,16 +977,20 @@ private:
     /** @brief Resolve metadata immediately and decode an image after selection. */
     void UpdatePreview() {
         const auto path =
-            selection_.size() == 1 ? model_.Directory() / *selection_.begin() : FS::path{};
-        if (path == preview_path_) {
-            return;
+            selection_.size() == 1 && Find<Element>("preview-pane")->IsVisible()
+                ? model_.Directory() / *selection_.begin() : FS::path{};
+        if (path.empty()) {
+            const bool multiple = selection_.size() > 1;
+            preview_art_->SetSymbol(multiple ? Detail::PickerSymbol::MULTIPLE
+                                             : Detail::PickerSymbol::BROWSE);
+            const auto message = Find<Label>("preview-empty");
+            message->SetText(multiple ? Find<Label>("selection-summary")->GetText()
+                                      : Text("Select a file to see its details"));
         }
+        if (path == preview_path_) return;
         preview_path_         = path;
         const auto generation = ++preview_generation_;
         preview_ticket_.Cancel();
-        const auto image = Find<ImageView>("thumbnail");
-        image->SetImage({});
-        image->SetVisible(false);
         Find<Element>("preview-details")->SetVisible(!path.empty());
         Find<Element>("preview-empty")->SetVisible(path.empty());
         Find<Element>("preview-dimensions")->SetVisible(false);
@@ -829,11 +1004,13 @@ private:
         if (!entry) {
             return;
         }
-        const auto kind = Detail::PickerImageKind(path);
+        const auto symbol = Detail::PickerEntrySymbol(*entry);
+        preview_art_->SetSymbol(symbol);
+        const auto kind = entry->directory_ ? std::string_view{} : Detail::PickerImageKind(path);
         Find<Label>("preview-name")->SetText(entry->name_);
         Find<Label>("preview-kind")
             ->SetText(
-                kind.empty() ? std::string(Text(entry->directory_ ? "Folder" : "File"))
+                kind.empty() ? std::string(Text(Detail::PickerSymbolName(symbol)))
                              : std::string(kind) + std::string(Text(" image")));
         Find<Element>("preview-size")->SetVisible(entry->bytes_.has_value());
         Find<Label>("size-value")->SetText(Detail::SizeText(entry->bytes_));
@@ -952,10 +1129,21 @@ private:
         }
     }
 
+    void ClearQuery() {
+        const auto field = Find<TextField>("query");
+        static_cast<void>(field->SetText({}));
+        Project();
+        static_cast<void>(field->RequestFocus());
+    }
+
     /** @brief Keep keyboard actions local to the list, with Escape available from any control. */
     void Keyboard(ViewEvent& event) {
         const auto* command = std::get_if<TextCommand>(&event.GetValue());
         if (!command) {
+            return;
+        }
+        const bool search = event.GetTarget().GetId() == "query";
+        if (auto* input = dynamic_cast<TextField*>(&event.GetTarget()); input && input->HasMarkedText()) {
             return;
         }
         if (*command == TextCommand::ESCAPE) {
@@ -967,6 +1155,9 @@ private:
             } else if (location_editing_) {
                 RestoreLocation();
                 static_cast<void>(Find<Button>("edit-path")->RequestFocus());
+            } else if ((search || event.GetTarget().GetId() == "entries") &&
+                       !Find<TextField>("query")->GetText().empty()) {
+                ClearQuery();
             } else if (replace_) {
                 ClearOverwrite();
                 UpdateSelection();
@@ -975,21 +1166,43 @@ private:
             }
             return;
         }
+        if (reading_) return;
         auto list = Find<ListView>("entries");
-        if (reading_ || &event.GetTarget() != list.get() || model_.Count() == 0) {
+        if (&event.GetTarget() == list.get() && *command == TextCommand::LEFT) {
+            event.PreventDefault();
+            GoParent();
             return;
         }
+        if (model_.Count() == 0) return;
+        if (search && *command == TextCommand::DOWN) {
+            event.PreventDefault();
+            if (list->RequestFocus()) {
+                list->ScrollTo(0);
+                Select(0, SelectionAction::MOVE);
+            }
+            return;
+        }
+        if (&event.GetTarget() != list.get()) return;
         auto index = cursor_.value_or(0);
         switch (*command) {
-        case TextCommand::UP: index -= index != 0; break;
+        case TextCommand::UP:
+            if (!index && !Find<TextField>("query")->GetText().empty()) {
+                event.PreventDefault();
+                static_cast<void>(Find<TextField>("query")->RequestFocus());
+                return;
+            }
+            index -= index != 0;
+            break;
         case TextCommand::DOWN:
             index = cursor_ ? std::min(index + 1, model_.Count() - 1) : 0;
             break;
         case TextCommand::HOME: index = 0; break;
         case TextCommand::END:  index = model_.Count() - 1; break;
-        case TextCommand::LEFT:
-            event.PreventDefault();
-            GoParent();
+        case TextCommand::RIGHT:
+            if (cursor_ && model_.At(index).directory_) {
+                event.PreventDefault();
+                Activate(index);
+            }
             return;
         case TextCommand::ACTIVATE:
             event.PreventDefault();
@@ -1011,12 +1224,17 @@ private:
         }
         event.PreventDefault();
         Select(index, SelectionAction::MOVE);
-        const auto top    = static_cast<double>(index) * Detail::kPickerRowHeight;
-        const auto offset = list->GetScrollOffset();
+        Reveal(*list, index);
+    }
+
+    /** Scroll only as far as necessary to see the active row. */
+    static void Reveal(ListView& list, std::size_t index) {
+        const auto top = static_cast<double>(index) * Detail::kPickerRowHeight;
+        const auto offset = list.GetScrollOffset();
         if (top < offset) {
-            list->ScrollTo(top);
-        } else if (top + Detail::kPickerRowHeight > offset + list->GetBounds().height()) {
-            list->ScrollTo(top + Detail::kPickerRowHeight - list->GetBounds().height());
+            list.ScrollTo(top);
+        } else if (top + Detail::kPickerRowHeight > offset + list.GetBounds().height()) {
+            list.ScrollTo(top + Detail::kPickerRowHeight - list.GetBounds().height());
         }
     }
 
@@ -1155,7 +1373,6 @@ private:
             if (replace_ != path) {
                 replace_ = path;
                 Find<Button>("confirm")->SetText(Text(kReplace));
-                UpdateConfirmIcon();
                 Status(kConfirmReplace, true);
                 return;
             }
@@ -1172,7 +1389,6 @@ private:
         if (replace_) {
             replace_.reset();
             Find<Button>("confirm")->SetText(Text(PrimaryText()));
-            UpdateConfirmIcon();
         }
     }
 
@@ -1180,6 +1396,8 @@ private:
     void Status(std::string_view text, bool needsAttention = false) {
         status_needs_attention_ = needsAttention;
         Find<Label>("status")->SetText(Text(text));
+        // Keep recoverable errors readable even at the minimum dialog width.
+        Find<Element>("hidden")->SetVisible(!needsAttention);
         ApplyStatusTone();
     }
 
@@ -1238,6 +1456,7 @@ private:
 
     /** @brief Populate common places from available system folders and visible volume roots. */
     void RebuildLocations() {
+        shortcuts_.clear();
         ClearChildren(*Find<ElementGroup>("locations"));
         ClearChildren(*Find<ElementGroup>("volumes"));
         constexpr auto icons = std::to_array<std::pair<std::string_view, std::string_view>>({
@@ -1272,9 +1491,7 @@ private:
 #endif
 #endif
         const auto count = Find<ElementGroup>("volumes")->GetChildren().size();
-        const auto panel = Find<Element>("volume-scroll");
-        panel->SetVisible(count > 0);
-        panel->SetAttribute("height", std::to_string(std::min<std::size_t>(3, count) * 34));
+        Find<Element>("volumes-section")->SetVisible(count > 0);
     }
 
     /** @brief Add a directory shortcut without probing filesystems from the UI thread. */
@@ -1282,8 +1499,7 @@ private:
         std::string_view group,
         const FS::path&  path,
         std::string_view label,
-        std::string_view icon   = "folder",
-        bool             active = false) {
+        std::string_view icon = "folder") {
         if (path.empty()) {
             return;
         }
@@ -1291,18 +1507,11 @@ private:
         if (!button) {
             return;
         }
-        SetIcon(*button, icon);
+        SetIcon(*button, icon, "@color/glyph");
         button->SetText(label);
         button->SetTextEllipsis(true);
         button->SetAttribute("accessibility-label", PickerPathText(path));
-        if (active) {
-            const auto& theme = theme_->GetTheme();
-            button->SetAttribute(
-                "button-color", theme.Resolve("@color/highlight").value_or("#dce8f8"));
-            button->SetAttribute(
-                "text-color", theme.Resolve("@color/picked-ink").value_or("#203653"));
-            button->SetAttribute("font-weight", "600");
-        }
+        shortcuts_.push_back({button, path, icon, group});
         button->SetOnClick([owner = weak_from_this(), path] {
             if (const auto state = owner.lock()) {
                 state->Navigate(path);
@@ -1311,29 +1520,75 @@ private:
         Find<ElementGroup>(group)->AddChild(button);
     }
 
-    /** @brief Rebuild caller-owned bookmarks and recent destinations. */
+    /** @brief Highlight only the closest visible ancestor, even with nested bookmarks. */
+    void UpdateShortcutSelection() {
+        const auto& directory = model_.Directory();
+        const bool  recent    = Find<Element>("recent")->IsVisible();
+        Shortcut*   selected  = nullptr;
+        for (auto& item : shortcuts_) {
+            if (item.group_ == "recent" && !recent) {
+                continue;
+            }
+            if (selected && item.path_.native().size() <= selected->path_.native().size() &&
+                !(selected->group_ == "recent" && item.path_ == selected->path_)) {
+                continue;
+            }
+            if (std::ranges::mismatch(item.path_, directory).in1 == item.path_.end()) {
+                selected = &item;
+            }
+        }
+        const auto& theme = theme_->GetTheme();
+        for (auto& item : shortcuts_) {
+            const bool active = selected == &item;
+            if (active == item.active_) {
+                continue;
+            }
+            item.active_ = active;
+            if (const auto button = item.button_.lock()) {
+                SetIcon(*button, item.icon_, active ? "@color/mark" : "@color/glyph");
+                button->SetAttribute("button-color", active
+                    ? theme.Resolve("@color/place").value_or("#252525") : "transparent");
+                button->SetAttribute("text-color",
+                    theme.Resolve(active ? "@color/mark" : "@color/ink").value_or("#808080"));
+                button->SetAttribute("font-weight", active ? "600" : "400");
+            }
+        }
+    }
+
+    /** @brief Keep the existing shortcut buttons when navigation only changes the selection. */
     void RebuildPlaces() {
         const auto show = [&](std::string_view id, const auto& paths) {
+            const auto matches = [id](const Shortcut& item) { return item.group_ == id; };
+            auto items = shortcuts_ | std::views::filter(matches);
+            if (std::ranges::equal(items, paths, {}, &Shortcut::path_)) {
+                return;
+            }
+            std::erase_if(shortcuts_, matches);
             ClearChildren(*Find<ElementGroup>(id));
             for (const auto& path : paths) {
-                const auto& directory = model_.Directory();
-                const bool  active    = !path.empty() && !directory.empty() &&
-                                    std::ranges::mismatch(path, directory).in1 == path.end();
-                AddPlace(
-                    id,
-                    path,
-                    PickerPathText(path.has_filename() ? path.filename() : path),
-                    "folder",
-                    active);
+                AddPlace(id, path, PickerPathText(path.has_filename() ? path.filename() : path));
             }
         };
         show("bookmarks", places_->bookmarks_);
         show("recent", places_->recent_);
+        UpdateShortcutSelection();
+        Find<Element>("no-recent")->SetVisible(
+            places_->recent_.empty() && Find<Element>("recent")->IsVisible());
+        const bool empty = places_->bookmarks_.empty();
+        Find<Element>("bookmarks-label")->SetVisible(!empty);
         auto bookmark = Find<Button>("bookmark");
         bookmark->SetEnabled(!model_.Directory().empty());
+        bookmark->SetAttribute("width", empty ? "100%" : "26");
+        bookmark->SetAttribute("height", empty ? "30" : "26");
+        bookmark->SetAttribute("padding-horizontal", empty ? "10" : "0");
+        bookmark->SetAttribute("icon-gap", "8");
+        bookmark->SetAttribute("font-size", "12");
+        bookmark->SetAttribute("text-align", empty ? "left" : "center");
+        bookmark->SetText(empty ? Text("Pin this folder") : "");
         const bool exists =
             std::ranges::find(places_->bookmarks_, model_.Directory()) != places_->bookmarks_.end();
-        SetIcon(*bookmark, exists ? "minus" : "plus");
+        SetIcon(*bookmark, empty ? "star" : exists ? "minus" : "plus",
+                empty ? "@color/mark" : "@color/muted");
         bookmark->SetAttribute(
             "accessibility-label", Text(exists ? "Remove bookmark" : "Bookmark this folder"));
     }
@@ -1356,6 +1611,7 @@ private:
         }
         finished_ = true;
         StopRead();
+        miniature_ticket_.Cancel();
         preview_ticket_.Cancel();
         if (result && !result->empty()) {
             const auto directory = Folders() ? result->front() : result->front().parent_path();
@@ -1376,6 +1632,10 @@ private:
             return;
         }
         if (event.GetType() == kKeys) {
+            // An IME confirmation belongs to the editor, never to a file or folder action.
+            if (auto* input = dynamic_cast<TextField*>(&event.GetTarget()); input && input->HasMarkedText()) {
+                return;
+            }
             const auto command = std::get_if<TextCommand>(&event.GetValue());
             if (!command || *command != TextCommand::ENTER) {
                 return;
@@ -1388,9 +1648,17 @@ private:
             SetLocationEditing(!location_editing_);
         } else if (action == "focus-query") {
             static_cast<void>(Find<TextField>("query")->RequestFocus());
+        } else if (action == "clear-query") {
+            ClearQuery();
+        } else if (action == "toggle-preview") {
+            show_preview_ = !show_preview_;
+            UpdatePreviewButton();
+            UpdatePreview();
         } else if (action == "recent-toggle") {
             auto recent = Find<Element>("recent");
             recent->SetVisible(!recent->IsVisible());
+            UpdateShortcutSelection();
+            Find<Element>("no-recent")->SetVisible(recent->IsVisible() && places_->recent_.empty());
         } else if (action == "back" && history_index_ > 0) {
             static_cast<void>(Navigate(history_[history_index_ - 1], history_index_ - 1));
         } else if (action == "forward" && history_index_ + 1 < history_.size()) {
@@ -1433,8 +1701,19 @@ private:
     FilePickerWindow::Completion completed_;
     /** @brief Bookmarks and recent destinations. */
     std::shared_ptr<FilePickerPlaces> places_;
+    /** @brief Sidebar buttons use static icon and group identifiers from the picker layout. */
+    struct Shortcut {
+        std::weak_ptr<Button> button_;
+        FS::path              path_;
+        std::string_view      icon_;
+        std::string_view      group_;
+        bool                  active_ = false;
+    };
+    std::vector<Shortcut> shortcuts_;
     /** @brief Native UI sequence receiving filesystem snapshots. */
     std::optional<Common::SequencedTaskRunner> origin_;
+    /** @brief Platform responsible for caption input, or automatic for embedded previews. */
+    BackendKind backend_;
     /** @brief Cancellation signal shared across the scan and its UI reply. */
     std::stop_source read_stop_;
     /** @brief Ticket for discarding a read before the worker claims it. */
@@ -1443,14 +1722,25 @@ private:
     bool reading_ = false;
     /** @brief True when displaying Simplified Chinese captions. */
     bool chinese_ = false;
+    bool dark_ = false;
     /** @brief Whether the editable path field is displayed instead of breadcrumbs. */
     bool location_editing_ = false;
     /** @brief Frame whose embedded text field owns keyboard focus. */
     std::string_view focused_field_frame_;
     /** @brief True when the status line shows a recovery or confirmation message. */
     bool status_needs_attention_ = false;
+    /** Preserve the requested inspector state while a filter temporarily hides all rows. */
+    bool show_preview_ = true;
+    std::shared_ptr<Detail::PickerArt> caption_art_ = std::make_shared<Detail::PickerArt>();
+    std::shared_ptr<Detail::PickerArt> preview_art_ = std::make_shared<Detail::PickerArt>();
+    std::shared_ptr<Detail::PickerArt> empty_art_ = std::make_shared<Detail::PickerArt>();
     /** @brief Last file whose preview was requested. */
     FS::path preview_path_;
+    /** @brief Only the UI sequence touches the current folder's thumbnail cache. */
+    std::deque<std::pair<FS::path, sk_sp<SkImage>>> miniatures_;
+    Common::TaskTicket miniature_ticket_;
+    std::uint64_t snapshot_ = 0;
+    bool miniature_busy_ = false;
     /** @brief Allows a replaced preview request to be discarded before decoding. */
     Common::TaskTicket preview_ticket_;
     /** @brief Version of the currently selected thumbnail, including repeated selections. */
@@ -1503,7 +1793,17 @@ std::shared_ptr<ElementGroup> FilePickerWindow::CreateContent(
 /** @brief Use the shared dialog lifecycle to restore owner input before forwarding the result. */
 std::shared_ptr<Window>
 FilePickerWindow::Open(Application& app, FilePickerOptions options, Completion completed) {
-    auto windowOptions = options.window_;
+    // Explicit frameless, layered and utility windows keep their own decoration policy.
+    auto& frame = options.window_;
+    if (frame.borderless_ || frame.layered_ || frame.tool_window_ || frame.hide_titlebar_buttons_) {
+        frame.custom_title_bar_ = false;
+    }
+    if (options.dark_.has_value()) {
+        frame.frame_dark_ = options.dark_;
+    } else {
+        options.dark_ = frame.frame_dark_;
+    }
+    auto windowOptions = frame;
     if (!windowOptions.owner_ || windowOptions.owner_->IsClosed()) {
         return {};
     }
@@ -1523,7 +1823,8 @@ FilePickerWindow::Open(Application& app, FilePickerOptions options, Completion c
             }
         },
         windowOptions.owner_->GetAppearance(),
-        app.GetTaskRunner());
+        app.GetTaskRunner(),
+        app.GetBackend());
     const auto content = state->Build();
     if (!content) {
         return {};
@@ -1536,9 +1837,13 @@ FilePickerWindow::Open(Application& app, FilePickerOptions options, Completion c
         });
     if (window) {
         *native = window;
-        window->SetAppearanceCallback([owner = std::weak_ptr(state)](WindowAppearance appearance) {
-            if (const auto model = owner.lock()) {
-                model->SetAppearance(appearance);
+        window->SetAppearanceCallback([owner = std::weak_ptr(state), native](WindowAppearance appearance) {
+            const auto host = native->lock();
+            if (const auto model = owner.lock(); model && host) {
+                model->SetAppearance(
+                    appearance,
+                    host->GetBackdropState().effective_ != WindowBackdrop::NONE,
+                    host->GetTitleBarButtonsBounds());
             }
         });
         const auto metrics = window->GetMetrics();

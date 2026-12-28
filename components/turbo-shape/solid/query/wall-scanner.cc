@@ -201,7 +201,8 @@ private:
                 if (!index_.round_) {
                     return false;
                 }
-                const auto&  a      = f >= 4 ? *index_.round_->inner_ : *index_.round_->outer_;
+                const bool   bore   = index_.RoundSlot(f) >= 4;
+                const auto&  a      = bore ? *index_.round_->inner_ : *index_.round_->outer_;
                 const auto   v      = hit.point_ - a.origin_;
                 const auto   radial = v - glm::dot(v, a.z_) * a.z_;
                 const double r      = glm::length(radial),
@@ -209,7 +210,7 @@ private:
                 if (!(r > 0.)) {
                     return false;
                 }
-                const double sign = (f >= 4 ? -1. : 1.) / std::hypot(1., slope);
+                const double sign = (bore ? -1. : 1.) / std::hypot(1., slope);
                 n                 = sign * (radial / r - slope * a.z_);
                 curvature         = sign / r;
             }
@@ -320,12 +321,13 @@ private:
                 box.high_    = glm::max(box.high_, p);
             }
             if (index_.round_) {
-                const auto& a = face >= 4 ? *index_.round_->inner_ : *index_.round_->outer_;
-                const auto  y = glm::cross(a.z_, a.x_);
+                const auto  slot = index_.RoundSlot(face);
+                const auto& a    = slot >= 4 ? *index_.round_->inner_ : *index_.round_->outer_;
+                const auto  y    = glm::cross(a.z_, a.x_);
                 for (int i = 0; i < 3; ++i) {
                     const double extent = std::hypot(a.x_[i], y[i]);
                     for (int end = 0; end <= 1; ++end) {
-                        if (face < 2 && face != std::size_t(end)) {
+                        if (slot < 2 && slot != std::size_t(end)) {
                             continue;
                         }
                         const double c = a.origin_[i] + end * a.height_ * a.z_[i];
@@ -668,11 +670,15 @@ private:
 }
 
 /**
- * @brief Reads the default tolerance of a native probe.
+ * @brief Reads the active tolerance of a native probe.
  * @return Zone tolerance or zero for an invalid probe.
  */
 double BodyQuery::ZoneTolerance() const noexcept {
-    return index_ ? Solid::ZoneTolerance() : 0.;
+    if (!index_) {
+        return 0.;
+    }
+    const double zone = index_->body_.placement_zone_;
+    return zone > 0. ? zone : Solid::ZoneTolerance();
 }
 
 /**

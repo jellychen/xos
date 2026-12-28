@@ -8,6 +8,7 @@
 
 #include "ball-form.h"
 #include "incidence.h"
+#include "periodic-turn.h"
 #include "wall-trim.h"
 #include "solid/nurbs/basis-rows.h"
 #include "solid/surface/projector.h"
@@ -93,8 +94,7 @@ BodyStatus Attach(
         geometry.reversed_.push_back(input.reversed_);
     } else {
         const auto* net = std::get_if<Tensor>(form);
-        if (!net || !Clamped(*net) || !input.holes_.empty() ||
-            (input.outer_.size() != 4 && input.outer_.size() != 3)) {
+        if (!net || !Clamped(*net) || !input.holes_.empty() || input.outer_.size() < 3) {
             return BodyStatus::INVALID_PROFILE;
         }
         geometry.surfaces_.push_back(input.surface_);
@@ -290,13 +290,13 @@ void FitPole(
 }
 
 /**
- * @brief Associates each oriented use with one distinct side of the tensor domain.
+ * @brief Associates each oriented use with one interval on a side of the tensor domain.
  * @param shell Closed oriented incidence.
  * @param g Candidate trim tables.
  * @param face Face index.
  * @param net Exact support control net.
  * @param resolution Geometric rounding threshold for collapsed sides.
- * @return True when each noncollapsed side occurs once in the required orientation.
+ * @return True when each noncollapsed side is covered once in the required orientation.
  */
 bool BindPatch(
     Boundary&     shell,
@@ -317,6 +317,9 @@ bool BindPatch(
             sides[s].reset();
             ++missing;
         }
+    }
+    if (loop.size_ + missing > 4 && missing <= 1) {
+        return Detail::BindPartition(shell, g, face, sides, resolution);
     }
     if (loop.size_ + missing != 4) {
         return false;
@@ -566,13 +569,38 @@ Body Detail::ReplayPatches(
 /**
  * @brief Checks a mutable copy's derived tables against a fresh body reconstruction.
  * @param shell Complete boundary whose topology and table sizes have been checked.
+ * @param result Optional destination for the verified reconstruction.
  * @return True when stored corner coordinates and monotone maps are reproducible.
  */
-bool Detail::RecheckPatches(const Boundary& shell) {
-    if (shell.geometry_ && shell.geometry_->ball_) {
-        return shell.geometry_->ball_->Closed(shell);
+bool Detail::RecheckPatches(const Boundary& shell, Body* result) {
+    if (shell.geometry_ && shell.geometry_->turn_) {
+        if (!shell.geometry_->turn_->Matches(shell)) {
+            return false;
+        }
+        if (result) {
+            auto candidate = shell.geometry_->turn_->Rebuild();
+            if (!candidate) {
+                return false;
+            }
+            *result = std::move(candidate);
+        }
+        return true;
     }
-    const auto rebuilt = Rebuild(shell, shell.faces_.size(), {});
+    if (shell.geometry_ && shell.geometry_->ball_) {
+        const auto& ball = *shell.geometry_->ball_;
+        if (!ball.Closed(shell)) {
+            return false;
+        }
+        if (result) {
+            auto candidate = Ball(ball.center_, ball.radius_, ball.place_);
+            if (!candidate) {
+                return false;
+            }
+            *result = std::move(candidate);
+        }
+        return true;
+    }
+    auto rebuilt = Rebuild(shell, shell.faces_.size(), {});
     if (!rebuilt) {
         return false;
     }
@@ -608,6 +636,9 @@ bool Detail::RecheckPatches(const Boundary& shell) {
             return false;
         }
     }
+    if (result) {
+        *result = std::move(rebuilt);
+    }
     return true;
 }
 
@@ -620,7 +651,7 @@ bool Detail::RecheckPatches(const Boundary& shell) {
 Body Body::WithSurface(std::size_t face, const Surface& surface) const {
     const auto& shell    = Shell();
     const auto& geometry = shell.geometry_;
-    if (!geometry || geometry->ball_ || face >= shell.faces_.size() ||
+    if (!geometry || geometry->ball_ || geometry->turn_ || face >= shell.faces_.size() ||
         !std::get_if<Tensor>(surface.Form()) ||
         !std::get_if<Tensor>(geometry->surfaces_[face].Form())) {
         return Body(BodyStatus::INVALID_PROFILE);

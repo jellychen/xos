@@ -46,7 +46,7 @@ Integrates speed on the SmCurve cache leaves of a continuous positive-weight spl
 - **参数**　`accuracy` Positive relative integration budget divided among leaves.
 - **返回**　Length or no value for invalid input. An ODE failure contributes zero as in SMLib.
 
-**测试调用**　[solid-patch-test.cc L2752](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2752)
+**测试调用**　[solid-patch-test.cc L2772](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2772)
 
 ```cpp
 ArcLength(*tilted);
@@ -71,7 +71,7 @@ The original Newton iteration may return an endpoint for an interior distance. C
 - **参数**　`distance` Signed displacement in model units.
 - **返回**　End parameter and past-end flag, or no value on invalid input or stalled iteration.
 
-**测试调用**　[solid-patch-test.cc L2771](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2771)
+**测试调用**　[solid-patch-test.cc L2791](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2791)
 
 ```cpp
 FindParameterAtArcLength(weighted, 1., -5.);
@@ -97,7 +97,7 @@ Locates a point by physical distance and clamps overshoot to the far end.
 - **参数**　`range` Optional ordered limits within the native domain.
 - **返回**　Native sample or no value on invalid input or failed inversion.
 
-**测试调用**　[solid-patch-test.cc L2760](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2760)
+**测试调用**　[solid-patch-test.cc L2780](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2780)
 
 ```cpp
 PointAtArcLength(circle, -1.);
@@ -121,7 +121,7 @@ Finds the point halfway along a nonzero measured interval.
 - **参数**　`accuracy` Positive integration budget for the total length.
 - **返回**　Total length and midpoint when both exist.
 
-**测试调用**　[solid-patch-test.cc L2753](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2753)
+**测试调用**　[solid-patch-test.cc L2773](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2773)
 
 ```cpp
 LengthAndMidpoint(*tilted);
@@ -147,7 +147,7 @@ Integrates one quadrant of a complete planar ellipse.
 - **参数**　`minorRadius` Positive second radius.
 - **返回**　Perimeter or no value for invalid axes or unresolved integration.
 
-**测试调用**　[solid-patch-test.cc L2757](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2757)
+**测试调用**　[solid-patch-test.cc L2777](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2777)
 
 ```cpp
 EllipseLengthInPlane(x, x, z, 2.);

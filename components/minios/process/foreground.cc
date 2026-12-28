@@ -33,6 +33,9 @@
 #include "process/priority.h"
 #include "process/foreground-process.h"
 #include "process/foreground/continuation.h"
+#if MINIOS_MODULE_identity
+#include "abi/identity.h"
+#endif
 #include "abi/foreground-delivery.h"
 #include "abi/foreground-readiness.h"
 #include "process/descriptor-selection.h"
@@ -69,6 +72,7 @@
 #include "fs/rom.h"
 #include "kernel/alarm.h"
 #include "kernel/console.h"
+#include "kernel/page-slots.h"
 #include "kernel/ram-fs.h"
 #include "kernel/text.h"
 #include "user/include/dirent.h"
@@ -76,11 +80,10 @@
 
 /**
  * @brief Saves the kernel stack and enters the mapped user image.
- * @param entry User instruction pointer.
- * @param stack Top of the user stack.
+ * @param frame Initialized native register image shared with the exec path.
  * @return Status delivered by exit, the exception path or the watchdog.
  */
-extern "C" unsigned MiniOSEnterForeground(uintptr_t entry, uintptr_t stack) noexcept;
+extern "C" unsigned MiniOSEnterForeground(const uintptr_t* frame) noexcept;
 
 /**
  * @brief Restores the saved foreground kernel stack and returns the status.
@@ -114,6 +117,8 @@ using namespace Abi;
 #if !defined(MINIOS_COMPACT_ARM)
 alignas(kForegroundPageBytes) constinit unsigned char g_frames[kForegroundPageCount]
                                                               [kForegroundPageBytes]{};
+constinit PageSlots<kForegroundPageCount> g_availableFrames;
+constinit unsigned                        g_frameReferences[kForegroundPageCount]{};
 #endif
 constinit ForegroundImage  g_original{};
 constinit ForegroundImage* g_image = &g_original;
@@ -154,18 +159,72 @@ constinit KernelObjectPool<Handle> g_handles;
 constexpr size_t kMaximumConsoleWrite = 512;
 #endif
 
+#if !defined(MINIOS_COMPACT_ARM)
 /**
- * @brief Returns the persistent supervisor alias used by the first executable.
- * @param page Index in the user window.
- * @return Static frame address, never returned to the physical allocator.
+ * @brief Identifies private image storage without subtracting unrelated pointers.
+ * @param frame Page-aligned supervisor address.
+ * @return Frame index, or the page count for storage from the general allocator.
  */
-[[nodiscard]] uintptr_t StaticPage(unsigned page) noexcept {
-#if defined(MINIOS_COMPACT_ARM)
-    static_cast<void>(page);
-    return 0;
-#else
-    return reinterpret_cast<uintptr_t>(g_frames[page]);
+[[nodiscard]] unsigned ImageSlot(uintptr_t frame) noexcept {
+    const uintptr_t offset = frame - reinterpret_cast<uintptr_t>(g_frames);
+    return offset < sizeof(g_frames) ? offset / kForegroundPageBytes : kForegroundPageCount;
+}
 #endif
+
+/**
+ * @brief Claims a private page for an ELF segment, stack or child snapshot.
+ * @param clear Whether the caller requires a zero page instead of overwriting all bytes.
+ * @return Supervisor address, or zero when both frame providers are exhausted.
+ */
+[[nodiscard]] uintptr_t ClaimImageFrame([[maybe_unused]] bool clear = false) noexcept {
+#if !defined(MINIOS_COMPACT_ARM)
+    /*
+     * The trap owner serializes all page-table changes. Share the existing
+     * reservation between address spaces independently of virtual page numbers.
+     */
+    const auto slot = g_availableFrames.Claim();
+    if (slot < kForegroundPageCount) {
+        g_frameReferences[slot] = 1;
+        if (clear) {
+            __builtin_memset(g_frames[slot], 0, kForegroundPageBytes);
+        }
+        return reinterpret_cast<uintptr_t>(g_frames[slot]);
+    }
+#endif
+    return ClaimKernelFrame();
+}
+
+/**
+ * @brief Retains immutable executable storage across fork and later exec.
+ * @param frame Read-only image page, excluding mutable anonymous mappings.
+ * @return True if both images can refer to the same physical frame.
+ */
+[[nodiscard]] bool RetainImageFrame([[maybe_unused]] uintptr_t frame) noexcept {
+#if !defined(MINIOS_COMPACT_ARM)
+    const unsigned slot = ImageSlot(frame);
+    if (slot < kForegroundPageCount && g_frameReferences[slot] != UINT32_MAX) {
+        ++g_frameReferences[slot];
+        return true;
+    }
+#endif
+    return false;
+}
+
+/**
+ * @brief Returns a private page only when its last owning image goes away.
+ * @param frame Nonzero supervisor address removed from an image.
+ */
+void ReleaseImageFrame(uintptr_t frame) noexcept {
+#if !defined(MINIOS_COMPACT_ARM)
+    const unsigned slot = ImageSlot(frame);
+    if (slot < kForegroundPageCount) {
+        if (!--g_frameReferences[slot]) {
+            g_availableFrames.Release(slot);
+        }
+        return;
+    }
+#endif
+    ReleaseKernelFrame(frame);
 }
 
 /**
@@ -199,8 +258,8 @@ void ReleaseSlot(ForegroundImage& image, unsigned page) noexcept {
         ReleaseSharedPage(*shared);
         return;
     }
-    if (frame && frame != StaticPage(page)) {
-        ReleaseKernelFrame(frame);
+    if (frame) {
+        ReleaseImageFrame(frame);
     }
 }
 
@@ -300,13 +359,9 @@ bool CanExtend(const ForegroundImage& image, unsigned pages) noexcept {
  * @return False on exhaustion without installing a translation.
  */
 [[nodiscard]] bool MapStackPage(unsigned page) noexcept {
-    const uintptr_t fixed = StaticPage(page);
-    const uintptr_t frame = fixed ? fixed : ClaimKernelFrame();
+    const uintptr_t frame = ClaimImageFrame(true);
     if (!frame) {
         return false;
-    }
-    if (fixed) {
-        __builtin_memset(reinterpret_cast<void*>(frame), 0, kForegroundPageBytes);
     }
     g_image->frames_[page]   = frame;
     g_image->writable_[page] = true;
@@ -318,15 +373,13 @@ bool CanExtend(const ForegroundImage& image, unsigned pages) noexcept {
  * @brief Reserves an unpublished page. The caller must initialize every byte.
  * @param page Destination index.
  * @param writable Whether user stores are allowed.
- * @param initial Whether the static launch frames are available.
  * @return Zero or a negative loader error.
  */
-[[nodiscard]] int StagePage(unsigned page, bool writable, bool initial) noexcept {
+[[nodiscard]] int StagePage(unsigned page, bool writable) noexcept {
     if (g_staged.frames_[page]) {
         return -kExecFormat;
     }
-    const uintptr_t fixed   = initial ? StaticPage(page) : 0;
-    const uintptr_t storage = fixed ? fixed : ClaimKernelFrame();
+    const uintptr_t storage = ClaimImageFrame();
     if (!storage) {
         return -kNoMemory;
     }
@@ -339,11 +392,9 @@ bool CanExtend(const ForegroundImage& image, unsigned pages) noexcept {
  * @brief Loads one checked, nonoverlapping ELF segment into the user window.
  * @param segment Record produced by the shared ELF decoder.
  * @param bytes Borrowed executable bytes.
- * @param initial True when no previous program occupies the static window.
  * @return Zero or a negative loader error.
  */
-[[nodiscard]] int
-LoadSegment(const ElfSegment& segment, const unsigned char* bytes, bool initial) noexcept {
+[[nodiscard]] int LoadSegment(const ElfSegment& segment, const unsigned char* bytes) noexcept {
     const bool      executable = segment.flags_ == 5;
     const uintptr_t start      = executable ? kForegroundBase : kForegroundCodeEnd;
     const uintptr_t end =
@@ -364,7 +415,7 @@ LoadSegment(const ElfSegment& segment, const unsigned char* bytes, bool initial)
      */
     size_t copied = 0;
     for (unsigned page = first; page <= last; ++page) {
-        if (const int error = StagePage(page, segment.flags_ == 6, initial)) {
+        if (const int error = StagePage(page, segment.flags_ == 6)) {
             return error;
         }
         auto*        output    = reinterpret_cast<unsigned char*>(g_staged.frames_[page]);
@@ -423,7 +474,7 @@ LoadSegment(const ElfSegment& segment, const unsigned char* bytes, bool initial)
         if (segment.type_ != 1 || segment.memory_ == 0) {
             continue;
         }
-        if (const int error = LoadSegment(segment, file.bytes_, initial)) {
+        if (const int error = LoadSegment(segment, file.bytes_)) {
             return error;
         }
         foundEntry |= segment.flags_ == 5 && codeEntry >= segment.address_ &&
@@ -433,7 +484,7 @@ LoadSegment(const ElfSegment& segment, const unsigned char* bytes, bool initial)
         return -kExecFormat;
     }
     for (unsigned page = kForegroundStackFirstPage; page < kForegroundPageCount; ++page) {
-        if (const int error = StagePage(page, true, initial)) {
+        if (const int error = StagePage(page, true)) {
             return error;
         }
         __builtin_memset(reinterpret_cast<void*>(g_staged.frames_[page]), 0, kForegroundPageBytes);
@@ -604,7 +655,7 @@ public:
     uint64_t io_deadline_;
 
     /**
-     * @brief User result pointer for join, exit value, identity and stack page.
+     * @brief User output shared by mutually exclusive join, signal and relative sleep waits.
      */
     uintptr_t output_;
 
@@ -696,6 +747,37 @@ constinit KernelObjectPool<ForegroundThread>       g_threads;
 constinit KernelObjectPool<ForegroundContinuation> g_continuations;
 constinit unsigned                                 g_nextId = 2;
 constinit unsigned                                 g_ticks  = 0;
+
+/**
+ * @brief Maximum running time between interactions with the physical console.
+ */
+constexpr unsigned kWatchdogMilliseconds = 50;
+
+/*
+ * A single delayed interrupt may arrive after a long kernel operation or a
+ * virtual CPU pause. Charge only the slice that actually expired. Solo tasks
+ * need fewer interrupts than peers sharing the one-millisecond run queue.
+ */
+constexpr unsigned kSoloQuantum = 5;
+static_assert(kWatchdogMilliseconds % kSoloQuantum == 0);
+constexpr unsigned kSoloSlices     = kWatchdogMilliseconds / kSoloQuantum;
+constinit unsigned g_soloRemaining = kSoloSlices;
+
+/**
+ * @brief Starts a new execution budget after real console input.
+ */
+void ResumeAfterInput() noexcept {
+    /*
+     * Keep one-millisecond scheduling active once there are peers. Neither
+     * writes, empty polls nor self-generated PTY traffic renew this budget.
+     */
+    if (g_ticks) {
+        g_ticks = kWatchdogMilliseconds;
+    } else {
+        g_soloRemaining = kSoloSlices;
+        static_cast<void>(ArmKernelAlarm(kSoloQuantum));
+    }
+}
 
 /**
  * @brief Computes asynchronous eligibility before handing a frame to a worker.
@@ -1384,11 +1466,11 @@ void Activate(ForegroundProcess* child) noexcept {
             child->image_.hidden_[i]    = g_image->hidden_[i];
             continue;
         }
-        if (!g_image->writable_[i] && source == StaticPage(i)) {
+        if (!g_image->writable_[i] && !g_image->mapped_[i] && RetainImageFrame(source)) {
             child->image_.frames_[i] = source;
             continue;
         }
-        const auto page = ClaimKernelFrame();
+        const auto page = ClaimImageFrame();
         if (!page) {
             ReleaseChild(*child);
             return -kNoMemory;
@@ -1464,7 +1546,7 @@ void Activate(ForegroundProcess* child) noexcept {
     thread->next_ = g_main.next_;
     g_main.next_  = thread;
     if (!g_ticks) {
-        g_ticks = 50;
+        g_ticks = kWatchdogMilliseconds;
         static_cast<void>(ArmKernelAlarm(1));
     }
     return thread->id_;
@@ -1877,7 +1959,7 @@ intptr_t Spawn(uintptr_t output, uintptr_t entry, uintptr_t argument, bool nativ
         __builtin_memcpy(Alias(output), &thread->id_, sizeof(unsigned));
     }
     if (!g_ticks) {
-        g_ticks = 50;
+        g_ticks = kWatchdogMilliseconds;
         static_cast<void>(ArmKernelAlarm(1));
     }
     return 0;
@@ -2309,11 +2391,12 @@ bool CancellationPoint(Syscall call, uintptr_t operation) noexcept {
     case Syscall::POLL:
     case Syscall::PPOLL:
     case Syscall::PSELECT:
+    case Syscall::FOREGROUND_RELATIVE_SLEEP:
     case Syscall::CLOCK_NANOSLEEP:
     case Syscall::SIGTIMEDWAIT:
     case Syscall::SIGSUSPEND:
     case Syscall::WAITPID:
-    case Syscall::JOIN_THREAD:     return true;
+    case Syscall::JOIN_THREAD:               return true;
 #if defined(MINIOS_LINE_DISCIPLINE)
     case Syscall::TERMINAL: return operation == kTcBreak;
 #endif
@@ -2726,7 +2809,7 @@ ForegroundThread* SelectPeer() noexcept {
             static_cast<void>(WaitKernelInput(-1));
             RefreshForegroundClock();
         }
-        static_cast<void>(ArmKernelAlarm(g_ticks ? 1 : 50));
+        static_cast<void>(ArmKernelAlarm(g_ticks ? 1 : kSoloQuantum));
     }
 }
 
@@ -3200,7 +3283,7 @@ void WaitForConsole() noexcept {
     DisarmForegroundTimer();
     static_cast<void>(WaitKernelInput(-1));
     RefreshForegroundClock();
-    static_cast<void>(ArmKernelAlarm(50));
+    static_cast<void>(ArmKernelAlarm(kSoloQuantum));
 }
 
 #endif
@@ -4181,6 +4264,20 @@ bool EnterHandler(uintptr_t* frame, const SignalAction& action, const siginfo_t&
     if (thread.pending_ || thread.waiting_ || thread.deadline_ || thread.signal_wait_ ||
         thread.suspended_ || thread.word_) {
         if (!saved->restart_) {
+            /*
+             * Snapshot the unslept interval before running the handler. An
+             * overlapping request is safe because it was copied on entry.
+             */
+            if (thread.deadline_ && !thread.word_ && !thread.signal_wait_ && thread.output_ &&
+                UserRange(thread.output_, sizeof(timespec), true)) {
+                const auto     now   = ForegroundNow();
+                const auto     left  = thread.deadline_ > now ? thread.deadline_ - now : 0;
+                const auto     whole = DivideDuration(left, kNanosecondsPerSecond);
+                const timespec remaining{
+                    static_cast<long>(whole),
+                    static_cast<long>(left - whole * kNanosecondsPerSecond)};
+                ExportObject(thread.output_, remaining);
+            }
             frame[kResult] = thread.word_ ? 0 : -kInterrupted;
         }
 #if MINIOS_MODULE_local_sockets
@@ -4954,6 +5051,9 @@ intptr_t ForegroundTerminal(
         } else if (console) {
             result = reading ? ReadTerminal(thread, value, size, nonblocking, vectors, count)
                              : WriteTerminal(thread, value, size, nonblocking);
+            if (reading && result > 0) {
+                ResumeAfterInput();
+            }
 #if MINIOS_MODULE_pty
         } else {
             result = TransferPty(thread, args, reading, vectors, count);
@@ -5188,6 +5288,64 @@ intptr_t Seek(Handle& file, intptr_t delta, uintptr_t origin) noexcept {
     return offset;
 }
 
+/**
+ * @brief Stages console arguments in the cleared final page of a fresh image.
+ * @param entry Validated user instruction address.
+ * @param argc Count including the executable basename.
+ * @param argv Borrowed console tokens, without an environment.
+ * @return False when a token exceeds the native exec limit.
+ */
+[[nodiscard]] bool
+PrepareConsoleEntry(uintptr_t entry, unsigned argc, const char* const* argv) noexcept {
+    /*
+     * Reserve only the bytes actually used. The two zero words following
+     * argv terminate both vectors and the ABI spill area stays below them.
+     */
+    constexpr size_t kMaximum =
+        (kStartupStrings + 2) * sizeof(uintptr_t) + kStartupStrings * kStartupBytes;
+    static_assert(kMaximum + 15 + 32 < kForegroundPageBytes);
+    if (!argc || argc > kStartupStrings) {
+        return false;
+    }
+    const size_t  vectors = (argc + 2) * sizeof(uintptr_t);
+    size_t        bytes   = vectors;
+    unsigned char lengths[kStartupStrings];
+    static_assert(kStartupBytes <= 255);
+    for (unsigned i = 0; i < argc; ++i) {
+        size_t length = 0;
+        while (length < kStartupBytes && argv[i][length]) {
+            ++length;
+        }
+        if (length == kStartupBytes) {
+            return false;
+        }
+        lengths[i] = static_cast<unsigned char>(length + 1);
+        bytes += length + 1;
+    }
+
+    /*
+     * Only virtual addresses are visible to the new program. Use the same
+     * register and stack layout as exec, including stack arguments on i386.
+     */
+    bytes                 = (bytes + 15) & ~size_t{15};
+    const uintptr_t stack = kForegroundBase + kForegroundPageCount * kForegroundPageBytes - bytes;
+    auto*  alias  = reinterpret_cast<unsigned char*>(g_staged.frames_[kForegroundPageCount - 1]) +
+                    kForegroundPageBytes - bytes;
+    size_t offset = vectors;
+    for (unsigned i = 0; i < argc; ++i) {
+        const uintptr_t address = stack + offset;
+        __builtin_memcpy(alias + i * sizeof(address), &address, sizeof(address));
+        __builtin_memcpy(alias + offset, argv[i], lengths[i]);
+        offset += lengths[i];
+    }
+
+    g_main = {};
+    ForegroundFrame::Initialize(g_main.frame_, entry, argc, stack, alias);
+    ForegroundFrame::SetVectors(
+        g_main.frame_, stack, stack + (argc + 1) * sizeof(uintptr_t), alias);
+    return true;
+}
+
 }  // namespace
 
 #if defined(MINIOS_LINE_DISCIPLINE)
@@ -5295,7 +5453,8 @@ void WakeSocketWaiters() noexcept {
 
 #endif
 
-#if MINIOS_MODULE_mqueue || MINIOS_MODULE_local_sockets || defined(MINIOS_LINE_DISCIPLINE)
+#if MINIOS_MODULE_identity || MINIOS_MODULE_mqueue || MINIOS_MODULE_local_sockets || \
+    defined(MINIOS_LINE_DISCIPLINE)
 /**
  * @brief Copies a complete range from the active address space.
  * @param target Kernel buffer.
@@ -5460,10 +5619,11 @@ unsigned ForegroundChargeId() noexcept {
 
 /**
  * @brief Runs one native program with isolated memory and a foreground watchdog.
- * @param name NUL-terminated basename in the mounted system image.
+ * @param argc Number of console tokens, including the program name.
+ * @param argv Borrowed arguments from the serial command line.
  */
-void RunForegroundProgram(const char* name) noexcept {
-    const int index = FindRomFile(name);
+void RunForegroundProgram(unsigned argc, const char* const* argv) noexcept {
+    const int index = argc ? FindRomFile(argv[0]) : -1;
     if (index < 0) {
         WriteText("user: executable not found\n");
         return;
@@ -5486,6 +5646,12 @@ void RunForegroundProgram(const char* name) noexcept {
         return;
     }
 
+    if (!PrepareConsoleEntry(entry, argc, argv)) {
+        ResetUserMemory();
+        WriteText("user: argument too long\n");
+        return;
+    }
+
     /*
      * Launching is synchronous on the boot CPU. The board timer bounds the user execution.
      */
@@ -5499,7 +5665,6 @@ void RunForegroundProgram(const char* name) noexcept {
         return;
     }
     g_detachedExit = false;
-    g_main         = {};
     g_main.next_   = &g_main;
     g_main.id_     = 1;
     g_parentJob    = {{}, 1, 1, 0, false, true, {}, kInitialLimits};
@@ -5511,12 +5676,12 @@ void RunForegroundProgram(const char* name) noexcept {
     g_ranked       = 0;
     RefreshForegroundClock();
     SynchronizeForegroundCode();
-    static_cast<void>(ArmKernelAlarm(50));
-    constexpr uintptr_t stack = kForegroundBase + kForegroundPageCount * kForegroundPageBytes;
+    g_soloRemaining = kSoloSlices;
+    static_cast<void>(ArmKernelAlarm(kSoloQuantum));
 #if defined(MINIOS_LINE_DISCIPLINE)
     BeginTerminalSession(1);
 #endif
-    const unsigned status = MiniOSEnterForeground(entry, stack);
+    const unsigned status = MiniOSEnterForeground(g_main.frame_);
     DisarmForegroundTimer();
 #if defined(MINIOS_FOREGROUND_SMP)
     static_cast<void>(CollectPeers(false));
@@ -5830,6 +5995,7 @@ extern "C" intptr_t MiniOSForegroundSyscall(
         do {
             *Alias(second + count++) = ReadByte();
         } while (count < third && HasConsoleByte());
+        ResumeAfterInput();
         return count;
     }
     if (file.kind_ != DescriptorKind::CONSOLE_OUT || call != Syscall::WRITE) {
@@ -5869,11 +6035,15 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
         return;
     }
     if (tick) {
-        if (!g_ticks || !--g_ticks) {
+        const bool sharing   = g_ticks != 0;
+        auto&      remaining = sharing ? g_ticks : g_soloRemaining;
+        if (!--remaining) {
             MiniOSLeaveForeground(124);
         }
-        Rotate(frame);
-        static_cast<void>(ArmKernelAlarm(1));
+        if (sharing) {
+            Rotate(frame);
+        }
+        static_cast<void>(ArmKernelAlarm(sharing ? 1 : kSoloQuantum));
         return;
     }
 
@@ -5993,6 +6163,20 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
         g_current->value_  = (first & 255) << 8;
         g_current->exited_ = true;
         break;
+#if MINIOS_MODULE_identity
+    case Syscall::GET_HOST_NAME:
+        result = !second || AddressSpace{}.Write(
+                                first, kSystemIdentity.native_.nodename, HostNameBytes(second))
+                     ? 0
+                     : -kFault;
+        return;
+    case Syscall::UNAME:
+        result =
+            AddressSpace{}.Write(first, &kSystemIdentity.native_, sizeof(kSystemIdentity.native_))
+                ? 0
+                : -kFault;
+        return;
+#endif
     case Syscall::CPU_COUNT:
 #if defined(MINIOS_FOREGROUND_SMP)
         result = ForegroundCpuCount();
@@ -6034,17 +6218,16 @@ static void HandleForegroundTrap(uintptr_t* frame, unsigned tick) noexcept {
         }
         return;
     }
-    case Syscall::CLOCK_NANOSLEEP: {
-        timespec request{};
-        if (!UserRange(third, sizeof(request))) {
+    case Syscall::FOREGROUND_RELATIVE_SLEEP:
+    case Syscall::CLOCK_NANOSLEEP:           {
+        const bool relative = call == Syscall::FOREGROUND_RELATIVE_SLEEP;
+        timespec   request{};
+        if (!ImportObject(relative ? second : third, request)) {
             result = -kFault;
             return;
         }
-        auto* bytes = reinterpret_cast<unsigned char*>(&request);
-        for (size_t i = 0; i < sizeof(request); ++i) {
-            bytes[i] = *Alias(third + i);
-        }
-        result = ForegroundDeadline(first, second, request, g_current->deadline_);
+        g_current->output_ = relative ? third : 0;
+        result = ForegroundDeadline(first, relative ? 0 : second, request, g_current->deadline_);
         if (result || !g_current->deadline_) {
             return;
         }

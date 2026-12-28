@@ -7,11 +7,15 @@
 
 #include "trace-adaptive-sampling.h"
 #include "trace-bsdf.h"
+#include "trace-bvh.h"
 #include "trace-closure-scratch.h"
 #include "trace-environment.h"
 #include "trace-exception.h"
+#include "trace-medium.h"
+#include "trace-random.h"
 #include "../scene/image-sampler.h"
 #include "../svm/geometry-fields.h"
+#include "../svm/nodes/volume-integral.h"
 #include "trace-tile-plan.h"
 #include "../core/parallel-work.h"
 
@@ -21,6 +25,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <exception>
 #include <mutex>
@@ -69,9 +74,21 @@ struct TracePath {
     TraceRay ray_{}, shadow_{};
 
     /**
+     * @brief Unbiased film coordinates for an orthographic sample rounded onto an edge.
+     */
+    glm::vec2 edge_sample_{-1.f};
+
+    /**
      * @brief Accumulated radiance, path weight, pending direct light and active medium absorption.
      */
     glm::vec3 radiance_{}, throughput_{1}, direct_{}, absorption_{};
+
+    /**
+     * @brief Full transport medium and independent extinction on the queued shadow segment.
+     */
+    TraceMedium volume_{};
+    glm::vec3   shadow_volume_{};
+    unsigned    shadow_layers_{};
 
     /**
      * @brief First visible surface features for optional edge-preserving denoising.
@@ -84,9 +101,19 @@ struct TracePath {
     bool shadow_catcher_{};
 
     /**
+     * @brief The final ray collects attenuated volume sources without scattering.
+     */
+    bool emission_only_{};
+
+    /**
      * @brief Primitive forming the current visibility ray's emissive endpoint, if any.
      */
     std::uint32_t light_triangle_{TraceHit::miss_};
+
+    /**
+     * @brief Receiver supplying a geometric normal for a parallel shadow boundary.
+     */
+    std::uint32_t shadow_source_{TraceHit::miss_};
 
     /**
      * @brief PRNG state specific to the pixel and sample.
@@ -97,6 +124,11 @@ struct TracePath {
      * @brief Absolute sample and per-pixel scramble independent of tile and dispatch boundaries.
      */
     std::uint32_t sample_{}, pixel_seed_{};
+
+    /**
+     * @brief Index of the next stochastic free flight, including cutout-separated intervals.
+     */
+    unsigned free_flights_{};
 
     /**
      * @brief Number of scattering events and preceding directional density for MIS.
@@ -124,26 +156,6 @@ struct TracePath {
 };
 
 /**
- * @brief Permute a 32-bit value using the transport RNG's PCG output transform.
- * @param value Integer state or a seeded pixel identifier.
- * @return Scrambled 32-bit value.
- */
-std::uint32_t Permute(std::uint32_t value) noexcept {
-    const auto mixed = ((value >> ((value >> 28u) + 4u)) ^ value) * 277803737u;
-    return (mixed >> 22u) ^ mixed;
-}
-
-/**
- * @brief Draw a uniform float from a permuted congruential stream.
- * @param state Path's evolving integer state.
- * @return Uniform value in [0, 1).
- */
-float Random(std::uint32_t& state) noexcept {
-    state = state * 747796405u + 2891336453u;
-    return static_cast<float>(Permute(state) >> 8u) * 0x1p-24f;
-}
-
-/**
  * @brief Generate independent uniforms for a mixture selector and two angular dimensions.
  * @param state Path PRNG state.
  * @return Three samples in [0, 1).
@@ -158,7 +170,7 @@ glm::vec3 RandomTriple(std::uint32_t& state) noexcept {
  * @return Lobe, azimuth and squared radius in the unit cube.
  */
 glm::vec3 ScatterVariates(TracePath& path) noexcept {
-    if (path.bounces_ > 1) {
+    if (path.bounces_ > 1 || path.light_path_.portal_) {
         return RandomTriple(path.random_);
     }
     const auto coordinate = [&](unsigned salt, unsigned increment) {
@@ -176,28 +188,6 @@ glm::vec3 ScatterVariates(TracePath& path) noexcept {
 }
 
 /**
- * @brief Evaluate both coordinates of a scrambled Sobol sequence without a lookup table.
- * @param sample Absolute sample index.
- * @param shifts Independent per-pixel offsets for the two coordinates.
- * @return Fixed-point fractions for pixel and lens placement.
- */
-glm::uvec2 ProceduralPair(unsigned sample, glm::uvec2 shifts) noexcept {
-    /*
-     * Fold the binary Pascal matrix for dimension two. Odd multipliers
-     * permute the strata while preserving every power-of-two prefix.
-     */
-    auto row = sample;
-    row ^= row >> 16u;
-    row ^= (row >> 8u) & 0x00ff00ffu;
-    row ^= (row >> 4u) & 0x0f0f0f0fu;
-    row ^= (row >> 2u) & 0x33333333u;
-    row ^= (row >> 1u) & 0x55555555u;
-    return {
-        glm::bitfieldReverse(sample * 0x9e3779b9u + shifts.x),
-        glm::bitfieldReverse(row * 0x85ebca6bu + shifts.y)};
-}
-
-/**
  * @brief Generate a scrambled Sobol primary ray respecting the camera depth interval.
  * @param scene Captured camera and crop bounds.
  * @param size Output image dimensions.
@@ -205,6 +195,7 @@ glm::uvec2 ProceduralPair(unsigned sample, glm::uvec2 shifts) noexcept {
  * @param sample Absolute sample index.
  * @param filter Pixel sequence and shuffle key.
  * @param pupil Independent sampling sequence for the physical aperture.
+ * @param edgeSample Unmodified normalized coordinates for exact film ties.
  * @param state Path receiving the optional camera differential.
  * @return Primary world ray.
  */
@@ -215,29 +206,50 @@ TraceRay CameraRay(
     unsigned          sample,
     glm::uvec2        filter,
     glm::uvec2        pupil,
+    glm::vec2&        edgeSample,
     LightPathState&   state) noexcept {
     /*
-     * Sample in bottom-up camera space and convert back to the output row order.
-     * Avoid ties between neighboring primitives at representable pixel edges.
+     * A tabulated sample can round onto a shared edge before conversion
+     * to camera space. Use half-open cells in bottom-up film coordinates.
+     * Move exact ties one representable step into the owning cell before
+     * projection. Procedural offsets remain inside their top-down footprint.
      */
-    const auto samplePixel = [](unsigned coordinate, float offset, int extent) {
+    const bool procedural  = scene.film_.Procedural();
+    const auto samplePixel = [procedural](
+                                 unsigned coordinate, float position, int extent, bool reverse) {
         const auto first = std::nextafter(float(coordinate), float(coordinate + 1));
         const auto last  = std::nextafter(float(coordinate + 1), 0.f);
-        return std::clamp(float(coordinate) + offset, first, last) / float(extent);
+        if (!procedural && reverse && coordinate && position == float(coordinate)) {
+            return std::nextafter(position, 0.f) / float(extent);
+        }
+        if (!procedural && !reverse && coordinate + 1 < unsigned(extent) &&
+            position == float(coordinate + 1)) {
+            return std::nextafter(position, float(extent)) / float(extent);
+        }
+        return std::clamp(position, first, last) / float(extent);
     };
+    /*
+     * The procedural sequence is already top-down. Add tabulated jitter
+     * in bottom-up film space before flipping the absolute coordinate.
+     * Flipping a subpixel offset first changes rounding at texture seams.
+     */
     glm::uvec2 bits{};
-    glm::vec2  jitter;
-    if (scene.film_.Procedural()) {
-        bits   = ProceduralPair(sample, filter);
-        jitter = glm::vec2{bits >> 8u} * 0x1p-24f;
+    const auto column = pixel % size.width_;
+    const auto row    = pixel / size.width_;
+    glm::vec2  film;
+    float      fromBottom{};
+    if (procedural) {
+        bits = ProceduralPair(sample, filter);
+        film = glm::vec2{column, row} + glm::vec2{bits >> 8u} * 0x1p-24f;
     } else {
-        jitter   = scene.film_.Point(filter, sample, false);
-        jitter.y = 1.f - jitter.y;
+        const auto jitter = scene.film_.Point(filter, sample, false);
+        fromBottom        = float(size.height_ - 1 - row) + jitter.y;
+        film              = {float(column) + jitter.x, float(size.height_) - fromBottom};
     }
-    const auto x      = samplePixel(pixel % size.width_, jitter.x, size.width_);
-    const auto y      = samplePixel(pixel / size.width_, jitter.y, size.height_);
-    const auto offset = scene.right_ * glm::mix(scene.bounds_[0], scene.bounds_[1], x) +
-                        scene.up_ * glm::mix(scene.bounds_[3], scene.bounds_[2], y);
+    const auto x      = samplePixel(column, film.x, size.width_, false);
+    const auto y      = samplePixel(row, film.y, size.height_, true);
+    auto       offset = scene.right_ * glm::mix(scene.bounds_[0], scene.bounds_[1], x) +
+                  scene.up_ * glm::mix(scene.bounds_[3], scene.bounds_[2], y);
     /*
      * Carry a compact ray differential only for scenes requesting edge widths.
      * A pinhole's angular footprint comes from its two neighboring film samples
@@ -256,6 +268,18 @@ TraceRay CameraRay(
         }
     }
     if (scene.orthographic_) {
+        if (!procedural && (film.x == float(column) || film.x == float(column + 1) ||
+                            film.y == float(row) || film.y == float(row + 1))) {
+            edgeSample = film / glm::vec2{size.width_, size.height_};
+        } else if (!procedural) {
+            /*
+             * Project the unflipped film coordinate once. Round the
+             * product before adding the translation of the raster origin.
+             */
+            const float dx = std::fma(film.x, scene.film_step_.x, 0.f);
+            const float dy = std::fma(fromBottom, scene.film_step_.y, 0.f);
+            offset = scene.right_ * (scene.bounds_[0] + dx) + scene.up_ * (scene.bounds_[2] + dy);
+        }
         return {
             {scene.eye_ + offset, scene.near_},
             {     scene.forward_,  scene.far_}
@@ -278,13 +302,9 @@ TraceRay CameraRay(
                           0x1p-23f -
                       1.f
                 : scene.film_.Point(pupil, sample, true) * 2.f - 1.f;
-        const float u          = square.x;
-        const float v          = square.y;
-        const bool  horizontal = std::abs(u) >= std::abs(v);
-        const float major      = horizontal ? u : v;
-        const float slope      = major == 0 ? 0 : (horizontal ? v : u) / major;
-        const float angle      = (horizontal ? slope : 2 - slope) * (std::numbers::pi_v<float> / 4);
-        const float radius     = scene.lens_.x * major;
+        const auto  polar  = ConcentricDiskPolar(square);
+        const float angle  = polar.y;
+        const float radius = scene.lens_.x * polar.x;
         const auto  shift = radius * (std::cos(angle) * scene.right_ + std::sin(angle) * scene.up_);
         origin += shift;
         target -= shift * (scene.near_ / scene.lens_.y);
@@ -298,7 +318,7 @@ TraceRay CameraRay(
 }
 
 /**
- * @brief Construct a surface ray with a scale-sensitive offset along the geometric normal.
+ * @brief Construct a surface ray that clears the source plane without shifting shadow edges.
  * @param surface Shading hit used as the ray origin.
  * @param direction Unit outgoing query direction.
  * @param limit Upper query distance.
@@ -308,10 +328,25 @@ TraceRay SpawnRay(const TraceSurface& surface, glm::vec3 direction, float limit)
     const auto point   = surface.position_;
     const auto largest = std::max({std::abs(point.x), std::abs(point.y), std::abs(point.z)});
     const auto bias    = std::max(1e-6f, largest * 6 * std::numeric_limits<float>::epsilon());
-    const auto sign    = glm::dot(surface.geometric_, direction) < 0 ? -1.0f : 1.0f;
+    /*
+     * A normal displacement slides a shadow query sideways, allowing
+     * a neighboring surface to occlude an otherwise visible silhouette.
+     * Keep the line through the hit and trim its near interval instead.
+     * At grazing incidence cap the excluded interval by switching back
+     * to a normal displacement before the denominator becomes small.
+     */
+    const float cosine = glm::dot(surface.geometric_, direction);
+    if (std::abs(cosine) >= 0.25f) {
+        const auto minimum = bias / std::abs(cosine);
+        return {
+            {point, minimum},
+            {direction, std::max(minimum, limit - bias)}
+        };
+    }
+    const auto sign = cosine < 0 ? -1.0f : 1.0f;
     return {
-        {point + sign * bias * surface.geometric_,            0},
-        {                               direction, limit - bias}
+        {point + sign * bias * surface.geometric_, 0},
+        {direction, std::max(0.f, limit - bias)}
     };
 }
 
@@ -327,22 +362,6 @@ float MisWeight(float first, float other) noexcept {
     }
     const auto ratio = other / first;
     return 1 / (1 + ratio * ratio);
-}
-
-/**
- * @brief Apply Beer-Lambert attenuation to a finite or unbounded segment.
- * @param absorption RGB extinction coefficient per world unit.
- * @param distance Segment length in world units.
- * @return RGB fraction surviving the segment.
- */
-glm::vec3 TraceTransmittance(glm::vec3 absorption, float distance) noexcept {
-    if (!(absorption.x > 0 || absorption.y > 0 || absorption.z > 0)) {
-        return glm::vec3{1};
-    }
-    if (std::isfinite(distance)) {
-        return glm::exp(-absorption * distance);
-    }
-    return {float(absorption.x == 0), float(absorption.y == 0), float(absorption.z == 0)};
 }
 
 /**
@@ -420,6 +439,9 @@ glm::vec3 EvaluateMixture(
     glm::vec3 response{};
     pdf = 0;
     for (const auto& lobe : lobes) {
+        if (lobe.surface_.microfacet_ == MicrofacetModel::RAY_PORTAL) {
+            continue;
+        }
         float density{};
         response += lobe.weight_ * EvaluateTraceScattering(lobe.surface_, view, direction, density);
         pdf += lobe.probability_ * density;
@@ -432,9 +454,10 @@ glm::vec3 EvaluateMixture(
  * @param scene Prepared light data and textures.
  * @param environment Environment importance distribution.
  * @param emitters Emissive mesh importance distribution.
- * @param surface Scattering point.
- * @param view Direction toward the preceding path point.
- * @param canBounce Whether a competing BSDF sample will be generated.
+ * @param position World-space position of the scattering vertex.
+ * @param surface Surface response, or null for a phase function inside the active medium.
+ * @param source Receiver triangle or the miss tag for an interaction within a volume.
+ * @param canBounce Whether a competing BSDF or phase sample will be generated.
  * @param path Current transport state.
  * @param scratch Worker lobe storage, also used for sampled light masks.
  * @throws std::bad_alloc When a light has more masks than previous vertices.
@@ -443,15 +466,18 @@ void SampleDirect(
     const TraceScene&       scene,
     const TraceEnvironment& environment,
     const TraceEmitters&    emitters,
-    const TraceSurface&     surface,
-    glm::vec3               view,
+    glm::vec3               position,
+    const TraceSurface*     surface,
+    std::uint32_t           source,
     bool                    canBounce,
     TracePath&              path,
     TraceClosureScratch&    scratch) {
     path.light_triangle_ = TraceHit::miss_;
     const auto& lights   = scene.lighting_;
     const auto  punctual = static_cast<unsigned>(lights.camera_.w);
-    // A continuing BSDF path already samples a constant sky, including glossy transmission.
+    /*
+     * A continuing BSDF or phase sample already covers a constant sky.
+     */
     const auto sampleEnvironment =
         environment.Available() && (!environment.Uniform() || !canBounce);
     const auto count = LightCount(lights, sampleEnvironment, emitters);
@@ -470,8 +496,9 @@ void SampleDirect(
             ((path.sample_ >> 4u) * 0x68bc21ebu));
         const auto sequence =
             glm::bitfieldReverse(path.sample_ ^ (path.sample_ >> 1u) ^ (path.sample_ >> 2u));
-        const auto selector = surface.shadow_catcher_ ? Random(path.random_)
-                                                      : float((shift ^ sequence) >> 8u) * 0x1p-24f;
+        const auto selector = path.light_path_.portal_ || (surface && surface->shadow_catcher_)
+                                  ? Random(path.random_)
+                                  : float((shift ^ sequence) >> 8u) * 0x1p-24f;
         index               = std::min(static_cast<unsigned>(selector * count), count - 1);
     }
     glm::vec3  direction{}, energy{};
@@ -479,15 +506,15 @@ void SampleDirect(
     float      solidAnglePdf = 0;
     const auto analyticCount = punctual + static_cast<unsigned>(lights.environment_.w);
     if (emitters.Available() && index == count - 1) {
-        const auto hit = emitters.Sample(
-            scene, surface.position_, RandomTriple(path.random_), direction, solidAnglePdf);
+        const auto hit =
+            emitters.Sample(scene, position, RandomTriple(path.random_), direction, solidAnglePdf);
         distance = hit.distance_;
         if (!(solidAnglePdf > 0)) {
             return;
         }
         const TraceRay ray{
-            {surface.position_,        0},
-            {        direction, distance}
+            { position,        0},
+            {direction, distance}
         };
         const auto coverage = TraceCoverage(scene, ray, hit);
         energy = EvaluateTraceEmission(scene, hit, -direction, path.light_path_, scratch) *
@@ -518,7 +545,7 @@ void SampleDirect(
             const auto v = Random(path.random_) * 2 - 1;
             point += u * width + v * height;
         }
-        const auto offset = point - surface.position_;
+        const auto offset = point - position;
         distance          = glm::length(offset);
         if (!(distance > 1e-6f && std::isfinite(distance))) {
             return;
@@ -556,21 +583,45 @@ void SampleDirect(
             energy /= std::max(0.01f, falloff);
         }
     }
+    /*
+     * Both vertex types sample the same lights. A volume vertex uses a
+     * solid-angle phase density with no cosine or surface displacement.
+     * The free-path weight already contains the scattering coefficient.
+     */
     float      scatteringPdf{};
-    const auto response =
-        surface.toon_ && index < punctual
-            ? EvaluateToonLight(surface, direction)
-            : EvaluateMixture(surface, scratch.lobes_, view, direction, scatteringPdf);
+    glm::vec3  response;
+    const auto incoming   = glm::vec3{path.ray_.direction_};
+    auto       absorption = path.absorption_;
+    if (surface) {
+        response =
+            surface->toon_ && index < punctual
+                ? EvaluateToonLight(*surface, direction)
+                : EvaluateMixture(*surface, scratch.lobes_, -incoming, direction, scatteringPdf);
+        if (surface->transmission_ > 0 && !surface->thin_walled_ &&
+            glm::dot(surface->geometric_, direction) < 0) {
+            absorption = surface->front_ ? surface->absorption_ : glm::vec3{0};
+        }
+    } else {
+        scatteringPdf = path.volume_.Phase(incoming, direction);
+        response      = glm::vec3{scatteringPdf};
+    }
     const auto mis =
         solidAnglePdf > 0 && canBounce ? MisWeight(solidAnglePdf / count, scatteringPdf) : 1.0f;
-    const auto crosses = surface.transmission_ > 0 && !surface.thin_walled_ &&
-                         glm::dot(surface.geometric_, direction) < 0;
-    const auto absorption =
-        crosses ? (surface.front_ ? surface.absorption_ : glm::vec3{0}) : path.absorption_;
     path.direct_ = path.throughput_ * response * energy * TraceTransmittance(absorption, distance) *
                    (mis * count);
     if (glm::any(glm::notEqual(path.direct_, glm::vec3{0}))) {
-        path.shadow_ = SpawnRay(surface, direction, distance);
+        path.shadow_volume_ = path.volume_.extinction_;
+        path.shadow_layers_ = path.volume_.layers_;
+        path.shadow_source_ =
+            index < punctual && lights.lights_[index].w < 0 ? source : TraceHit::miss_;
+        if (surface) {
+            path.shadow_ = SpawnRay(*surface, direction, distance);
+        } else {
+            path.shadow_ = {
+                { position,      0.f},
+                {direction, distance}
+            };
+        }
     }
 }
 
@@ -586,21 +637,192 @@ void AdvanceTraceMinimum(TraceRay& ray, float distance) noexcept {
 }
 
 /**
+ * @brief Disambiguate a parallel ray leaving the upper slab of a candidate draw.
+ * @param scene Captured draw bounds and geometric normals.
+ * @param source Receiver triangle, or the miss tag for a volume event.
+ * @param ray Current visibility interval.
+ * @param hit Valid blocker candidate.
+ * @return True when the exit is at zero and another slab has yet to be entered.
+ */
+[[nodiscard]] bool ExitsShadowBounds(
+    const TraceScene& scene,
+    std::uint32_t     source,
+    const TraceRay&   ray,
+    const TraceHit&   hit) noexcept {
+    /*
+     * Exact coordinate equality decides ownership. Barycentrics only
+     * discard interior hits before the additional draw and vertex reads.
+     */
+    if (source == TraceHit::miss_ || std::min({hit.u_, hit.v_, 1.f - hit.u_ - hit.v_}) > 1.e-6f) {
+        return false;
+    }
+    const glm::vec3 origin{ray.origin_}, direction{ray.direction_};
+    const auto& [lower, upper] = scene.shadow_bounds_[scene.faces_[hit.triangle_].draw_];
+    if (!(direction.x == 0 && origin.x == upper.x) && !(direction.y == 0 && origin.y == upper.y) &&
+        !(direction.z == 0 && origin.z == upper.z)) {
+        return false;
+    }
+
+    /*
+     * Use the scale-aware normal offset from Ray Tracing Gems, chapter 6,
+     * only for the slab entry decision. Leave the physical ray, distances
+     * and texture coordinates untouched during subsequent cutout retries.
+     */
+    auto normal = scene.faces_[source].normal_;
+    if (glm::dot(normal, direction) < 0) {
+        normal = -normal;
+    }
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        const float point   = origin[axis];
+        const auto  steps   = static_cast<int>(256.f * normal[axis]);
+        const auto  bits    = std::bit_cast<std::uint32_t>(point);
+        const float shifted = std::abs(point) < 1.f / 32.f
+                                  ? point + normal[axis] / 65536.f
+                                  : std::bit_cast<float>(bits + (point < 0 ? -steps : steps));
+        if ((direction[axis] > 0 && shifted < lower[axis]) ||
+            (direction[axis] < 0 && shifted > upper[axis])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Integrate one segment of the active medium up to the next candidate crossing.
+ * @param path Transport state receiving the sampled or deterministic attenuation.
+ * @param start Lower bound measured from the original ray origin.
+ * @param end Distance to the closest candidate or ray endpoint.
+ * @return Absolute distance of a medium collision, or no value on escape.
+ */
+std::optional<float> TraverseMedium(TracePath& path, float start, float end) noexcept {
+    const float length = end - start;
+    if (!(length > 0)) {
+        return {};
+    }
+    const auto& medium = path.volume_;
+    const auto  full   = TraceTransmittance(medium.extinction_, length);
+    if (medium.emission_ != glm::vec3{}) {
+        /*
+         * Integrate the source expectation over the entire interval before
+         * sampling a flight. Stopping at that sample would attenuate it twice.
+         * Solid absorption is applied to throughput only at the next vertex.
+         */
+        const bool solid        = path.absorption_ != glm::vec3{};
+        const auto rate         = medium.extinction_ + path.absorption_;
+        const auto transmission = solid ? TraceTransmittance(rate, length) : full;
+        const auto prefix = solid ? TraceTransmittance(path.absorption_, start) : glm::vec3{1.f};
+        path.radiance_ += path.throughput_ * prefix * medium.emission_ *
+                          VolumeIntegral(rate, length, transmission);
+    }
+    if (path.emission_only_ || medium.scattering_ == glm::vec3{0}) {
+        /*
+         * On the final ray scattering contributes only to extinction.
+         * Both cases use deterministic transmission without a flight draw.
+         */
+        path.throughput_ *= full;
+        return {};
+    }
+    /*
+     * Stratify escape and scattering together with a shared random shift
+     * across the pixel's samples. Use independent dimensions for the next
+     * segment, even across a rejected alpha test or a null interface.
+     */
+    const unsigned flight = path.free_flights_++;
+    float          variate;
+    if (flight < 2) {
+        const unsigned seed = Permute(path.pixel_seed_ ^ (flight ? 0xa24baed5u : 0x632be59bu));
+        const unsigned coordinate =
+            flight == 0 ? glm::bitfieldReverse(path.sample_) : ProceduralPair(path.sample_, {}).y;
+        variate = float((coordinate ^ seed) >> 8u) * 0x1p-24f;
+    } else {
+        variate = Random(path.random_);
+    }
+    if (const auto distance = medium.Sample(length, full, variate, path.throughput_)) {
+        /*
+         * Adding the segment origin can round an interior point onto the
+         * exit face. Keep the event strictly inside the ray interval.
+         */
+        const auto event = start + *distance;
+        return event < end ? event : std::nextafter(end, start);
+    }
+    return {};
+}
+
+/**
  * @brief Advance the query interval through rejected coverage, or return an accepted crossing.
  * @param scene Prepared scene geometry.
  * @param path PRNG state for independent coverage sampling per candidate.
  * @param ray Current query interval, whose minimum advances on rejection.
  * @param hit Closest crossing from the selected backend.
  * @param shadow Whether a visibility ray is traversing the scene.
- * @return True when the crossing is retained.
+ * @param collision Receives a sampled medium distance before the candidate, if any.
+ * @return True on a volume event, an accepted surface, a light endpoint or a miss.
  */
 bool AcceptTraceHit(
-    const TraceScene& scene,
-    TracePath&        path,
-    TraceRay&         ray,
-    const TraceHit&   hit,
-    bool              shadow) noexcept {
-    const auto& mat = scene.draws_[scene.faces_[hit.triangle_].draw_].Material();
+    const TraceScene&     scene,
+    TracePath&            path,
+    TraceRay&             ray,
+    const TraceHit&       hit,
+    bool                  shadow,
+    std::optional<float>& collision) noexcept {
+    /*
+     * Every rejected crossing advances the minimum of the same ray. Integrate
+     * these disjoint intervals once, including the final segment to a light
+     * endpoint or camera far plane. Visibility always uses exact extinction.
+     */
+    auto& layers = shadow ? path.shadow_layers_ : path.volume_.layers_;
+    if (layers || (!shadow && path.volume_.emitting_layers_)) {
+        const auto end = hit.triangle_ == TraceHit::miss_ ? ray.direction_.w : hit.distance_;
+        if (shadow) {
+            path.direct_ *=
+                TraceTransmittance(path.shadow_volume_, std::max(0.f, end - ray.origin_.w));
+        } else {
+            collision = TraverseMedium(path, ray.origin_.w, end);
+            if (collision) {
+                return true;
+            }
+        }
+    }
+    if (hit.triangle_ == TraceHit::miss_ || (shadow && hit.triangle_ == path.light_triangle_)) {
+        return true;
+    }
+    if (shadow && !scene.shadow_bounds_.empty() &&
+        ExitsShadowBounds(scene, path.shadow_source_, ray, hit)) {
+        AdvanceTraceMinimum(ray, hit.distance_);
+        return false;
+    }
+    const auto& face = scene.faces_[hit.triangle_];
+    const auto& mat  = scene.draws_[face.draw_].Material();
+    if (const auto* material = mat.Standard(); material && material->volume_only_) {
+        /*
+         * An unmatched first exit places the camera inside a closed medium.
+         * Recover the same interval from the physical eye as for absorption.
+         * A collision interrupts the exit, so the next ray starts inside.
+         */
+        auto&      medium   = shadow ? path.shadow_volume_ : path.volume_.extinction_;
+        const bool entering = glm::dot(glm::vec3{ray.direction_}, face.normal_) < 0;
+        const auto change   = material->volume_absorption_ + material->volume_scattering_;
+        if (!shadow && !entering && !layers && !path.volume_.emitting_layers_ &&
+            (material->volume_scattering_ != glm::vec3{} ||
+             material->volume_emission_ != glm::vec3{})) {
+            path.volume_.Cross(*material, true, face.draw_);
+            collision = TraverseMedium(path, 0.f, hit.distance_);
+            if (collision) {
+                return true;
+            }
+        }
+        if (!entering) {
+            auto& gain = shadow ? path.direct_ : path.throughput_;
+            gain *= TraceTransmittance(glm::max(change - medium, glm::vec3{0}), hit.distance_);
+        }
+        if (shadow) {
+            TraceMedium::CrossExtinction(medium, layers, change, entering);
+        } else {
+            path.volume_.Cross(*material, entering, face.draw_);
+        }
+        AdvanceTraceMinimum(ray, hit.distance_);
+        return false;
+    }
     /*
      * Only rejected surface samples on the transport ray advance its
      * transparency count. Shadow queries must leave the pending path intact.
@@ -636,13 +858,14 @@ void ResolveMiss(
     const auto direction = glm::vec3{path.ray_.direction_};
     if (!path.bounces_) {
         if (scene.sky_) {
-            path.radiance_ += SampleEnvironmentAtlas(
+            path.radiance_ += path.throughput_ *
+                              SampleEnvironmentAtlas(
                                   *scene.sky_, direction, scene.sky_rotation_, scene.sky_level_) *
                               scene.sky_intensity_;
             path.coverage_ = 1;
         } else {
             const auto c = scene.background_;
-            path.radiance_ += glm::vec3{c.r_, c.g_, c.b_} * c.a_;
+            path.radiance_ += path.throughput_ * glm::vec3{c.r_, c.g_, c.b_} * c.a_;
             path.coverage_ = c.a_;
         }
     } else if (environment.Available()) {
@@ -656,6 +879,175 @@ void ResolveMiss(
                           IncidentRadiance(scene, direction) * (scene.environment_intensity_ * mis);
     }
     path.active_ = false;
+}
+
+/**
+ * @brief Apply the common transport validity and Russian roulette rules.
+ * @param path Continuation weight after phase or BSDF importance sampling.
+ * @return True when a compensated continuation ray should be launched.
+ */
+bool ContinuePath(TracePath& path) noexcept {
+    const auto peak = std::max({path.throughput_.x, path.throughput_.y, path.throughput_.z});
+    if (!(peak > 0 && std::isfinite(peak))) {
+        return false;
+    }
+    /*
+     * Delay roulette until the initial bounces have finished. The square root retains
+     * more low-energy paths and unit-throughput reflections always survive.
+     */
+    if (!path.emission_only_ && path.bounces_ >= 3) {
+        const auto survive = std::sqrt(std::min(peak, 1.f));
+        if (Random(path.random_) >= survive) {
+            return false;
+        }
+        path.throughput_ /= survive;
+    }
+    return true;
+}
+
+/**
+ * @brief Illuminate the sampled medium vertex and optionally launch a phase continuation.
+ * @param scene Prepared geometry and light inputs.
+ * @param environment Importance distribution for environment lighting.
+ * @param emitters Emissive mesh importance distribution.
+ * @param distance Collision distance from the original path origin.
+ * @param maxBounces Maximum number of secondary ray launches.
+ * @param path Mutable transport state with free-path compensation already applied.
+ * @param scratch Per-worker storage for any sampled emitter material.
+ * @throws std::bad_alloc On growth of the emitter mask storage.
+ */
+void AdvanceVolume(
+    const TraceScene&       scene,
+    const TraceEnvironment& environment,
+    const TraceEmitters&    emitters,
+    float                   distance,
+    unsigned                maxBounces,
+    TracePath&              path,
+    TraceClosureScratch&    scratch) {
+    path.active_ = false;
+    path.light_path_.footprint_ += path.light_path_.spread_ * distance;
+    if (path.bounces_ == 0) {
+        path.coverage_ = 1.f;
+    }
+    /*
+     * A glass interface may already have established an independent
+     * absorption coefficient before the path entered the null boundary.
+     */
+    path.throughput_ *= TraceTransmittance(path.absorption_, distance);
+
+    /*
+     * Starting inside overlapping objects can leave more than one exit
+     * without a recorded entry. Such a partial set has no trusted owner.
+     */
+    auto& medium         = path.volume_;
+    medium.distribution_ = nullptr;
+    if (medium.scatter_layers_ == 1 && medium.distribution_key_ &&
+        medium.distribution_key_ <= scene.draws_.size()) {
+        const auto& draw = scene.draws_[medium.distribution_key_ - 1];
+        if (const auto* material = draw.Material().Standard(); material && material->volume_only_) {
+            medium.distribution_ = material->volume_distribution_.get();
+        }
+    }
+    const auto incoming = glm::vec3{path.ray_.direction_};
+    const auto position = glm::vec3{path.ray_.origin_} + distance * incoming;
+    /*
+     * The depth limit controls continuations. At the last allowed vertex
+     * the light sampler covers even a uniform environment with unit MIS
+     * weight because no phase sample will compete for the same direction.
+     */
+    const bool canBounce = path.bounces_ < maxBounces;
+    SampleDirect(
+        scene, environment, emitters, position, nullptr, TraceHit::miss_, canBounce, path, scratch);
+    /*
+     * Direct light sampling already accounts for the sky and mesh lights
+     * at the limit. One more direction still sees arbitrary volume sources.
+     */
+    path.emission_only_ = !canBounce;
+    if (path.emission_only_ && !scene.volume_emission_) {
+        return;
+    }
+
+    /*
+     * The phase equals the sampling PDF and cancels from the throughput.
+     * Keep its directional density for competing emitter and sky samples.
+     */
+    glm::vec2 random;
+    if (path.bounces_ || path.light_path_.portal_) {
+        random = {Random(path.random_), Random(path.random_)};
+    } else {
+        const auto sample = ScatterVariates(path);
+        random            = {sample.y, sample.z};
+    }
+    const auto outgoing  = path.volume_.SampleDirection(incoming, random, path.random_);
+    path.scattering_pdf_ = path.volume_.Phase(incoming, outgoing);
+    path.minimum_pdf_    = std::min(path.minimum_pdf_, path.scattering_pdf_);
+    if (!ContinuePath(path)) {
+        return;
+    }
+    path.ray_ = {
+        {position,                                    0.f},
+        {outgoing, std::numeric_limits<float>::infinity()}
+    };
+    path.light_path_.ScatterVolume();
+    ++path.bounces_;
+    path.active_ = true;
+}
+
+/**
+ * @brief Continue a discrete portal event without consuming a scattering bounce.
+ * @param path Current transport ray and its accumulated weight, initially inactive.
+ * @param surface Selected portal with fully evaluated destination and direction.
+ * @param gain Graph weight divided by the discrete probability of the selected leaf.
+ */
+void AdvancePortal(TracePath& path, const TraceSurface& surface, float gain) noexcept {
+    /*
+     * Portals share the transparent budget. A cycle must terminate even
+     * when the authored position repeatedly targets the same polygon.
+     */
+    constexpr unsigned kTransparentLimit = 32;
+    if (path.light_path_.transparent_ >= kTransparentLimit) {
+        return;
+    }
+    path.throughput_ *= surface.color_ * gain;
+    const auto peak = std::max({path.throughput_.x, path.throughput_.y, path.throughput_.z});
+    if (!(peak > 0.f) || !std::isfinite(peak)) {
+        return;
+    }
+
+    /*
+     * Reuse the geometric bias only at the original surface. At a new
+     * position the same triangle may be the first valid intersection.
+     */
+    constexpr float kFar   = std::numeric_limits<float>::infinity();
+    const auto      target = surface.specular_;
+    const auto      offset = target - surface.position_;
+    const auto      axis   = glm::abs(surface.absorption_);
+    const auto      scale  = std::max({axis.x, axis.y, axis.z});
+    if (!std::isfinite(scale) || !std::isfinite(glm::dot(offset, offset))) {
+        return;
+    }
+    /*
+     * Preserve the direction of extremely short or long finite vectors.
+     * Squaring the unscaled components can underflow or overflow.
+     */
+    const auto outgoing =
+        scale > 0.f ? glm::normalize(surface.absorption_ / scale) : glm::vec3{path.ray_.direction_};
+    path.ray_ = glm::dot(offset, offset) > 1.e-9f
+                    ? TraceRay{{target, 0.f}, {outgoing, kFar}}
+                    : SpawnRay(surface, outgoing, kFar);
+
+    /*
+     * No light sampler can propose this discontinuous connection. Retain
+     * ray classification, medium state and any pending direct shadow test.
+     */
+    path.scattering_pdf_           = 0.f;
+    path.minimum_pdf_              = kFar;
+    path.previous_light_count_     = 0;
+    path.previous_environment_nee_ = false;
+    ++path.light_path_.transparent_;
+    ++path.light_path_.portal_;
+    path.emission_only_ = false;
+    path.active_        = true;
 }
 
 /**
@@ -691,8 +1083,9 @@ void AdvancePath(
             scene,
             environment,
             emitters,
-            probe,
-            -glm::vec3{path.ray_.direction_},
+            probe.position_,
+            &probe,
+            hit.triangle_,
             false,
             path,
             scratch);
@@ -706,13 +1099,33 @@ void AdvancePath(
         }
         return;
     }
-    path.coverage_ = 1;
     if (path.bounces_ == 0) {
-        path.albedo_ = glm::clamp(surface.color_, 0.0f, 1.0f);
-        path.normal_ = surface.normal_;
+        /*
+         * Camera rays retain their classification through portals. Only
+         * scattering transitions to indirect radiance without film coverage.
+         *
+         * Add Shader can accumulate more than one matte. Only an exact unit
+         * weight terminates the path. Clamp alpha after sample integration.
+         */
+        path.coverage_ = 1.f - surface.holdout_;
+        if (path.coverage_ == 0) {
+            path.active_ = false;
+            return;
+        }
+        if (!scratch.portal_only_ && surface.microfacet_ != MicrofacetModel::RAY_PORTAL &&
+            (!path.light_path_.portal_ || path.normal_ == glm::vec3{})) {
+            path.albedo_ = glm::clamp(surface.color_, 0.0f, 1.0f);
+            path.normal_ = surface.normal_;
+        }
     }
     path.active_ = false;
     path.throughput_ *= TraceTransmittance(path.absorption_, hit.distance_);
+    if (surface.microfacet_ == MicrofacetModel::RAY_PORTAL) {
+        if ((surface.color_.r + surface.color_.g + surface.color_.b) / 3.f >= 1.e-5f) {
+            AdvancePortal(path, surface, 1.f);
+        }
+        return;
+    }
     float emissionWeight = 1;
     if (emitters.Available() && path.scattering_pdf_ > 0 && path.previous_light_count_ &&
         glm::dot(surface.emission_, surface.emission_) > 0) {
@@ -730,8 +1143,13 @@ void AdvancePath(
      * Diffuse irradiation and path regularization use each lobe's own
      * frame and optical state. No averaged roughness enters a BSDF.
      */
-    const auto prepare = [&](TraceSurface& leaf, float weight) {
-        if (!leaf.diffuse_only_ && !IsToon(leaf.microfacet_) &&
+    bool       hasPortal = false;
+    const auto prepare   = [&](TraceSurface& leaf, float weight) {
+        if (leaf.microfacet_ == MicrofacetModel::RAY_PORTAL) {
+            hasPortal = true;
+            return;
+        }
+        if (!leaf.diffuse_only_ && !IsToon(leaf.microfacet_) && !IsSheen(leaf.microfacet_) &&
             path.minimum_pdf_ < scene.filter_glossy_) {
             const auto floor =
                 std::sqrt(0.5f * std::sqrt(1 - path.minimum_pdf_ / scene.filter_glossy_));
@@ -754,9 +1172,20 @@ void AdvancePath(
         }
     }
     const auto view = -glm::vec3{path.ray_.direction_};
-    SampleDirect(
-        scene, environment, emitters, surface, view, path.bounces_ < maxBounces, path, scratch);
-    if (path.bounces_ >= maxBounces) {
+    if (!scratch.portal_only_) {
+        SampleDirect(
+            scene,
+            environment,
+            emitters,
+            surface.position_,
+            &surface,
+            hit.triangle_,
+            path.bounces_ < maxBounces,
+            path,
+            scratch);
+    }
+    path.emission_only_ = path.bounces_ >= maxBounces;
+    if (path.emission_only_ && !scene.volume_emission_ && !hasPortal) {
         return;
     }
 
@@ -769,6 +1198,16 @@ void AdvancePath(
     float     deltaGain = 1.f;
     if (!scratch.lobes_.empty()) {
         random = ScatterVariates(path);
+        /*
+         * A discrete choice can send adjacent samples to unrelated parts
+         * of the scene. Stratify the first portal choice over every power
+         * of two, with a separate digital shift for each pixel.
+         */
+        if (hasPortal && path.bounces_ == 0 && path.light_path_.portal_ == 0) {
+            const auto gray  = path.sample_ ^ (path.sample_ >> 1u);
+            const auto shift = Permute(path.pixel_seed_ ^ 0xe7037ed1u);
+            random.x         = float((glm::bitfieldReverse(gray) ^ shift) >> 8u) * 0x1p-24f;
+        }
         for (const auto& proposal : scratch.lobes_) {
             if (random.x < proposal.probability_ || &proposal == &scratch.lobes_.back()) {
                 random.x  = std::min(random.x / proposal.probability_, 0x1.fffffep-1f);
@@ -778,13 +1217,26 @@ void AdvancePath(
             }
             random.x -= proposal.probability_;
         }
+        if (surface.microfacet_ == MicrofacetModel::RAY_PORTAL) {
+            AdvancePortal(path, surface, deltaGain);
+            return;
+        }
+        if (path.emission_only_ && !scene.volume_emission_) {
+            return;
+        }
     }
     const auto dielectric =
         surface.transmission_ > 0 && Random(path.random_) < surface.transmission_;
     if (scratch.lobes_.empty()) {
         random = ScatterVariates(path);
     }
-    const auto sample   = dielectric ? SampleTraceDielectric(surface, view, random)
+    /*
+     * Only Gaussian glass needs a separate mixture draw for visible slopes.
+     * Other lobes retain their existing sample sequence.
+     */
+    const float slopeSelector =
+        surface.microfacet_ == MicrofacetModel::GLASS_BECKMANN ? Random(path.random_) : 0.f;
+    const auto sample   = dielectric ? SampleTraceDielectric(surface, view, random, slopeSelector)
                                      : SampleTraceReflection(surface, view, random);
     const auto outgoing = sample.direction_;
     if (!(glm::dot(outgoing, outgoing) > 0)) {
@@ -806,20 +1258,8 @@ void AdvancePath(
     if (dielectric && !surface.thin_walled_ && glm::dot(surface.geometric_, outgoing) < 0) {
         path.absorption_ = surface.front_ ? surface.absorption_ : glm::vec3{0};
     }
-    const auto peak = std::max({path.throughput_.x, path.throughput_.y, path.throughput_.z});
-    if (!(peak > 0 && std::isfinite(peak))) {
+    if (!ContinuePath(path)) {
         return;
-    }
-    /*
-     * Delay roulette until the initial bounces have finished. The square root retains
-     * more low-energy paths and unit-throughput reflections always survive.
-     */
-    if (path.bounces_ >= 3) {
-        const auto survive = std::sqrt(std::min(peak, 1.f));
-        if (Random(path.random_) >= survive) {
-            return;
-        }
-        path.throughput_ /= survive;
     }
     path.ray_ = SpawnRay(surface, glm::normalize(outgoing), std::numeric_limits<float>::infinity());
     /*
@@ -831,6 +1271,49 @@ void AdvancePath(
     path.light_path_.Scatter(sample.diffuse_, sample.delta_, transmitted);
     ++path.bounces_;
     path.active_ = true;
+}
+
+/**
+ * @brief Search for evidence of a closed interval beyond a clipped camera ray.
+ * @param path Transport ray with the original film interval and current source count.
+ * @return Query copy. The physical endpoint stays on the path for clipping the result.
+ */
+TraceRay TransportQuery(const TracePath& path) noexcept {
+    auto query = path.ray_;
+    if (path.volume_.emitting_layers_) {
+        /*
+         * An active source must have another boundary ahead. Extend the
+         * same query so a far plane inside the volume can be distinguished
+         * from an unmatched silhouette hit without a second traversal.
+         */
+        query.direction_.w = std::numeric_limits<float>::infinity();
+    }
+    return query;
+}
+
+/**
+ * @brief Restore the exact primary ray after resolving shared-edge ownership.
+ * @param scene Frozen orthographic camera and triangle stream.
+ * @param path Path with a pending edge sample, consumed even on a miss.
+ * @param hit Nearest camera hit selected by the intersection backend.
+ */
+void RefineFilmSample(const TraceScene& scene, TracePath& path, TraceHit& hit) noexcept {
+    const auto uv       = path.edge_sample_;
+    path.edge_sample_.x = -1.f;
+    if (hit.triangle_ == TraceHit::miss_) {
+        return;
+    }
+    /*
+     * Only visibility needs a tie break. Shading one ULP off the original
+     * sample can pick a different texel at a nearest-filter boundary.
+     */
+    const auto offset = scene.right_ * glm::mix(scene.bounds_[0], scene.bounds_[1], uv.x) +
+                        scene.up_ * glm::mix(scene.bounds_[3], scene.bounds_[2], uv.y);
+    auto exact    = path.ray_;
+    exact.origin_ = {scene.eye_ + offset, exact.origin_.w};
+    if (RefineTraceHit(scene.primitives_[hit.triangle_], exact, hit)) {
+        path.ray_ = exact;
+    }
 }
 
 /**
@@ -847,7 +1330,7 @@ void AdvancePath(
  * @param worker Tile storage for serial queries, replaced by range-local storage in parallel.
  * @param parallelShading Whether this batch can use the shared host scheduler.
  * @param stop Cancellation token.
- * @param resolve Callback for each accepted crossing or miss.
+ * @param resolve Callback for each medium event, accepted crossing or miss.
  */
 template <class Resolve>
 void ResolveQueries(
@@ -868,7 +1351,7 @@ void ResolveQueries(
         if (prefetched.empty()) {
             rays.clear();
             for (const auto index : candidates) {
-                rays.push_back(shadow ? paths[index].shadow_ : paths[index].ray_);
+                rays.push_back(shadow ? paths[index].shadow_ : TransportQuery(paths[index]));
             }
             hits.resize(rays.size());
             query(rays, hits);
@@ -883,18 +1366,35 @@ void ResolveQueries(
             TraceClosureScratch local;
             auto&               scratch = parallel ? local : worker;
             for (auto offset = first; offset < last; ++offset) {
-                auto&       path = paths[candidates[offset]];
-                auto&       ray  = shadow ? path.shadow_ : path.ray_;
-                const auto& hit  = prefetched[offset];
+                auto& path = paths[candidates[offset]];
+                auto& ray  = shadow ? path.shadow_ : path.ray_;
+                auto  hit  = prefetched[offset];
+                if (!shadow && path.edge_sample_.x >= 0.f) {
+                    RefineFilmSample(scene, path, hit);
+                }
+                std::optional<float> collision;
                 rejected[offset] = 0;
-                if (hit.triangle_ == TraceHit::miss_ ||
-                    (shadow && hit.triangle_ == path.light_triangle_) ||
-                    AcceptTraceHit(scene, path, ray, hit, shadow)) {
-                    resolve(path, hit, scratch);
+                if (!shadow && path.volume_.emitting_layers_) {
+                    /*
+                     * A grazing ray may hit just the near face. Do not
+                     * turn its unclosed tail into a far-plane light.
+                     * A hit beyond the film endpoint instead encloses
+                     * a valid, truncated interval and must never be shaded.
+                     */
+                    if (hit.triangle_ == TraceHit::miss_) {
+                        resolve(path, TraceHit{ray.direction_.w}, scratch, std::nullopt);
+                        continue;
+                    }
+                    if (hit.distance_ >= ray.direction_.w) {
+                        hit = TraceHit{ray.direction_.w};
+                    }
+                }
+                if (AcceptTraceHit(scene, path, ray, hit, shadow, collision)) {
+                    resolve(path, hit, scratch, collision);
                 } else if (ray.origin_.w < ray.direction_.w) {
                     rejected[offset] = 1;
                 } else {
-                    resolve(path, TraceHit{ray.direction_.w}, scratch);
+                    resolve(path, TraceHit{ray.direction_.w}, scratch, std::nullopt);
                 }
             }
         };
@@ -957,6 +1457,7 @@ namespace {
  * @param emitters Emissive mesh importance distribution.
  * @param options Sampling controls.
  * @param query Batch intersector.
+ * @param nodes CPU visibility hierarchy shared by all workers.
  * @param first First pixel in row-major order.
  * @param tile Actual tile width and height after edge cropping.
  * @param pixels Accumulated frame, with writes confined to this tile.
@@ -969,21 +1470,22 @@ namespace {
  * @param stop Cancellation token.
  */
 void IntegrateTile(
-    const TraceScene&       scene,
-    const TraceEnvironment& environment,
-    const TraceEmitters&    emitters,
-    const TraceOptions&     options,
-    const TraceQueries&     query,
-    std::size_t             first,
-    PixelSize               tile,
-    std::span<Color>        pixels,
-    TraceGuides*            guides,
-    std::size_t             batchMaximum,
-    bool                    parallelShading,
-    unsigned                firstSample,
-    unsigned                sampleEnd,
-    TraceTileScratch&       scratch,
-    TraceStopToken          stop) {
+    const TraceScene&          scene,
+    const TraceEnvironment&    environment,
+    const TraceEmitters&       emitters,
+    const TraceOptions&        options,
+    const TraceQueries&        query,
+    std::span<const TraceNode> nodes,
+    std::size_t                first,
+    PixelSize                  tile,
+    std::span<Color>           pixels,
+    TraceGuides*               guides,
+    std::size_t                batchMaximum,
+    bool                       parallelShading,
+    unsigned                   firstSample,
+    unsigned                   sampleEnd,
+    TraceTileScratch&          scratch,
+    TraceStopToken             stop) {
     const auto tilePixels = static_cast<std::size_t>(tile.width_) * tile.height_;
     const auto layers     = std::min<unsigned>(
         sampleEnd - firstSample, static_cast<unsigned>(batchMaximum / tilePixels));
@@ -1063,6 +1565,7 @@ void IntegrateTile(
                         path.sample_,
                         needFilter ? sequences[local] : glm::uvec2{0},
                         hasPupil ? sequences[tilePixels + local] : glm::uvec2{0},
+                        path.edge_sample_,
                         path.light_path_);
                     active[begin] = static_cast<unsigned>(begin);
                 }
@@ -1092,8 +1595,35 @@ void IntegrateTile(
                 scratch.closures_,
                 parallelShading,
                 stop,
-                [&](TracePath& path, const TraceHit& hit, TraceClosureScratch& closures) {
-                    if (hit.triangle_ == TraceHit::miss_) {
+                [&](TracePath&           path,
+                    const TraceHit&      hit,
+                    TraceClosureScratch& closures,
+                    std::optional<float> collision) {
+                    /*
+                     * Direct emitter evaluations can also follow volume scattering.
+                     * Publish this path's immutable key before either shading path.
+                     */
+                    closures.nodes_       = nodes;
+                    closures.sample_      = path.sample_;
+                    closures.pixel_seed_  = path.pixel_seed_;
+                    closures.bounces_     = path.bounces_;
+                    closures.minimum_pdf_ = path.minimum_pdf_;
+                    if (path.emission_only_) {
+                        /*
+                         * The query has integrated every transparent segment.
+                         * Neither a surface nor a miss may add a second direct estimate.
+                         */
+                        path.active_ = false;
+                    } else if (collision) {
+                        AdvanceVolume(
+                            scene,
+                            environment,
+                            emitters,
+                            *collision,
+                            options.max_bounces_,
+                            path,
+                            closures);
+                    } else if (hit.triangle_ == TraceHit::miss_) {
                         ResolveMiss(scene, environment, path);
                     } else {
                         AdvancePath(
@@ -1132,7 +1662,7 @@ void IntegrateTile(
                     rays.push_back(paths[index].shadow_);
                 }
                 for (const auto index : active) {
-                    rays.push_back(paths[index].ray_);
+                    rays.push_back(TransportQuery(paths[index]));
                 }
                 auto& combined = scratch.combined_hits_;
                 combined.resize(combinedSize);
@@ -1154,7 +1684,10 @@ void IntegrateTile(
                 scratch.closures_,
                 parallelShading,
                 stop,
-                [](TracePath& path, const TraceHit& hit, TraceClosureScratch&) {
+                [](TracePath&      path,
+                   const TraceHit& hit,
+                   TraceClosureScratch&,
+                   std::optional<float>) {
                     const auto clear =
                         hit.triangle_ == TraceHit::miss_ || hit.triangle_ == path.light_triangle_;
                     if (path.shadow_catcher_) {
@@ -1218,6 +1751,7 @@ void IntegrateTile(
  * @param scene Prepared world-space scene retained by the caller.
  * @param options Sampling and scheduling controls.
  * @param query Owned intersection backend.
+ * @param nodes CPU hierarchy borrowed alongside the batch query.
  * @param cpu Whether CPU workers may share the backend.
  * @param denoise Whether OIDN guide data is required.
  * @param stop Current render cancellation token.
@@ -1225,17 +1759,19 @@ void IntegrateTile(
  * @param indexedPixels Whether the device can combine disjoint tiles in one submission.
  */
 TraceIntegrator::TraceIntegrator(
-    const TraceScene&   scene,
-    const TraceOptions& options,
-    TraceQueries&&      query,
-    bool                cpu,
-    bool                denoise,
-    TraceStopToken      stop,
-    TraceTileRenderer   tileRenderer,
-    bool                indexedPixels)
+    const TraceScene&          scene,
+    const TraceOptions&        options,
+    TraceQueries&&             query,
+    std::span<const TraceNode> nodes,
+    bool                       cpu,
+    bool                       denoise,
+    TraceStopToken             stop,
+    TraceTileRenderer          tileRenderer,
+    bool                       indexedPixels)
     : scene_(scene),
       options_(options),
       query_(std::move(query)),
+      nodes_(nodes),
       tile_renderer_(std::move(tileRenderer)),
       gpu_work_(options),
       environment_(tile_renderer_ ? TraceEnvironment{} : TraceEnvironment{scene, stop}),
@@ -1310,7 +1846,7 @@ bool TraceIntegrator::SubmitSlice(
     const auto destination = adaptive_ ? adaptive_->Batch() : std::span{pixels_};
     gpu_work_.SetPixelIndices(indices);
     try {
-        tile_renderer_(pixel, extent, first, end, destination, gpu_work_, stop);
+        tile_renderer_.dispatch_(pixel, extent, first, end, destination, gpu_work_, stop);
     } catch (const TraceException& failure) {
         gpu_work_.SetPixelIndices({});
         const auto count = static_cast<unsigned>(extent.width_) * extent.height_;
@@ -1456,6 +1992,7 @@ void TraceIntegrator::RenderPass(unsigned first, unsigned end, TraceStopToken st
                 emitters_,
                 options_,
                 query_,
+                nodes_,
                 pixel,
                 extent,
                 adaptive_ ? adaptive_->Batch() : std::span{pixels_},
@@ -1632,6 +2169,7 @@ bool TraceIntegrator::RenderCooperativeTile(
             emitters_,
             options_,
             query_,
+            nodes_,
             pixel,
             extent,
             destination,
@@ -1691,7 +2229,12 @@ Color ResolveTracePixel(Color sum, unsigned samples) {
             TraceError::NUMERICAL_FAILURE, "Non-finite path trace radiance or coverage"};
     }
     if (sum.a_ <= 0) {
-        return {0, 0, 0, 0};
+        /*
+         * An additive emitter can remain visible with zero film alpha.
+         * Keep its mean energy without attempting to unassociate it.
+         */
+        const auto scale = samples ? 1.f / float(samples) : 0.f;
+        return {sum.r_ * scale, sum.g_ * scale, sum.b_ * scale, 0};
     }
     pixel.a_ = std::min(1.0f, sum.a_ / float(samples));
     return pixel;

@@ -1,0 +1,62 @@
+{
+  "count": 3840,
+  "examples": {},
+  "groups": {
+    "all_holes": {
+      "count": 768,
+      "exact": 768,
+      "exact_boundary": 768,
+      "exact_support": 768
+    },
+    "offset": {
+      "count": 768,
+      "exact": 768,
+      "exact_boundary": 768,
+      "exact_support": 768
+    },
+    "one_hole": {
+      "count": 768,
+      "exact": 768,
+      "exact_boundary": 768,
+      "exact_support": 768
+    },
+    "outer": {
+      "count": 768,
+      "exact": 768,
+      "exact_boundary": 768,
+      "exact_support": 768
+    },
+    "planar": {
+      "count": 768,
+      "exact": 768,
+      "exact_boundary": 768,
+      "exact_support": 768
+    }
+  },
+  "input": "eea39e16c5d0cff0dd51dc63b3390d281344325f0274acc18a27146d00893c85",
+  "modes": 2,
+  "native": "f9ad5b1ea3cc484197022ed972012b38e06e4fc295a1f6e4d484e21ebe81fcfe",
+  "peaks": {
+    "all_holes": {
+      "boundary": 0.0,
+      "support": 0.0
+    },
+    "offset": {
+      "boundary": 0.0,
+      "support": 0.0
+    },
+    "one_hole": {
+      "boundary": 0.0,
+      "support": 0.0
+    },
+    "outer": {
+      "boundary": 0.0,
+      "support": 0.0
+    },
+    "planar": {
+      "boundary": 0.0,
+      "support": 0.0
+    }
+  },
+  "reference": "f9ad5b1ea3cc484197022ed972012b38e06e4fc295a1f6e4d484e21ebe81fcfe"
+}

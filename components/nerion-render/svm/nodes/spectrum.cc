@@ -7,6 +7,7 @@
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/packing.hpp>
 
 #include <algorithm>
 #include <array>
@@ -47,20 +48,21 @@ constexpr std::array<std::array<std::uint16_t, 3>, 81> kObserver{
 /*
  * Least-squares fits to 32 linear emission measurements per interval in Blender 5.1.2.
  * Columns are the first kelvin value, two quadratics divided by kilokelvin
- * (red and green), and a cubic (blue). Negative radiance is clipped after evaluation.
+ * (red and green), and a cubic (blue). The low-temperature bands retain
+ * signed channels measured through the unit slab in volume-spectrum.py.
  */
 constexpr std::array<std::array<float, 11>, 7> kTemperatures{
     {{8.0000000000e+02f,
       1.6191928356e+00f,
       5.0299535903e+00f,
       -2.0501067954e+00f,
-      -1.0513560226e+00f,
-      1.0903509592e+00f,
-      0.0000000000e+00f,
-      0.0000000000e+00f,
-      0.0000000000e+00f,
-      0.0000000000e+00f,
-      0.0000000000e+00f},
+      -4.8900084578e-01f,
+      -7.5579517364e-02f,
+      6.0433022627e-01f,
+      -4.0815404429e-03f,
+      -9.7055522013e-02f,
+      -4.8580897419e-02f,
+      5.9696725189e-02f},
      {9.6500000000e+02f,
       2.4884555869e+00f,
       3.2262139159e+00f,
@@ -68,10 +70,10 @@ constexpr std::array<std::array<float, 11>, 7> kTemperatures{
       -7.5599308681e-01f,
       4.7830387532e-01f,
       3.1673117438e-01f,
-      0.0000000000e+00f,
-      0.0000000000e+00f,
-      0.0000000000e+00f,
-      0.0000000000e+00f},
+      2.8926418420e-02f,
+      -1.9848973300e-01f,
+      5.5488966287e-02f,
+      2.4047186741e-02f},
      {1.1670000000e+03f,
       3.3414297558e+00f,
       1.7648717223e+00f,
@@ -79,10 +81,10 @@ constexpr std::array<std::array<float, 11>, 7> kTemperatures{
       -1.0236375257e+00f,
       9.3665899927e-01f,
       1.2022469258e-01f,
-      0.0000000000e+00f,
-      0.0000000000e+00f,
-      0.0000000000e+00f,
-      0.0000000000e+00f},
+      9.1070332359e-02f,
+      -3.5661754738e-01f,
+      1.8986713168e-01f,
+      -1.4091907954e-02f},
      {1.4490000000e+03f,
       4.0946221743e+00f,
       7.2572612584e-01f,
@@ -90,10 +92,10 @@ constexpr std::array<std::array<float, 11>, 7> kTemperatures{
       -1.2657137616e+00f,
       1.2705457085e+00f,
       4.8732145448e-03f,
-      -3.7598157834e-01f,
-      1.9783416171e-01f,
-      0.0000000000e+00f,
-      0.0000000000e+00f},
+      1.5672412289e-01f,
+      -4.9321236399e-01f,
+      2.8482270390e-01f,
+      -3.6146230071e-02f},
      {1.9020000000e+03f,
       4.6702792828e+00f,
       1.2670415990e-01f,
@@ -134,9 +136,9 @@ constexpr std::array<std::array<float, 11>, 7> kTemperatures{
  * @param kelvin Input temperature before band selection.
  * @return Relative linear RGB radiance.
  */
-glm::vec3 Thermal(float kelvin) noexcept {
+glm::vec3 SignedThermal(float kelvin) noexcept {
     if (!(kelvin >= 800.f)) {
-        return {5.41329432f, 0.f, 0.f};
+        return {5.41329432f, -0.20319443f, -0.08225345f};
     }
     if (kelvin >= 12000.f) {
         return {0.826295495f, 0.994508f, 1.56630766f};
@@ -152,18 +154,25 @@ glm::vec3 Thermal(float kelvin) noexcept {
     }
     const auto& c = kTemperatures[index];
     const float k = kelvin * 0.001f;
-    return glm::max(
-        glm::vec3{
-            (c[1] + k * (c[2] + k * c[3])) / k,
-            (c[4] + k * (c[5] + k * c[6])) / k,
-            c[7] + k * (c[8] + k * (c[9] + k * c[10]))},
-        0.f);
+    return {
+        (c[1] + k * (c[2] + k * c[3])) / k,
+        (c[4] + k * (c[5] + k * c[6])) / k,
+        c[7] + k * (c[8] + k * (c[9] + k * c[10]))};
+}
+
+/**
+ * @brief Limit the standalone color and forward table to displayable primaries.
+ * @param kelvin Temperature before endpoint handling.
+ * @return Nonnegative linear RGB, preserving values above one.
+ */
+glm::vec3 Thermal(float kelvin) noexcept {
+    return glm::max(SignedThermal(kelvin), 0.f);
 }
 
 /**
  * @brief Interpolate XYZ samples and convert with the D65 linear sRGB matrix.
  * @param nanometers Wavelength in nanometers.
- * @return Linear RGB scaled to the wavelength node's intensity convention.
+ * @return Signed linear RGB before the wavelength node's intensity scale.
  */
 glm::vec3 Monochromatic(float nanometers) noexcept {
     /*
@@ -186,13 +195,22 @@ glm::vec3 Monochromatic(float nanometers) noexcept {
     };
     const auto a = xyz(i);
     const auto v = a + (position - i) * (xyz(i + 1) - a);
-    return glm::max(
-               glm::vec3{
-                   glm::dot(v, {3.24096994f, -1.53738318f, -0.49861076f}),
-                   glm::dot(v, {-0.96924364f, 1.8759675f, 0.04155506f}),
-                   glm::dot(v, {0.05563008f, -0.20397696f, 1.05697151f})},
-               0.f) /
-           2.52f;
+    return {
+        glm::dot(v, {3.24096994f, -1.53738318f, -0.49861076f}),
+        glm::dot(v, {-0.96924364f, 1.8759675f, 0.04155506f}),
+        glm::dot(v, {0.05563008f, -0.20397696f, 1.05697151f})};
+}
+
+/**
+ * @brief Round the bounded wavelength lookup to the forward texture format.
+ * @param rgb Linear color before display scaling.
+ * @return RGB rounded to half precision.
+ */
+glm::vec3 RoundSpectrum(glm::vec3 rgb) noexcept {
+    for (int channel = 0; channel < 3; ++channel) {
+        rgb[channel] = glm::unpackHalf1x16(glm::packHalf1x16(rgb[channel]));
+    }
+    return rgb;
 }
 
 /**
@@ -200,10 +218,11 @@ glm::vec3 Monochromatic(float nanometers) noexcept {
  * @tparam Evaluate Color function at one sample position.
  * @tparam First Minimum spectral input.
  * @tparam Span Width of the spectral input interval.
+ * @tparam Half Use half-float texels and eight fractional bits for the filter weight.
  * @param value Unnormalized input.
  * @return Linear interpolation with edge clamping, as in the forward spectrum texture.
  */
-template <auto Evaluate, int First, int Span>
+template <auto Evaluate, int First, int Span, bool Half = false>
 glm::vec3 Filtered(float value) noexcept {
     /*
      * Build the table once per spectral operator, shared across graphs and workers.
@@ -212,6 +231,9 @@ glm::vec3 Filtered(float value) noexcept {
         std::array<glm::vec3, 257> samples;
         for (std::size_t i = 0; i < samples.size(); ++i) {
             samples[i] = Evaluate(First + (float(Span) / samples.size()) * i);
+            if constexpr (Half) {
+                samples[i] = RoundSpectrum(samples[i]);
+            }
         }
         return samples;
     }();
@@ -221,7 +243,12 @@ glm::vec3 Filtered(float value) noexcept {
         return kTable.front();
     }
     const auto i = static_cast<std::size_t>(x);
-    return glm::mix(kTable[i], kTable[std::min(i + 1, kTable.size() - 1)], x - i);
+    const auto j = std::min(i + 1, kTable.size() - 1);
+    if constexpr (Half) {
+        const float weight = glm::roundEven((x - i) * 256.f) / 256.f;
+        return RoundSpectrum(glm::mix(kTable[i], kTable[j], weight));
+    }
+    return glm::mix(kTable[i], kTable[j], x - i);
 }
 
 }  // namespace
@@ -237,14 +264,36 @@ glm::vec3 BlackbodyColor(float kelvin, bool forward) noexcept {
 }
 
 /**
+ * @brief Evaluate the unclipped spectral color of a thermal volume source.
+ * @param kelvin Temperature before endpoint handling.
+ * @return Signed linear RGB excluding the fourth-power intensity.
+ */
+glm::vec3 VolumeBlackbodyColor(float kelvin) noexcept {
+    /*
+     * Unit-depth emission and the standalone spectrum have slightly
+     * different RGB gains. Derive each ratio over the positive channels
+     * of the seven bands, independently of the temperature test set.
+     */
+    constexpr glm::vec3 kVolumeGain{1.00015845f, 0.99997588f, 0.99975972f};
+    return SignedThermal(kelvin) * kVolumeGain;
+}
+
+/**
  * @brief Evaluate a monochromatic light signal in the selected shading mode.
  * @param nanometers Input wavelength expressed in nanometers.
  * @param forward Apply filtered spectral lookup and bound the forward output.
  * @return Nonnegative scene-linear RGB.
  */
 glm::vec3 WavelengthColor(float nanometers, bool forward) noexcept {
-    return forward ? glm::min(Filtered<Monochromatic, 380, 400>(nanometers), 1.f)
-                   : Monochromatic(nanometers);
+    /*
+     * The forward texture stores unscaled RGB. Apply the intensity factor
+     * after filtering so half precision acts on the same range as the GPU.
+     */
+    if (forward) {
+        const auto rgb = Filtered<Monochromatic, 380, 400, true>(nanometers);
+        return glm::clamp(rgb / 2.52f, 0.f, 1.f);
+    }
+    return glm::max(Monochromatic(nanometers), 0.f) / 2.52f;
 }
 
 }  // namespace XOS::Nerion::Detail

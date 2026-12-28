@@ -48,10 +48,10 @@ public:
             settings_.emplace(draw);
             data_texture_.reset();
             const auto* standard = draw.Material().Standard();
-            if (standard && standard->closures_) {
+            if (standard && UsesClosureLookup(*standard)) {
                 /*
-                 * Each branch carries its own specular tint. The unused parent
-                 * slot can therefore reference the shared rank tile.
+                 * Preserve the authored map flags. The shared table is a
+                 * lighting resource and does not require a mesh UV set.
                  */
                 settings_->specular_color_slot_ = &ClosureLookup();
             }

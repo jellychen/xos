@@ -11,6 +11,8 @@
 #include "closest.h"
 
 #include "local-extremum.h"
+#include "curve-values.h"
+#include "spline-projection.h"
 #include "solid/nurbs/homogeneous.h"
 
 namespace XOS::TS::Solid {
@@ -42,7 +44,6 @@ bool IsPointSized(const Curve& curve) noexcept {
     const double tolerance = 1.e-12 * (1. + std::max(CoordinateScale(low), CoordinateScale(high)));
     return CoordinateScale(high - low) <= tolerance;
 }
-}
 
 /**
  * @brief Resolves one bounded SmCurve local operation with nonzero tangent evaluation.
@@ -53,7 +54,8 @@ bool IsPointSized(const Curve& curve) noexcept {
  * @param range Optional subinterval of the native domain.
  * @return Parameter, position and distance or no value on failure.
  */
-std::optional<CurvePoint> LocalCurvePoint(
+template<bool Rational>
+std::optional<CurvePoint> LocalPoint(
     const Curve&              curve,
     glm::dvec3                target,
     double                    seed,
@@ -65,7 +67,7 @@ std::optional<CurvePoint> LocalCurvePoint(
         return {};
     }
     const auto evaluate = [&](double t, bool left) -> std::optional<std::array<glm::dvec3, 3>> {
-        const auto row = curve.Jet(t, 2, left);
+        const auto row = Detail::CurveDerivatives<glm::dvec3>(curve.Space(),curve.Controls(),t,2,left,Rational);
         if (!row) {
             return {};
         }
@@ -93,7 +95,7 @@ std::optional<CurvePoint> LocalCurvePoint(
     if (!t) {
         return {};
     }
-    const auto p = curve.Point(*t);
+    const auto p = Detail::CurvePoint<glm::dvec3>(curve.Space(),curve.Controls(),*t,false,Rational);
     if (!p) {
         return {};
     }
@@ -103,4 +105,16 @@ std::optional<CurvePoint> LocalCurvePoint(
     }
     return CurvePoint{*p, *t, distance};
 }
+}
+
+std::optional<CurvePoint> LocalCurvePoint(const Curve& curve,glm::dvec3 target,double seed,
+    CurveExtremumMode mode,std::optional<glm::dvec2> range) noexcept {
+    return LocalPoint<true>(curve,target,seed,mode,range);
+}
+
+std::optional<CurvePoint> Detail::LocalPolynomialPoint(const Curve& curve,glm::dvec3 target,
+    double seed,glm::dvec2 range) noexcept {
+    return LocalPoint<false>(curve,target,seed,CurveExtremumMode::Minimum,range);
+}
+
 }

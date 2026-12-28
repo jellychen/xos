@@ -134,6 +134,12 @@ public:
      */
     virtual bool SetAttribute(std::string_view name, std::string_view value);
 
+    /** Optional plain text shown on hover and keyboard focus. Empty clears the hint. */
+    void SetTooltip(std::string_view text);
+    [[nodiscard]] std::string_view GetTooltip() const noexcept {
+        return tooltip_ ? std::string_view(*tooltip_) : std::string_view{};
+    }
+
     /** Apply any component attribute and report its name, view ID and expected format on failure. */
     [[nodiscard]] bool TrySetAttribute(
         std::string_view name, std::string_view value, std::string& error);
@@ -684,6 +690,14 @@ public:
     void SetPointerHandler(PointerHandler handler);
 
     /**
+     * @brief Allow right and middle button presses to use normal pointer capture.
+     * @param enabled False retains the platform context menu behavior.
+     */
+    void SetAuxiliaryDragEnabled(bool enabled) noexcept {
+        auxiliary_drag_enabled_ = enabled;
+    }
+
+    /**
      * @brief Observe an event during one phase of propagation.
      * @param type Case-sensitive event type, such as pointer-down or click.
      * @param phase Phase used for traversal. At-target delivery includes capture and bubble
@@ -799,6 +813,18 @@ protected:
         InvalidateAppearance();
     }
     [[nodiscard]] bool IsContentOnly() const noexcept { return content_only_; }
+
+    // Raised controls animate the same interaction weights as borderless controls,
+    // even when the application did not supply a pressed colour or border.
+    void SetRelief(bool enabled) {
+        if (relief_ == enabled) return;
+        relief_ = enabled;
+        InvalidateAppearance();
+    }
+    [[nodiscard]] bool HasRelief() const noexcept { return relief_; }
+
+    // A selector that becomes focusable only after a click retains the mouse modality.
+    bool RequestPointerFocus();
 
     [[nodiscard]] bool HasPointerFocus() const noexcept { return pointer_focus_ && !state_preview_; }
 
@@ -1010,6 +1036,12 @@ protected:
      * @return Selected UTF-16 text, empty text for no selection, or no value for other elements.
      */
     [[nodiscard]] virtual std::optional<std::u16string> ReadOnlyClipboardSelection() const;
+
+    /** Allow a purely structural overlay to pass empty areas through to lower siblings. */
+    [[nodiscard]] virtual bool HitTestSelf() const noexcept { return true; }
+
+    /** Hover callbacks run once per boundary crossing, including for descendant hits. */
+    virtual void OnPointerEnter() noexcept {}
 
     /**
      * @brief Notify a component after hover moves to another pointer path.
@@ -2055,11 +2087,17 @@ private:
      * @brief Optional explicit accessible name from XML or SetAttribute.
      */
     std::unique_ptr<std::string> accessibility_label_;
+    std::unique_ptr<std::string> tooltip_;
 
     /**
      * @brief Listener for externally observable pointer input.
      */
     std::shared_ptr<PointerHandler> pointer_handler_;
+
+    /**
+     * @brief Opt into right and middle button capture on this hit target only.
+     */
+    bool auxiliary_drag_enabled_ = false;
 
     /**
      * @brief Registered event listeners in subscription order.
@@ -2092,6 +2130,11 @@ private:
      */
     bool clip_to_outline_ = false;
     bool content_only_ = false;
+    bool relief_ = false;
+    [[nodiscard]] bool TracksPress() const noexcept {
+        return has_pressed_style_ || content_only_ || relief_;
+    }
+    bool RequestFocusImpl(bool pointer);
 
     /**
      * @brief Nearest explicit drag policy wins. Unset elements inherit from the parent.

@@ -6,10 +6,12 @@
 #ifndef NXR_RENDER_SCENE_IBL_CUBE_LEVEL_H
 #define NXR_RENDER_SCENE_IBL_CUBE_LEVEL_H
 
+#include <glm/common.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <vector>
 
 namespace XOS::Nerion::Detail {
@@ -57,7 +59,10 @@ public:
      * @param y Vertical texel index from -1 to Size().
      * @return Writable linear RGB radiance.
      */
-    [[nodiscard]] glm::vec3& At(int face, int x, int y) noexcept;
+    [[nodiscard]] glm::vec3& At(int face, int x, int y) noexcept {
+        const auto stride = static_cast<std::size_t>(size_ + 2);
+        return pixels_[(face * stride + (y + 1)) * stride + (x + 1)];
+    }
 
     /**
      * @brief Read an interior or gutter texel.
@@ -66,7 +71,10 @@ public:
      * @param y Vertical texel index from -1 to Size().
      * @return Borrowed linear RGB radiance.
      */
-    [[nodiscard]] const glm::vec3& At(int face, int x, int y) const noexcept;
+    [[nodiscard]] const glm::vec3& At(int face, int x, int y) const noexcept {
+        const auto stride = static_cast<std::size_t>(size_ + 2);
+        return pixels_[(face * stride + (y + 1)) * stride + (x + 1)];
+    }
 
     /**
      * @brief Copy the neighboring face texels into the gutters used by bilinear filtering.
@@ -78,7 +86,20 @@ public:
      * @param location Face and normalized direction to sample.
      * @return Bilinearly filtered linear RGB radiance.
      */
-    [[nodiscard]] glm::vec3 Sample(const CubeLocation& location) const noexcept;
+    [[nodiscard]] glm::vec3 Sample(const CubeLocation& location) const noexcept {
+        /*
+         * Both neighbors are present even at a seam. Address the upper
+         * pair once, then advance one padded row for the lower pair.
+         */
+        const auto pixel  = glm::clamp(location.uv_, 0.f, 1.f) * static_cast<float>(size_) - 0.5f;
+        const auto base   = glm::floor(pixel);
+        const auto weight = pixel - base;
+        const glm::ivec2 cell{base};
+        const auto*      top    = &At(location.face_, cell.x, cell.y);
+        const auto*      bottom = top + size_ + 2;
+        return glm::mix(
+            glm::mix(top[0], top[1], weight.x), glm::mix(bottom[0], bottom[1], weight.x), weight.y);
+    }
 
 private:
 
@@ -98,7 +119,32 @@ private:
  * @param ray Nonzero direction, not necessarily normalized.
  * @return Face index and top-down coordinates.
  */
-[[nodiscard]] CubeLocation ProjectCube(const glm::vec3& ray) noexcept;
+[[nodiscard]] inline CubeLocation ProjectCube(const glm::vec3& ray) noexcept {
+    /*
+     * Invert CubeDirection using the GPU lookup's major-axis tie order.
+     */
+    const auto axes = glm::abs(ray);
+    if (axes.x >= axes.y && axes.x >= axes.z) {
+        const bool positive = ray.x >= 0;
+        return {
+            positive ? 0 : 1,
+            glm::vec2{positive ? -ray.z : ray.z, -ray.y}
+            * (0.5f / axes.x) + 0.5f
+        };
+    }
+    if (axes.y >= axes.z) {
+        const bool positive = ray.y >= 0;
+        return {
+            positive ? 2 : 3, glm::vec2{ray.x, positive ? ray.z : -ray.z}
+                 * (0.5f / axes.y) + 0.5f
+        };
+    }
+    const bool positive = ray.z >= 0;
+    return {
+        positive ? 4 : 5, glm::vec2{positive ? ray.x : -ray.x, -ray.y}
+             * (0.5f / axes.z) + 0.5f
+    };
+}
 
 /**
  * @brief Unproject a normalized face coordinate to an unnormalized world-space direction.
@@ -106,7 +152,20 @@ private:
  * @param uv Top-down face coordinates, which may extend beyond the edge for gutters.
  * @return Direction with a unit component along the face's major axis.
  */
-[[nodiscard]] glm::vec3 CubeDirection(int face, const glm::vec2& uv) noexcept;
+[[nodiscard]] inline glm::vec3 CubeDirection(int face, const glm::vec2& uv) noexcept {
+    /*
+     * The face plane spans [-1, 1] along both tangent axes.
+     */
+    const auto axes = 2.0f * uv - 1.0f;
+    switch (face) {
+    case 0:  return {1, -axes.y, -axes.x};
+    case 1:  return {-1, -axes.y, axes.x};
+    case 2:  return {axes.x, 1, axes.y};
+    case 3:  return {axes.x, -1, -axes.y};
+    case 4:  return {axes.x, -axes.y, 1};
+    default: return {-axes.x, -axes.y, -1};
+    }
+}
 
 /**
  * @brief Populate a cubemap's bilinear padding without requiring its storage to be RGB32F.

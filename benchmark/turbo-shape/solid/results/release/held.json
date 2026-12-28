@@ -1,0 +1,82 @@
+{
+  "families": {
+    "box": {
+      "cases": 2048,
+      "different_mass_bits": 138,
+      "different_vertex_tolerances": 0,
+      "native_center_absolute": 0,
+      "native_mass_scaled": 0,
+      "reference_center_absolute": 8.881784197001252e-16,
+      "reference_mass_scaled": 0,
+      "tolerance_absolute": 0,
+      "vertex_absolute": 0
+    },
+    "cylinder": {
+      "cases": 2048,
+      "different_counts": 2048,
+      "different_mass_bits": 2017,
+      "different_vertex_tolerances": 0,
+      "extra_seam_vertices": 4096,
+      "native_center_absolute": 8.881784197001252e-15,
+      "native_mass_scaled": 6.426333025336806e-16,
+      "reference_center_absolute": 1.5987211554602254e-14,
+      "reference_mass_scaled": 1.8394834280639604e-15,
+      "tolerance_absolute": 0,
+      "vertex_absolute": 0
+    },
+    "duct": {
+      "cases": 2048,
+      "different_mass_bits": 1044,
+      "different_vertex_tolerances": 0,
+      "native_center_absolute": 0,
+      "native_mass_scaled": 0,
+      "reference_center_absolute": 3.552713678800501e-15,
+      "reference_mass_scaled": 3.306251566578352e-15,
+      "tolerance_absolute": 0,
+      "vertex_absolute": 0
+    },
+    "extrusion": {
+      "cases": 2048,
+      "different_mass_bits": 838,
+      "different_vertex_tolerances": 0,
+      "native_center_absolute": 0,
+      "native_mass_scaled": 0,
+      "reference_center_absolute": 1.7763568394002505e-15,
+      "reference_mass_scaled": 1.8011417264384212e-15,
+      "tolerance_absolute": 0,
+      "vertex_absolute": 0
+    },
+    "frustum": {
+      "cases": 2048,
+      "different_counts": 2048,
+      "different_mass_bits": 2026,
+      "different_vertex_tolerances": 571,
+      "extra_seam_vertices": 4096,
+      "native_center_absolute": 7.105427357601002e-15,
+      "native_mass_scaled": 8.624085543287644e-16,
+      "reference_center_absolute": 2.042810365310288e-14,
+      "reference_mass_scaled": 9.936922990370412e-16,
+      "tolerance_absolute": 1.4648215095319078e-14,
+      "vertex_absolute": 1.0805156823142815e-14
+    },
+    "sphere": {
+      "cases": 2048,
+      "different_mass_bits": 1975,
+      "different_vertex_tolerances": 0,
+      "native_center_absolute": 0,
+      "native_mass_scaled": 2.7637368185296255e-16,
+      "reference_center_absolute": 3.552713678800501e-15,
+      "reference_mass_scaled": 6.841945948658984e-16,
+      "tolerance_absolute": 0,
+      "vertex_absolute": 0
+    }
+  },
+  "inputs": "794200fcd084fe05c76afcedc624f046b16541892e6e116885c63eaa02f09284",
+  "native": "72b447df6129495a44ce9426afe5d13e56e4b740a1b1d7d9fe70808b87dd4d92",
+  "queries": 12288,
+  "reference": "0ee28690d06bec18afe69906523cd4047c4d78897fddef92309cd916c8bd5836",
+  "replays": [
+    "held-tbb",
+    "held-checked-test"
+  ]
+}

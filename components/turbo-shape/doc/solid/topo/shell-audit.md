@@ -21,7 +21,6 @@ Each node owns either a contiguous range of triangles or two adjacent children. 
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
-| `Detail` | `using Triangle = std::array<Point, 3>` |  |
 | `Bounds` | `Point low_, high_` | Limits, triangle or child index, and the number of enclosed triangles. |
 | `Bounds` | `unsigned index_, count_ = 1` |  |
 | `ContactTree` | `std::span<const Point> points_` | 文件内部　Borrowed mesh, optional source labels and absolute separation tolerance. |
@@ -35,16 +34,37 @@ Each node owns either a contiguous range of triangles or two adjacent children. 
 
 ## 函数索引
 
-- [`ClosedTriangleFans`](#h24) · [`SeparatedShell`](#h34) · [`Apart`](#cc42) · [`Touches`](#cc63) · [`Conflict`](#cc93) · [`ContactTree`](#cc156)
-- [`Check`](#cc173) · [`Build`](#cc208) · [`Overlap`](#cc254) · [`Visit`](#cc265)
+- [`AuditPackedShell`](#h24) · [`ClosedTriangleFans`](#h32) · [`SeparatedShell`](#h42) · [`Apart`](#cc42) · [`Touches`](#cc63) · [`Conflict`](#cc93)
+- [`ContactTree`](#cc156) · [`Check`](#cc173) · [`Build`](#cc208) · [`Overlap`](#cc254) · [`Visit`](#cc265)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
 <a id="h24"></a>
 
+### `XOS::TS::Solid::Detail::AuditPackedShell`
+
+实现细节 · [patch-mesh.cc L370](../../../solid/tessellation/patch-mesh.cc#L370) · [shell-audit.h L24](../../../solid/topo/shell-audit.h#L24)
+
+```cpp
+bool AuditPackedShell(RenderMesh& mesh, unsigned count);
+```
+
+Checks welded vertex fans, connectivity and geometric contacts after float rounding.
+- **参数**　`mesh` Complete provisional buffers. Weld indices become actual vertex indices.
+- **参数**　`count` Number of canonical positions.
+- **返回**　True only for an oriented and embedded packed triangle boundary.
+
+**内核调用**　[patch-mesh.cc L474](../../../solid/tessellation/patch-mesh.cc#L474)
+
+```cpp
+AuditPackedShell(mesh, next);
+```
+
+<a id="h32"></a>
+
 ### `XOS::TS::Solid::Detail::ClosedTriangleFans`
 
-实现细节 · [shell-audit.cc L311](../../../solid/topo/shell-audit.cc#L311) · [shell-audit.h L24](../../../solid/topo/shell-audit.h#L24)
+实现细节 · [shell-audit.cc L311](../../../solid/topo/shell-audit.cc#L311) · [shell-audit.h L32](../../../solid/topo/shell-audit.h#L32)
 
 ```cpp
 bool ClosedTriangleFans(std::size_t count, std::span<const glm::uvec3> triangles);
@@ -55,17 +75,17 @@ Checks reciprocal directed edges, a single fan at each vertex and connectivity.
 - **参数**　`triangles` Indexed triangles on those positions.
 - **返回**　True for one closed, consistently oriented topological two-manifold.
 
-**测试调用**　[solid-patch-test.cc L5410](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5410)
+**测试调用**　[solid-patch-test.cc L5436](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5436)
 
 ```cpp
 ClosedTriangleFans(4, bad);
 ```
 
-<a id="h34"></a>
+<a id="h42"></a>
 
 ### `XOS::TS::Solid::Detail::SeparatedShell`
 
-实现细节 · [shell-audit.cc L393](../../../solid/topo/shell-audit.cc#L393) · [shell-audit.h L34](../../../solid/topo/shell-audit.h#L34)
+实现细节 · [shell-audit.cc L393](../../../solid/topo/shell-audit.cc#L393) · [shell-audit.h L42](../../../solid/topo/shell-audit.h#L42)
 
 ```cpp
 bool SeparatedShell(std::span<const glm::dvec3> points,
@@ -81,7 +101,7 @@ Tests a closed oriented triangle boundary for penetration or unintended contact.
 - **参数**　`tolerance` Absolute separation threshold in the coordinate system of the points.
 - **返回**　True when the shell is separated except at incident vertices and shared edges.
 
-**测试调用**　[solid-patch-test.cc L5454](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5454)
+**测试调用**　[solid-patch-test.cc L5480](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5480)
 
 ```cpp
 SeparatedShell(points, triangles, {}, 0.);

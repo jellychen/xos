@@ -9,9 +9,11 @@
 #endif
 
 #include "planar-sheet.h"
+#include "plane-drop.h"
 #include "section.h"
 #include "sheet-boundary.h"
 #include "trim-trace.h"
+#include "solid/curve/plane-section.h"
 
 #include <algorithm>
 #include <numeric>
@@ -28,14 +30,37 @@ using Cycle = Detail::PlaneLoops::Cycle;
  * @param curve Spatial edge.
  * @param forward Oriented traversal.
  * @param chart Shared plane.
+ * @param bounded Use the single-face drop rules on a newly fitted unit domain.
  * @return Projected spline or no value on an invalid knot reversal.
  */
-std::optional<UVSpline> Project(const Curve& curve, bool forward, const PlanarChart& chart) {
+std::optional<UVSpline>
+Project(const Curve& curve, bool forward, const PlanarChart& chart, bool bounded) {
     std::vector<glm::dvec3> poles;
     poles.reserve(curve.Controls().size());
     for (const auto p : curve.Controls()) {
-        const auto uv = Detail::SheetPoint(chart, glm::dvec3(p) / p.w) / chart.scale_;
+        auto uv = Detail::SheetPoint(chart, glm::dvec3(p) / p.w) / chart.scale_;
+        if (bounded) {
+            const auto limited = glm::clamp(uv, glm::dvec2(0.), glm::dvec2(1.));
+            if (glm::length((limited - uv) * chart.scale_) > ZoneTolerance()) {
+                return Detail::DropPlaneTrim(curve, forward, chart);
+            }
+            uv = limited;
+        }
         poles.emplace_back(uv * p.w, p.w);
+    }
+    if (bounded && poles.size() == 2 && poles[0].z == 1. && poles[1].z == 1.) {
+        /*
+         * DropCurve unitizes the projected displacement before the bounded
+         * line constructor normalizes it again and evaluates the final pole.
+         */
+        const auto a     = glm::dvec2(poles[0]);
+        const auto delta = glm::dvec2(poles[1]) - a;
+        const auto scale = glm::length(delta);
+        if (!(scale > 1.e-12)) {
+            return {};
+        }
+        const auto unit = delta / scale;
+        poles[1]        = glm::dvec3(a + (unit / glm::length(unit)) * scale, 1.);
     }
     if (forward) {
         return UVSpline::Rational(curve.Space().Knots(), poles);
@@ -101,7 +126,9 @@ bool Classify(
         return true;
     }
 
-    /* Reject an angular trace whose nesting changes under control-hull refinement. */
+    /*
+     * Reject an angular trace whose nesting changes under control-hull refinement.
+     */
     std::vector<unsigned> verified;
     std::vector<double>   signs;
     for (double divisor : {256., 4096., 65536.}) {
@@ -123,16 +150,16 @@ bool Classify(
  * @brief Normalizes a directed edge cycle to the material side of a sheet.
  * @param uses Edge references to reorient.
  * @param reverse Whether to invert traversal.
- * @param island Whether the cycle was inserted inside a hole.
+ * @param keepStart Keep the first edge for single-face construction and islands.
  */
-void Orient(Cycle& uses, bool reverse, bool island) {
+void Orient(Cycle& uses, bool reverse, bool keepStart) {
     if (reverse) {
         std::ranges::reverse(uses);
         for (auto& use : uses) {
             use.second = !use.second;
         }
     }
-    if (!island) {
+    if (!keepStart) {
         std::rotate(uses.begin(), uses.end() - 1, uses.end());
     }
 }
@@ -147,23 +174,43 @@ std::optional<PlanarSheet> PlanarFaces(std::span<const PlacedSegment> curves) {
     if (curves.empty() || curves.size() > 16384) {
         return {};
     }
-    PlanarSheet sheet;
-    sheet.edges_.reserve(curves.size());
+    std::vector<Curve> edges;
+    edges.reserve(curves.size());
     for (const auto& input : curves) {
-        /* The spatial line constructor records the sum of the anchor and displacement. */
+        /*
+         * The spatial line constructor records the sum of the anchor and displacement.
+         */
         const auto* line = std::get_if<SpatialLine>(&input);
         auto        edge = line ? Curve::LineFromVector(line->front(), line->back() - line->front())
                                 : SegmentSpline(input);
         if (!edge) {
             return {};
         }
-        sheet.edges_.push_back(std::move(*edge));
+        edges.push_back(std::move(*edge));
     }
+    return PlanarSheet::Build(std::move(edges), nullptr);
+}
+
+/**
+ * @brief Builds bounded faces on a retained chart or fits a new support.
+ * @param edges Spatial curves in input order.
+ * @param support Existing chart to preserve, or null to infer a plane.
+ * @param single Preserve the start used by MakeFaceWithCurves for one planar face.
+ * @return Checked sheet or no value if projection or nesting fails.
+ */
+std::optional<PlanarSheet>
+PlanarSheet::Build(std::vector<Curve> edges, const PlanarChart* support, bool single) {
+    if (edges.empty() || edges.size() > 16384) {
+        return {};
+    }
+    PlanarSheet sheet;
+    sheet.edges_          = std::move(edges);
+    sheet.natural_domain_ = !support;
 
     Detail::PlaneLoops    loops;
     std::vector<unsigned> parent;
     std::vector<double>   areas;
-    if (!loops.Order(sheet.edges_) || !Classify(sheet.edges_, loops, parent, areas)) {
+    if (!loops.Order(sheet.edges_, support) || !Classify(sheet.edges_, loops, parent, areas)) {
         return {};
     }
     sheet.chart_                = loops.chart_;
@@ -182,12 +229,14 @@ std::optional<PlanarSheet> PlanarFaces(std::span<const PlacedSegment> curves) {
         }
     }
 
-    /* Paired endpoints share a vertex ID even when the edge runs backwards. */
+    /*
+     * Paired endpoints share a vertex ID even when the edge runs backwards.
+     */
     HeldTopology held;
     auto&        region = held.regions_.emplace_back();
-    held.edges_.reserve(curves.size());
+    held.edges_.reserve(sheet.edges_.size());
     const auto vertex = [&](unsigned i) { return std::min(i, loops.mate_[i]); };
-    for (unsigned i = 0; i < curves.size(); ++i) {
+    for (unsigned i = 0; i < sheet.edges_.size(); ++i) {
         held.edges_.emplace_back(
             i, std::array<HeldTopology::Id, 2>{vertex(2 * i), vertex(2 * i + 1)});
     }
@@ -205,12 +254,14 @@ std::optional<PlanarSheet> PlanarFaces(std::span<const PlacedSegment> curves) {
         auto&      trims         = sheet.trims_.emplace_back();
         const auto append        = [&](unsigned j) {
             auto& cycle = loops.cycles_[j];
-            Orient(cycle, (areas[j] < 0.) != (j != i), depth[i] != 0 && j == i);
+            Orient(cycle, (areas[j] < 0.) != (j != i), single || (depth[i] != 0 && j == i));
             for (const auto& [id, forward] : cycle) {
-                auto uv = Project(sheet.edges_[id], forward, sheet.chart_);
+                auto uv = Project(sheet.edges_[id], forward, sheet.chart_, single && !support);
                 if (!uv) {
                     return false;
                 }
+                const auto p       = uv->Controls();
+                uv->analytic_line_ = single && p.size() == 2 && p[0].z == 1. && p[1].z == 1.;
                 trims.push_back(std::move(*uv));
             }
             rings.emplace_back(std::move(cycle));
@@ -221,7 +272,7 @@ std::optional<PlanarSheet> PlanarFaces(std::span<const PlacedSegment> curves) {
         }
     }
     auto topology = Topology::Canonical(held);
-    if (!topology || !topology->CheckStructure() || topology->LoopPlaces() != curves.size()) {
+    if (!topology || !topology->CheckStructure() || topology->LoopPlaces() != sheet.edges_.size()) {
         return {};
     }
     sheet.topology_ = std::move(*topology);

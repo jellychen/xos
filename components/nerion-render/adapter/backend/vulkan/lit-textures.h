@@ -98,8 +98,10 @@ inline constexpr unsigned vulkanEnvironmentMap = 6;
         standard && standard->clearcoat_ > 0 ? &standard->clearcoat_map_ : &white,
         standard && standard->clearcoat_ > 0 ? &standard->clearcoat_roughness_map_ : &white,
         standard && standard->clearcoat_ > 0 ? &standard->clearcoat_normal_map_ : &white};
+    if (standard && UsesClosureLookup(*standard)) {
+        maps[8] = &ClosureLookup();
+    }
     if (standard && standard->closures_) {
-        maps[8]            = &ClosureLookup();
         const auto& images = standard->closures_->ForwardImages();
         for (std::size_t slot = 0; slot < images.size(); ++slot) {
             maps[slot] = &images[slot];

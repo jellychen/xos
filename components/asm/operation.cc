@@ -181,25 +181,30 @@ T CompareExchange(std::atomic_ref<T> memory, Word expected, T desired) noexcept 
 
 /**
  * @brief Executes lane operations using snapshots to allow overlapping register groups.
- * @param op Vector operation.
+ * @tparam op Operation selected once during compilation.
+ * @tparam fixed Fixed byte length for common layouts, zero for the general path.
  * @param out First destination register.
  * @param left First input or address register.
  * @param right Second input or address register.
  * @param layout Validated vector size, element size and index.
  */
-template <typename U>
-void Vector(Opcode op, Word* out, const Word* left, const Word* right, Word layout) noexcept {
+template <Opcode op, typename U, unsigned fixed = 0>
+void Vector(Word* out, const Word* left, const Word* right, Word layout) noexcept {
     /*
      * Memory operands are single addresses. Only vector operands span multiple registers.
      */
-    const auto size  = layout & 255;
+    const auto size  = fixed ? fixed : layout & 255;
     const auto count = size / sizeof(U);
     const auto lane  = layout >> 16;
-    if (op == Opcode::V_LOAD) {
+    if constexpr (op == Opcode::V_COPY) {
+        std::memmove(out, left, size);
+        return;
+    }
+    if constexpr (op == Opcode::V_LOAD) {
         std::memmove(out, reinterpret_cast<const void*>(*left), size);
         return;
     }
-    if (op == Opcode::V_STORE) {
+    if constexpr (op == Opcode::V_STORE) {
         std::memmove(reinterpret_cast<void*>(*left), right, size);
         return;
     }
@@ -207,12 +212,14 @@ void Vector(Opcode op, Word* out, const Word* left, const Word* right, Word layo
     /*
      * Stage both sources before modifying the destination, including partial overlaps.
      */
-    std::array<U, 64 / sizeof(U)> a{}, b{}, result{};
-    if (op != Opcode::V_SPLAT) {
+    constexpr unsigned                   kCapacity = fixed ? fixed : 64;
+    std::array<U, kCapacity / sizeof(U)> a, b, result;
+    constexpr bool                       kBinary = op == Opcode::V_SHUFFLE ||
+                             (op >= Opcode::V_ADD && op <= Opcode::V_XOR) || op >= Opcode::V_FADD;
+    if constexpr (op != Opcode::V_SPLAT) {
         std::memcpy(a.data(), left, size);
     }
-    if (op == Opcode::V_SHUFFLE || (op >= Opcode::V_ADD && op <= Opcode::V_XOR) ||
-        op >= Opcode::V_FADD) {
+    if constexpr (kBinary) {
         std::memcpy(b.data(), right, size);
     }
     if (op == Opcode::V_EXTEND || op == Opcode::V_EXTEND_SIGNED) {
@@ -254,8 +261,8 @@ void Vector(Opcode op, Word* out, const Word* left, const Word* right, Word layo
      */
     Word mask = 0;
     for (unsigned i = 0; i < count; ++i) {
-        const Word x = a[i];
-        const Word y = b[i];
+        const Word x = op == Opcode::V_SPLAT ? 0 : a[i];
+        const Word y = kBinary ? b[i] : 0;
         switch (op) {
         case Opcode::V_SPLAT:   result[i] = static_cast<U>(*left); break;
         case Opcode::V_SHUFFLE: result[i] = y < count ? a[y] : 0; break;
@@ -266,7 +273,6 @@ void Vector(Opcode op, Word* out, const Word* left, const Word* right, Word layo
         case Opcode::V_AND:     result[i] = x & y; break;
         case Opcode::V_OR:      result[i] = x | y; break;
         case Opcode::V_XOR:     result[i] = x ^ y; break;
-        case Opcode::V_COPY:
         case Opcode::V_INSERT:  result[i] = a[i]; break;
         default:                {
             /*
@@ -301,12 +307,14 @@ template <Opcode op>
 void Apply(Word* r, unsigned indices, Word v) noexcept {
     /*
      * Snapshot scalar operands before writing any overlapping result.
+     * Vector operations read their own groups and may leave unused scalar
+     * slots uninitialized. Moves and constants also omit unused operands.
      */
     const unsigned d = indices & 255;
     const unsigned l = (indices >> 8) & 255;
     const unsigned h = indices >> 16;
-    const Word     a = r[l];
-    const Word     b = r[h];
+    const Word     a = op >= Opcode::V_COPY || op == Opcode::CONSTANT ? 0 : r[l];
+    const Word     b = op >= Opcode::V_COPY || op <= Opcode::MOVE ? 0 : r[h];
     if constexpr (op == Opcode::CONSTANT) {
         r[d] = v;
     }
@@ -326,14 +334,14 @@ void Apply(Word* r, unsigned indices, Word v) noexcept {
         /*
          * Operand width determines wrapping, shift masking and sign extension.
          */
-        using U                  = std::conditional_t<(op >= Opcode::ADD32), std::uint32_t, Word>;
-        using S                  = std::make_signed_t<U>;
-        constexpr unsigned width = sizeof(U) * 8;
-        const U            x     = static_cast<U>(a);
-        const U            y     = static_cast<U>(b);
-        const S            s     = static_cast<S>(x);
-        const S            t     = static_cast<S>(y);
-        const int          count = static_cast<int>(b & (width - 1));
+        using U                   = std::conditional_t<(op >= Opcode::ADD32), std::uint32_t, Word>;
+        using S                   = std::make_signed_t<U>;
+        constexpr unsigned kWidth = sizeof(U) * 8;
+        const U            x      = static_cast<U>(a);
+        const U            y      = static_cast<U>(b);
+        const S            s      = static_cast<S>(x);
+        const S            t      = static_cast<S>(y);
+        const int          count  = static_cast<int>(b & (kWidth - 1));
         if constexpr (op == Opcode::ADD || op == Opcode::ADD32) {
             r[d] = static_cast<U>(x + y);
         }
@@ -428,10 +436,12 @@ void Apply(Word* r, unsigned indices, Word v) noexcept {
             r[d] = static_cast<U>(Carry(x, y, r[63], true));
         }
         if constexpr (op == Opcode::FUNNEL_LEFT || op == Opcode::FUNNEL_LEFT32) {
-            r[d] = static_cast<U>(v % width ? (x << (v % width)) | (y >> (width - v % width)) : x);
+            r[d] =
+                static_cast<U>(v % kWidth ? (x << (v % kWidth)) | (y >> (kWidth - v % kWidth)) : x);
         }
         if constexpr (op == Opcode::FUNNEL_RIGHT || op == Opcode::FUNNEL_RIGHT32) {
-            r[d] = static_cast<U>(v % width ? (x >> (v % width)) | (y << (width - v % width)) : x);
+            r[d] =
+                static_cast<U>(v % kWidth ? (x >> (v % kWidth)) | (y << (kWidth - v % kWidth)) : x);
         }
     }
     if constexpr (op == Opcode::ZEXT8) {
@@ -648,30 +658,38 @@ void Apply(Word* r, unsigned indices, Word v) noexcept {
                 std::conditional_t<(op <= Opcode::ATOMIC_CAS32), std::uint32_t, Word>>>;
         std::atomic_ref<U> memory(*reinterpret_cast<U*>(a));
         const auto         desired = static_cast<U>(b);
-        constexpr auto     kind =
+        constexpr auto     kKind =
             (static_cast<unsigned>(op) - static_cast<unsigned>(Opcode::ATOMIC_LOAD8)) % 5;
-        if constexpr (kind == 0) {
+        if constexpr (kKind == 0) {
             r[d] = memory.load();
         }
-        if constexpr (kind == 1) {
+        if constexpr (kKind == 1) {
             memory.store(desired);
         }
-        if constexpr (kind == 2) {
+        if constexpr (kKind == 2) {
             r[d] = memory.exchange(desired);
         }
-        if constexpr (kind == 3) {
+        if constexpr (kKind == 3) {
             r[d] = memory.fetch_add(desired);
         }
-        if constexpr (kind == 4) {
+        if constexpr (kKind == 4) {
             r[d] = CompareExchange(memory, r[d], desired);
         }
     }
     if constexpr (op >= Opcode::V_COPY) {
+        /*
+         * A constant lane count lets the host compiler unroll and vectorize
+         * the most common layout without allocating 64-byte staging arrays.
+         */
+        if ((v & 65535) == VectorLayout(16, 4)) {
+            Vector<op, std::uint32_t, 16>(r + d, r + l, r + h, v);
+            return;
+        }
         switch ((v >> 8) & 255) {
-        case 1: Vector<std::uint8_t>(op, r + d, r + l, r + h, v); break;
-        case 2: Vector<std::uint16_t>(op, r + d, r + l, r + h, v); break;
-        case 4: Vector<std::uint32_t>(op, r + d, r + l, r + h, v); break;
-        case 8: Vector<Word>(op, r + d, r + l, r + h, v); break;
+        case 1: Vector<op, std::uint8_t>(r + d, r + l, r + h, v); break;
+        case 2: Vector<op, std::uint16_t>(r + d, r + l, r + h, v); break;
+        case 4: Vector<op, std::uint32_t>(r + d, r + l, r + h, v); break;
+        case 8: Vector<op, Word>(r + d, r + l, r + h, v); break;
         }
     }
 }

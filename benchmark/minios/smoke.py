@@ -14,6 +14,7 @@ import struct
 import sys
 import tempfile
 import time
+import zlib
 
 from python_runtime import check_micropython
 from ipv6_peer import check_ipv6
@@ -40,6 +41,7 @@ KERNEL_WORKLOADS = ("malloc-free-64", "map-touch-unmap", "pipe-writev-readv",
                     "socket-timeouts", "mq-signal-pair", "pty-open-line", "pty-canonical",
                     "pty-window-flow", "lock-range-pair", "nice-set-query",
                     "mlock-pair", "descriptor-alias", "nice-group-query", "limit-read-write",
+                    "system-identity",
                     "thread-detach", "condition-handoff",
                     "clock-expired", "fork-cow-writers", "cancel-cleanup", "policy-roundtrip",
                     "fork-exec-wait", "shared-page-fork", "truncate-refault", "truncate-fork",
@@ -160,6 +162,68 @@ def check_formats(build):
     subprocess.run([*common, str(Path(__file__).with_name("format-model.cc")),
                     str(MINIOS / "user/format.cc"), str(MINIOS / "user/format-float.cc"),
                     root / "format-output.o", "-o", executable], check=True)
+    subprocess.run([executable], check=True)
+
+
+def check_characters(build):
+    """Compare the native codec to an independent enumeration of valid UTF-8."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    names = ("setlocale localeconv newlocale duplocale freelocale uselocale getlocalename_l "
+             "btowc wctob mbrlen mbsinit mbrtowc wcrtomb mbrtoc16 mbrtoc32 c16rtomb c32rtomb "
+             "mbsrtowcs mbsnrtowcs wcsrtombs wcsnrtombs mbstowcs wcstombs mblen mbtowc wctomb")
+    aliases = [f"-D{name}=MiniOS_{name}" for name in names.split()]
+    executable = Path(build) / "character-model"
+    subprocess.run([*compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2",
+                    "-fno-builtin", "-I", str(MINIOS), "-DMINIOS_MODULE_utf8=1", *aliases,
+                    str(Path(__file__).with_name("character-model.cc")),
+                    str(MINIOS / "user/locale.cc"), str(MINIOS / "user/multibyte.cc"),
+                    "-o", executable], check=True)
+    subprocess.run([executable], check=True)
+
+
+def check_thread_storage(build):
+    """Run the resolver against tracked storage and simultaneous compiler descriptors."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    executable = Path(build) / "thread-storage-model"
+    backend = Path(build) / "thread-storage.o"
+    common = [*compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2", "-I", str(MINIOS)]
+    subprocess.run([*common, "-ffreestanding", "-fno-builtin",
+                    "-D__emutls_get_address=MiniOSResolve", "-Dposix_memalign=MiniOSAligned",
+                    "-Drealloc=MiniOSResize", "-Dfree=MiniOSRelease",
+                    "-c", str(MINIOS / "user/thread-storage.cc"), "-o", backend], check=True)
+    subprocess.run([*common, "-pthread", str(Path(__file__).with_name("thread-storage-model.cc")),
+                    backend, "-o", executable], check=True)
+    subprocess.run([executable], check=True)
+
+
+def check_memory_streams(build):
+    """Compare native memory streams with a byte and wide array model."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    names = "fmemopen open_memstream open_wmemstream".split()
+    aliases = [f"-D{name}=MiniOS_{name}" for name in names]
+    executable = Path(build) / "stream-model"
+    common = [*compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2",
+              "-fno-builtin", "-I", str(MINIOS), "-DMINIOS_MODULE_memstream=1",
+              "-DMINIOS_MODULE_wide_io=1", "-Drealloc=MiniOSStreamResize", *aliases]
+    backend = Path(build) / "memstream.o"
+    subprocess.run([*common, "-ffreestanding", "-c", str(MINIOS / "user/memstream.cc"),
+                    "-o", backend], check=True)
+    subprocess.run([*common, str(Path(__file__).with_name("stream-model.cc")),
+                    backend, "-o", executable], check=True)
+    subprocess.run([executable], check=True)
+
+
+def check_input(build):
+    """Compare target scan conversions with host strtof and strtod bit for bit."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    names = "scanf vscanf fscanf vfscanf sscanf vsscanf".split()
+    aliases = [f"-D{name}=MiniOS_{name}" for name in names]
+    executable = Path(build) / "scan-model"
+    subprocess.run([*compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2",
+                    "-fno-builtin", "-I", str(MINIOS), *aliases,
+                    str(Path(__file__).with_name("scan-model.cc")),
+                    str(MINIOS / "user/scanf.cc"), str(MINIOS / "user/scan-float.cc"),
+                    "-o", executable], check=True)
     subprocess.run([executable], check=True)
 
 
@@ -330,10 +394,94 @@ def check_console(console, arch, build):
     if arch == "arm64":
         check_shell(console, build)
     else:
-        console.command(b"romls", b"hello\r\n")
+        programs = (b"hello sh basename cat cp dirname echo env head ls mkdir mv printf pwd "
+                    b"rm rmdir tail tee uname wc").split()
+        console.command(b"romls", b"".join(name + b"\r\n" for name in programs))
         console.command(b"run hello", f"hello from {arch} user mode\r\nuser: status 0\r\n".encode())
+        machine = {"x64": "x86_64", "x86": "i686", "armv7-thumb": "armv7"}.get(arch, arch)
+        console.command(b"run", b"usage: run NAME [ARG ...]\r\n")
+        console.command(b"run uname" + b" -n" * 12, b"usage: run NAME [ARG ...]\r\n")
+        console.command(b"run basename " + b"x" * 96, b"user: argument too long\r\n")
+        console.command(b"run basename " + b"x" * 95, b"x" * 95 + b"\r\nuser: status 0\r\n")
+        console.command(b"run uname" + b" -n" * 11, b"minios\r\nuser: status 0\r\n")
+        console.command(b"run uname -q", b"usage: uname [-amnrsv]\r\nuser: status 2\r\n")
+        check_identity_commands(arch, lambda line, output: console.command(
+            b"run " + line, output + b"user: status 0\r\n"), machine)
+        console.command(b"run echo 'bad", b"user: invalid quoting\r\n")
+        console.command(b"run basename ''", b".\r\nuser: status 0\r\n")
+        # The monitor still owns all sixteen RAM pages. Verify rollback,
+        # release its fixtures, then repeat the identical pipeline.
+        console.command(b"run sh -c 'echo ok | wc -c'",
+                        b"sh: pipe (errno 12)\r\nuser: status 126\r\n")
+        console.command(b"mem", b"free pages 0/16\r\n")
+        for index in range(16):
+            name = "recycled" if index == 1 else f"f{index}"
+            console.command(f"rm {name}".encode(), b"ok\r\n")
+        console.command(b"mem", b"free pages 16/16\r\n")
+        console.command(b"run sh -c 'echo ok | wc -c'", b"3\r\nuser: status 0\r\n")
+        console.command(b"run sh -c 'exit 42'", b"user: status 42\r\n")
+        check_foreground_shell(console, arch, machine)
     console.send(b"halt\r")
     console.expect(b"halt\r\nhalted\r\n")
+
+
+def check_foreground_shell(console, arch, machine):
+    """Exercise each portable utility with inherited descriptors and a live shell."""
+    console.send(b"sh\r")
+    console.expect(b"sh\r\nsh$ ")
+
+    def command(line, output=b""):
+        console.send(line + b"\r")
+        console.expect(line + b"\r\n" + output + b"sh$ ")
+
+    check_identity_commands(arch + " sh", command, machine)
+    command(b"uname -z", b"usage: uname [-amnrsv]\r\n")
+    command(b"echo $?", b"2\r\n")
+    command(b"env")
+    command(b"pwd", b"/\r\n")
+    command(b"mkdir /demo")
+    command(b"echo 'one two' > /demo/a")
+    command(b"echo three >> /demo/a")
+    command(b"cp /demo/a /demo/b")
+    command(b"mv /demo/b /demo/c")
+    command(b"cat < /demo/c | wc -c", b"14\r\n")
+    command(b"head -n 1 /demo/c", b"one two\r\n")
+    command(b"tail -n 1 /demo/c", b"three\r\n")
+    command(b"printf '%s:%04d\\n' data 8 | tee /demo/d", b"data:0008\r\n")
+    command(b"cat /demo/d", b"data:0008\r\n")
+    command(b"echo /demo/[ac]", b"/demo/a /demo/c\r\n")
+    command(b"rm /demo/a /demo/c /demo/d")
+    command(b"ls /demo")
+    command(b"rmdir /demo")
+    # Exercise many more child images than the reserved frame count.
+    # Timings include serial input, launch, pipe transfer and both waits.
+    samples = []
+    for _ in range(64):
+        start = time.monotonic_ns()
+        command(b"echo abc | wc -c", b"4\r\n")
+        samples.append(time.monotonic_ns() - start)
+    print(arch, "shell pipeline ns", samples, flush=True)
+    command(b"echo band | cat | wc -c", b"5\r\n")
+    console.send(b"exit\r")
+    console.expect(b"exit\r\nuser: status 0\r\n" + PROMPT)
+    console.command(b"mem", b"free pages 16/16\r\n")
+    print(arch, "foreground shell and 18 utilities PASS", flush=True)
+
+
+def check_identity_commands(arch, command, machine):
+    """Exercise the same static binaries from the shell or the foreground monitor."""
+    samples = []
+    for line, expected in ((b"uname", b"MiniOS"),
+                           (b"uname -a", f"MiniOS minios 0.1 MiniOS {machine}".encode()),
+                           (b"uname -mn -snn --", f"MiniOS minios {machine}".encode()),
+                           (b"basename -- /a//b.c/// .c", b"b"),
+                           (b"basename /a/b b", b"b"),
+                           (b"dirname /a///b//c////", b"/a///b"),
+                           (b"dirname -- //", b"/")):
+        start = time.monotonic_ns()
+        command(line, expected + b"\r\n")
+        samples.append(time.monotonic_ns() - start)
+    print(f"{arch} identity commands ns {samples}", flush=True)
 
 
 def check_shell_status(console):
@@ -350,6 +498,19 @@ def check_shell_status(console):
         command(b'echo $? "${?}"', f"{status} {status}\r\n".encode())
         samples.append(time.monotonic_ns() - start)
     print(f"arm64 shell status ns {samples}", flush=True)
+
+    check_identity_commands("arm64", command, "aarch64")
+    command(b"basename ''", b".\r\n")
+    command(b"dirname ''", b".\r\n")
+    command(b"basename 'a/b c.txt' .txt | wc -c", b"4\r\n")
+    command(b"uname -z", b"usage: uname [-amnrsv]\r\n")
+    command(b"echo $?", b"2\r\n")
+    command(b"uname -- name", b"usage: uname [-amnrsv]\r\n")
+    command(b"basename", b"usage: basename string [suffix]\r\n")
+    command(b"dirname a b", b"usage: dirname string\r\n")
+    command(b"echo $?", b"2\r\n")
+    command(b"uname -n", b"minios\r\n")
+    command(b"echo $?", b"0\r\n")
 
     command(b"mkdir /patterns")
     for name in (b"z2", b"a1", b".a3", b"a4", b"a space", b"b*"):
@@ -436,7 +597,7 @@ def check_shell(console, build):
     command(b"echo after >> /shell-file")
     command(b"cat < /shell-file | wc -c", b"20\r\n")
     command(b"ls /", b"bin\r\netc\r\nshell-file\r\n")
-    command(b"ls /bin | wc -c", b"173\r\n")
+    command(b"ls /bin | wc -c", b"196\r\n")
     command(b"printf '%s:%04d\\n' sun 010 moon 0x10", b"sun:0008\r\nmoon:0016\r\n")
     command(b"printf '%2$s %1$s %2$s\\n' a b c d", b"b a b\r\nd c d\r\n")
     command(b"printf '[%s][%d]\\n' x", b"[x][0]\r\n")
@@ -711,7 +872,7 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
     volumes = link_elf("mount-test", compile_c("mount"))
     writeback = link_elf("mapping-writeback", compile_cpp("mapping-writeback"))
     file_dma = link_elf("file-dma", compile_c("file-dma"))
-    suspend = link_elf("suspend", compile_c("suspend"))
+    suspend = link_elf("suspend", compile_cpp("suspend"))
     containers = link_elf("containers", compile_c("container"))
     launch = link_elf("launch", compile_cpp("launch"), directory / "user" / "crt.o")
     netposix = link_elf("net-posix", compile_cpp("net-posix"), directory / "user" / "crt.o")
@@ -1015,12 +1176,14 @@ def check_external_image(settings, timeout, build, scan_cpus=129, *, posix_only=
 
     for cores in (1, 4):
         volume = directory / "suspend.raw"
-        volume.write_bytes(bytes(1024 * 1024))
         options = (*settings, f"SYSTEM_IMAGE={image}", f"DISK={volume}",
                    f"SMP={cores}", "GIC=3", "MEMORY=8M")
-        for reload in (False, True):
-            boot(options, "run-disk-command", timeout,
-                 lambda console: check_suspend(console, cores, reload))
+        # Each pair uses a clean disk and a cold reboot onto the same written bytes.
+        for _ in range(5):
+            volume.write_bytes(bytes(1024 * 1024))
+            for reload in (False, True):
+                boot(options, "run-disk-command", timeout,
+                     lambda console: check_suspend(console, cores, reload))
 
     def check_containers(console, cores, reload):
         expect_arm64_boot(console, False)
@@ -1714,6 +1877,58 @@ def check_cancel(settings, timeout, build):
              "run-command", timeout, check)
 
 
+def committed_mapping(raw):
+    """Read the newest intact snapshot of the initially empty writeback disk."""
+    revision = 0
+    matches = False
+    for sector in (290, 809):
+        offset = sector * 512
+        magic, generation, checksum, header_crc = struct.unpack_from("<8sQII", raw, offset)
+        if magic != b"MINIOFS2" or generation <= revision:
+            continue
+        if zlib.crc32(raw[offset:offset + 20]) != header_crc:
+            continue
+
+        # Snapshot version two packs file bytes in the order of its 64 inodes.
+        start = offset + 512
+        payload = start + 64 * 48
+        used = 0
+        value = None
+        for record in range(start, payload, 48):
+            size, position, parent, _, kind, linked, name = struct.unpack_from(
+                "<IIHHBB32s", raw, record)
+            if position != (used if size else 0) or size > 256 * 1024 - used:
+                break
+            if (kind == 1 and linked == 1 and parent == 0 and
+                    name.split(b"\0", 1)[0] == b"writeback-probe"):
+                value = raw[payload + position:payload + position + size]
+            used += size
+        else:
+            if zlib.crc32(raw[start:payload + used]) == checksum:
+                revision = generation
+                matches = value == b"mapped-value-807261".ljust(4096, b"\0")
+    return revision if matches else 0
+
+
+def check_incomplete_mapping(raw):
+    """Verify that stale payload bytes alone never authorize a reboot."""
+    damaged = bytearray(raw)
+    payload = damaged.index(b"mapped-value-807261")
+    slot = (290 if payload < 809 * 512 else 809) * 512
+    header = damaged[slot:slot + 512]
+    damaged[slot:slot + 512] = bytes(512)
+    if committed_mapping(damaged):
+        raise AssertionError("Accepted payload before its commit")
+    damaged[slot:slot + 512] = header
+    damaged[slot + 20] ^= 1
+    if committed_mapping(damaged):
+        raise AssertionError("Accepted a damaged commit checksum")
+    damaged[slot + 20] ^= 1
+    damaged[payload + 3000] ^= 1
+    if committed_mapping(damaged):
+        raise AssertionError("Accepted a changed file tail")
+
+
 def check_mapping_writeback(settings, timeout, build):
     """Observe a commit while the writer stays alive and reload it on a second boot."""
     image = Path(build) / "arm64" / "expanded.img"
@@ -1739,12 +1954,16 @@ def check_mapping_writeback(settings, timeout, build):
                 raw = volume.read_bytes()
                 if b"hidden-value-563042" in raw:
                     raise AssertionError("Private mapping reached the disk")
-                if b"mapped-value-807261" in raw:
+                # Data sectors precede the commit header. Stopping at the first
+                # payload byte can correctly recover the previous generation.
+                if generation := committed_mapping(raw):
                     elapsed = time.monotonic_ns() - start
-                    print(f"arm64 SMP={cores} async payload observed ns {elapsed}", flush=True)
+                    print(f"arm64 SMP={cores} async commit {generation} observed ns {elapsed}",
+                          flush=True)
+                    check_incomplete_mapping(raw)
                     return
                 time.sleep(0.001)
-            raise AssertionError("Asynchronous writeback did not reach the disk")
+            raise AssertionError("No intact snapshot contained the asynchronous write")
 
         def recover(console):
             launch(console)
@@ -2461,12 +2680,17 @@ def main():
         check_runtime_memory(build)
         check_patterns(build)
         check_formats(build)
+        check_input(build)
+        check_characters(build)
+        check_memory_streams(build)
+        check_thread_storage(build)
         check_object_pool(build)
         check_writeback(build)
         check_volume(build)
         check_scheduler_queues(build)
         check_driver_bus(build)
-        for arch in options.arch or arches:
+    for arch in options.arch or arches:
+        with tempfile.TemporaryDirectory(prefix=f"minios-smoke-{arch}-") as build:
             try:
                 smoke(arch, build, options.timeout, options.network, options.musl_sysroot,
                       options.desktop, options.micropython_elf, options.uefi, options.smp_scan)

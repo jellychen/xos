@@ -33,6 +33,12 @@ struct PhysicsWorldOptions {
      * @brief Start the solver running. Disabled worlds can still be edited and queried.
      */
     bool enabled_{true};
+
+    /** @brief Contacts slower than this speed settle without restitution (world units/s). */
+    float min_bounce_speed_{1.f};
+
+    /** @brief Jolt point velocity threshold for sleeping (world units/s). */
+    float sleep_speed_{.03f};
 };
 
 }  // namespace XOS::Nerion

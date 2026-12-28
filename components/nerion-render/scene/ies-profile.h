@@ -11,11 +11,18 @@
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace XOS::Nerion {
+
+class Texture;
+
+namespace Detail {
+class ViewCompiler;
+}
 
 /**
  * @brief Share a measured LM-63 intensity table across materials and scenes.
@@ -59,6 +66,41 @@ public:
     }
 
 private:
+
+    friend class Detail::ViewCompiler;
+
+    /**
+     * @brief Retain the immutable angular lookup only when a live mesh direction needs it.
+     * @details Copies of the same distribution share the allocation across graph publications.
+     */
+    struct AngularTable {
+        /**
+         * @brief Serialize the first compilation across threads and both renderer variants.
+         */
+        std::once_flag ready_;
+
+        /**
+         * @brief Nearest-filtered polynomial coefficients and nonuniform interval bounds.
+         */
+        std::shared_ptr<const Texture> image_;
+
+        /**
+         * @brief Power-of-two multiplier restoring the original radiometric units.
+         */
+        float scale_ = 1.f;
+    };
+
+    /**
+     * @brief Shared lazy state independent of all graph inputs and device objects.
+     */
+    std::shared_ptr<AngularTable> table_ = std::make_shared<AngularTable>();
+
+    /**
+     * @brief Extend one axis by the same two boundary taps used by direct sampling.
+     * @param polar Select vertical angles instead of the azimuth.
+     * @return Additive intensity offsets with one extra sample at each end.
+     */
+    [[nodiscard]] std::vector<std::size_t> PaddedOffsets(bool polar) const;
 
     /**
      * @brief Create an unpublished profile during validated decoding.

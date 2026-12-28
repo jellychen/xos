@@ -11,6 +11,7 @@
 #include "tensor-evaluator.h"
 
 #include <algorithm>
+#include <cmath>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
@@ -19,10 +20,18 @@ namespace XOS::TS::Solid::Detail {
 /**
  * @brief Follows SmBSplineSurface::Evaluate with both tangent recovery flags enabled.
  * @param uv Parameters inside the natural domain of the tensor.
+ * @param lower Per-axis lower limits at interior knots.
  * @return Jet with the reference tangent magnitudes, absent when recovery fails.
  */
-std::optional<SurfaceJet> TensorEvaluator::NonzeroTangents(glm::dvec2 uv) noexcept {
-    auto jet = Evaluate(uv.x, uv.y, true);
+std::optional<SurfaceJet> TensorEvaluator::NonzeroTangents(
+    glm::dvec2 uv,
+    glm::bvec2 lower) noexcept {
+    const auto a = tensor_.basis_[0].Range(), b = tensor_.basis_[1].Range();
+    if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) {
+        return {};
+    }
+    uv       = glm::clamp(uv, glm::dvec2(a.x, b.x), glm::dvec2(a.y, b.y));
+    auto jet = Extrapolate(uv.x, uv.y, true, lower);
     if (!jet) {
         return {};
     }
@@ -37,7 +46,6 @@ std::optional<SurfaceJet> TensorEvaluator::NonzeroTangents(glm::dvec2 uv) noexce
      * A short tangent first takes the mixed direction, then its own
      * second derivative. Orient it toward the natural domain midpoint.
      */
-    const auto   a = tensor_.basis_[0].Range(), b = tensor_.basis_[1].Range();
     const bool   right = uv.x > (a.x + a.y) * .5, upper = uv.y > (b.x + b.y) * .5;
     const double length  = 1.1 * limit;
     const double mixed   = glm::length(jet->duv_);

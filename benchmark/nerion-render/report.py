@@ -53,9 +53,21 @@ def read_timings(root, path, device):
     more = sorted((root / "repeat").glob(f"*/{device}/timing.json"),
                   key=lambda item: int(item.parents[1].name))
     runs = []
-    keys = ("driver", "displacement", "vectorDisplacement", "tangent", "namedAttribute", "toon", "wireframe", "worldOutput", "falloff", "ies", "world", "fractal", "cellular", "spectral", "bump", "angular", "program", "warmup", "frames")
+    keys = ("driver", "displacement", "vectorDisplacement", "tangent", "namedAttribute", "randomized",
+            "holdout", "toon", "sheen", "glass", "glassShared", "adjustment", "imageSignal", "imageUv",
+            "imageLit", "imageLitSpheres", "viewSampling", "wireframe",
+            "worldOutput", "falloff", "ies", "world", "fractal", "cellular", "fabric", "spectral",
+            "bump", "angular", "program", "warmup", "frames")
     for source in [path, *more]:
         run = load(source)
+        # Older captures predate the dependent UV and illuminated programs.
+        run.setdefault("imageUv", False)
+        run.setdefault("imageLit", False)
+        run.setdefault("imageLitSpheres", False)
+        if (run["imageUv"] != device.startswith("image-uv-") or
+                run["imageLit"] != device.startswith("image-lit-") or
+                (run["imageLit"] and run.get("imageSignal"))):
+            raise ValueError(f"Image workload differs from its label in {source}")
         times = run["history"]
         if len(times) != run["frames"] or not times or not all(math.isfinite(t) and t > 0 for t in times):
             raise ValueError(f"Incomplete timing data {source}")
@@ -74,7 +86,44 @@ def read_timings(root, path, device):
                 p95=sorted(history)[math.ceil(0.95 * count) - 1], max=max(history),
                 missed=sum(t > 1000 / 60 for t in history),
                 forwardRebuilds=sum(run["forwardRebuilds"] for run in runs),
-                graphP95Us=max(run["graphP95Us"] for run in runs))
+                graphP95Us=(sorted(edits)[math.ceil(0.95 * count) - 1] if edits else
+                            max(run["graphP95Us"] for run in runs)))
+
+
+def path_timings(directory, stats):
+    """Pool matched warm runs without replacing individual controls or their reference frames."""
+    more = sorted((directory.parent / "repeat").glob(f"*/{directory.name}/metrics.json"),
+                  key=lambda item: int(item.parents[1].name))
+    if not more:
+        return None
+    fields = ("backend", "version", "device", "size", "samples", "bounces")
+    measured = ("device", "gpuIntegration", "paths", "independentPrograms")
+    first = stats["nativeMeasurements"]
+    runs = []
+    for index, path in enumerate([directory / "metrics.json", *more], 1):
+        if index > 1 and path.parents[1].name != str(index):
+            raise ValueError(f"Out-of-order path repeat at {path}")
+        item = load(path)
+        recording = item["nativeMeasurements"]
+        if (any(item[key] != stats[key] for key in fields) or
+                any(recording.get(key) != first.get(key) for key in measured)):
+            raise ValueError(f"Path device or settings changed at {path}")
+        if index > 1:
+            for asset in ("scene.json", "scene.bin", "native.bin"):
+                if (directory / asset).read_bytes() != path.with_name(asset).read_bytes():
+                    raise ValueError(f"Path repeat changed {asset} at {path}")
+        native, cycles = recording["trials"], item["trials"]
+        if (len(native) != 5 or len(cycles) != len(native) or
+                any(not math.isfinite(t) or t <= 0 for t in native + cycles) or
+                statistics.median(native) != recording["median"] or item["native"] != recording["median"] or
+                statistics.median(cycles) != item["cycles"]):
+            raise ValueError(f"Invalid path timings at {path}")
+        runs.append(dict(native=native, cycles=cycles, speedup=item["cycles"] / item["native"],
+                         mae=item["mae"], rmse=item["rmse"], maximum=item["max"]))
+    native = statistics.median(t for run in runs for t in run["native"])
+    cycles = statistics.median(t for run in runs for t in run["cycles"])
+    return dict(runs=runs, frames=sum(len(run["native"]) for run in runs),
+                native=native, cycles=cycles, speedup=cycles / native)
 
 
 def world_baseline(path, frame, current):
@@ -104,9 +153,114 @@ def world_baseline(path, frame, current):
                 currentMax=max(new["maximum"] for _, new in pairs))
 
 
+def material_baseline(path, audit):
+    """Accept a previous run only when the scene and Blender pixels are identical."""
+    previous = load(path)
+    required = ("version", "engine", "threshold", "samples", "bounces", "tileSize")
+    optional = ("encoding", "highQualityNormals", "linearReadback")
+    if (any(previous[key] != audit[key] for key in required) or
+            any(previous.get(key) != audit.get(key) for key in optional)):
+        raise ValueError(f"Incompatible material reference at {path}")
+    current = path.parents[2] / path.parent.name
+    for asset in ("scene.json", "scene.bin", "frame.bin"):
+        if (path.parent / asset).read_bytes() != (current / asset).read_bytes():
+            raise ValueError(f"Material reference changed in {asset} at {path}")
+    tiles = previous["tiles"]
+    if len(tiles) != len(audit["tiles"]) or any(
+            old[key] != new[key] for old, new in zip(tiles, audit["tiles"])
+            for key in ("node", "socket", "point", "x", "y")):
+        raise ValueError(f"Material tile layout changed at {path}")
+    return dict(samples=len(tiles), passed=sum(t["passed"] for t in tiles),
+                failedPixels=sum(t["failedPixels"] for t in tiles),
+                max=max(t["maximum"] for t in tiles))
+
+
+def volume_capture(path, audit):
+    """Pair the exact linear frame used for scoring with both Blender controls."""
+    tiles = audit["tiles"]
+    size = audit["tileSize"]
+    glass = tiles[0]["node"] == "volumeGlass"
+    prefix = "audit-volume-glass-" if glass else "audit-volume-"
+    realtime = audit["engine"] == "EEVEE"
+    if (len(tiles) != 64 or size != 8 or not path.parent.name.startswith(prefix)
+            or realtime != ("highQuality" in audit) or realtime != ("forward" in audit)
+            or audit["bounces"] != (2 if glass else 0)
+            or any(tile["node"] != tiles[0]["node"] or tile["x"] != i % 16 * size
+                   or tile["y"] != i // 16 * size for i, tile in enumerate(tiles))):
+        raise ValueError(f"Unexpected volume atlas at {path}")
+    count = len(tiles) * size ** 2
+    source = "linear.bin" if audit.get("linearReadback") else "native.bin"
+    frames = [source, "frame.bin"]
+    if realtime:
+        frames.append("high-quality.bin")
+    audit["frames"] = [encode(path.with_name(name), count) for name in frames]
+    audit["backend"] = path.parent.name.removeprefix(prefix)
+    return audit
+
+
+def angular_capture(root, audit, count):
+    """Attach each distinct wiring and the original layers used for the lighting controls."""
+    scene = load(root / "scene.json")
+    tiles = audit["tiles"]
+    family = tiles[0]["node"]
+    photometry = family == "iesDirection"
+    if photometry and audit["engine"] == "Cycles":
+        replay = audit.get("traceReplay")
+        if replay is not None and (replay["edits"] != 4 or not replay["packedMatch"]
+                                   or replay["bindlessImages"] < 0):
+            raise ValueError(f"Invalid path texture replay in {root}")
+    backlit = tiles[0].get("backlit", False)
+    size = audit["tileSize"]
+    if (len(tiles) != 64 or len(scene["materials"]) != 64 or scene["size"] != [16 * size, 4 * size]
+            or len(scene["lights"]) != (0 if photometry else 2 if backlit else 1)):
+        raise ValueError(f"Unexpected {family} grid in {root}")
+    graphs = {}
+    for index, (tile, material) in enumerate(zip(tiles, scene["materials"])):
+        graph = scene["graphs"][material["graph"]]
+        y, x = divmod(index, 16)
+        if (tile.get("backlit", False) != backlit or tile["node"] != family
+                or (tile["x"], tile["y"]) != (x * size, y * size)
+                or graphs.setdefault(tile["socket"], graph) != graph):
+            raise ValueError(f"{family} graph changed across poses in {root}")
+    audit["angularGraphs"] = graphs
+    audit["signalImages"] = scene["images"]
+    if audit.get("linearControl"):
+        audit["linearFrame"] = encode(root / "linear.bin", count)
+    if photometry and audit["engine"] == "EEVEE":
+        audit["photometryFrame"] = encode(root / "photometry.bin", count)
+        for key in (["photometry", "linearPhotometry"] if audit.get("linearControl") else ["photometry"]):
+            errors = [tile[key + "Maximum"] for tile in tiles]
+            stats = audit[key + "Control"]
+            if stats["passed"] != errors.count(0) or not math.isclose(stats["maximum"], max(errors)):
+                raise ValueError(f"Inconsistent {key} comparison in {root}")
+    if backlit and audit["engine"] == "Cycles":
+        if audit["isolatedSuns"] != 2:
+            raise ValueError(f"Missing single-light control in {root}")
+        for stage in ("combined", "isolated", "unshadowed"):
+            errors = [tile[stage + "Maximum"] for tile in tiles]
+            stats = audit[stage + "Lights"]
+            if (stats["passed"] != sum(e <= audit["threshold"] for e in errors)
+                    or not math.isclose(stats["maximum"], max(errors))):
+                raise ValueError(f"Inconsistent {stage} comparison in {root}")
+        audit["sunFrames"] = {
+            name: [encode(root / f"{prefix}-{i}.bin", count) for i in range(2)]
+            for name, prefix in (("native", "native-sun"), ("isolated", "sun"), ("unshadowed", "unshadowed"))
+        }
+
+
 def collect(root):
     """Read actual captures and timing series. A timing-only run does not imply pixel parity."""
     payload = {"frames": [], "live": {}, "audits": {}}
+    if (root / "curve-table-results.json").is_file():
+        tables = load(root / "curve-table-results.json")
+        if (tables["samples"] != tables["curves"] * 257 or tables["curves"] <= 0
+                or not 0 <= tables["differentHalfSamples"] <= tables["samples"]
+                or not all(math.isfinite(tables[k]) and tables[k] >= 0
+                           for k in ("forwardMaximum", "traceMaximum"))):
+            raise ValueError("Incomplete Blender curve table comparison")
+        payload["curveTables"] = tables
+    if (root / "volume-playback.json").is_file():
+        payload["volumePlayback"] = load(root / "volume-playback.json")
     if (root / "webgpu-shadows.json").is_file():
         payload["webgpuShadows"] = load(root / "webgpu-shadows.json")
     if (root / "study.json").exists():
@@ -114,19 +268,108 @@ def collect(root):
         if (root / "eevee.json").exists():
             payload["playbackEevee"] = load(root / "eevee.json")
             payload["frames"].extend(playback_frames(root, payload["study"], payload["playbackEevee"]))
+    if (root / "shared-signals.json").is_file():
+        signals = load(root / "shared-signals.json")
+        counts = ("graphs", "rows", "sharedRows", "reads", "sharedReads")
+        if (any(type(signals.get(key)) is not int or signals[key] <= 0 for key in counts)
+                or signals["rows"] <= signals["sharedRows"] or signals["reads"] <= signals["sharedReads"]
+                or signals["sharedReads"] != 2 * signals["graphs"]):
+            raise ValueError("Inconsistent instruction counts for shared texture lookups")
+        path_counts = ("pathRows", "pathSharedRows", "pathReads", "pathSharedReads")
+        if any(key in signals for key in path_counts):
+            if (any(type(signals.get(key)) is not int or signals[key] <= 0 for key in path_counts)
+                    or signals["pathRows"] <= signals["pathSharedRows"]
+                    or signals["pathReads"] <= signals["pathSharedReads"]
+                    or signals["pathSharedReads"] != 2 * signals["graphs"]):
+                raise ValueError("Inconsistent instruction counts for path texture lookups")
+        payload["signals"] = signals
     if (root / "realtime-cache.json").exists():
         payload["cache"] = load(root / "realtime-cache.json")
     if (root / "closure-playback.json").exists():
         payload["playback"] = load(root / "closure-playback.json")
     for path in sorted(root.glob("live-*/timing.json")):
         device = path.parent.name.removeprefix("live-")
-        payload["live"][device] = read_timings(root, path, device)
+        timing = read_timings(root, path, device)
+        control = root / "control" / path.relative_to(root)
+        workloads = ("glass", "glassShared", "adjustment", "imageSignal", "imageUv",
+                     "imageLit", "imageLitSpheres")
+        if any(timing.get(kind) for kind in workloads) and control.is_file():
+            baseline = read_timings(root / "control", control, device)
+            if any(timing.get(key) != baseline.get(key) for key in ("driver", *workloads, "warmup", "frames")):
+                raise ValueError(f"Incompatible material playback control for {device}")
+            timing["control"] = {key: baseline[key] for key in
+                                 ("fps", "p95", "graphP95Us", "forwardRebuilds")}
+            if baseline.get("curveLookup"):
+                timing["control"]["curveLookup"] = baseline["curveLookup"]
+            if baseline.get("viewSampling"):
+                timing["control"]["viewSampling"] = baseline["viewSampling"]
+        payload["live"][device] = timing
     payload["captureErrors"] = {
         path.parent.name.removeprefix("audit-"): load(path)
         for path in sorted(root.glob("audit-*/capture-error.json"))
     }
     for path in sorted(root.glob("audit-*/results.json")):
         audit = load(path)
+        node = audit["tiles"][0]["node"]
+        if node in ("volumeAbsorption", "volumeGlass"):
+            payload.setdefault("volumes", []).append(volume_capture(path, audit))
+            continue
+        image = node in ("imageSignal", "imageLit")
+        if image:
+            # The same seed selects different wiring in each image workload.
+            audit["imageLit"] = node == "imageLit"
+            audit["imageUv"] = path.parent.name.startswith("audit-image-uv-")
+            prefix = "lit-" if audit["imageLit"] else "lookup-" if audit["imageUv"] else "image-"
+            if (audit["imageLit"] != path.parent.name.startswith("audit-image-lit-") or
+                    not all(t["node"] == node and t["socket"].startswith(prefix) for t in audit["tiles"])):
+                raise ValueError(f"Unexpected image program in {path}")
+        if ((audit.get("alphaMode") and node == "holdout") or
+                ((image or node in ("glass", "glassMix", "colorProgram", "curveProgram", "curveHandleProgram", "transmissionWidth", "iesDirection"))
+                 and audit.get("programs"))):
+            count = len(audit["tiles"]) * audit["tileSize"] ** 2
+            audit["matteFrames"] = [encode(path.with_name(name), count)
+                                    for name in ("native.bin", "frame.bin")]
+            if (image or node in ("colorProgram", "curveProgram", "curveHandleProgram")) and audit.get("linearReadback"):
+                audit["linearFrame"] = encode(path.with_name("linear.bin"), count)
+            if node in ("transmissionWidth", "iesDirection"):
+                angular_capture(path.parent, audit, count)
+            if audit.get("uvShadowlessControl"):
+                if not audit.get("lookupControl") or not audit.get("imageLit") or audit["engine"] != "Cycles":
+                    raise ValueError(f"Unexpected lit texture replay at {path}")
+                audit["litReferences"] = {}
+                for stage in ("direct", "faceNormal", "shadowless", "uvShadowless"):
+                    stats = audit[f"{stage}Control"]
+                    errors = [t[f"{stage}Maximum"] for t in audit["tiles"]]
+                    if (stats["passed"] != sum(e <= audit["threshold"] for e in errors)
+                            or not math.isclose(stats["maximum"], max(errors))):
+                        raise ValueError(f"Inconsistent {stage} replay at {path}")
+                    audit["litReferences"][stage] = encode(path.with_name(f"{stage}.bin"), count)
+            if audit.get("lookupControl"):
+                # All diagnostic frames use the original grid and camera.
+                # Reuse the primary native stream for the face-normal control.
+                audit["lookupFrames"] = {
+                    stage: [encode(path.with_name(f"{stage}-{source}.bin"), count)
+                            for source in ("native", "reference")]
+                    for stage in ("first", "second")
+                }
+                audit["faceReference"] = encode(path.with_name("geometric.bin"), count)
+        if image or (node == "glass" and audit["engine"] == "EEVEE"):
+            previous = root / "before" / path.parent.name / "results.json"
+            if previous.is_file():
+                key = "imageBefore" if image else "glassBefore"
+                audit[key] = material_baseline(previous, audit)
+        if (image or node in ("random", "colorProgram", "curveProgram", "curveHandleProgram", "scatter", "glassMix")) and path.with_name("scene.json").exists():
+            # Share a single copy across the poses, reference precisions and device captures.
+            scene = load(path.parent / "scene.json")
+            if image:
+                audit["signalImages"] = scene["images"]
+            graphs = payload.setdefault("randomGraphs", {})
+            if len(audit["tiles"]) != len(scene["materials"]):
+                raise ValueError(f"Missing random graph materials in {path}")
+            for tile, material in zip(audit["tiles"], scene["materials"]):
+                graph = scene["graphs"][material["graph"]]
+                if graphs.setdefault(tile["socket"], graph) != graph:
+                    raise ValueError(f"Different wiring for {tile['socket']} in {path}")
         if audit["engine"] == "Cycles" and audit["tiles"][0]["node"] == "meshAttributes":
             integral = runpy.run_path(str(Path(__file__).with_name("mesh-integral.py")))
             audit.update(integral["mesh_integral"](path.parent, audit))
@@ -166,9 +409,58 @@ def collect(root):
         frame = {
             "scene": directory.name.removeprefix("reference-"),
             "stats": stats,
-            "native": encode(directory / "native.bin", width * height),
+            "native": encode(directory / ("linear.bin" if stats.get("linearReadback") else "native.bin"),
+                             width * height),
             "reference": encode(directory / "frame.bin", width * height),
         }
+        if "nativeMeasurements" in stats:
+            repeats = path_timings(directory, stats)
+            if repeats:
+                frame["pathTimings"] = repeats
+        if "quality" in stats:
+            # Group views of one camera and scene under the same high-sample image.
+            folder = root / "quality"
+            packet = load(directory / "scene.json")
+            quality = stats["quality"]
+            if (quality["samples"] <= quality["extraSamples"]
+                    or quality["extraSamples"] <= stats["samples"]
+                    or load(folder / "scene.json") != dict(packet, samples=quality["samples"],
+                                                           seed=quality["seed"])
+                    or (directory / "scene.bin").read_bytes() != (folder / "scene.bin").read_bytes()):
+                raise ValueError(f"Unmatched quality control {path}")
+            key = hashlib.sha256((folder / "frame.bin").read_bytes()).hexdigest()
+            controls = payload.setdefault("qualityFrames", {})
+            if key not in controls:
+                controls[key] = encode(folder / "frame.bin", width * height)
+            frame["qualityKey"] = key
+            frame["extra"] = encode(directory / "extra/native.bin", width * height)
+        if "cyclesVolume" in stats:
+            control = stats["cyclesVolume"]
+            if (not frame["scene"].startswith("live-volume-") or stats["backend"] != "EEVEE"
+                    or control["samples"] != 128 or stats["size"] != [1280, 720]
+                    or control["bounces"] != stats["bounces"]):
+                raise ValueError(f"Invalid volume reference at {path}")
+            family = "volume-glass" if frame["scene"].startswith("live-volume-glass-") else "volume"
+            comparisons = payload.setdefault("volumeReferences", {})
+            if family not in comparisons:
+                comparisons[family] = encode(root / f"{family}-cycles/frame.bin", width * height)
+            frame["volumeFamily"] = family
+        if "cyclesLighting" in stats:
+            if ("screenControl" not in stats or stats["size"] != [1280, 720] or
+                    stats["cyclesLighting"]["samples"] != 128):
+                raise ValueError(f"Invalid shared lighting reference at {path}")
+            if "lighting" not in payload:
+                payload["lighting"] = encode(root / "lit-lighting/frame.bin", width * height)
+        if "screenControl" in stats:
+            control = stats["screenControl"]
+            if (stats["backend"] != "EEVEE" or "iesBaked" in stats or
+                    any(not 0 <= control[field] <= width * height
+                        for field in ("nativeChanged", "eeveeChanged"))):
+                raise ValueError(f"Invalid screen-lighting control at {path}")
+            if control["nativeChanged"]:
+                frame["screenOff"] = encode(directory / "screen-off.bin", width * height)
+            if control["eeveeChanged"]:
+                frame["rayOff"] = encode(directory / "ray-off.bin", width * height)
         if "iesBaked" in stats:
             if stats["backend"] != "EEVEE" or stats["iesBaked"]["peak"] <= 1:
                 raise ValueError(f"Invalid IES bake evidence in {path}")

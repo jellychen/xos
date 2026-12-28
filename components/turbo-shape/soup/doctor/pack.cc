@@ -167,6 +167,9 @@ struct Sample {
  * @return False when source ownership or an attribute cannot be recovered.
  */
 bool PolygonMap::Pack(const Soup& source, Soup& target, Report& changes) const {
+    if (source_vertices_.size() != points_.size()) {
+        return false;
+    }
     const bool            chart = source.HasFacesVerticesUV();
     const bool            uv    = source.HasVerticesUV();
     const bool            color = !source.VerticesColor().Empty();
@@ -189,6 +192,9 @@ bool PolygonMap::Pack(const Soup& source, Soup& target, Report& changes) const {
             return false;
         }
         for (auto vertex : ring) {
+            if (vertex >= outputIndex.size()) {
+                return false;
+            }
             if (outputIndex[vertex] == UINT32_MAX) {
                 outputIndex[vertex] = 0;
                 vertices.push_back(vertex);
@@ -197,6 +203,9 @@ bool PolygonMap::Pack(const Soup& source, Soup& target, Report& changes) const {
         if (owner == UINT32_MAX) {
             hasCaps = true;
             continue;
+        }
+        if (owner >= source_faces_.size()) {
+            return false;
         }
         const auto original = source_faces_[owner], first = corners_[offsets_[owner]];
         if (ring.size() != source.FacesVerticesCount()[original]) {
@@ -233,6 +242,9 @@ bool PolygonMap::Pack(const Soup& source, Soup& target, Report& changes) const {
         outputIndex[vertex]  = i;
         target.Vertices()[i] = points_[vertex];
         if (id != UINT32_MAX) {
+            if (id >= source.VerticesCount()) {
+                return false;
+            }
             if (uv) {
                 target.VerticesUv()[i] = source.VerticesUv()[id];
             }
@@ -319,19 +331,26 @@ bool PolygonMap::Pack(const Soup& source, Soup& target, Report& changes) const {
             } else if (owner == UINT32_MAX) {
                 value = chart ? boundary[parent] : source.VerticesUv()[parent];
             } else {
-                const auto first = corners_[offsets_[owner]];
-                bool       found = false;
-                for (auto k = offsets_[owner]; k < offsets_[owner + 1]; ++k) {
-                    const auto slot = corners_[k], old = source.FacesIndices()[slot];
-                    if (old == parent || source.Vertices()[old] == points_[vertex]) {
-                        value = chart ? source.FacesVerticesUv()
-                                            [uv_starts_[source_faces_[owner]] + (slot - first)]
-                                      : source.VerticesUv()[old];
-                        found = true;
-                        break;
+                /*
+                 * Preserve chart values on the retained corners. A new
+                 * diagonal can introduce one corner from the partner face.
+                 * Its measured UV is preferable to projection onto a sliver.
+                 */
+                const auto transfer = [&](uint32_t face) {
+                    const auto first = corners_[offsets_[face]];
+                    for (auto k = offsets_[face]; k < offsets_[face + 1]; ++k) {
+                        const auto slot = corners_[k], old = source.FacesIndices()[slot];
+                        if (old == parent || source.Vertices()[old] == points_[vertex]) {
+                            value = chart ? source.FacesVerticesUv()
+                                                [uv_starts_[source_faces_[face]] + (slot - first)]
+                                          : source.VerticesUv()[old];
+                            return true;
+                        }
                     }
-                }
-                if (!found) {
+                    return false;
+                };
+                if (!transfer(owner) &&
+                    (!paired_charts_.contains(owner) || !transfer(paired_charts_.at(owner)))) {
                     if (!sample.Project(source, *this, owner, points_[vertex])) {
                         return false;
                     }

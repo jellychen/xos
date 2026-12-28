@@ -2,7 +2,7 @@
 
 # sculpter/voxel-remesh
 
-[上一级](README.md) · [文档首页](../README.md) · [voxel-remesh.cc](../../sculpter/voxel-remesh.cc)
+[上一级](README.md) · [文档首页](../README.md) · [voxel-remesh.cc](../../sculpter/adapter/voxel-remesh.cc)
 
 本页记录实现文件中的局部类型和辅助函数。它们只能在原作用域中调用。
 
@@ -16,7 +16,7 @@
 
 ### `XOS::TS::Sculpter::Representable`
 
-文件内部 · [voxel-remesh.cc L39](../../sculpter/voxel-remesh.cc#L39)
+文件内部 · [voxel-remesh.cc L39](../../sculpter/adapter/voxel-remesh.cc#L39)
 
 ```cpp
 bool Representable(const Mesh& source, double size);
@@ -27,7 +27,7 @@ Checks lattice index range and the work implied by the requested spacing.
 - **参数**　`size` Grid spacing.
 - **返回**　True for representable coordinates within the interactive sampling budget.
 
-**内核调用**　[voxel-remesh.cc L185](../../sculpter/voxel-remesh.cc#L185)
+**内核调用**　[voxel-remesh.cc L185](../../sculpter/adapter/voxel-remesh.cc#L185)
 
 ```cpp
 Representable(*current_, voxelSize);
@@ -37,7 +37,7 @@ Representable(*current_, voxelSize);
 
 ### `XOS::TS::Sculpter::Transfer`
 
-文件内部 · [voxel-remesh.cc L67](../../sculpter/voxel-remesh.cc#L67)
+文件内部 · [voxel-remesh.cc L67](../../sculpter/adapter/voxel-remesh.cc#L67)
 
 ```cpp
 bool Transfer(const Mesh& source, Mesh& target);
@@ -48,7 +48,7 @@ Transfers sculpt channels from closest source triangles and labels.
 - **参数**　`target` Independent rebuilt surface with dense vertex and face indices.
 - **返回**　False if the source channels or projection are not usable.
 
-**内核调用**　[voxel-remesh.cc L211](../../sculpter/voxel-remesh.cc#L211)
+**内核调用**　[voxel-remesh.cc L211](../../sculpter/adapter/voxel-remesh.cc#L211)
 
 ```cpp
 Transfer(*current_, *result);

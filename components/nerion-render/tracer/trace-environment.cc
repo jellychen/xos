@@ -51,7 +51,12 @@ TraceEnvironment::TraceEnvironment(const TraceScene& scene, TraceStopToken stop)
         uniform_ = true;
         return;
     }
-    cdf_.reserve(kColumns * kRows);
+    if (scene.environment_cdf_) {
+        cdf_ = scene.environment_cdf_;
+        return;
+    }
+    auto weights = std::make_shared<std::vector<float>>();
+    weights->reserve(kColumns * kRows);
     double weight = 0;
     for (int row = 0; row < kRows && !stop.stop_requested(); ++row) {
         for (int column = 0; column < kColumns; ++column) {
@@ -64,11 +69,11 @@ TraceEnvironment::TraceEnvironment(const TraceScene& scene, TraceStopToken stop)
             }
             // A small uniform floor retains nonzero support in dark cells and at bright edges.
             weight += std::max(luminance, 0.001f);
-            cdf_.push_back(static_cast<float>(weight));
+            weights->push_back(static_cast<float>(weight));
         }
     }
-    if (stop.stop_requested()) {
-        cdf_.clear();
+    if (!stop.stop_requested()) {
+        cdf_ = std::move(weights);
     }
 }
 
@@ -81,8 +86,8 @@ glm::vec3 TraceEnvironment::Sample(glm::vec3 random) const noexcept {
     if (uniform_) {
         return Direction(random.y * kColumns, random.z * kRows);
     }
-    const auto selector = std::min(random.x * cdf_.back(), std::nextafter(cdf_.back(), 0.0f));
-    const auto index    = std::upper_bound(cdf_.begin(), cdf_.end(), selector) - cdf_.begin();
+    const auto selector = std::min(random.x * cdf_->back(), std::nextafter(cdf_->back(), 0.0f));
+    const auto index    = std::upper_bound(cdf_->begin(), cdf_->end(), selector) - cdf_->begin();
     return Direction(index % kColumns + random.y, index / kColumns + random.z);
 }
 
@@ -95,7 +100,7 @@ float TraceEnvironment::Pdf(glm::vec3 direction) const noexcept {
     if (uniform_) {
         return 1 / (2 * kTurn);
     }
-    if (cdf_.empty()) {
+    if (!cdf_) {
         return 0;
     }
     const auto azimuth = std::atan2(direction.z, direction.x);
@@ -103,8 +108,8 @@ float TraceEnvironment::Pdf(glm::vec3 direction) const noexcept {
     const auto col     = std::clamp(static_cast<int>(phi * (kColumns / kTurn)), 0, kColumns - 1);
     const auto row   = std::clamp(static_cast<int>((direction.y + 1) * (kRows / 2)), 0, kRows - 1);
     const auto index = row * kColumns + col;
-    const auto previous = index == 0 ? 0.0f : cdf_[index - 1];
-    return ((cdf_[index] - previous) / cdf_.back()) * kInverseSolidAngle;
+    const auto previous = index == 0 ? 0.0f : (*cdf_)[index - 1];
+    return (((*cdf_)[index] - previous) / cdf_->back()) * kInverseSolidAngle;
 }
 
 }  // namespace XOS::Nerion::Detail

@@ -18,7 +18,7 @@ class SkCanvas;
 namespace XOS::UI::Detail {
 
 enum class ControlGlyph : unsigned char {
-    None, Back, Forward, Up, Down, Check, Share, More, Search, Minimize, Maximize, Restore, Close, Calendar
+    None, Back, Forward, Up, Down, Check, Share, More, Search, Minimize, Maximize, Restore, Close, Calendar, Undo, Redo, Save, Open, Plus, Preview, Grid, Export
 };
 
 [[nodiscard]] std::optional<ControlGlyph> ParseControlGlyph(std::string_view name) noexcept;

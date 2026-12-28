@@ -109,7 +109,7 @@ public:
     bool Evaluate(Point x, Point& f, Matrix& rows) noexcept {
         ++count_;
         const bool second = normal_ || minimum_ || count_ > 10;
-        const auto jet    = problem_.patch_.Evaluate(x.y, x.z, second);
+        const auto jet    = problem_.Evaluate({x.y, x.z}, second);
         if (!jet) {
             return false;
         }
@@ -285,6 +285,23 @@ std::optional<Point> Newton(const LineSolve& problem, Point at, bool normal) noe
 }
 
 /**
+ * @brief Replaces only the Cartesian part of a jet, as in SmCone::Evaluate.
+ * @param uv Native surface coordinates.
+ * @param second Include second derivatives.
+ * @return A finite jet or no value for an invalid evaluation.
+ */
+std::optional<SurfaceJet> LineSolve::Evaluate(glm::dvec2 uv, bool second) const noexcept {
+    auto jet = patch_.Evaluate(uv.x, uv.y, second);
+    if (jet && chart_) {
+        jet->point_ = chart_->Point(patch_.Net(), uv);
+        if (!Finite(jet->point_)) {
+            return {};
+        }
+    }
+    return jet;
+}
+
+/**
  * @brief Refines the line parameters and tests the final distance in model units.
  * @param seed Line parameter and UV coordinates on the local box.
  * @return A verified intersection or no value.
@@ -296,9 +313,12 @@ std::optional<LineHit> LineSolve::From(Point seed) const noexcept {
     }
     const auto x = Newton(*this, seed, false).value_or(seed);
     Point      position;
-    const auto j = patch_.Evaluate(x.y, x.z, false);
-    if (!j || !patch_.Position({x.y, x.z}, position)) {
+    const auto j = Evaluate({x.y, x.z}, false);
+    if (!j || (!chart_ && !patch_.Position({x.y, x.z}, position))) {
         return {};
+    }
+    if (chart_) {
+        position = j->point_;
     }
     const Point unit    = direction_ / scale;
     const auto  measure = [&](Point at, Point p, bool minimum) {
@@ -313,8 +333,12 @@ std::optional<LineHit> LineSolve::From(Point seed) const noexcept {
     if (n && Perpendicular(*n, unit * scale, 5.)) {
         const auto refined = Newton(*this, x, true);
         if (refined) {
-            Point p;
-            if (patch_.Position({refined->y, refined->z}, p)) {
+            Point            p;
+            const glm::dvec2 uv{refined->y, refined->z};
+            if (chart_) {
+                p = chart_->Point(patch_.Net(), uv);
+            }
+            if (chart_ ? Finite(p) : patch_.Position(uv, p)) {
                 const auto   candidate = measure(*refined, p, true);
                 const auto   size      = glm::abs(position);
                 const double zero      = kZero * (1. + std::max({size.x, size.y, size.z}));
@@ -349,7 +373,7 @@ std::optional<LineHit> LineSolve::Intersect() const noexcept {
  */
 unsigned LineSolve::Seeds(std::array<Point, 4>& values) const noexcept {
     const auto center = glm::clamp(low_ + .5 * (high_ - low_), low_, high_);
-    const auto j      = patch_.Evaluate(center.y, center.z, false);
+    const auto j      = Evaluate({center.y, center.z}, false);
     if (!j) {
         return {};
     }

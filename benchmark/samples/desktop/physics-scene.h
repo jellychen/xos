@@ -1,6 +1,6 @@
 /**
  * @file physics-scene.h
- * @brief A native sample showing Bullet bodies through any rendering backend.
+ * @brief A native sample showing Jolt bodies through any rendering backend.
  */
 
 #ifndef NXR_SAMPLES_DESKTOP_PHYSICS_SCENE_H
@@ -34,8 +34,7 @@ namespace XOS::Nerion::sample {
 
     const Vec3 floorSize{12, 0.4f, 10};
     const auto floor = addBox(floorSize, {0, -0.2f, 0}, {0.23f, 0.28f, 0.35f, 1});
-    floor->SetPhysics(
-        Collider::Box(floorSize), {.motion_ = RigidBodyOptions::Motion::STATIC, .friction_ = 0.8f});
+    floor->SetPhysics({.motion_ = RigidBodyOptions::Motion::STATIC, .friction_ = 0.8f});
 
     constexpr std::array colors{
         Color{0.96f, 0.48f, 0.17f, 1},
@@ -50,8 +49,7 @@ namespace XOS::Nerion::sample {
             (index % 4 - 1.5f) * 0.65f, 2.8f + 0.64f * index, (index % 3 - 1) * 0.55f};
         const auto box = addBox(size, position, colors[index % colors.size()]);
         box->rotation_.Set(0.07f * index, 0.28f * index, 0.11f * index);
-        box->SetPhysics(
-            Collider::Box(size), {.mass_ = 1, .friction_ = 0.6f, .restitution_ = 0.22f});
+        box->SetPhysics({.mass_ = 1, .friction_ = 0.6f, .restitution_ = 0.22f});
         boxes[index] = box;
     }
     auto& physics = scene.EnablePhysics();

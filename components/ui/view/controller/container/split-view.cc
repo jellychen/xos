@@ -248,7 +248,8 @@ void SplitView::ResizeDivider(std::size_t index, const Divider& divider, float r
  */
 void SplitView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     static_cast<void>(bounds);
-    const bool showFocus = focused_ && HasActiveWindow();
+    const bool showFocus =
+        GetStates().Has(ElementState::FOCUS) && !HasPointerFocus() && HasActiveWindow();
     SkPaint paint;
     auto    active = selected_;
     if (showFocus && (!active || !FindDivider(*active))) {
@@ -357,7 +358,6 @@ bool SplitView::AcceptsFocus() const noexcept {
  * @param focused Current focus state.
  */
 void SplitView::OnFocusChanged(bool focused) {
-    focused_ = focused;
     if (!focused) {
         dragging_ = false;
     }

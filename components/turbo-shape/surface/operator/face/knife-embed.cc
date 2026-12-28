@@ -6,6 +6,7 @@
 #include "knife-plan.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -94,7 +95,14 @@ Vertex Node(
     if (split.IsValid()) {
         const auto a    = position(mesh.FromVertex(split));
         const auto edge = position(mesh.ToVertex(split)) - a;
-        point           = a + edge * (glm::dot(point - a, edge) / glm::dot(edge, edge));
+        const auto t = glm::dot(point - a, edge) / glm::dot(edge, edge);
+        if (!(t > 0 && t < 1)) return {};
+        point = a + edge * t;
+        // A rounded endpoint must reuse the existing fan, never split a zero-length edge.
+        const auto rounded = Vector(glm::vec<3, Scalar>(point));
+        for (auto v : {mesh.FromVertex(split), mesh.ToVertex(split)}) {
+            if (Position(mesh, v) == rounded) return v;
+        }
     }
     const auto vertex = mesh.AddVertex(Point(point.x, point.y, point.z));
     if (vertex.Index() != base + precise.size()) {
@@ -102,7 +110,7 @@ Vertex Node(
     }
     precise.push_back(point);
     if (split.IsValid()) {
-        mesh.InsertVertex(split, vertex);
+        if (!mesh.InsertVertex(split, vertex).IsValid()) return {};
     } else {
         inside.push_back(vertex);
     }
@@ -133,6 +141,11 @@ bool Interpolate(const Mesh& source, Mesh& mesh, Vertex v, std::span<const Trian
         }
         const auto nearest = x >= y && x >= z ? i : (y >= z ? j : k);
         mesh.CopyVertexCustomProperties(nearest, v);
+        if (auto origins = mesh.GetVertexProperty<Base::VertexStencil>(Base::kVertexStencil)) {
+            const std::array<Base::VertexStencil, 3> corners{origins[i], origins[j], origins[k]};
+            const std::array factors{std::max(0.0, x), std::max(0.0, y), std::max(0.0, z)};
+            origins.Set(v, Base::VertexStencil::Blend(corners, factors));
+        }
         const auto blend = [&](auto a, auto b, auto c) {
             return a * float(x) + b * float(y) + c * float(z);
         };
@@ -244,7 +257,8 @@ bool Arrange(
     double                   tolerance,
     std::vector<Vector>&     precise,
     std::vector<Vertex>&     inside,
-    Network&                 network) {
+    Network&                 network,
+    CutEdges*                edges) {
     /*
      * Split retraced segments at both overlap endpoints. Duplicate subedges
      * must be removed before counting degrees of interior stroke endpoints.
@@ -320,6 +334,12 @@ bool Arrange(
                 [&](const auto& a, const auto& b) { return key(a) == key(b); }),
             network.end());
     }
+    // Record after crossing subdivision and deduplication, before adding support chords.
+    if (edges) {
+        for (const auto& edge : network) {
+            edges->push_back({edge.first_.Index(), edge.second_.Index()});
+        }
+    }
     bool island = inside.size() >= 3 && inside.size() == network.size();
     for (auto v : inside) {
         const auto degree = std::count_if(network.begin(), network.end(), [&](auto edge) {
@@ -368,12 +388,14 @@ bool Embed(
     const Mesh&               source,
     Mesh&                     candidate,
     const Plan&               plan,
-    std::span<const Triangle> triangles) {
+    std::span<const Triangle> triangles,
+    CutEdges* edges) {
     /*
      * Contact tessellation emits one contiguous run per live face. Search only
      * for affected charts and reuse staging buffers across the stroke.
      */
     Network             network;
+    std::vector<Segment> interior;
     std::vector<Vertex> inside;
     std::vector<Vector> precise;
     precise.reserve(plan.size() + 1);
@@ -406,9 +428,31 @@ bool Embed(
         if (deviation > tolerance) {
             return false;
         }
+        // A projected stroke can clip to just a fraction of a coincident side.
+        // Compare against the immutable ring before Node splits any shared edge.
+        // Keep the adjoining interior chord: it owns the actual landing point.
+        interior.clear();
+        for (const auto& line : segments) {
+            bool onRim = false;
+            for (auto side : source.Halfedges(face)) {
+                const auto start = Position(source, source.FromVertex(side));
+                const auto end   = Position(source, source.ToVertex(side));
+                if (OnSegment(line[0], start, end, tolerance) &&
+                    OnSegment(line[1], start, end, tolerance)) {
+                    onRim = true;
+                    break;
+                }
+            }
+            if (!onRim) {
+                interior.push_back(line);
+            }
+        }
+        if (interior.empty()) {
+            continue;
+        }
         network.clear();
         inside.clear();
-        if (!Arrange(candidate, face, segments, normal, tolerance, precise, inside, network)) {
+        if (!Arrange(candidate, face, interior, normal, tolerance, precise, inside, network, edges)) {
             return false;
         }
         if (network.empty()) {
@@ -421,7 +465,9 @@ bool Embed(
         if (inside.empty() && network.size() == 1) {
             const auto& chord  = network.front();
             const auto  before = candidate.FacesCount();
-            if (!candidate.InsertEdge(face, chord.first_, chord.second_).IsValid() ||
+            if (chord.first_ == chord.second_ ||
+                candidate.FindEdge(chord.first_, chord.second_).IsValid() ||
+                !candidate.InsertEdge(face, chord.first_, chord.second_).IsValid() ||
                 candidate.FacesCount() != before + 1) {
                 return false;
             }

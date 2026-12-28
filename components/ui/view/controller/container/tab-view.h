@@ -24,7 +24,7 @@ public:
     TabView();
 
     /**
-     * @brief Detach generated callbacks before retiring the selector.
+     * @brief Release the selector strip and pages.
      */
     ~TabView() override;
 

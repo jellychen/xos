@@ -18,6 +18,7 @@ namespace XOS::TS::Solid {
 
 namespace Detail {
 struct BallForm;
+class PeriodicTurn;
 }
 
 /**
@@ -62,6 +63,8 @@ struct TrimGeometry {
      * stations at knots. TrimPoint projects the original curve between stations.
      * Band maps store normalized edge fractions. Planar uses carry side 4. A profiled cylinder has
      * a circular base (5), angular segments (6) and generators (7), projected from spatial edges.
+     * Traced periodic uses (8) store their directed curves in turn_ and retain
+     * only the certified gap in the parameter map.
      */
     std::vector<ParameterMap>  maps_;
     std::vector<unsigned char> sides_;
@@ -82,6 +85,11 @@ struct TrimGeometry {
      * @brief Largest declared input uncertainty in millimeters for re-export only.
      */
     double uncertainty_ = 0.;
+
+    /**
+     * @brief Verified complete turn with one circular edge per meridian junction.
+     */
+    std::shared_ptr<const Detail::PeriodicTurn> turn_;
 };
 
 }

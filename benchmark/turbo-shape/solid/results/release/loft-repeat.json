@@ -1,0 +1,107 @@
+{
+  "compatible": {
+    "cases": 2048,
+    "input_sha256": "fcf6c6ddd7eeb475c716ac249efdf887ee29ead19224ee9af66f69c0b530a10d",
+    "output_sha256": "d08c7722a659460faa57a3a6ff1f8a592374655824d03ee279d56fd60830a32f",
+    "parallel": {
+      "median_ns": 625.0,
+      "run_medians_ns": [
+        625.0,
+        625.0,
+        584.0,
+        625.0,
+        625.0
+      ]
+    },
+    "serial": {
+      "median_ns": 750.0,
+      "run_medians_ns": [
+        792.0,
+        709.0,
+        750.0,
+        750.0,
+        750.0
+      ]
+    },
+    "smlib": {
+      "median_ns": 3833.0,
+      "run_medians_ns": [
+        3792.0,
+        3750.0,
+        3833.0,
+        4083.0,
+        4000.0
+      ]
+    }
+  },
+  "sheet": {
+    "cases": 2048,
+    "input_sha256": "e2564df976cfb98127f065c3250f878f52b4c8acf3757f14e595fe12032e5ad7",
+    "output_sha256": "886e38b702cc14493318b9ae35850060a3e99766586da7ba656670aa2f99a99d",
+    "parallel": {
+      "median_ns": 6833.0,
+      "run_medians_ns": [
+        7708.0,
+        6625.0,
+        6500.0,
+        6916.0,
+        6833.0
+      ]
+    },
+    "serial": {
+      "median_ns": 6645.5,
+      "run_medians_ns": [
+        6833.0,
+        7167.0,
+        6291.5,
+        6167.0,
+        6645.5
+      ]
+    },
+    "smlib": {
+      "median_ns": 361104.0,
+      "run_medians_ns": [
+        362021.0,
+        358875.0,
+        361104.0,
+        372437.5,
+        346917.0
+      ]
+    }
+  },
+  "skin": {
+    "cases": 2048,
+    "input_sha256": "0c53756b52fe9d87638da7a70345c8805f532ee85ca73ce5098057f2001597a5",
+    "output_sha256": "0f5a485e9ad52045d0bf9a76d1345dbff4affbbbf47114f9815adea8b5daed04",
+    "parallel": {
+      "median_ns": 1500.0,
+      "run_medians_ns": [
+        1542.0,
+        1500.0,
+        1500.0,
+        1542.0,
+        1500.0
+      ]
+    },
+    "serial": {
+      "median_ns": 1916.0,
+      "run_medians_ns": [
+        1833.0,
+        2000.0,
+        1875.0,
+        1916.0,
+        1917.0
+      ]
+    },
+    "smlib": {
+      "median_ns": 6083.0,
+      "run_medians_ns": [
+        6083.0,
+        6209.0,
+        6041.0,
+        5958.0,
+        6125.0
+      ]
+    }
+  }
+}

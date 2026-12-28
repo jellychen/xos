@@ -1,0 +1,11 @@
+program,symbol,ordinal,signature,inputs
+absent,warp.unot,9,(a),"a=array(ndim=1, dtype=Any)"
+absent,warp.where,9,"(arr, value_if_true, value_if_false)","arr=array(ndim=1, dtype=Any), value_if_true=Any, value_if_false=Any"
+empty,warp.unot,9,(a),"a=array(ndim=1, dtype=Any)"
+empty,warp.where,9,"(arr, value_if_true, value_if_false)","arr=array(ndim=1, dtype=Any), value_if_true=Any, value_if_false=Any"
+borrowed,warp.unot,9,(a),"a=array(ndim=1, dtype=Any)"
+borrowed,warp.where,9,"(arr, value_if_true, value_if_false)","arr=array(ndim=1, dtype=Any), value_if_true=Any, value_if_false=Any"
+zeros,warp.unot,9,(a),"a=array(ndim=1, dtype=Any)"
+zeros,warp.where,9,"(arr, value_if_true, value_if_false)","arr=array(ndim=1, dtype=Any), value_if_true=Any, value_if_false=Any"
+dense,warp.unot,9,(a),"a=array(ndim=1, dtype=Any)"
+dense,warp.where,9,"(arr, value_if_true, value_if_false)","arr=array(ndim=1, dtype=Any), value_if_true=Any, value_if_false=Any"

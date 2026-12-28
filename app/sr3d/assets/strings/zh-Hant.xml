@@ -1,0 +1,1431 @@
+<Strings>
+    <Locale id="zh-Hant">
+        <String id="objSurface" value="曲面模型"/>
+        <String id="objMesh" value="網格模型"/>
+        <String id="objSheets" value="開放曲面"/>
+        <String id="objArea" value="局部表面積"/>
+        <String id="objConvert" value="轉為可編輯網格"/>
+        <String id="objBusy" value="正在產生流形網格…"/>
+        <String id="objFailed" value="無法產生有效的閉合流形網格，已保留原曲面。"/>
+        <String id="objOpen" value="僅支援封閉實體。請先處理開放曲面或獨立曲線。"/>
+        <String id="objClosed" value="閉合流形"/>
+        <String id="objQuads" value="四邊面占比"/>
+        <String id="objMix" value="四邊面 / 三角面"/>
+        <String id="objDegenerate" value="退化邊 / 退化面"/>
+        <String id="rmTitle" value="網格重建"/>
+        <String id="rmQuad" value="四邊面"/>
+        <String id="rmVoxel" value="體素"/>
+        <String id="rmQuadHelp" value="沿模型表面重新佈線，便於編輯和細分。"/>
+        <String id="rmVoxelHelp" value="融合相交部分。體素過大會丟失薄壁和細孔。"/>
+        <String id="rmLimit" value="面數上限"/>
+        <String id="rmAuto" value="自動估算"/>
+        <String id="rmSharp" value="保留銳邊"/>
+        <String id="rmBefore" value="原始"/>
+        <String id="rmSplit" value="對比"/>
+        <String id="rmAfter" value="重建後"/>
+        <String id="rmSource" value="原始網格"/>
+        <String id="rmFaces" value="面"/>
+        <String id="rmQuads" value="四邊面"/>
+        <String id="rmDeviation" value="最大取樣偏差"/>
+        <String id="rmAdjust" value="返回調整"/>
+        <String id="rmApply" value="套用重建"/>
+        <String id="rmPending" value="預覽中 · 尚未套用"/>
+        <String id="rmBackground" value="背景執行"/>
+        <String id="rmRunQuad" value="正在重建四邊面網格"/>
+        <String id="rmRunVoxel" value="正在重建體素網格"/>
+        <String id="rmWorking" value="可以繼續檢視模型，原始網格維持不變。"/>
+        <String id="rmDiscard" value="放棄預覽"/>
+        <String id="rmFailed" value="未通過檢查"/>
+        <String id="rmKept" value="已保留原始網格。"/>
+        <String id="rmBudget" value="無法在目前面數內保留形狀，請提高上限或改用自動估算。"/>
+        <String id="rmFeature" value="無法保留銳邊，請提高面數上限或調整角度。"/>
+        <String id="rmInvalid" value="需要閉合且無自交的網格，請先執行模型體檢。"/>
+        <String id="rmMemory" value="運算資源不足，請降低解析度或稍後重試。"/>
+        <String id="rmRetry" value="自動估算並重試"/>
+        <String id="uiTheme" value="主題"/>
+        <String id="uiThemeLight" value="白色"/>
+        <String id="uiThemeDark" value="黑色"/>
+        <String id="uiThemeSystem" value="跟隨系統"/>
+        <String id="surfaceShading" value="著色"/>
+        <String id="shadeFlat" value="平直"/>
+        <String id="shadeAuto" value="自動平滑"/>
+        <String id="shadeLimit" value="角度閾值"/>
+        <String id="shadeMixed" value="不同角度"/>
+        <String id="shadeFlatTip" value="每個三角面使用獨立的面法線"/>
+        <String id="shadeAutoTip" value="相鄰面夾角超過閾值時保留硬邊，不改變列印幾何"/>
+        <String id="somePatched" value="已局部修復"/>
+        <String id="scopeAll" value="全部"/>
+        <String id="scopeSingle" value="目前孔洞"/>
+        <String id="scopeSmall" value="依尺寸"/>
+        <String id="maxOpening" value="最大孔徑"/>
+        <String id="openingWidth" value="目前孔徑"/>
+        <String id="singleOpeningHint" value="用畫布上的左右箭頭選孔。只填補目前定位的孔洞。"/>
+        <String id="smallOpeningHint" value="依孔邊最遠兩點的距離篩選，保留較大的開口。"/>
+        <String id="noSmallOpening" value="沒有符合此尺寸的孔洞。請調大最大孔徑。"/>
+        <String id="previewPatch" value="預覽補孔"/>
+        <String id="originalFootprint" value="醒目顯示原始修復區域"/>
+        <String id="sourceFaces" value="異動的原始面"/>
+        <String id="addedFaces" value="新增補面"/>
+        <String id="inspectionIdle" value="檢查非流形結構、開放邊界與自相交。"/>
+        <String id="repairDecide" value="確認修復"/>
+        <String id="repairedSuffix" value="修復副本"/>
+        <String id="holdCompare" value="按住檢視原模型"/>
+        <String id="startRepair" value="開始檢測"/>
+        <String id="reviewResults" value="查看檢測結果"/>
+        <String id="boundaryLoops" value="水密性 · 孔洞"/>
+        <String id="checkingMesh" value="檢測中"/>
+        <String id="applyCopy" value="套用至副本"/>
+        <String id="keepSource" value="保留原模型"/>
+        <String id="auditScope" value="正在檢查流形、水密性與自交，原模型保持不變。"/>
+        <String id="checkingCandidate" value="正在複檢修復結果，通過後即可預覽。"/>
+        <String id="geometryClear" value="幾何檢查通過"/>
+        <String id="geometryScope" value="未發現流形、水密性或自交問題。列印前仍需檢查壁厚和懸垂。"/>
+        <String id="copyHint" value="套用後隱藏原件，可在場景中重新顯示。"/>
+        <String id="replaceHint" value="將替換所選網格，可透過復原恢復。"/>
+        <String id="previewClosure" value="修復會嘗試封閉開口。請在預覽中確認通孔和裝配孔是否保留。"/>
+        <String id="previewSafe" value="先預覽修復效果，確認後再套用。"/>
+        <String id="protectedSource" value="修復會建立獨立網格，原模型的參數和編輯資料會保留。"/>
+        <String id="patchLegend" value="醒目顯示新增補面"/>
+        <String id="linkScale" value="尺寸和縮放等比連動"/>
+        <String id="unlinkScale" value="解除等比連動"/>
+        <String id="returnView" value="返回原視角"/>
+        <String id="locateFinding" value="定位問題"/>
+        <String id="leaveFinding" value="返回原視角 · Esc"/>
+        <String id="exportChecked" value="匯出所選模型"/>
+        <String id="sampledFindings" value="標記僅涵蓋部分位置，清單顯示檢測總數。"/>
+        <String id="auditPartial" value="部分面未納入自交檢測，僅顯示已確認的問題。"/>
+        <String id="cleanupTitle" value="清理退化面"/>
+        <String id="collapsedFaces" value="零面積三角面"/>
+        <String id="cleanupScope" value="這些面的頂點重合，無法檢測自交。預覽會在副本上移除這些面並重新檢測。"/>
+        <String id="previewCleanup" value="預覽清理"/>
+        <String id="cleanupChecked" value="副本已完成檢測，仍有問題需要修復。"/>
+        <String id="auditUnavailable" value="無法檢查完整網格，請確認來源檔案後重試。"/>
+        <String id="reviewVoxel" value="開啟體素重建設定"/>
+        <String id="firstModel" value="新增第一個模型"/>
+        <String id="loadMesh" value="匯入模型"/>
+        <String id="resetPosition" value="位置歸零"/>
+        <String id="resetRotation" value="旋轉歸零"/>
+        <String id="resetScale" value="還原原始縮放"/>
+        <String id="resetTransform" value="重設所有變換"/>
+        <String id="expandSection" value="展開"/>
+        <String id="collapseSection" value="收合"/>
+        <String id="settingOn" value="已開啟"/>
+        <String id="settingOff" value="已關閉"/>
+        <String id="quickGroups" value="面組"/>
+        <String id="quickPaint" value="塗色"/>
+        <String id="subdivisionPreview" value="細分預覽"/>
+        <String id="coatGroup" value="塗層與髮絲紋"/>
+        <String id="transmitGroup" value="透射與散射"/>
+        <String id="grainGroup" value="表面細節"/>
+        <String id="transformHint" value="在畫布或場景樹中選取物件後調整變換。"/>
+        <String id="sceneFolder" value="資料夾"/>
+        <String id="sceneCopy" value="複製"/>
+        <String id="scenePaste" value="貼上"/>
+        <String id="sceneNewGroup" value="新增群組"/>
+        <String id="sceneGroup" value="將所選項目群組化"/>
+        <String id="sceneNew" value="新增資料夾"/>
+        <String id="sceneLocate" value="定位選取項目"/>
+        <String id="sceneDelete" value="刪除選取項目"/>
+        <String id="sceneRename" value="重新命名"/>
+        <String id="sceneHide" value="隱藏"/>
+        <String id="sceneLock" value="鎖定"/>
+        <String id="sceneUnlock" value="解鎖"/>
+        <String id="tabProject" value="專案"/>
+        <String id="tabNew" value="新增分頁"/>
+        <String id="tabAll" value="所有分頁"/>
+        <String id="tabRename" value="重新命名分頁"/>
+        <String id="tabDetach" value="移至新視窗"/>
+        <String id="tabTransfer" value="移至其他視窗"/>
+        <String id="tabNone" value="找不到相符的分頁"/>
+        <String id="tabConfirm" value="關閉前儲存變更？"/>
+        <String id="tabDiscard" value="直接關閉"/>
+        <String id="placeOnBed" value="貼底"/>
+        <String id="snapMm" value="移動吸附 · 1 mm"/>
+        <String id="measureHint" value="在模型上選取兩點"/>
+        <String id="pickParts" value="請先選取編輯元素"/>
+        <String id="pickPair" value="請選取兩個元素"/>
+        <String id="pickAtLeastTwo" value="請至少選取兩個元素"/>
+        <String id="pickMovable" value="請選取可移動的物體"/>
+        <String id="cadConicRetry" value="請選互不相連的直邊，或縮小兩側距離的差值。"/>
+        <String id="cadConic" value="雙距離圓角"/>
+        <String id="cadFilletShell" value="殼體邊圓角"/>
+        <String id="edgeRound" value="倒圓角"/>
+        <String id="finishSculpt" value="完成雕刻"/>
+        <String id="adaptiveSculpt" value="自適應細分"/>
+        <String id="brushRim" value="將開口邊緣圈進筆刷，再拖曳。"/>
+        <String id="brushRimLocked" value="開口邊界已鎖定。關閉下方的鎖定後再拖曳。"/>
+        <String id="brushDisplaced" value="先用繪製筆刷堆起體積，再在這些起伏上拖動。"/>
+        <String id="brushSide" value="沿模型輪廓向內或向外拖動，正對平面時效果較弱。"/>
+        <String id="brushTwist" value="按住確定軸心，繞軸心畫弧即可扭轉。"/>
+        <String id="brushNumber" value="輸入數值"/>
+        <String id="brushForward" value="正向筆刷"/>
+        <String id="invertSculpt" value="反向筆刷"/>
+        <String id="remeshNow" value="重建網格"/>
+        <String id="sculptRunning" value="正在重建…"/>
+        <String id="voxelFailed" value="請檢查封閉性或調整尺寸"/>
+        <String id="sculptFailed" value="請檢查網格是否為流形"/>
+        <String id="sculptShift" value="Shift 暫時平滑"/>
+        <String id="voxelSpacing" value="體素大小"/>
+        <String id="protectSculpt" value="遮罩保護"/>
+        <String id="cuts" value="切割數"/>
+        <String id="applyBevel" value="套用倒角"/>
+        <String id="applyRound" value="套用圓角"/>
+        <String id="replaceMesh" value="取代所選網格"/>
+        <String id="cutAim" value="移到可環切的邊上 · 滾輪縮放"/>
+        <String id="cutEqual" value="滾輪調刀數 · 按一下等距切割"/>
+        <String id="profileHint" value="Shift + 滾輪調段數 · Enter 套用"/>
+        <String id="editNoFace" value="選取範圍未形成完整面"/>
+        <String id="editNoEdge" value="未選取同一條邊的兩個端點"/>
+        <String id="cutGuide" value="滾輪調刀數 · Shift 置中 · 點擊切割"/>
+        <String id="bevelGuide" value="拖曳調整寬度，Enter 套用"/>
+        <String id="applyMesh" value="套用"/>
+        <String id="dragHandle" value="拖曳把手，放開套用"/>
+        <String id="orbit" value="調整視角"/>
+        <String id="viewWheelTop" value="頂視圖"/>
+        <String id="viewWheelBack" value="後視圖"/>
+        <String id="viewWheelRight" value="右視圖"/>
+        <String id="viewWheelBottom" value="底視圖"/>
+        <String id="viewWheelFront" value="前視圖"/>
+        <String id="viewWheelLeft" value="左視圖"/>
+        <String id="viewWheelChoose" value="切換視角"/>
+        <String id="viewWheelRelease" value="放開切換"/>
+        <String id="azimuth" value="方位角"/>
+        <String id="polar" value="極角"/>
+        <String id="orbitKeys" value="拖曳或按方向鍵旋轉，按住 Shift 每次調整 5°"/>
+        <String id="zoomIn" value="放大"/>
+        <String id="zoomOut" value="縮小"/>
+        <String id="deselectAll" value="取消全選"/>
+        <String id="frameSelection" value="聚焦選取範圍"/>
+        <String id="frameAll" value="全部入鏡"/>
+        <String id="sceneActions" value="場景操作"/>
+        <String id="soloSelection" value="單獨顯示所選"/>
+        <String id="exitSolo" value="結束單獨顯示"/>
+        <String id="hideSelected" value="隱藏所選"/>
+        <String id="revealAll" value="全部顯示"/>
+        <String id="placementOptions" value="貼底選項"/>
+        <String id="placeGroup" value="整組貼底"/>
+        <String id="placeIndividually" value="逐件貼底"/>
+        <String id="centerOnBed" value="置中並貼底"/>
+        <String id="exportCopy" value="僅調整匯出副本，保留零件間距"/>
+        <String id="exportBedMM" value="毫米 · XY 置中，最低點 Z = 0"/>
+        <String id="resetCamera" value="重設相機"/>
+        <String id="orbitFixed" value="檢測視角已鎖定"/>
+        <String id="resizeScene" value="上下拖曳調整場景高度，按兩下恢復自動高度"/>
+        <String id="resizeSidebar" value="調整右欄寬度，按兩下恢復預設"/>
+        <String id="file" value="檔案"/>
+        <String id="edit" value="編輯"/>
+        <String id="view" value="視圖"/>
+        <String id="mesh" value="網格"/>
+        <String id="tools" value="工具"/>
+        <String id="window" value="視窗"/>
+        <String id="help" value="說明"/>
+        <String id="open" value="開啟"/>
+        <String id="import" value="匯入"/>
+        <String id="export" value="匯出"/>
+        <String id="prepare" value="模型準備"/>
+        <String id="repair" value="網格修復"/>
+        <String id="analyze" value="列印分析"/>
+        <String id="object" value="物件模式"/>
+        <String id="editing" value="編輯模式"/>
+        <String id="select" value="選取"/>
+        <String id="global" value="全域"/>
+        <String id="exit" value="離開預覽"/>
+        <String id="pair" value="並排比較"/>
+        <String id="sync" value="同步視角"/>
+        <String id="current" value="孔洞 01"/>
+        <String id="ortho" value="使用者正交視圖"/>
+        <String id="local" value="局部正交視圖"/>
+        <String id="dragon" value="雲龍"/>
+        <String id="scanned" value="掃描件"/>
+        <String id="focus" value="聚焦"/>
+        <String id="only" value="僅選取"/>
+        <String id="before" value="修復前"/>
+        <String id="after" value="修復後"/>
+        <String id="wire" value="線框"/>
+        <String id="changes" value="顯示變更"/>
+        <String id="fill" value="補面預覽"/>
+        <String id="faces" value="38 個面"/>
+        <String id="rotate" value="旋轉"/>
+        <String id="handTool" value="抓手 · 平移畫布"/>
+        <String id="pan" value="平移"/>
+        <String id="middlePan" value="中鍵平移"/>
+        <String id="wheelZoom" value="滾輪縮放"/>
+        <String id="pointerZoom" value="定點縮放"/>
+        <String id="camera" value="相機"/>
+        <String id="lens" value="焦距 Lens"/>
+        <String id="horizontalFov" value="水平 FOV"/>
+        <String id="verticalFov" value="垂直 FOV"/>
+        <String id="sensorWidth" value="感光元件寬度"/>
+        <String id="autoLens" value="自動取景"/>
+        <String id="lensReset" value="恢復自動取景"/>
+        <String id="cameraOrtho" value="切換至透視投影後可調整鏡頭。"/>
+        <String id="renderGuides" value="顯示網格和輔助器"/>
+        <String id="lightGuides" value="燈光輔助線"/>
+        <String id="moveLamp" value="拖曳座標軸移動"/>
+        <String id="showLamp" value="顯示燈光"/>
+        <String id="hideLamp" value="隱藏燈光"/>
+        <String id="resetLamp" value="重設燈光參數"/>
+        <String id="lampHidden" value="已隱藏"/>
+        <String id="meshIndividual" value="逐面操作"/>
+        <String id="lampFine" value="微調"/>
+        <String id="lampScreen" value="沿視圖平移"/>
+        <String id="aimLamp" value="拖到模型表面瞄準 · Shift 微調"/>
+        <String id="lightDirection" value="照射方向"/>
+        <String id="lightPosition" value="相對位置"/>
+        <String id="iblTitle" value="IBL 環境貼圖"/>
+        <String id="hdrOpen" value="選擇本機圖片"/>
+        <String id="iblChange" value="選擇本機圖片…"/>
+        <String id="importMesh" value="模型"/>
+        <String id="importImage" value="圖片"/>
+        <String id="importProject" value="專案檔案"/>
+        <String id="guideOpacity" value="不透明度"/>
+        <String id="guideOnly" value="不納入列印匯出"/>
+        <String id="panoramaDrag" value="拖曳旋轉"/>
+        <String id="meshDestination" value="加入目前場景"/>
+        <String id="imageDestination" value="依原比例加入參考圖"/>
+        <String id="projectDestination" value="在新分頁開啟"/>
+        <String id="referenceImage" value="參考圖"/>
+        <String id="imageError" value="無法讀取圖片，請選擇 JPG 或 PNG 檔案"/>
+        <String id="hdrReplace" value="替換環境貼圖"/>
+        <String id="hdrClear" value="清除環境貼圖"/>
+        <String id="hdrLoading" value="正在處理圖片…"/>
+        <String id="hdrError" value="無法載入圖片，請選擇有效的 HDR、JPG 或 PNG 檔案"/>
+        <String id="lightPoint" value="點光源"/>
+        <String id="lightSpot" value="聚光燈"/>
+        <String id="lightTint" value="顏色"/>
+        <String id="tintApply" value="確定"/>
+        <String id="lampPicker" value="燈光顏色"/>
+        <String id="iblPicker" value="IBL 顏色"/>
+        <String id="ambientPicker" value="環境光顏色"/>
+        <String id="lightArea" value="面光源"/>
+        <String id="lightSun" value="方向光"/>
+        <String id="lightElevation" value="仰角"/>
+        <String id="lightCone" value="光錐半角"/>
+        <String id="lightEnergy" value="能量"/>
+        <String id="lightPreview" value="場景光照"/>
+        <String id="zoom" value="縮放"/>
+        <String id="undo" value="復原"/>
+        <String id="vertices" value="頂點"/>
+        <String id="triangles" value="三角面"/>
+        <String id="units" value="單位"/>
+        <String id="scene" value="場景"/>
+        <String id="collection" value="場景集合"/>
+        <String id="bed" value="列印平台"/>
+        <String id="diagnosis" value="缺陷檢測"/>
+        <String id="rescan" value="重新檢測"/>
+        <String id="total" value="5 處"/>
+        <String id="kind" value="缺陷類型"/>
+        <String id="count" value="數量"/>
+        <String id="show" value="顯示"/>
+        <String id="hole" value="孔洞"/>
+        <String id="edge" value="非流形邊"/>
+        <String id="cross" value="自相交面"/>
+        <String id="norm" value="法線翻轉"/>
+        <String id="loose" value="孤立碎片"/>
+        <String id="plan" value="修復方案"/>
+        <String id="range" value="修復範圍"/>
+        <String id="all" value="全部缺陷（5 處）"/>
+        <String id="method" value="修復方式"/>
+        <String id="smart" value="智慧修復（推薦）"/>
+        <String id="detail" value="保留表面細節"/>
+        <String id="original" value="保留原始模型"/>
+        <String id="advanced" value="進階參數"/>
+        <String id="hint" value="套用前可比較修復前後的網格"/>
+        <String id="preview" value="預覽修復"/>
+        <String id="title" value="修復預覽"/>
+        <String id="summary" value="預計修復 5 處缺陷"/>
+        <String id="single" value="預計修復 1 處缺陷"/>
+        <String id="copy" value="確認後將產生修復副本"/>
+        <String id="replace" value="確認後將更新目前模型"/>
+        <String id="results" value="檢測結果"/>
+        <String id="surface" value="曲面補洞"/>
+        <String id="span" value="孔洞跨度"/>
+        <String id="boundary" value="邊界頂點"/>
+        <String id="added" value="新增三角面"/>
+        <String id="check" value="邊界檢查"/>
+        <String id="closed" value="已閉合"/>
+        <String id="info" value="網格詳情"/>
+        <String id="back" value="返回調整"/>
+        <String id="apply" value="套用修復"/>
+        <String id="target" value="目前缺陷"/>
+        <String id="reset" value="恢復預設"/>
+        <String id="triangulate" value="三角剖分"/>
+        <String id="adaptive" value="自適應"/>
+        <String id="length" value="目標邊長"/>
+        <String id="smooth" value="平滑強度"/>
+        <String id="iterations" value="迭代次數"/>
+        <String id="lock" value="鎖定邊界頂點"/>
+        <String id="live" value="即時預覽"/>
+        <String id="localHint" value="僅修復選取的孔洞，其餘 4 處保持原樣"/>
+        <String id="compare" value="檢視比較"/>
+        <String id="language" value="語言"/>
+        <String id="close" value="關閉"/>
+        <String id="minimize" value="最小化"/>
+        <String id="maximize" value="最大化"/>
+        <String id="n18" value="18 個"/>
+        <String id="n38" value="38 個"/>
+        <String id="localObject" value="雲龍 · 孔洞 01"/>
+        <String id="scanObject" value="雲龍 · 掃描件"/>
+        <String id="about" value="關於Sr3D"/>
+        <String id="activate" value="填寫啟用碼"/>
+        <String id="add" value="新增"/>
+        <String id="address" value="裝置位址"/>
+        <String id="align" value="對齊"/>
+        <String id="allObjects" value="全部物體"/>
+        <String id="allSurface" value="全部表面"/>
+        <String id="ambient" value="環境光"/>
+        <String id="badCode" value="僅供示範，請填入範例碼"/>
+        <String id="badName" value="檔名無效"/>
+        <String id="badPort" value="請檢查位址與連接埠"/>
+        <String id="base" value="展示底座"/>
+        <String id="batch" value="批次檢查 · Pro"/>
+        <String id="bevel" value="倒角"/>
+        <String id="black" value="曜石"/>
+        <String id="boolean" value="布林"/>
+        <String id="bounces" value="反彈次數"/>
+        <String id="cancel" value="取消"/>
+        <String id="clay" value="白瓷"/>
+        <String id="connect" value="連接裝置"/>
+        <String id="continue" value="繼續免費使用"/>
+        <String id="demo" value="流程示範"/>
+        <String id="demoSuccess" value="啟用完成 · 示範"/>
+        <String id="renderOptions" value="算繪設定"/>
+        <String id="highShort" value="高品質"/>
+        <String id="traceShort" value="光追"/>
+        <String id="renderMsaa" value="多重取樣反鋸齒"/>
+        <String id="renderShadows" value="即時陰影"/>
+        <String id="renderIndirect" value="間接光照"/>
+        <String id="renderContact" value="環境遮蔽"/>
+        <String id="renderReflections" value="螢幕空間反射"/>
+        <String id="renderShadowSize" value="陰影貼圖解析度"/>
+        <String id="previewSamples" value="預覽取樣"/>
+        <String id="finalSamples" value="輸出取樣"/>
+        <String id="liveTrace" value="視窗光追預覽"/>
+        <String id="stopRender" value="停止算繪"/>
+        <String id="renderStill" value="算繪影像"/>
+        <String id="renderNormal" value="一般"/>
+        <String id="renderHigh" value="高品質"/>
+        <String id="pbrEmission" value="自發光"/>
+        <String id="pbrGlowPower" value="發光強度"/>
+        <String id="traceSettings" value="光線追蹤"/>
+        <String id="traceDraft" value="快速"/>
+        <String id="traceStudio" value="標準"/>
+        <String id="traceFine" value="精細"/>
+        <String id="renderOutput" value="影像輸出"/>
+        <String id="filterPending" value="待降噪"/>
+        <String id="filterActive" value="OIDN 降噪中…"/>
+        <String id="filterDone" value="OIDN 已降噪"/>
+        <String id="filterOff" value="降噪已關閉"/>
+        <String id="addLamp" value="新增燈光"/>
+        <String id="renderBusy" value="算圖中…"/>
+        <String id="renderDone" value="算圖完成"/>
+        <String id="renderFailed" value="算圖失敗，請檢查場景和裝置"/>
+        <String id="renderNoGpu" value="找不到支援光線追蹤的 GPU"/>
+        <String id="renderUnsupported" value="目前的 GPU 不支援此場景，請檢查材質或裁切設定"/>
+        <String id="renderGpuFailed" value="GPU 算圖中斷，請重試"/>
+        <String id="renderLimit" value="算圖資源不足，請簡化模型或降低解析度"/>
+        <String id="renderRaw" value="GPU 降噪無法使用，已保留原圖"/>
+        <String id="denoise" value="OIDN 降噪"/>
+        <String id="dissolve" value="溶解邊"/>
+        <String id="duplicate" value="雲龍 · 修復副本"/>
+        <String id="duration" value="預計時間"/>
+        <String id="enterRepair" value="進入模型修復"/>
+        <String id="environment" value="環境"/>
+        <String id="example" value="填入範例"/>
+        <String id="extract" value="將選取面擷取為新物件"/>
+        <String id="extrude" value="擠出"/>
+        <String id="face" value="面"/>
+        <String id="falloff" value="邊緣衰減"/>
+        <String id="filename" value="檔案名稱"/>
+        <String id="filter" value="篩選"/>
+        <String id="finish" value="完成雕刻並複檢"/>
+        <String id="fit" value="視窗尺寸"/>
+        <String id="forest" value="林間"/>
+        <String id="format" value="格式"/>
+        <String id="freeItems" value="單件檢查、修復、複檢與匯出"/>
+        <String id="freePlan" value="免費版"/>
+        <String id="gcode" value="選擇 G-code 範例"/>
+        <String id="glaze" value="藍釉"/>
+        <String id="gold" value="鎏金"/>
+        <String id="health" value="模型檢查"/>
+        <String id="imageExport" value="儲存渲染圖"/>
+        <String id="inset" value="內插"/>
+        <String id="inside" value="僅遮罩內"/>
+        <String id="intersection" value="自交"/>
+        <String id="ivory" value="象牙白"/>
+        <String id="jade" value="青玉"/>
+        <String id="join" value="連接"/>
+        <String id="lan" value="區域網路裝置"/>
+        <String id="license" value="授權狀態"/>
+        <String id="light" value="燈光"/>
+        <String id="line" value="邊"/>
+        <String id="locked" value="鎖定"/>
+        <String id="loop" value="環切"/>
+        <String id="manifold" value="流形"/>
+        <String id="mask" value="遮罩範圍"/>
+        <String id="material" value="材質"/>
+        <String id="measure" value="測量"/>
+        <String id="merge" value="合併"/>
+        <String id="modelLoading" value="正在匯入…"/>
+        <String id="modelFailed" value="匯入失敗，請檢查模型檔案"/>
+        <String id="importedMesh" value="已匯入網格"/>
+        <String id="notScanned" value="未檢測"/>
+        <String id="meshStats" value="437,645 頂點 · 871,414 三角面"/>
+        <String id="metal" value="金屬度"/>
+        <String id="mfHint" value="保留公釐單位，適合切片"/>
+        <String id="modes" value="切換模式"/>
+        <String id="networkDemo" value="離線示範，不會啟動列印"/>
+        <String id="next" value="下一處"/>
+        <String id="normal" value="法線強度"/>
+        <String id="nozzle" value="噴嘴"/>
+        <String id="objHint" value="通用網格，便於編輯"/>
+        <String id="objectMode" value="物體模式"/>
+        <String id="occlusion" value="環境遮蔽"/>
+        <String id="offline" value="離線示範，請勿輸入真實啟用碼"/>
+        <String id="offlineImage" value="離線渲染範例"/>
+        <String id="outside" value="僅遮罩外"/>
+        <String id="overhang" value="懸垂角"/>
+        <String id="paidItems" value="批次修復、偏差控制、列印分析報告、4K 圖片"/>
+        <String id="parallel" value="正交"/>
+        <String id="passed" value="已通過複檢"/>
+        <String id="pbr" value="PBR 材質"/>
+        <String id="pending" value="處待修復"/>
+        <String id="perspective" value="透視"/>
+        <String id="plans" value="版本權益"/>
+        <String id="point" value="點"/>
+        <String id="port" value="連接埠"/>
+        <String id="position" value="位置"/>
+        <String id="presets" value="材質預設"/>
+        <String id="printer" value="連接印表機"/>
+        <String id="proRepair" value="偏差控制 · Pro"/>
+        <String id="product" value="3D 列印建模、修復與渲染工具"/>
+        <String id="proposal" value="權益方案評審 · 尚未定價"/>
+        <String id="radius" value="半徑"/>
+        <String id="recommended" value="推薦修復"/>
+        <String id="remove" value="點擊移除範例"/>
+        <String id="render" value="渲染模式"/>
+        <String id="report" value="產生分析報告 · Pro"/>
+        <String id="rotation" value="旋轉"/>
+        <String id="rough" value="粗糙度"/>
+        <String id="sampleImage" value="雲龍 · 渲染範例"/>
+        <String id="sampleMesh" value="雲龍 · 簡化範例"/>
+        <String id="sampleOnly" value="僅匯出固定範例"/>
+        <String id="samples" value="採樣數"/>
+        <String id="saveFailed" value="儲存失敗，請換新檔名"/>
+        <String id="saved" value="範例已儲存"/>
+        <String id="scale" value="縮放"/>
+        <String id="sculpt" value="雕刻模式"/>
+        <String id="search" value="搜尋"/>
+        <String id="second" value="孔洞 02"/>
+        <String id="send" value="傳送 G-code"/>
+        <String id="sent" value="模擬傳送完成"/>
+        <String id="singleMesh" value="請單選可編輯網格"/>
+        <String id="size" value="尺寸"/>
+        <String id="source" value="雲龍 · 原始模型"/>
+        <String id="spacing" value="筆觸間距"/>
+        <String id="split" value="中點分割"/>
+        <String id="start" value="啟動光追"/>
+        <String id="stlHint" value="二進位網格，請選擇公釐"/>
+        <String id="strength" value="強度"/>
+        <String id="stroke" value="筆觸設定"/>
+        <String id="studio" value="工作室 01"/>
+        <String id="studioLight" value="柔光棚"/>
+        <String id="subdivide" value="CC 細分"/>
+        <String id="submit" value="啟用"/>
+        <String id="sunrise" value="日出"/>
+        <String id="symmetry" value="對稱"/>
+        <String id="trace" value="光追"/>
+        <String id="traceDemo" value="光追流程示範"/>
+        <String id="transform" value="變換"/>
+        <String id="version" value="版本"/>
+        <String id="voxel" value="體素重建"/>
+        <String id="voxelPreview" value="預覽重建"/>
+        <String id="wall" value="最小壁厚"/>
+        <String id="watertight" value="水密"/>
+        <String id="weld" value="焊接"/>
+        <String id="brush0" value="平滑"/>
+        <String id="brush1" value="填平"/>
+        <String id="brush2" value="刮削"/>
+        <String id="brush3" value="抓取"/>
+        <String id="brush4" value="捏合"/>
+        <String id="brush5" value="鬆弛"/>
+        <String id="brush6" value="繪製"/>
+        <String id="brush7" value="黏土"/>
+        <String id="brush8" value="條狀黏土"/>
+        <String id="brush9" value="拇指黏土"/>
+        <String id="brush10" value="膨脹"/>
+        <String id="brush11" value="團塊"/>
+        <String id="brush12" value="分層"/>
+        <String id="brush13" value="平臺"/>
+        <String id="brush14" value="壓平"/>
+        <String id="brush15" value="修剪"/>
+        <String id="brush16" value="多面刮削"/>
+        <String id="brush17" value="局部加密"/>
+        <String id="brush18" value="褶皺銳化"/>
+        <String id="brush19" value="銳利褶皺"/>
+        <String id="brush20" value="銳線繪製"/>
+        <String id="brush21" value="捏合鬆弛"/>
+        <String id="brush22" value="銳化"/>
+        <String id="brush23" value="塗抹"/>
+        <String id="brush24" value="擦除位移"/>
+        <String id="brush25" value="位移塗抹"/>
+        <String id="brush26" value="邊界調整"/>
+        <String id="brush27" value="彈性抓取"/>
+        <String id="brush28" value="彈性蛇鉤"/>
+        <String id="brush29" value="平面抓取"/>
+        <String id="brush30" value="輪廓抓取"/>
+        <String id="brush31" value="推移"/>
+        <String id="brush32" value="姿態"/>
+        <String id="brush33" value="拉動"/>
+        <String id="brush34" value="蛇鉤"/>
+        <String id="brush35" value="拇指推壓"/>
+        <String id="brush36" value="扭轉"/>
+        <String id="brush37" value="遮罩"/>
+        <String id="brush38" value="面組塗繪"/>
+        <String id="brush39" value="噴槍"/>
+        <String id="brush40" value="硬混色"/>
+        <String id="brush41" value="柔混色"/>
+        <String id="brush42" value="方形混色"/>
+        <String id="brush43" value="模糊"/>
+        <String id="brush44" value="混色繪製"/>
+        <String id="brush45" value="硬筆"/>
+        <String id="brush46" value="硬筆壓感"/>
+        <String id="brush47" value="軟筆"/>
+        <String id="brush48" value="軟筆壓感"/>
+        <String id="brush49" value="方筆"/>
+        <String id="brush50" value="邊界彎曲"/>
+        <String id="brush51" value="彎曲扭轉"/>
+        <String id="brush52" value="拖動布料"/>
+        <String id="brush53" value="擴縮布料"/>
+        <String id="brush54" value="抓取布料"/>
+        <String id="brush55" value="平面抓布"/>
+        <String id="brush56" value="隨機抓布"/>
+        <String id="brush57" value="布料膨脹"/>
+        <String id="brush58" value="捏合褶皺"/>
+        <String id="brush59" value="捏合布料"/>
+        <String id="brush60" value="推動布料"/>
+        <String id="brush61" value="拉伸布料"/>
+        <String id="brush62" value="扭轉布邊"/>
+        <String id="shape0" value="立方體"/>
+        <String id="shape1" value="圓柱體"/>
+        <String id="shape2" value="球體"/>
+        <String id="shape3" value="圓錐體"/>
+        <String id="shape4" value="圓環"/>
+        <String id="shape5" value="六稜柱"/>
+        <String id="shape6" value="四稜錐"/>
+        <String id="shape7" value="膠囊"/>
+        <String id="findIssues" value="定位缺陷"/>
+        <String id="repairAll" value="預覽全部修復"/>
+        <String id="repairApply" value="套用並複檢"/>
+        <String id="repairUndo" value="復原修復"/>
+        <String id="inspectDone" value="複檢通過"/>
+        <String id="samplePatch" value="局部範例 · 孔洞 01"/>
+        <String id="flowPreview" value="預覽"/>
+        <String id="flowCheck" value="複檢"/>
+        <String id="repairGuide" value="查看修復建議"/>
+        <String id="repairHint" value="先預覽修復效果，原模型保持不變。"/>
+        <String id="previousIssue" value="上一處"/>
+        <String id="returnToObject" value="返回物體模式"/>
+        <String id="wholeModel" value="整體對比"/>
+        <String id="runScan" value="開始檢測"/>
+        <String id="skipScan" value="略過示範"/>
+        <String id="scanRunning" value="正在檢測"/>
+        <String id="scanWait" value="等待"/>
+        <String id="scanEdge" value="檢查邊線連接"/>
+        <String id="scanHole" value="尋找開放邊界"/>
+        <String id="scanCross" value="檢查相交面片"/>
+        <String id="scanClear" value="通過"/>
+        <String id="localAxes" value="局部"/>
+        <String id="width" value="寬度"/>
+        <String id="depth" value="深度"/>
+        <String id="height" value="高度"/>
+        <String id="segments" value="分段數"/>
+        <String id="rings" value="環數"/>
+        <String id="majorRadius" value="主半徑"/>
+        <String id="tubeRadius" value="管半徑"/>
+        <String id="bodyHeight" value="柱體高度"/>
+        <String id="parametric" value="參數化"/>
+        <String id="convertMesh" value="轉換為可編輯網格"/>
+        <String id="redo" value="重做"/>
+        <String id="meshMirror" value="鏡像"/>
+        <String id="ccShort" value="細分"/>
+        <String id="liveCC" value="即時細分"/>
+        <String id="sculptLevels" value="多級雕刻"/>
+        <String id="levelsHint" value="套用最高層後可變更拓撲"/>
+        <String id="bakeLevels" value="套用最高層"/>
+        <String id="ccLimit" value="目前網格過密，無法預覽此層級"/>
+        <String id="ccApply" value="套用細分"/>
+        <String id="meshAll" value="全選"/>
+        <String id="meshInvert" value="反選"/>
+        <String id="meshLinked" value="選取相連項目"/>
+        <String id="meshGrow" value="擴大選取範圍"/>
+        <String id="meshShrink" value="縮小選取範圍"/>
+        <String id="meshBoundary" value="選取開放邊界"/>
+        <String id="meshLoop" value="選取循環邊"/>
+        <String id="meshRing" value="選取並排邊"/>
+        <String id="meshBridge" value="橋接邊循環"/>
+        <String id="meshFlip" value="翻轉對角線"/>
+        <String id="meshCoplanar" value="溶解所有共面邊"/>
+        <String id="meshCollapse" value="塌縮"/>
+        <String id="meshCenter" value="中心分割"/>
+        <String id="meshPlanar" value="平面化"/>
+        <String id="meshCircle" value="圓形化"/>
+        <String id="meshTriangulate" value="三角化"/>
+        <String id="meshSolid" value="整體加厚"/>
+        <String id="meshMove" value="沿軸移動"/>
+        <String id="meshOffset" value="沿法線偏移"/>
+        <String id="meshDelete" value="刪除所選"/>
+        <String id="seam" value="焊接公差"/>
+        <String id="mirrorGuide" value="編輯來源網格 · 鏡像即時更新 · 中線鎖定"/>
+        <String id="mirrorApply" value="套用鏡像"/>
+        <String id="editDone" value="完成編輯"/>
+        <String id="evaluating" value="計算中…"/>
+        <String id="meshSelection" value="目前選取"/>
+        <String id="meshToggle" value="切換選取"/>
+        <String id="ccRejected" value="細分失敗，原網格未變更。請先檢查網格。"/>
+        <String id="editRejected" value="請檢查選取範圍或降低細分層級"/>
+        <String id="convertHint" value="先在上方轉換網格，再編輯拓撲"/>
+        <String id="editValues" value="操作參數"/>
+        <String id="meshDistance" value="距離"/>
+        <String id="freeKnife" value="自由切割"/>
+        <String id="knifePolyline" value="折線"/>
+        <String id="knifeThrough" value="穿透切割"/>
+        <String id="knifeVisible" value="僅切可見面"/>
+        <String id="knifeBack" value="移除上一點"/>
+        <String id="knifeApply" value="確認切割"/>
+        <String id="knifeFaceGuide" value="在面上定中心，移動滑鼠調整半徑和方向。按一下或放開滑鼠定位，按 Enter 切割。"/>
+        <String id="knifeGuide" value="按一下連續佈點，點回起點閉合。切換視角會清除刀路。"/>
+        <String id="pickVisibleOnly" value="僅選取可見元素"/>
+        <String id="pickAllLayers" value="可選取被遮擋的元素"/>
+        <String id="cutAllLayers" value="切穿所有相交的面"/>
+        <String id="meshXray" value="穿透選取"/>
+        <String id="cage" value="控制網格"/>
+        <String id="meshPath" value="最短路徑"/>
+        <String id="previousTools" value="上一組工具"/>
+        <String id="nextTools" value="下一組工具"/>
+        <String id="mirrorSource" value="切換鏡像方向"/>
+        <String id="ccPreview" value="顯示網格"/>
+        <String id="meshSolo" value="獨顯模式"/>
+        <String id="surfaceOnly" value="僅目前表面"/>
+        <String id="lockBoundary" value="鎖定開口邊界"/>
+        <String id="projectOpen" value="開啟專案…"/>
+        <String id="projectOpenFailed" value="無法開啟專案，已保留目前的場景"/>
+        <String id="projectSave" value="儲存專案"/>
+        <String id="projectAs" value="專案另存為…"/>
+        <String id="projectRecover" value="復原自動備份…"/>
+        <String id="savingFile" value="正在儲存…"/>
+        <String id="fileSaved" value="已儲存"/>
+        <String id="scope" value="匯出範圍"/>
+        <String id="selectedRows" value="選取物件"/>
+        <String id="visibleRows" value="全部可見物件"/>
+        <String id="worldMM" value="世界座標 · 毫米（STL 以毫米計）"/>
+        <String id="meshOnly" value="含細分結果，不含遮罩與材質"/>
+        <String id="actualGrid" value="實際體素間距"/>
+        <String id="gridAuto" value="依模型尺寸與運算預算調整"/>
+        <String id="showSource" value="檢視原始模型"/>
+        <String id="showResult" value="檢視處理結果"/>
+        <String id="closeOpen" value="允許封閉開口"/>
+        <String id="sealed" value="已封口，請檢查裝配孔"/>
+        <String id="filtered" value="已平滑體素場，請檢查細節"/>
+        <String id="voxelOpen" value="存在開口，請修補或允許封口"/>
+        <String id="voxelBudget" value="薄壁超出網格預算，請分件重建"/>
+        <String id="protectChannels" value="請先處理遮罩或細分"/>
+        <String id="auditIncomplete" value="未完成"/>
+        <String id="auditFailed" value="修復未通過，原模型已保留"/>
+        <String id="topologyIssues" value="流形與拓撲異常"/>
+        <String id="openEdges" value="水密性 · 開口邊"/>
+        <String id="controlCage" value="正在雕刻控制網格"/>
+        <String id="gridRisk" value="可能封閉開口或遺失細節，請對比"/>
+        <String id="fillCavities" value="填實封閉空腔"/>
+        <String id="solidPreview" value="已填實封閉空腔，請對比原件"/>
+        <String id="fillLeaked" value="未找到封閉體積，請檢查開口"/>
+        <String id="sourceMesh" value="原模型"/>
+        <String id="voxelResult" value="重建結果"/>
+        <String id="maskProtect" value="保護"/>
+        <String id="maskOnly" value="僅內部"/>
+        <String id="maskIgnore" value="忽略"/>
+        <String id="maskInvert" value="反選"/>
+        <String id="maskClear" value="清除"/>
+        <String id="maskGrow" value="擴張"/>
+        <String id="maskShrink" value="收縮"/>
+        <String id="maskSoften" value="柔化"/>
+        <String id="maskSharpen" value="銳化"/>
+        <String id="groupToMask" value="轉為遮罩"/>
+        <String id="groupClear" value="清空面組"/>
+        <String id="paintColor" value="頂點顏色"/>
+        <String id="paintFill" value="填充顏色"/>
+        <String id="paintClear" value="清空顏色"/>
+        <String id="stabilizer" value="穩筆距離"/>
+        <String id="edgeRatio" value="目標邊長 / 半徑"/>
+        <String id="pressureStrength" value="壓感控制強度"/>
+        <String id="pressureRadius" value="壓感控制半徑"/>
+        <String id="untitledScene" value="未命名"/>
+        <String id="textObject" value="文字"/>
+        <String id="textAdd" value="加入文字"/>
+        <String id="textSize" value="字級"/>
+        <String id="textThreshold" value="細分閾值"/>
+        <String id="textLimit" value="最大分段"/>
+        <String id="textFlat" value="平面"/>
+        <String id="textRound" value="倒圓"/>
+        <String id="textRounds" value="倒圓分段"/>
+        <String id="textBuilding" value="產生中…"/>
+        <String id="textInvalid" value="請輸入文字與有效數值。最大分段 1–16，倒圓 2–256。"/>
+        <String id="textMissing" value="無法產生輪廓，請改用包含這些字形的字體。"/>
+        <String id="fontPicker" value="選擇字型"/>
+        <String id="fontSearch" value="搜尋字型名稱或樣式"/>
+        <String id="fontFamilies" value="字族"/>
+        <String id="fontStyles" value="樣式數"/>
+        <String id="fontStyle" value="字型樣式"/>
+        <String id="fontSample" value="編輯預覽文字"/>
+        <String id="fontWait" value="正在載入字型…"/>
+        <String id="fontNoResults" value="沒有符合的字型"/>
+        <String id="fontFailed" value="字型無法使用"/>
+        <String id="fontKeys" value="↑ ↓  切換字型      ↵  確認選擇"/>
+        <String id="fontConfirm" value="確定"/>
+        <String id="sculptMaterial" value="雕刻材質"/>
+        <String id="matcapReset" value="恢復冷灰泥"/>
+        <String id="matcapHover" value="預覽"/>
+        <String id="matcapScope" value="僅影響視窗"/>
+        <String id="matcap0" value="冷灰泥"/>
+        <String id="matcap1" value="赤陶泥"/>
+        <String id="matcap2" value="象牙白"/>
+        <String id="matcap3" value="青瓷"/>
+        <String id="matcap4" value="石墨"/>
+        <String id="matcap5" value="鈦銀"/>
+        <String id="matcap6" value="剪影"/>
+        <String id="matcap7" value="紫色地平線"/>
+        <String id="matcap8" value="同心環"/>
+        <String id="matcap9" value="紅綠分色"/>
+        <String id="matcap10" value="水平斑馬紋"/>
+        <String id="matcap11" value="垂直斑馬紋"/>
+        <String id="maskBrush" value="筆刷遮罩"/>
+        <String id="maskBox" value="矩形遮罩"/>
+        <String id="maskOval" value="橢圓遮罩"/>
+        <String id="maskLasso" value="套索遮罩"/>
+        <String id="maskHint" value="點空白反選 · 拖空白清空"/>
+        <String id="maskThrough" value="穿透模型 · 同時影響背面"/>
+        <String id="maskAdd" value="新增遮罩"/>
+        <String id="maskSubtract" value="減去遮罩"/>
+        <String id="maskDepthFront" value="僅可見"/>
+        <String id="maskDepthAll" value="穿透"/>
+        <String id="maskFrontHint" value="只選目前模型可見的部分"/>
+        <String id="maskBorder" value="遮罩開口邊"/>
+        <String id="maskToGroup" value="寫入面組"/>
+        <String id="pbrGraphite" value="石墨黑"/>
+        <String id="pbrMist" value="霧白"/>
+        <String id="pbrBlue" value="深海藍"/>
+        <String id="pbrGrey" value="暖灰"/>
+        <String id="pbrGold" value="香檳金"/>
+        <String id="pbrSilver" value="拋光銀"/>
+        <String id="pbrCopper" value="拉絲銅"/>
+        <String id="pbrTitanium" value="鈦灰"/>
+        <String id="pbrIce" value="冰川藍"/>
+        <String id="pbrCrystal" value="水晶"/>
+        <String id="pbrAmber" value="琥珀"/>
+        <String id="pbrFrost" value="磨砂玻璃"/>
+        <String id="pbrCeladon" value="青瓷釉"/>
+        <String id="pbrMoon" value="月白釉"/>
+        <String id="pbrIndigo" value="靛藍釉"/>
+        <String id="pbrOnyx" value="黑釉"/>
+        <String id="pbrIvory" value="象牙白"/>
+        <String id="pbrWax" value="蜜蠟"/>
+        <String id="pbrRose" value="藕粉"/>
+        <String id="pbrJade" value="翡翠綠"/>
+        <String id="pbrRed" value="赤陶"/>
+        <String id="pbrWhite" value="白陶"/>
+        <String id="pbrPurple" value="紫砂"/>
+        <String id="pbrCarbon" value="炭陶"/>
+        <String id="pbrStandard" value="通用"/>
+        <String id="pbrMetal" value="金屬"/>
+        <String id="pbrGlass" value="玻璃"/>
+        <String id="pbrCeramic" value="陶瓷"/>
+        <String id="pbrResin" value="樹脂"/>
+        <String id="pbrClay" value="陶土"/>
+        <String id="pbrTypes" value="材質類型"/>
+        <String id="pbrSelect" value="請選擇一個未鎖定的模型"/>
+        <String id="pbrColor" value="基礎色"/>
+        <String id="pbrReflect" value="反射強度"/>
+        <String id="pbrAnisotropy" value="各向異性"/>
+        <String id="pbrDirection" value="拉絲方向"/>
+        <String id="pbrTransmission" value="透射率"/>
+        <String id="pbrIor" value="折射率"/>
+        <String id="pbrAbsorb" value="吸收距離"/>
+        <String id="pbrGlaze" value="釉層強度"/>
+        <String id="pbrGlazeRough" value="釉層粗糙度"/>
+        <String id="pbrScatter" value="散射強度"/>
+        <String id="pbrRadius" value="散射半徑"/>
+        <String id="pbrGrain" value="顆粒感"/>
+        <String id="pbrPores" value="孔隙率"/>
+        <String id="pbrGrainSize" value="顆粒大小"/>
+        <String id="pbrCoat" value="清漆強度"/>
+        <String id="pbrCoatRough" value="清漆粗糙度"/>
+        <String id="pbrU" value="U 縮放"/>
+        <String id="pbrV" value="V 縮放"/>
+        <String id="pbrThin" value="薄壁"/>
+        <String id="pbrClear" value="清漆"/>
+        <String id="pbrSurface" value="表面細節"/>
+        <String id="pbrUV" value="UV 映射"/>
+        <String id="pbrMap" value="紋理貼圖"/>
+        <String id="pbrPick" value="吸取材質"/>
+        <String id="pbrCopy" value="複製材質"/>
+        <String id="pbrPaste" value="貼上材質"/>
+        <String id="pbrReset" value="恢復預設"/>
+        <String id="pbrNone" value="無貼圖"/>
+        <String id="pbrNoise" value="細砂"/>
+        <String id="pbrBrush" value="拉絲"/>
+        <String id="pbrWeave" value="編織"/>
+        <String id="pbrLoad" value="匯入貼圖"/>
+        <String id="pbrFailed" value="請選擇不超過 4096 × 4096 的 PNG 或 JPEG"/>
+        <String id="pbrCompare" value="對比"/>
+        <String id="resetBrush" value="還原目前筆刷設定"/>
+        <String id="recentBrushes" value="最近使用"/>
+        <String id="previousBrush" value="上一支筆刷"/>
+        <String id="returnBrush" value="返回筆刷"/>
+        <String id="editMask" value="編輯遮罩"/>
+        <String id="onlyFinish" value="完成"/>
+        <String id="finishCheck" value="完成並檢查"/>
+        <String id="sculptConvertHint" value="雕刻需要可編輯網格。轉換後會保留目前形狀，無法再調整幾何體參數。可以復原轉換。"/>
+        <String id="convertSculpt" value="轉換並開始雕刻"/>
+        <String id="repairNeeded" value="需要修復"/>
+        <String id="reviewLayers" value="自動修復會改變拓撲。如需修復，請先在雕刻模式中清除以下屬性。"/>
+        <String id="reviewSubdivision" value="請先在編輯模式中套用或關閉即時細分。"/>
+        <String id="maskAll" value="全部遮罩"/>
+        <String id="rigChain" value="選取相連骨骼"/>
+        <String id="rigParent" value="父骨骼"/>
+        <String id="rigConnect" value="連接"/>
+        <String id="rigOffset" value="保留偏移"/>
+        <String id="rigClearParent" value="清除父級"/>
+        <String id="rigKeep" value="調整靜止姿勢會保留原權重和動作，新骨骼需要刷權重。"/>
+        <String id="rigKeepFailed" value="此修改與原權重、位移或 IK 鏈衝突。請復原或調整骨架，原綁定已保留。"/>
+        <String id="rigCycle" value="不能把骨骼設為自身後代的子骨骼"/>
+        <String id="rigPoseCopy" value="複製姿勢"/>
+        <String id="rigPosePaste" value="貼上姿勢"/>
+        <String id="rigFlip" value="鏡像貼上"/>
+        <String id="rigDuplicateBones" value="複製所選骨骼"/>
+        <String id="rigSequence" value="動作編排"/>
+        <String id="rigAppend" value="追加動作片段"/>
+        <String id="rigMute" value="靜音"/>
+        <String id="rigCopyStrip" value="複製片段"/>
+        <String id="rigInUse" value="此動作正在編排中使用，請先移除引用它的片段。"/>
+        <String id="rigSource" value="編輯來源動作"/>
+        <String id="rigStripStart" value="起始幀"/>
+        <String id="rigStripLength" value="時長（幀）"/>
+        <String id="rigStripKeys" value="拖曳邊緣變速   ·   Shift + D 複製片段   ·   H 靜音   ·   X 刪除"/>
+        <String id="rigControls" value="動畫控制器"/>
+        <String id="rigFocus" value="獨顯"/>
+        <String id="rigMirrorEdit" value="鏡像"/>
+        <String id="rigSelection" value="選取摘要"/>
+        <String id="rigPending" value="未設關鍵影格"/>
+        <String id="rigKeyChanges" value="記錄變更"/>
+        <String id="rigRecover" value="找回姿勢"/>
+        <String id="rigDiscardPrompt" value="放棄這次的骨架和動畫變更？"/>
+        <String id="rigKeepEditing" value="繼續編輯"/>
+        <String id="rigDiscard" value="放棄變更"/>
+        <String id="rigReturn" value="返回編排"/>
+        <String id="rigOpenHint" value="按兩下片段編輯來源動作"/>
+        <String id="rigMirrorHint" value="鏡像已開啟　·　拖曳 .L 或 .R 同步另一側　·　M 關閉"/>
+        <String id="rigControlHint" value="拖曳綠色方塊伸縮　·　R R 自由旋轉　·　/ 獨顯　·　I 設關鍵影格　·　空白鍵播放"/>
+        <String id="rigDragHint" value="Shift 微調　·　Ctrl 吸附　·　I 確認並設關鍵影格　·　Esc 取消"/>
+        <String id="rigPin" value="固定接觸"/>
+        <String id="rigRangeIn" value="以目前影格為區間起點"/>
+        <String id="rigRangeOut" value="以目前影格為區間終點"/>
+        <String id="rigPinRange" value="用括號按鈕或 Shift 拖曳時間尺設定區間，停在要固定的影格。"/>
+        <String id="rigPinFail" value="無法保持接觸，已保留原關鍵影格。請檢查下方影格或縮短區間。"/>
+        <String id="rigIKScale" value="這條 IK 鏈含非等比縮放。請檢查骨骼和父級的 XYZ 縮放。"/>
+        <String id="rigSmart" value="自動"/>
+        <String id="rigLimb" value="肢體"/>
+        <String id="rigMaster" value="主控"/>
+        <String id="rigPelvis" value="骨盆"/>
+        <String id="rigChest" value="胸部"/>
+        <String id="rigCranium" value="頭部"/>
+        <String id="rigHand" value="手掌"/>
+        <String id="rigFoot" value="腳掌"/>
+        <String id="rigBody" value="軀幹"/>
+        <String id="rigFace" value="臉部"/>
+        <String id="rigArms" value="上肢"/>
+        <String id="rigLegs" value="下肢"/>
+        <String id="rigShift" value="沿骨偏移"/>
+        <String id="rigStudio" value="控制與約束"/>
+        <String id="rigGroups" value="分組與可見性"/>
+        <String id="rigLinks" value="動作約束"/>
+        <String id="rigUnlink" value="移除約束"/>
+        <String id="rigAim" value="注視"/>
+        <String id="rigSpin" value="跟轉"/>
+        <String id="rigHold" value="附著"/>
+        <String id="rigChooseTarget" value="選取目標骨骼"/>
+        <String id="rigPicking" value="點選目標  ·  Esc 取消"/>
+        <String id="rigPickHint" value="在視窗或骨架樹中選取另一根骨骼　·　Esc 取消"/>
+        <String id="rigKeyFK" value="匹配並打幀 → FK   ⇧ K"/>
+        <String id="rigKeyIK" value="匹配並打幀 → IK   ⇧ K"/>
+        <String id="rigNoMatch" value="無法保持目前姿勢，已取消切換"/>
+        <String id="rigLinkConflict" value="約束衝突，請檢查循環相依、IK 鏈或縮放"/>
+        <String id="rigDesignHint" value="點選控制器　·　Shift 多選後批次調整　·　點菱形記錄約束影響力"/>
+        <String id="browseBrushes" value="筆刷庫  ·  空白鍵"/>
+        <String id="brushFind" value="以中文或英文搜尋筆刷"/>
+        <String id="brushBuild" value="塑形"/>
+        <String id="brushRefine" value="修整"/>
+        <String id="brushMove" value="變形"/>
+        <String id="brushUtils" value="工具"/>
+        <String id="brushPaint" value="繪色"/>
+        <String id="brushSim" value="布料"/>
+        <String id="brushNone" value="找不到筆刷"/>
+        <String id="brushMatches" value="符合的筆刷"/>
+        <String id="rigDrawChain" value="畫骨鏈"/>
+        <String id="rigDrawMore" value="延伸骨鏈"/>
+        <String id="rigStopDraw" value="結束繪製"/>
+        <String id="rigBiped" value="人形 T 姿"/>
+        <String id="rigFirstPoint" value="點模型放置第一個關節，第二點建立第一根骨骼。"/>
+        <String id="rigNextPoint" value="點擊模型延伸骨鏈，按 Enter 結束。"/>
+        <String id="rigClickMesh" value="請點在模型表面上"/>
+        <String id="rigChooseBone" value="選骨"/>
+        <String id="rigMirrorTree" value="鏡像骨鏈"/>
+        <String id="rigXSync" value="X 對稱 · M"/>
+        <String id="rigMirrorParent" value="請選取單側骨鏈起點，檢查父骨配對"/>
+        <String id="rigProbe" value="取樣 · I"/>
+        <String id="rigProbeHint" value="點擊網格查看最近頂點權重，Esc 取消"/>
+        <String id="rigFlex" value="試彎"/>
+        <String id="rigPreviewOnly" value="僅預覽"/>
+        <String id="rigLocalBind" value="局部重算"/>
+        <String id="rigFlipWeights" value="鏡像權重"/>
+        <String id="rigRebindAll" value="重算全部權重"/>
+        <String id="rigPartialMirror" value="已略過鎖定或無法配對的頂點"/>
+        <String id="rigShared" value="共用骨架"/>
+        <String id="rigParts" value="綁定物件"/>
+        <String id="rigGroupError" value="請確認物件齊全、可編輯且相對位置不變。無法混合獨立骨架。"/>
+        <String id="rigSoloAll" value="顯示全部"/>
+        <String id="rigNoPairs" value="找不到可寫入的配對頂點，請檢查對稱性和鎖定狀態"/>
+        <String id="rigSoloPrev" value="隔離上一件"/>
+        <String id="rigSoloNext" value="隔離下一件"/>
+        <String id="rigAttached" value="就近剛性綁定的部件"/>
+        <String id="rigSummary" value="動作彙總"/>
+        <String id="rigTween" value="補間"/>
+        <String id="rigPush" value="誇張"/>
+        <String id="rigRelax" value="放鬆"/>
+        <String id="rigNeighbor" value="靠近相鄰姿勢"/>
+        <String id="rigMotion" value="骨尾運動軌跡"/>
+        <String id="rigGhost" value="前後關鍵姿勢"/>
+        <String id="rigClean" value="隱藏骨架 · Shift + Alt + Z"/>
+        <String id="rigNeedKeys" value="請將播放頭移到兩個關鍵姿勢之間，選取有關鍵幀的骨骼。"/>
+        <String id="rigTweenHint" value="左右移動或輸入百分比   ·   I 確認並打幀"/>
+        <String id="rigMotionHint" value="藍色為過去，珊瑚色為未來   ·   點軌跡菱形跳幀   ·   Shift + E 補間"/>
+        <String id="rigHiddenHint" value="Shift + Alt + Z 顯示骨架   ·   空白鍵播放"/>
+        <String id="rigRepeat" value="重複次數"/>
+        <String id="rigBackward" value="反向"/>
+        <String id="rigReplace" value="取代"/>
+        <String id="rigLayer" value="疊加"/>
+        <String id="rigAutoBlend" value="自動過渡"/>
+        <String id="rigSolo" value="獨顯"/>
+        <String id="rigFadeIn" value="淡入幀數"/>
+        <String id="rigFadeOut" value="淡出幀數"/>
+        <String id="rigCopyKeys" value="複製關鍵幀"/>
+        <String id="rigPasteKeys" value="貼上關鍵幀"/>
+        <String id="rigStripHint" value="點動作右側加號追加片段。拖動片段調整時間，拖邊緣改變時長，重疊處自動過渡。"/>
+        <String id="rigCurveHint" value="G 移動 (X / Y)  ·  選取曲線點後可拖曳控制桿　·　I 插入單軸關鍵幀　·　Delete 刪除　·　F 聚焦"/>
+        <String id="rigTitle" value="骨骼動畫"/>
+        <String id="rigBack" value="物體模式"/>
+        <String id="rigStructure" value="骨架"/>
+        <String id="rigWeights" value="權重"/>
+        <String id="rigPose" value="姿勢"/>
+        <String id="rigFinish" value="套用並返回"/>
+        <String id="rigClips" value="動作"/>
+        <String id="rigNew" value="新增動作"/>
+        <String id="rigCopy" value="複製動作"/>
+        <String id="rigDelete" value="刪除動作"/>
+        <String id="rigMove" value="移動"/>
+        <String id="rigLength" value="骨長"/>
+        <String id="rigScaleHint" value="拖動綠色方塊沿骨長拉伸　·　S 縮放　·　Y Y 鎖定局部 Y 軸　·　I 打幀"/>
+        <String id="rigConfirmHint" value="Enter 確認　·　Esc 取消"/>
+        <String id="rigReconnected" value="已恢復相連關節。套用後會清除舊動畫中使關節分離的位移。"/>
+        <String id="rigMoveHint" value="G 移動　·　R 旋轉　·　S 縮放　·　I 打幀　·　空白鍵播放"/>
+        <String id="rigPreviewHint" value="Shift 拖曳標尺預覽區間　·　Shift + D 複製關鍵影格"/>
+        <String id="rigClipNameError" value="請輸入不重複的動作名稱。"/>
+        <String id="rigClearRange" value="清除預覽區間"/>
+        <String id="rigAnimation" value="動畫"/>
+        <String id="rigTree" value="骨骼層級"/>
+        <String id="rigChild" value="添加子骨骼"/>
+        <String id="rigRoot" value="添加根骨骼"/>
+        <String id="rigMirror" value="沿 X 鏡像"/>
+        <String id="rigRemove" value="刪除骨骼"/>
+        <String id="rigHead" value="起點  ·  XYZ"/>
+        <String id="rigTail" value="終點  ·  XYZ"/>
+        <String id="rigRoll" value="扭轉角 °"/>
+        <String id="rigName" value="骨骼名稱"/>
+        <String id="rigRename" value="重命名"/>
+        <String id="rigBind" value="自動綁定"/>
+        <String id="rigUnbind" value="解除綁定"/>
+        <String id="rigBound" value="已綁定"/>
+        <String id="rigUnbindHint" value="解除後可調整骨架。重新綁定會重建權重和動畫，可撤銷恢復。"/>
+        <String id="rigSkin" value="蒙皮方式"/>
+        <String id="rigLinear" value="線性"/>
+        <String id="rigDual" value="雙四元數"/>
+        <String id="rigDraw" value="繪制"/>
+        <String id="rigAdd" value="加權"/>
+        <String id="rigSubtract" value="減權"/>
+        <String id="rigSmooth" value="平滑"/>
+        <String id="rigRadius" value="半徑"/>
+        <String id="rigStrength" value="強度"/>
+        <String id="rigValue" value="目標權重"/>
+        <String id="rigLock" value="鎖定權重"/>
+        <String id="rigUnlock" value="解鎖權重"/>
+        <String id="rigRebind" value="重算權重"/>
+        <String id="rigIssues" value="高亮問題頂點"/>
+        <String id="rigReport" value="權重檢查"/>
+        <String id="rigInfluenced" value="當前骨骼影響的頂點"/>
+        <String id="rigMissing" value="未綁定的頂點"/>
+        <String id="rigInvalidRows" value="異常權重"/>
+        <String id="rigMaximum" value="單點最大影響數"/>
+        <String id="rigExcess" value="受超過 4 根骨骼影響"/>
+        <String id="rigUnused" value="無影響骨骼"/>
+        <String id="rigColors" value="紅色為未綁定，黃色為超過 4 根骨骼"/>
+        <String id="rigRotation" value="旋轉  ·  XYZ °"/>
+        <String id="rigLocation" value="位移  ·  XYZ"/>
+        <String id="rigScale" value="縮放  ·  XYZ（Y 為骨長）"/>
+        <String id="rigReset" value="重置姿勢"/>
+        <String id="rigIKLength" value="鏈長"/>
+        <String id="rigIKInfluence" value="影響力"/>
+        <String id="rigIKPole" value="極向目標  ·  XYZ"/>
+        <String id="rigGoal" value="IK 目標  ·  XYZ"/>
+        <String id="rigKeys" value="關鍵影格"/>
+        <String id="rigInterpolation" value="關鍵影格插值"/>
+        <String id="rigStep" value="階梯"/>
+        <String id="rigEase" value="緩動"/>
+        <String id="rigDuration" value="結束影格"/>
+        <String id="rigFPS" value="影格率"/>
+        <String id="rigInsert" value="插入關鍵影格"/>
+        <String id="rigErase" value="刪除關鍵影格"/>
+        <String id="rigAll" value="全部打影格"/>
+        <String id="rigAuto" value="自動打影格"/>
+        <String id="rigStart" value="回到起點"/>
+        <String id="rigPlay" value="播放"/>
+        <String id="rigPause" value="暫停"/>
+        <String id="rigLoop" value="循環播放"/>
+        <String id="rigPrevious" value="上一關鍵影格"/>
+        <String id="rigNext" value="下一關鍵影格"/>
+        <String id="rigFrame" value="聚焦物體"/>
+        <String id="rigProjection" value="切換投影"/>
+        <String id="rigCancel" value="取消"/>
+        <String id="rigApply" value="應用"/>
+        <String id="rigWorking" value="正在計算…"/>
+        <String id="rigRepair" value="綁定需要閉合、朝向一致且無自交的網格，請先檢查並修復模型。"/>
+        <String id="rigUnsafe" value="這次變形會破壞網格，已保留上一個有效姿勢。"/>
+        <String id="rigInvalid" value="無法應用這次編輯，請檢查關節位置和參數。"/>
+        <String id="rigLockHint" value="此骨骼的權重已鎖定。"/>
+        <String id="rigReadError" value="無法讀取骨骼數據，原網格已保留。"/>
+        <String id="rigIKFail" value="IK 需要相連的父子骨骼和可達的目標位置。"/>
+        <String id="rigBindFirst" value="請先綁定骨架。"/>
+        <String id="rigSetupHint" value="拖動關節調整骨長　·　G 移動　·　R 旋轉　·　S 縮放　·　E 擠出子骨"/>
+        <String id="rigWeightHint" value="拖曳刷權重　·　Shift 平滑　·　Ctrl 點骨骼切換　·　[ ] 調半徑"/>
+        <String id="rigIKHint" value="拖動方塊移動 IK 目標　·　拖動菱形調整彎曲方向　·　I 插入關鍵影格"/>
+        <String id="rigPoseHint" value="拖動旋轉環　·　R 旋轉　·　S Y Y 沿骨長拉伸　·　I 打幀"/>
+        <String id="rigKeyHint" value="空格播放　·　I 打影格　·　拖動菱形移影格　·　切影格前請打影格"/>
+        <String id="rigMeshHint" value="應用時轉為可編輯網格"/>
+        <String id="rigStick" value="顯示細桿骨骼"/>
+        <String id="rigAxes" value="顯示局部軸"/>
+        <String id="aiAssistant" value="Sr3D AI 助手"/>
+        <String id="aiHistory" value="對話記錄"/>
+        <String id="aiNew" value="新增對話"/>
+        <String id="aiDock" value="停駐在屬性欄右側"/>
+        <String id="aiFloat" value="在畫布中浮動"/>
+        <String id="aiCollapse" value="收合"/>
+        <String id="aiRestore" value="展開對話"/>
+        <String id="aiImage" value="加入參考圖"/>
+        <String id="aiRemove" value="移除圖片"/>
+        <String id="aiImageError" value="請選擇不超過 4 MB、1200 萬像素的 PNG 或 JPEG。"/>
+        <String id="aiPrompt" value="輸入指令…"/>
+        <String id="aiLocal" value="本機工具"/>
+        <String id="aiSend" value="送出指令"/>
+        <String id="aiBack" value="返回對話"/>
+        <String id="aiNoHistory" value="尚無對話記錄"/>
+        <String id="aiWelcome" value="想對場景做什麼？"/>
+        <String id="aiHint" value="試試下方的本機操作，或輸入對應指令。"/>
+        <String id="aiStats" value="查看場景資料"/>
+        <String id="aiOffline" value="尚未連線至 AI 服務。請使用本機工具。"/>
+        <String id="aiObjects" value="物件"/>
+        <String id="aiSelected" value="已選"/>
+        <String id="aiSettings" value="AI 服務設定"/>
+        <String id="aiUrl" value="API 位址"/>
+        <String id="aiModel" value="模型名稱"/>
+        <String id="aiModelHint" value="服務商提供的模型 ID"/>
+        <String id="aiToken" value="通行證"/>
+        <String id="aiRetain" value="已設定，留空沿用"/>
+        <String id="aiTools" value="允許場景工具"/>
+        <String id="aiPrivacy" value="通行證僅保留於目前分頁。開啟工具後，AI 可讀取場景統計、將所有物件納入畫面及重設相機。"/>
+        <String id="aiApply" value="套用設定"/>
+        <String id="aiDisconnect" value="中斷連線並清除通行證"/>
+        <String id="aiStop" value="停止產生"/>
+        <String id="aiWorking" value="處理中"/>
+        <String id="aiThinking" value="正在等候回覆…"/>
+        <String id="aiConnectedHint" value="輸入問題，或使用下方的本機工具。"/>
+        <String id="aiBadUrl" value="請填寫 HTTPS 位址。本機可用 HTTP。"/>
+        <String id="aiBadModel" value="請填寫有效的模型名稱。"/>
+        <String id="aiBadToken" value="請輸入通行證。變更位址時需重新填寫。"/>
+        <String id="aiToolError" value="工具呼叫未獲允許或超過上限。"/>
+        <String id="aiInvalidReply" value="無法讀取回覆，請檢查介面格式。"/>
+        <String id="aiDenied" value="驗證失敗，請檢查通行證與模型權限。"/>
+        <String id="aiLimit" value="請求過多或額度不足。"/>
+        <String id="aiHttpError" value="請檢查 API 位址與模型名稱。"/>
+        <String id="aiNetworkError" value="連線失敗，請檢查網路與服務位址。"/>
+        <String id="aiTimeout" value="服務逾時，請重試。"/>
+        <String id="aiInterrupted" value="已停止產生"/>
+        <String id="aiUnavailable" value="此檢視無法執行此操作"/>
+        <String id="cadEdit" value="曲面編輯"/>
+        <String id="cadAuto" value="自動選取"/>
+        <String id="cadBody" value="實體"/>
+        <String id="cadPush" value="推拉面"/>
+        <String id="cadG2" value="G2 圓角"/>
+        <String id="cadShell" value="抽殼"/>
+        <String id="cadUnion" value="聯集"/>
+        <String id="cadCut" value="差集"/>
+        <String id="cadIntersect" value="交集"/>
+        <String id="cadU" value="插入 U 節點"/>
+        <String id="cadV" value="插入 V 節點"/>
+        <String id="cadRebuild" value="重建曲線"/>
+        <String id="cadRefit" value="重新擬合"/>
+        <String id="cadFitPoints" value="控制點"/>
+        <String id="cadFitExplicit" value="指定參數"/>
+        <String id="cadTolerance" value="容差"/>
+        <String id="cadFitCorners" value="保留轉角"/>
+        <String id="cadFitBound" value="偏差上限"/>
+        <String id="cadFitSampled" value="取樣偏差"/>
+        <String id="cadRebuildRange" value="請檢查次數、點數、容差與權重。"/>
+        <String id="cadRefitRetry" value="請放寬容差或改用控制點模式。"/>
+        <String id="cadRebuildRetry" value="請增加控制點數或段數。"/>
+        <String id="cadOffsetCurve" value="偏移曲線"/>
+        <String id="cadOffsetHelp" value="保留原曲線，輸入負值反向偏移。"/>
+        <String id="cadOffsetFit" value="樣條採用三次擬合，負值反向。"/>
+        <String id="cadOffsetRetry" value="偏移失敗。請減小距離或切換方向。"/>
+        <String id="cadJoinCurves" value="連接曲線"/>
+        <String id="cadUnjoinCurve" value="拆分曲線"/>
+        <String id="cadChainHelp" value="Shift 增減選取，按 J 連接。"/>
+        <String id="cadChainRetry" value="請選一條端點相接、沒有分岔的曲線鏈。"/>
+        <String id="cadInsertKnot" value="插入節點"/>
+        <String id="cadRaiseDegree" value="升階"/>
+        <String id="cadKnotHelp" value="點選曲線內部，或輸入參數位置後套用。"/>
+        <String id="cadKnotRetry" value="請避開端點或已滿重數的節點，換個位置。"/>
+        <String id="cadReverseCurve" value="反向曲線"/>
+        <String id="cadReverse" value="翻轉法線"/>
+        <String id="cadPick" value="拖動面或邊即可建模。按 1–4 切換選取類型，Tab 恢復自動選取。"/>
+        <String id="cadKnifeRetry" value="請重選邊界點。切線須連接同一平面上的兩條邊。"/>
+        <String id="cadCutBodies" value="切割物件"/>
+        <String id="cadCutCurves" value="切割曲線"/>
+        <String id="cadTargetCurves" value="選擇目標曲線"/>
+        <String id="cadCutters" value="選擇刀具"/>
+        <String id="cadCutExtend" value="延長刀具"/>
+        <String id="cadCutScreen" value="沿視線投影"/>
+        <String id="cadCutAxis" value="按軸切割"/>
+        <String id="cadSolidCutHelp" value="選擇直線、整圓或另一物件的平面。"/>
+        <String id="cadCurveCutHelp" value="選擇相交曲線或平面作為刀具。"/>
+        <String id="cadCutShort" value="未切開。試試延長刀具，或換一條穿過目標的線。"/>
+        <String id="cadCutRetry" value="未切開。請檢查刀具方向和每個目標的交點。"/>
+        <String id="cadCutCurveMiss" value="沒有可分割的交點。請檢查是否只碰到端點，或嘗試沿視線投影。"/>
+        <String id="cadSliceMiss" value="切割面未穿過實體。請減小偏移。"/>
+        <String id="cadSliceRetry" value="無法形成兩個封閉實體。請換軸或移動切割面。"/>
+        <String id="cadAngleLimit" value="角度須大於 0° 且小於 90°。"/>
+        <String id="cadPositive" value="尺寸須大於 0。"/>
+        <String id="cadSmoothJoin" value="這條邊兩側的面已經相切。請選擇有夾角的邊。"/>
+        <String id="cadEnableChain" value="請減小尺寸。若是連續圓弧，請開啟相切邊鏈。"/>
+        <String id="cadBlendRetry" value="請減小尺寸，或關閉相切鏈後逐邊嘗試。"/>
+        <String id="cadBooleanRetry" value="請檢查實體是否相交，或移動工具體。"/>
+        <String id="cadCenterCut" value="移回實體中心"/>
+        <String id="cadCoincidentEnds" value="兩端重合。請調整任一側的距離。"/>
+        <String id="cadFaceExtrudeRetry" value="面擠出失敗。請選用由直線或圓弧圍成的平面。"/>
+        <String id="cadRejected" value="無法產生有效幾何。請減小數值或調整選取範圍。"/>
+        <String id="cadBlendHint" value="正值產生圓角，負值產生倒角。"/>
+        <String id="cadDrag" value="拖動控點或輸入數值"/>
+        <String id="cadFine" value="精細調整"/>
+        <String id="cadGeometry" value="精確幾何"/>
+        <String id="cadNew" value="新增曲面模型"/>
+        <String id="cadCopy" value="移動副本"/>
+        <String id="cadSplit" value="平面切割"/>
+        <String id="cadHole" value="中心通孔"/>
+        <String id="cadRevolve" value="旋轉成面"/>
+        <String id="cadRuled" value="直紋面"/>
+        <String id="cadSweep" value="掃掠"/>
+        <String id="cadWeight" value="權重"/>
+        <String id="cadSplitU" value="分割 U"/>
+        <String id="cadSplitV" value="分割 V"/>
+        <String id="cadDegreeU" value="U 向升階"/>
+        <String id="cadDegreeV" value="V 向升階"/>
+        <String id="cadPatch" value="曲面片"/>
+        <String id="cadTube" value="圓管"/>
+        <String id="cadDisk" value="圓盤"/>
+        <String id="cadCommands" value="命令搜尋"/>
+        <String id="cadNoMatch" value="目前選取範圍沒有相符命令。"/>
+        <String id="cadPlacement" value="新幾何放在首個零件旁。用 X、Y、Z 切換方向。"/>
+        <String id="cadCenter" value="以實體重心為基準，沿選定軸操作。"/>
+        <String id="cadStepParts" value="STEP · 零件"/>
+        <String id="cadStepCurves" value="STEP · 曲線"/>
+        <String id="cadStepPatches" value="STEP · 曲面片"/>
+        <String id="cadStepFree" value="STEP · 曲線和曲面片"/>
+        <String id="cadStepAll" value="STEP · 全部"/>
+        <String id="cadLocal" value="依零件局部座標匯出已確認的幾何。"/>
+        <String id="cadExportError" value="無法匯出此幾何組合。請保留 SR3D 專案。"/>
+        <String id="cadDraft" value="拔模"/>
+        <String id="cadVariable" value="變半徑圓角"/>
+        <String id="cadSides" value="雙距離倒角"/>
+        <String id="cadLinear" value="線性陣列"/>
+        <String id="cadRadial" value="環形陣列"/>
+        <String id="cadEndRadius" value="終點半徑"/>
+        <String id="cadSecond" value="第二距離"/>
+        <String id="cadChain" value="選取相切邊鏈"/>
+        <String id="cadRect" value="矩形"/>
+        <String id="cadCircle" value="圓"/>
+        <String id="cadHex" value="正六邊形"/>
+        <String id="cadRectCornerMode" value="對角"/>
+        <String id="cadRectCenterMode" value="中心"/>
+        <String id="cadRectThreeMode" value="三點"/>
+        <String id="cadCornerRect" value="對角矩形"/>
+        <String id="cadCenterRect" value="中心矩形"/>
+        <String id="cadThreeRect" value="三點矩形"/>
+        <String id="cadRectCenterHelp" value="先定中心，再定角點。按住 Shift 畫正方形。"/>
+        <String id="cadRectThreeHelp" value="兩點定底邊，第三點定高。Shift 畫正方形。"/>
+        <String id="cadCorners" value="指定兩個對角點，按住 Shift 畫正方形。"/>
+        <String id="cadCenterRim" value="先定中心，再定半徑。可拖曳或點兩次。"/>
+        <String id="cadCentered" value="從面中心建立"/>
+        <String id="cadOutlineHint" value="Enter 保留曲線，按 E 或拖曳箭頭擠出。"/>
+        <String id="cadAutoOp" value="自動"/>
+        <String id="cadThrough" value="貫穿"/>
+        <String id="cadSeparate" value="新實體"/>
+        <String id="cadDiameter" value="直徑"/>
+        <String id="cadOffsetU" value="中心 U"/>
+        <String id="cadOffsetV" value="中心 V"/>
+        <String id="cadSnap" value="吸附中心、頂點和中點。Ctrl 對齊格線。"/>
+        <String id="cadSnapCenter" value="面中心"/>
+        <String id="cadAll" value="沿法線向內貫穿目前實體。"/>
+        <String id="cadSigned" value="正深度增加材料，負深度切除。"/>
+        <String id="cadRedraw" value="重畫輪廓"/>
+        <String id="cadDraw" value="畫輪廓"/>
+        <String id="cadConstrain" value="約束"/>
+        <String id="cadNormal" value="正視此面"/>
+        <String id="cadParts" value="零件清單"/>
+        <String id="cadTarget" value="目標"/>
+        <String id="cadOperand" value="工具體"/>
+        <String id="cadSwapDistances" value="交換兩側距離"/>
+        <String id="cadSwap" value="交換目標與工具體"/>
+        <String id="cadChord" value="弦長圓角"/>
+        <String id="cadAngled" value="定角倒角"/>
+        <String id="cadAngle" value="角度"/>
+        <String id="cadMatch" value="對齊到面"/>
+        <String id="cadMatchPick" value="選取平行面以匹配高度"/>
+        <String id="cadPlanePick" value="選取平面，或在空白處繪製"/>
+        <String id="cadPickTargets" value="選取目標實體"/>
+        <String id="cadPickTools" value="選取工具實體"/>
+        <String id="cadSlice" value="切片"/>
+        <String id="cadDisplay" value="顯示"/>
+        <String id="cadShowCurves" value="顯示曲線"/>
+        <String id="cadShowFaces" value="顯示面"/>
+        <String id="cadSnapTypes" value="物件鎖點類型"/>
+        <String id="cadControlSnap" value="控制點"/>
+        <String id="cadAxisSnap" value="軸線"/>
+        <String id="cadGridSnap" value="貼齊格線"/>
+        <String id="cadSnapping" value="鎖點"/>
+        <String id="cadSnap2D" value="2D 吸附"/>
+        <String id="cadSnapMiddle" value="中點"/>
+        <String id="cadSnapCrossing" value="交點"/>
+        <String id="cadSnaps" value="物件吸附"/>
+        <String id="cadGrid" value="格線吸附 · 1 mm"/>
+        <String id="cadEdges" value="顯示邊線"/>
+        <String id="cadView" value="顯示與吸附"/>
+        <String id="cadControlCurve" value="控制點曲線"/>
+        <String id="cadRepeat" value="重複上次指令"/>
+        <String id="cadAdjacent" value="擴選相鄰面"/>
+        <String id="cadHideOthers" value="隱藏未選取項目"/>
+        <String id="cadInvertHidden" value="反轉可見性"/>
+        <String id="cadXray" value="透視顯示實體"/>
+        <String id="cadOverlays" value="顯示輔助線"/>
+        <String id="cadLeftTools" value="左側工具列"/>
+        <String id="cadRightPanel" value="右側屬性欄"/>
+        <String id="cadSelectSolids" value="全選實體"/>
+        <String id="cadSelectSheets" value="全選曲面片"/>
+        <String id="cadSelectAll" value="全選"/>
+        <String id="cadToEdges" value="轉為邊選取"/>
+        <String id="cadToFaces" value="轉為面選取"/>
+        <String id="cadToBody" value="轉為實體選取"/>
+        <String id="cadAllTypes" value="全部類型"/>
+        <String id="cadResetPlane" value="重置工作平面"/>
+        <String id="cadSuggested" value="建議指令"/>
+        <String id="cadStrokeLength" value="長度"/>
+        <String id="cadLineHelp" value="Tab 輸入長度和角度，右鍵完成。"/>
+        <String id="cadKnife" value="切面"/>
+        <String id="cadKnifeStart" value="起點未貼邊。點擊邊界重設起點。"/>
+        <String id="cadWall" value="壁厚"/>
+        <String id="cadWallRetry" value="請減小壁厚，或設為 0 恢復實心擠出"/>
+        <String id="cadDraftRetry" value="請恢復法向或減小拔模角與距離"/>
+        <String id="cadIndividual" value="獨立擠出"/>
+        <String id="cadIndividualHint" value="多面方向不同，請開啟獨立擠出"/>
+        <String id="cadExtrudeFree" value="自由 F"/>
+        <String id="cadExtrudePivot" value="樞軸 V"/>
+        <String id="cadExtrudeNormal" value="恢復法向"/>
+        <String id="cadPickStart" value="請選擇起點"/>
+        <String id="cadPickEnd" value="選擇終點決定方向和距離"/>
+        <String id="cadPickPivot" value="選擇拖柄的新位置"/>
+        <String id="cadExtrudeInvalid" value="方向無效，請選擇另一終點"/>
+        <String id="cadKnifeControl" value="首尾吸附邊界。控制點可在面外，曲線須留在面內。右鍵確認。"/>
+        <String id="cadKnifeHelp" value="從邊界起筆，可在面內加點。落到另一條邊後按右鍵確認。"/>
+        <String id="cadLine" value="直線"/>
+        <String id="cadDegree" value="次數"/>
+        <String id="cadSpans" value="段數"/>
+        <String id="cadRegion" value="封閉區域"/>
+        <String id="cadEqualSides" value="等距"/>
+        <String id="cadTwoSides" value="雙距離"/>
+        <String id="cadSymmetric" value="對稱擠出"/>
+        <String id="cadPickExtrusion" value="選取要擠出的封閉區域、面或曲線"/>
+        <String id="cadCurve" value="曲線"/>
+        <String id="cadControlPoint" value="控制點"/>
+        <String id="cadThroughPoint" value="通過點"/>
+        <String id="cadSplineHelp" value="拖曳藍點調整位置。Tab 切換模式。"/>
+        <String id="cadSpline" value="樣條曲線"/>
+        <String id="cadSpiral" value="螺旋線"/>
+        <String id="cadParameter" value="參數"/>
+        <String id="cadTension" value="張力"/>
+        <String id="cadSense" value="方向"/>
+        <String id="cadBridgeStart" value="起點 A"/>
+        <String id="cadBridgeEnd" value="終點 B"/>
+        <String id="cadComb" value="顯示曲率梳"/>
+        <String id="cadPickA" value="在第一條曲線上點選起點 A"/>
+        <String id="cadPickB" value="在另一條曲線上點選終點 B"/>
+        <String id="cadBridge" value="橋接曲線"/>
+        <String id="cadTrim" value="修剪"/>
+        <String id="cadCenterCircle" value="圓心圓"/>
+        <String id="cadTwoCircle" value="兩點圓"/>
+        <String id="cadThreeCircle" value="三點圓"/>
+        <String id="cadCenterArc" value="圓心圓弧"/>
+        <String id="cadThreeArc" value="三點圓弧"/>
+        <String id="cadTangentArc" value="相切圓弧"/>
+        <String id="cadFlipArc" value="翻轉方向"/>
+        <String id="cadTiltCircle" value="垂直於工作面"/>
+        <String id="cadArcTurn" value="圓心角"/>
+        <String id="cadPickCenter" value="指定圓心"/>
+        <String id="cadPickFirst" value="指定第一點"/>
+        <String id="cadPickSecond" value="指定第二點"/>
+        <String id="cadPickThird" value="指定圓周上的第三點"/>
+        <String id="cadCircleRim" value="指定圓周上的點或輸入直徑"/>
+        <String id="cadDiameterEnd" value="指定直徑的另一端"/>
+        <String id="cadArcStart" value="指定弧的起點或輸入半徑"/>
+        <String id="cadArcEnd" value="指定弧的終點"/>
+        <String id="cadArcThrough" value="指定弧上的第三點"/>
+        <String id="cadArcTangentPick" value="在曲線上指定相切起點"/>
+        <String id="cadNoArc" value="請調整位置或尺寸"/>
+        <String id="cadDimensions" value="尺寸"/>
+        <String id="cadSegment" value="分割曲線"/>
+        <String id="cadMore" value="更多工具"/>
+        <String id="cadKeep" value="保留工具體"/>
+        <String id="cadExtent" value="總範圍"/>
+        <String id="cadStep" value="間距"/>
+        <String id="cadRows" value="排數"/>
+        <String id="cadPitch" value="排距"/>
+        <String id="cadTurns" value="圈數"/>
+        <String id="cadPolygon" value="正多邊形"/>
+        <String id="cadOpenDrawing" value="選取曲線，按 E 擠出曲面。"/>
+        <String id="cadClosedDrawing" value="選取閉合區域，按 E 擠出實體。選取輪廓線可擠出曲面。"/>
+        <String id="cadPickCurve" value="在曲線上選取位置"/>
+        <String id="cadPath" value="點擊添加點，按 Enter 完成"/>
+        <String id="cadPlanes" value="工作平面"/>
+        <String id="cadSelectedPlane" value="選取平面"/>
+        <String id="cadCameraPlane" value="相機平面"/>
+        <String id="cadFromSelection" value="從選取範圍建立平面"/>
+        <String id="cadFromCamera" value="從相機建立平面"/>
+        <String id="cadPlaneOffset" value="法向偏移"/>
+        <String id="cadPlaneCenter" value="從平面原點建立"/>
+    </Locale>
+</Strings>

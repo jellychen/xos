@@ -46,7 +46,7 @@ Factors a row-major matrix using a fixed diagonal band.
 - **参数**　`leastPivot` Minimum positive pivot relative to the largest original diagonal.
 - **返回**　Owned factors or no value for invalid data or insufficient pivots.
 
-**测试调用**　[solid-patch-test.cc L1559](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1559)
+**测试调用**　[solid-patch-test.cc L1579](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1579)
 
 ```cpp
 decltype(auto) result = BandedFactor::Create(2, 1, rows, 1.e-9);
@@ -66,7 +66,7 @@ Solves one right hand side without modifying the factorization.
 - **参数**　`right` One value per original row, borrowed during the call.
 - **返回**　Owned solution or no value for invalid data or overflow.
 
-**测试调用**　[solid-patch-test.cc L1568](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1568)
+**测试调用**　[solid-patch-test.cc L1588](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1588)
 
 ```cpp
 decltype(auto) result = lu->Solve({});
@@ -112,7 +112,7 @@ Solves a banded system using positive pivot LU decomposition.
 - **参数**　`leastPivot` Minimum relative pivot.
 - **返回**　Owned finite solution or no value for invalid or singular systems.
 
-**测试调用**　[solid-patch-test.cc L1572](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1572)
+**测试调用**　[solid-patch-test.cc L1592](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1592)
 
 ```cpp
 SolveBanded(1, 0, std::array{1.e-13}, std::array{2.e-13}, 1.e-10);

@@ -1,0 +1,120 @@
+{
+  "additional": {
+    "before": {
+      "different_ids": [],
+      "different_mass_ids": [],
+      "groups": {
+        "all_measured_within_tolerance": 4000,
+        "curve_close": 3993,
+        "curve_exact": 7,
+        "directed_graph": 4000,
+        "mass_close": 4000,
+        "vertices_close": 3979,
+        "vertices_exact": 21
+      },
+      "maxima": {
+        "area_rel": 6.790871966098941e-13,
+        "center_abs": 3.581845930966665e-11,
+        "chord_sample": 2.720553033253743e-12,
+        "curve_sample": 2.720553033253743e-12,
+        "knot_same_count": 1.2574385976904523e-12,
+        "pole_same_count": 2.720553033253743e-12,
+        "vertex": 2.7236302854707296e-12,
+        "volume_rel": 2.5066264533479547e-12
+      },
+      "sha256": "74d3fb6b2a6d186ba221618868adae3f9bb9ffa771751dc172b43a4df2694272"
+    },
+    "changed_rows": 3165,
+    "current": {
+      "different_ids": [],
+      "different_mass_ids": [],
+      "groups": {
+        "all_measured_within_tolerance": 4000,
+        "curve_close": 3993,
+        "curve_exact": 7,
+        "directed_graph": 4000,
+        "mass_close": 4000,
+        "vertices_close": 3979,
+        "vertices_exact": 21
+      },
+      "maxima": {
+        "area_rel": 6.79248423389716e-13,
+        "center_abs": 3.581845930966665e-11,
+        "chord_sample": 2.720553033253743e-12,
+        "curve_sample": 2.720553033253743e-12,
+        "knot_same_count": 1.2574385976904523e-12,
+        "pole_same_count": 2.720553033253743e-12,
+        "vertex": 2.7236302854707296e-12,
+        "volume_rel": 2.5066264533479547e-12
+      },
+      "sha256": "fe494358f7ae75d6fdb226c7a85fb9fe067481181711cecd43c31f5e3fe535dc"
+    },
+    "fixed": [],
+    "inputs": "ce8fc45239d331f05e7227f5301cdd424ce34a485e9813efc8b4b84541532567",
+    "native": "6e906f8551fe122af5f2fe1546978b4915c0dc45514e2ac1a6a39f2ed2dcb5fb",
+    "regressions": []
+  },
+  "differences_sha256": "e3ba8a49e0b54bc883b6f043524d023f493cc76fbbeb65425aba7f6d83414fd0",
+  "each_equal": true,
+  "original": {
+    "before": {
+      "different_ids": [],
+      "different_mass_ids": [],
+      "groups": {
+        "all_measured_within_tolerance": 4000,
+        "curve_close": 3996,
+        "curve_exact": 4,
+        "directed_graph": 4000,
+        "mass_close": 4000,
+        "vertices_close": 3974,
+        "vertices_exact": 26
+      },
+      "maxima": {
+        "area_rel": 6.930999362340076e-13,
+        "center_abs": 3.8197001117623586e-11,
+        "chord_sample": 2.916336745233435e-12,
+        "curve_sample": 2.916336745233435e-12,
+        "knot_same_count": 8.22453216642316e-13,
+        "pole_same_count": 2.916336745233435e-12,
+        "vertex": 2.916336745233435e-12,
+        "volume_rel": 2.6622595730001735e-12
+      },
+      "sha256": "05614a86ffb74077dbf72880ad13ad7354fb54cd62f9da75621456c517d60349"
+    },
+    "changed_rows": 3149,
+    "current": {
+      "different_ids": [],
+      "different_mass_ids": [],
+      "groups": {
+        "all_measured_within_tolerance": 4000,
+        "curve_close": 3996,
+        "curve_exact": 4,
+        "directed_graph": 4000,
+        "mass_close": 4000,
+        "vertices_close": 3974,
+        "vertices_exact": 26
+      },
+      "maxima": {
+        "area_rel": 6.930999362340076e-13,
+        "center_abs": 3.8198777474462986e-11,
+        "chord_sample": 2.916336745233435e-12,
+        "curve_sample": 2.916336745233435e-12,
+        "knot_same_count": 8.22453216642316e-13,
+        "pole_same_count": 2.916336745233435e-12,
+        "vertex": 2.916336745233435e-12,
+        "volume_rel": 2.6622595730001735e-12
+      },
+      "sha256": "7dec446ac08f34b6d05f6b51e1b17fbab29278de1cc9556ee11ca97fefe627f9"
+    },
+    "fixed": [],
+    "inputs": "bb2594a99c0b6a0cfad6cc00c16e4452a0d0e054207ce50b8e5828fa2254f3bf",
+    "native": "6a6b5fd491a1180ce316f0aa71de6faa421e85b2c13b6eb50cf0c5f55a6d4998",
+    "regressions": []
+  },
+  "reference": "3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "samples": 8000,
+  "sanitized_equal": true,
+  "seed": 711309,
+  "tbb_equal": true,
+  "tolerance": 1e-09
+}

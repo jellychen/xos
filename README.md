@@ -2,7 +2,7 @@
 
 Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命名空间。头文件和实现统一放在 `components/nerion/` 下，应用可以直接包含 `<nerion/isolated.h>`。桌面测试程序使用 GLFW 创建窗口，SDK 接收原生 Surface。C++ 成员字段使用 `snake_case_`，例如 `mesh->position_` 和 `material.roughness_`。
 
-从应用接入、场景与 Mesh、材质与光照、后处理开关和 Bullet 物理开始。 [Nerion 使用指南](#nerion-使用指南)
+从应用接入、场景与 Mesh、材质与光照、后处理开关和 Jolt 物理开始。 [Nerion 使用指南](#nerion-使用指南)
 
 独立使用网络库请参阅 [Net 快速开始](components/net/README.md#快速开始)，可以直接运行本机示例和协议验收。
 
@@ -65,6 +65,30 @@ UI 控件可在 [components/ui/xmake.config.lua](components/ui/xmake.config.lua)
 - `XOS::SystemSupport::UNSUPPORTED` 表示组件的主要操作没有可用实现。
 
 查询使用当前构建的后端和相关系统限制，无需打开设备或请求授权。设备、权限、会话以及单项操作的状态以各 API 的结果为准。视频的实际硬件编解码能力可通过 `VideoReader::ProbeHardware()` 和 `Composition::ProbeHardware()` 查询。
+
+## File Selector 文件与文件夹选择
+
+应用目标添加 `add_deps("file-selector")`，在桌面 UI 线程按需调用以下任一接口。后缀匹配忽略 ASCII 大小写，`jpg` 也能匹配 `照片.JpG`。
+
+```cpp
+#include <components/file-selector/file-selector.h>
+
+namespace Picker = XOS::FileSelector;
+
+Picker::PathResult OnOpenImage() {
+    return Picker::SelectFile({.extensions_ = {"jpg", "png"}});
+}
+
+Picker::Selection OnImportModels() {
+    return Picker::SelectFiles({.extensions_ = {".stl", "*.3mf"}});
+}
+
+Picker::PathResult OnChooseFolder() {
+    return Picker::SelectFolder();
+}
+```
+
+结果为真时用 `GetValue()` 取路径或路径列表。失败时用 `GetError()` 取错误码，用户取消对应 `std::errc::operation_canceled`。详见[后缀规则、起始目录、回调与平台支持](components/file-selector/README.md)。
 
 ## Clipboard 剪贴板与拖放
 
@@ -469,7 +493,7 @@ xmake run rof-pack dump ./assets.rof ./restored-assets
 
 ## Nerion 使用指南
 
-[场景与 Mesh](#2-创建场景相机和-mesh) · [调用渲染](#3-调用渲染) · [材质和阴影](#4-选材质贴图光照和阴影) · [后处理开关](#6-打开暂停和清除后处理) · [Bullet 物理](#7-bullet-物理) · [多 View 和 Skia](#8-多-viewskia-hud-和导出) · [拾取与数据操作](#10-鼠标拾取和空间辅助)
+[场景与 Mesh](#2-创建场景相机和-mesh) · [调用渲染](#3-调用渲染) · [材质和阴影](#4-选材质贴图光照和阴影) · [后处理开关](#6-打开暂停和清除后处理) · [Jolt 物理](#7-jolt-物理) · [多 View 和 Skia](#8-多-viewskia-hud-和导出) · [拾取与数据操作](#10-鼠标拾取和空间辅助)
 
 ### 1. 链接库并准备渲染器
 
@@ -571,6 +595,113 @@ auto lineGeometry = std::make_shared<WideLineGeometry>(path, PrimitiveTopology::
 auto route = std::make_shared<Line2>(lineGeometry, stroke);
 scene->AppendChild(route);
 ```
+
+#### 视口坐标网格
+
+在上面创建的场景里加一个 [Coordinate](components/nerion/renderable/coordinate.h)，默认就能看到 XY 地面和红、绿两条轴。Z 朝上的相机可直接用默认值。上例中方块的高度沿 Y 轴，选择 XZ 地面即可。
+
+```cpp
+#include <nerion/renderable/coordinate.h>
+
+auto grid = scene->CreateChild<Coordinate>();
+grid->SetPlanes(false, true, false);
+grid->SetLineWidth(0.9f);
+grid->grid_width_ = 0.65f;
+grid->grid_color_ = 0x9099a8;
+grid->x_color_    = 0xff3352;
+grid->z_color_    = 0x2890ff;
+grid->grid_alpha_ = 0.35f;
+grid->axis_alpha_ = 0.85f;
+grid->SetOpacity(0.8f);
+renderer.UpdateView(*mainView, {800, 600});
+```
+
+- `SetPlanes(xy, xz, yz)` 可以任意组合三个局部平面。移动、旋转或缩放父节点时，网格跟随父节点。刻度随透视或正交相机缩放，在相邻十进制单位之间平滑切换。`max_distance_` 控制渐隐半径，`Reset()` 仅恢复默认半径 600。
+- 颜色为 sRGB 的 `0xRRGGBB`。`SetLineWidth()` 一次设置全部线宽，也可以分别改 `grid_width_`、`x_width_`、`y_width_`、`z_width_`。单位是逻辑像素，按 View 的像素比例换算，正值限制在 0.1 到 8 个光栅像素，零隐藏对应线条。
+- 正交相机和透视相机使用相同的屏幕线宽。线宽只需设置一次，移动相机、调整视场角或调用 `SetZoom()` 都无需重设。远处的网格会调整刻度和透明度，着色器始终沿投影线的法线测量宽度。
+- `grid_alpha_` 和 `axis_alpha_` 分别控制网格与轴的不透明度，范围为 0 到 1。两者都乘以 `SetOpacity()` 和父节点的不透明度。`enabled_ = false` 暂停网格并保留平面选择，`visible_ = false` 隐藏整棵子树。
+- 实时渲染时，Metal、GLES、Vulkan 和 D3D12 各自在片元着色器里计算线条的像素覆盖率。每个可见的坐标节点用一次绘制合成所有平面，复用临时颜色目标。关闭所有平面或整体透明时跳过这一绘制。网格读取场景深度，受写入深度的物体遮挡，不参与投影、反射捕获和离线积分。
+- 网格生效时，所在 View 按可读取深度的规则使用单采样场景附件。线条抗锯齿独立生效。几何轮廓需要额外抗锯齿时可用 `scene->SetSsaa({.samples_ = 4})`。用静态 TAA 时，改动后调用 `mainView->ResetTaa()` 再更新。仅调用 `Compose()` 会沿用上次绘制的坐标、颜色和深度。
+
+运行 `nerion_coordinate_tests <metal|gles|vulkan|d3d12> [图片目录] [ANGLE 库目录]` 检查线宽、透明度、遮挡、分块相机和多 View 合成。指定图片目录会导出默认 XY 视口、XZ 地面和三平面叠加的 PNG。
+
+#### 编辑工具与射线拾取
+
+把工具加到上面的 `scene`。只需要移动、旋转和缩放物体时，第一行创建 `Transformer` 的代码就够了。
+
+```cpp
+#include <nerion/renderable/transformer.h>
+#include <nerion/renderable/axis.h>
+#include <nerion/renderable/haft.h>
+#include <nerion/renderable/cursor.h>
+#include <nerion/renderable/bound-box.h>
+#include <nerion/scene/query/raycaster.h>
+
+auto tool = scene->CreateChild<Transformer>(cube);
+tool->SetMode(Transformer::Mode::ALL).SetSize(100);
+
+auto axis   = scene->CreateChild<Axis>(Vec3{-2, 0, 0}, Vec3{-2, 1, 0});
+auto haft   = scene->CreateChild<Haft>(Vec3{2, 0, 0}, Vec3{0, 1, 0});
+auto cursor = scene->CreateChild<Cursor>(Vec3{1, 0, 0});
+auto bounds = scene->CreateChild<BoundBox>();
+bounds->SetFromObject(*cube);
+renderer.UpdateView(*mainView, {800, 600});
+```
+
+| 组件 | 操作与尺寸 | 射线返回的 `control_handle_` |
+| --- | --- | --- |
+| `Transformer` | 箭头沿局部轴移动，内侧圆点在平面移动，白点平行屏幕移动。彩色弧旋转，轴上圆点单轴缩放，蓝色外环整体缩放。默认半径 100 逻辑像素 | `MOVE_X` 等 14 个操作 |
+| `Axis` | 黄色起点和绿色终点可分别移动，拖红线同时移动两端。默认端点直径 10 逻辑像素 | `AXIS_START`、`AXIS_TARGET`、`AXIS_LINE` |
+| `Haft` | 沿传入方向滑动，拖动时显示红色基准环。默认长度 30 逻辑像素，读取 `position_` 获取新位置 | `HAFT` |
+| `Cursor` | 红白十字光标，始终朝向相机。用 `SetPosition(x, y, z)` 移动，用 `radius_` 和 `width_` 调整逻辑像素尺寸 | 不参与拾取 |
+| `BoundBox` | `SetBox(Box3{min, max})` 设置局部范围。白色虚线显示可见边，深灰虚线显示被遮挡的边。可改 `color_`、`hidden_color_`、`width_`、`dash_size_`、`gap_size_` | 不参与拾取 |
+
+`SetMode()` 支持 `ALL`、`TRANSLATE`、`ROTATE` 和 `SCALE`。透视和正交相机都使用逻辑像素，缩放镜头无需重新设置尺寸。沿视线方向的轴仍有透视缩短，投影退化的操作不会抢占指针。轴的两个端点与包围盒的角点保持三维位置。所有工具都可用 `SetEnabled(false)` 暂停，也可用 `SetOpacity()` 调整透明度。
+
+在窗口事件里传入相对于 View 左上角的逻辑坐标。按下命中时由宿主捕获该指针，暂停相机轨道操作。以下三个回调可以复用到 `axis` 和 `haft`。
+
+```cpp
+const PixelSize size{800, 600};
+auto OnPress = [&](Vec2 p, std::uint64_t id) {
+    if (!tool->PointerDown(*camera, size, p, id)) {
+        return false;
+    }
+    renderer.UpdateView(*mainView, size);
+    return true;
+};
+auto OnMove = [&](Vec2 p, std::uint64_t id) {
+    if (tool->PointerMove(*camera, size, p, id)) {
+        if (tool->Active() != ControlHandle::NONE) {
+            bounds->SetFromObject(*cube);
+        }
+        renderer.UpdateView(*mainView, size);
+    }
+};
+auto OnRelease = [&](std::uint64_t id) {
+    if (tool->PointerUp(id)) {
+        renderer.UpdateView(*mainView, size);
+    }
+};
+```
+
+- 按下成功时也要请求重绘。抬起前先转发最后一次移动，失焦、按 Escape 或丢失捕获时调用 `Cancel()` 恢复开始时的变换并重绘。静态 TAA 模式下同时重置历史。连续动画可将变更合并到下一次显示刷新。
+- `on_change_(EditorControl::Stage, ControlHandle)` 在 `BEGIN`、`CHANGE`、`END`、`CANCEL` 通知宿主。用 `BEGIN` 和 `END` 记录一次撤销。包围盒是快照，物体改变或撤销后调用 `bounds->SetFromObject(*cube)` 更新。将这种世界包围盒放在未变换的场景根节点下。
+- `tool->Attach(other)` 切换目标，`Detach()` 清空选择。绑定使用弱引用。切换目标、关闭工具或改变模式时取消尚未提交的拖动。轴的 `GetStart()` 和 `GetTarget()` 返回局部坐标。`haft->SetPositionInfo(point, normal)` 可重新定位滑杆。
+
+需要从整个场景取得射线命中时，传入 View 的**逻辑宽高**，让拾取与显示使用相同的投影。只传宽高比的重载保持原有行为，跳过这些屏幕尺寸固定的手柄。
+
+```cpp
+Raycaster ray;
+const Vec2 p{445, 300};
+Vec2 pointerNdc{2 * p.x_ / size.width_ - 1, 1 - 2 * p.y_ / size.height_};
+ray.SetFromCamera(pointerNdc, *camera, size);
+auto sceneHits = ray.IntersectObject(*scene);
+auto toolHits  = ray.IntersectObject(tool);
+```
+
+结果按射线距离排序，普通几何体的 `control_handle_` 为 `ControlHandle::NONE`。编辑器要让手柄优先时，先查工具或直接调用 `PointerDown()`。自定义世界射线可先 `ray.Set(origin, direction)`，再 `ray.SetCamera(*camera, size)`。
+
+运行 `nerion_transformer_tests <metal|gles|vulkan|d3d12> [图片目录] [ANGLE 库目录]` 测试相机缩放、手柄拾取、拖动与取消、选框遮挡和五种组件叠加。指定目录后输出透视、正交和组合场景截图。
 
 ### 3. 调用渲染
 
@@ -797,9 +928,24 @@ const auto setImageEffects = [&](bool enabled) {
 - `mesh->outline_ = ObjectOutline{.width_ = 2, .color_ = {1, 0.4f, 0, 1}}` 开启该物体的描边。场景后处理完成后绘制描边，再执行轮廓抗锯齿。`scene.object_outlines_enabled_ = false` 会跳过整个描边 Pass。 [物体描边](#物体描边)
 - `renderer.SetOutputTransform(OutputTransform::DisplaySrgb())` 关闭色调映射，保留显示空间的 sRGB 输出变换。`renderer.SetTransparentBackground(true)` 启用透明清屏，需要透明窗口时由宿主开启 Surface 的 Alpha 合成。
 
-### 7. Bullet 物理
+### 7. Jolt 物理
 
-构建时用 `--bullet=y` 启用 Bullet。给对象指定碰撞体和刚体参数，把对象挂进 Scene，再调用 `scene.EnablePhysics()`。盒、球和胶囊碰撞体的尺寸使用世界单位，视觉模型的缩放可独立调整。
+构建时用 `--jolt=y` 启用 Jolt。物体默认不参与模拟。假设地面 `floor` 和箱子 `box` 已经加入 `scene`，可以这样开始。
+
+```cpp
+floor->SetStaticPhysics();       // 固定地面
+box->SetPhysicsEnabled(true);    // 箱子受重力影响，自动生成碰撞盒
+scene->SetPhysicsEnabled(true);  // 启动整个场景
+
+// 在每次宿主更新时调用一次
+scene->StepPhysics(deltaSeconds);
+```
+
+- `box->SetPhysics({.mass_ = 2, .friction_ = 0.6f})` 可单独设定质量和摩擦。通过 `box->GetPhysics()` 读取配置，`box->IsPhysicsEnabled()` 查询参与状态。
+- `box->SetPhysicsEnabled(false)` 只让箱子退出模拟和物理射线查询，保留它的配置。下一次同步时解除注册，重新开启后从当前姿态静止开始。子节点和其他物体的开关相互独立。`ClearPhysics()` 才会删除配置。
+- `scene->SetPhysicsEnabled(false)` 暂停整个场景，再传 `true` 时保留速度继续播放。自动碰撞盒在注册时按自身几何和继承缩放计算，不包括子节点。没有几何的节点默认使用单位立方体。
+
+球体等需要准确形状的物体可以直接指定碰撞体。手动设置的尺寸使用世界单位，独立于视觉缩放。
 
 ```cpp
 #include <nerion/physics/physics-world.h>
@@ -808,8 +954,7 @@ const auto setImageEffects = [&](bool enabled) {
 auto floor = std::make_shared<Mesh>(std::make_shared<BoxGeometry>(10, 0.2f, 10));
 floor->position_.y_ = -0.1f;
 scene->AppendChild(floor);
-floor->SetPhysics(Collider::Box({10, 0.2f, 10}),
-                  {.motion_ = RigidBodyOptions::Motion::STATIC});
+floor->SetStaticPhysics();
 
 auto ball = std::make_shared<Mesh>(std::make_shared<SphereGeometry>(0.4f));
 ball->position_.y_ = 2;
@@ -831,7 +976,7 @@ const auto tickPhysics = [&](float deltaSeconds) {
 
 - `STATIC` 用于地面和墙壁，`DYNAMIC` 受重力、冲量和碰撞驱动，`KINEMATIC` 由应用更新节点位姿。多个 View 使用同一个 Scene 时，每次宿主更新只推进一次物理。
 - 重力、固定步长和单帧最大子步通过 `PhysicsWorldOptions` 传给 `EnablePhysics(...)`。默认每步 1/60 秒，每次宿主更新最多推进四步。碰撞层、摩擦、弹性、阻尼和 CCD 可配置在 `RigidBodyOptions`。
-- `physics.SetEnabled(false)` 暂停并保留速度，`SetEnabled(true)` 恢复；`object->ClearPhysics()` 移除这个对象的刚体；`scene.DisablePhysics()` 释放场景的物理世界。`physics.Raycast(from, to)` 返回最近命中。 [Bullet 物理完整说明](#bullet-物理)
+- `physics.SetEnabled(false)` 暂停并保留速度，`SetEnabled(true)` 恢复；`object->ClearPhysics()` 移除这个对象的刚体；`scene.DisablePhysics()` 释放场景的物理世界。`physics.Raycast(from, to)` 返回最近命中。 [Jolt 物理完整说明](#jolt-物理)
 
 ### 8. 多 View、Skia HUD 和导出
 
@@ -864,7 +1009,7 @@ if (renderer.SupportsSkia()) {
 
 材质、几何和纹理用智能指针共享，节点从树移除后可由应用继续持有，释放最后一个拥有者后由渲染器在安全时机回收对应资源。应用可以在线程间准备 CPU 侧数据，场景修改在提交间隔完成。渲染器、Skia 回调和原生窗口呈现在同一提交线程调用。使用同一个材质类型的对象可以各自修改参数，同配置的 GPU 管线由后端复用。
 
-日常检查用 `nerion_geometry_tests` 验证几何、用 `nerion_composition_tests` 验证多 View、用 `physics_tests` 验证 Bullet。用 `benchmark/run-clean.py` 构建和测试可自动清理编译中间文件。oneTBB 默认开启，可用 `--nerion_parallel=n` 切换到串行构建。性能测试区分上屏、GPU 完成和同步读回三种路径。 [构建和测试](#构建和测试) · [Three.js 画面对照](#threejs-画面对照)
+日常检查用 `nerion_geometry_tests` 验证几何、用 `nerion_composition_tests` 验证多 View、用 `physics_tests` 验证 Jolt。用 `benchmark/run-clean.py` 构建和测试可自动清理编译中间文件。oneTBB 默认开启，可用 `--nerion_parallel=n` 切换到串行构建。性能测试区分上屏、GPU 完成和同步读回三种路径。 [构建和测试](#构建和测试) · [Three.js 画面对照](#threejs-画面对照)
 
 ### 10. 鼠标拾取和空间辅助
 
@@ -971,7 +1116,7 @@ Tracer 的设备列表独立于实时渲染后端。原生 GPU 按 UUID、LUID �
 
 ### 构建功能开关
 
-在 `components/nerion/xmake.config.lua` 中将对应字段设为 `false` 并重新配置 xmake。开关默认开启，可单独裁剪模型加载器、压缩几何与纹理解码器、图形后端、物理、Skia、oneTBB 和离线路径追踪。关闭模型格式后，加载器会报告构建配置错误。外部 SDK 仍通过对应的 xmake 参数提供，例如 Skia 使用 `--skia_root=...`，Bullet 使用 `--bullet=y` 或 `--bullet_root=...`，OIDN 使用 `--oidn_root=...`。
+在 `components/nerion/xmake.config.lua` 中将对应字段设为 `false` 并重新配置 xmake。开关默认开启，可单独裁剪模型加载器、压缩几何与纹理解码器、图形后端、物理、Skia、oneTBB 和离线路径追踪。关闭模型格式后，加载器会报告构建配置错误。外部 SDK 仍通过对应的 xmake 参数提供，例如 Skia 使用 `--skia_root=...`，Jolt 使用 `--jolt=y` 或 `--jolt_root=...`，OIDN 使用 `--oidn_root=...`。
 
 ### 整窗直出
 
@@ -2070,9 +2215,9 @@ const auto normal = XOS::Nerion::Texture::Load("normal.png", XOS::Nerion::Textur
 const auto embedded = XOS::Nerion::Texture::FromEncoded(pngBytes);
 ```
 
-## Bullet 物理
+## Jolt 物理
 
-`components/nerion/physics` 是可选的 Bullet 3.25 模块。每个 Scene 可以有独立的物理世界。宿主每个更新周期为同一个 Scene 调用一次 `StepPhysics`，然后更新所有引用该 Scene 的 View。动态刚体写回普通 `Object3D`，运动学刚体从场景节点读取位姿。默认按 60 Hz 固定步长模拟，每次宿主更新最多推进四步。
+`components/nerion/physics` 是可选的 Jolt Physics 5.6.0 模块。每个 Scene 可以有独立的物理世界。宿主每个更新周期为同一个 Scene 调用一次 `StepPhysics`，然后更新所有引用该 Scene 的 View。动态刚体写回普通 `Object3D`，运动学刚体从场景节点读取位姿。默认按 60 Hz 固定步长模拟，每次宿主更新最多推进四步。
 
 ```cpp
 #include <nerion/physics/physics-world.h>
@@ -2085,19 +2230,19 @@ scene.StepPhysics(deltaSeconds);
 const auto status = renderer.Render(root);
 ```
 
-`SetPhysics()` 可用于 Scene 下任意 `Object3D`。新增和移除节点、修改刚体属性或调用 `ClearPhysics()` 后，`StepPhysics()` 与 `GetPhysicsWorld()` 会同步受影响的场景树。用 `PhysicsWorld::SetEnabled(false)` 暂停并保留速度，用 `Scene::DisablePhysics()` 释放模拟世界。碰撞体支持盒、球和胶囊，尺寸采用世界单位，节点保留视觉缩放。刚体支持冲量、摩擦、弹性、阻尼、碰撞层和最近射线命中。为高速动态刚体设置 `ccd_motion_threshold_` 和 `ccd_swept_sphere_radius_` 可开启连续碰撞检测。
+`SetPhysics()` 可用于 Scene 下任意 `Object3D`。新增和移除节点、修改刚体属性或调用 `ClearPhysics()` 后，`StepPhysics()` 与 `GetPhysicsWorld()` 会同步受影响的场景树。用 `PhysicsWorld::SetEnabled(false)` 暂停并保留速度，用 `Scene::DisablePhysics()` 释放模拟世界。刚体支持冲量、摩擦、弹性、阻尼、碰撞层和最近射线命中。为高速动态刚体设置正数 `ccd_motion_threshold_`，当按步前速度估计的单步位移达到阈值时，启用 Jolt 的 LinearCast。Jolt 扫掠实际碰撞形状，旧字段 `ccd_swept_sphere_radius_` 仅保留源码兼容性。
 
-宿主也可以创建独立的 `PhysicsWorld`，用 `SyncScene(scene)`、`Step()` 手动同步与推进。需要给根节点注册刚体时，将持有根节点的 `shared_ptr` 传给 `SyncScene()`。直接编辑已注册静态刚体的位姿后，可用 `SyncFromScene()` 更新 Bullet。
+宿主也可以创建独立的 `PhysicsWorld`，用 `SyncScene(scene)`、`Step()` 手动同步与推进。需要给根节点注册刚体时，将持有根节点的 `shared_ptr` 传给 `SyncScene()`。直接编辑已注册静态刚体的位姿后，可用 `SyncFromScene()` 更新 Jolt。
 
 ```sh
-xmake f --bullet=y --viewer=y
+xmake f --jolt=y --viewer=y
 xmake build physics_tests
 xmake build viewer
 xmake run physics_tests
 xmake run viewer --physics --fxaa
 ```
 
-可通过 `--bullet_root=/path/to/bullet` 使用已安装的单精度 Bullet，目录包含 `include/bullet` 和 `lib`。 [Bullet 3.25](https://github.com/bulletphysics/bullet3/releases/tag/3.25)
+可通过 `--jolt_root=/path/to/jolt` 使用与 xmake 包配置一致的单精度 Jolt 静态库（Release、RTTI、16 位对象层、CPU、调试绘制、性能分析和对象流），目录包含 `include/Jolt` 和 `lib`。 [Jolt Physics 5.6.0](https://github.com/jrouwe/JoltPhysics/releases/tag/v5.6.0)
 
 ## 模型加载
 
@@ -2737,6 +2882,51 @@ scene.Add(std::make_shared<Mesh>(Geometry::Sphere(0.65f), material));
 ```
 
 材质支持平行光、点光、聚光灯和阴影，半球光、烘焙光照及 AO 沿用普通漫反射。用 `render_tests --toon --output=frame.ppm` 采集材质对照场景，再用 `three-reference.mjs /path/to/three-r187 --toon frame.ppm` 比较。macOS Apple M4 上，Metal、GLES/ANGLE 和 Vulkan/MoltenVK 与 r187 的 ANGLE Metal 参考最大单通道差为 2/255。SwiftShader 参考的平均 RGB 差为 0.0115/255，320×240 画面中有 22 个像素的差异超过 8/255。
+
+### Inspect 实体预览材质
+
+`Inspect` 是 `MeshInspectMaterial` 的简写，适合在编辑器里检查模型的轮廓、折面和高光。即使场景没有灯光和环境贴图，模型也能显示明暗。透视相机按片元位置计算观察方向，正交相机使用平行视线。
+
+给整个场景临时切换实体预览时，保留网格原有的材质。设置了 `allow_override_ = false` 的材质继续按原样显示。
+
+```cpp
+#include <nerion/scene/material/inspect.h>
+
+using namespace XOS::Nerion;
+
+scene.SetOverrideMaterial(Inspect{});
+const auto status = renderer.Render(scene, camera);
+scene.ClearOverrideMaterial();
+```
+
+只想看一个模型时，可以在创建网格时传入材质，也可以调用已有网格的 `mesh->SetMaterial(solid)`。修改已发布的材质后，批量调用一次 `MarkNeedsUpdate()`。
+
+```cpp
+Inspect solid;
+solid.flat_shaded_ = false;
+solid.color_       = {0.72f, 0.30f, 0.08f, 1.0f};
+solid.roughness_   = 0.18f;
+solid.metalness_   = 0.85f;
+auto mesh = scene.CreateChild<Mesh>(Geometry::Sphere(0.8f), solid);
+
+auto& material = mesh->GetMaterial();
+if (auto* settings = material.Inspect()) {
+    settings->specular_highlights_ = false;
+    material.MarkNeedsUpdate();
+}
+```
+
+默认采用线性灰色 0.8、双面、平面着色、粗糙度 0.5、金属度 0，开启高光并关闭雾。将 `flat_shaded_` 设为 `false` 可以查看插值法线。关闭高光后，金属表面也会显示完整的漫反射颜色。支持基础色、法线、凹凸、置换和绿色通道的透明度贴图。网格辅助线、三维光标和轮廓分别由 `Coordinate`、`Cursor` 和 `Object3D::outline_` 控制。
+
+Metal、GLES、Vulkan 和 D3D12 各自实现了 [Blender Workbench 的实体着色](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/workbench/shaders/workbench_world_light.bsl.hh)，采用跟随相机的 [Default 四灯参数](https://github.com/blender/blender/blob/v5.1.2/source/blender/blenkernel/intern/studiolight.cc#L797-L848)。着色在现有网格通道内完成，不占用场景灯光名额，也不需要额外的渲染目标。颜色输出仍受渲染器的显示变换和后处理控制。与 Blender Standard 对照时使用 `renderer.SetOutputTransform({.srgb_ = true, .linear_hdr_ = true})`。
+
+运行 `xmake run nerion_inspect_tests metal` 可独立检查明暗、双面、贴图、透明度和材质更新。下列可选对照需要 Blender 和 OBJ 加载功能，分别检查透视、正交、平滑法线、彩色金属及关闭高光的画面。可将 `metal` 换成当前设备支持的 `gles`、`vulkan` 或 `d3d12`，使用动态 ANGLE 时可在最后传入库目录。
+
+```sh
+blender --background --factory-startup --python benchmark/tests/inspect-reference.py -- /tmp/nerion-inspect/blender
+xmake build nerion_inspect_tests
+xmake run nerion_inspect_tests metal /tmp/nerion-inspect/metal /tmp/nerion-inspect/blender
+```
 
 ### Matcap 材质
 
@@ -4414,7 +4604,7 @@ Metal 和 GLES 的 `SceneView::SetDepthVisualization(true)` 可以预览可采�
 - `components/nerion/view` 管 View Tree、布局及滤镜参数。
 - `components/nerion/compositor` 为需要更新的 View 生成绘制 Pass，为合成生成独立的采样与混合 Pass。每个 View 的颜色目标按设备、尺寸和格式复用。Canvas2D 将同一 View 内的矩形合并成实例绘制。
 - `components/nerion/postprocess` 定义效果与参数，管理后处理堆栈的临时目标。着色器位于各后端的 `shader/postprocess`。
-- `components/nerion/physics` 隔离 Bullet 世界、刚体碰撞形状及其与场景树的变换同步。
+- `components/nerion/physics` 隔离 Jolt 世界、刚体碰撞形状及其与场景树的变换同步。
 - `components/nerion/scene` 管 Object3D 层级、网格、纹理、相机及 GPU 变换所需数据。`Geometry` 接收顶点三角形列表或独立的 32 位三角形索引。oneTBB 批量准备较大的绘制列表。
 - `components/nerion/adapter` 定义图形设备接口和帧数据。`components/nerion/adapter/pass` 定义 3D 绘制、2D、Skia、合成与输出所用的 Pass 数据。
 - `components/nerion/adapter/backend/{metal,gles,vulkan}` 执行公用帧计划，并各自实现 Skia 原生表面桥接。GLES 设备按序在一个真实 EGLContext 上执行各类 Pass。
@@ -4429,4 +4619,4 @@ rg --files --null components/nerion benchmark -g '*.h' -g '*.cc' -g '*.mm' |
   xargs -0 clang-format --dry-run --Werror
 ```
 
-macOS 上的 Metal、ANGLE GLES 3.0 和 Vulkan 支持无光照材质、Phong、基础 PBR、IBL、屏幕空间透射、柔性阴影、OBJ、FBX 和 glTF/GLB 三角形导入、FBX 和 glTF 骨骼与 Morph 动画、PNG、JPEG 和 WebP 解码、Skia 图层、矩形 Canvas2D、HDR 输出变换和 FXAA。三套后端使用同一套渲染回归用例，包含 3D 材质不透明度和 View 混合。Bullet 刚体模块独立于图形后端。完整 PBR 和其他平台实机测试待验收。
+macOS 上的 Metal、ANGLE GLES 3.0 和 Vulkan 支持无光照材质、Phong、基础 PBR、IBL、屏幕空间透射、柔性阴影、OBJ、FBX 和 glTF/GLB 三角形导入、FBX 和 glTF 骨骼与 Morph 动画、PNG、JPEG 和 WebP 解码、Skia 图层、矩形 Canvas2D、HDR 输出变换和 FXAA。三套后端使用同一套渲染回归用例，包含 3D 材质不透明度和 View 混合。Jolt 刚体模块独立于图形后端。完整 PBR 和其他平台实机测试待验收。

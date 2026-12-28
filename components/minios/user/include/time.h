@@ -34,6 +34,18 @@ struct itimerspec {
 
 MINIOS_POSIX_BEGIN
 
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_c_threads
+#define TIME_UTC 1
+
+/**
+ * @brief Samples calendar time using the requested C time base.
+ * @param stamp Writable seconds and nanoseconds.
+ * @param base TIME_UTC for the realtime clock.
+ * @return The requested time base on success, otherwise zero.
+ */
+int timespec_get(struct timespec* stamp, int base) MINIOS_POSIX_NOEXCEPT;
+#endif
+
 /**
  * @brief Reads the requested clock.
  * @param clock CLOCK_REALTIME or CLOCK_MONOTONIC.

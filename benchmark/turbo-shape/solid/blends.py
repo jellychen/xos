@@ -19,7 +19,7 @@ def corners(k, rounded):
     """Removed volume, surface area left, and lost first moments in a unit corner cube.
 
     For two edges the surviving square has side z or sqrt(2z-z*z) at height z.
-    Three bevels leave the region with every pairwise sum at least one.
+    The SMLib planar cap retains the tetrahedron x+y+z >= 2 in the unit cube.
     Three rounds leave one octant of a ball centered at the opposite corner.
     """
     if k == 2:
@@ -29,7 +29,7 @@ def corners(k, rounded):
     if rounded:
         m = .5-pi/6+pi/16
         return 1-pi/6, pi/2, m, m
-    return .75, 3*sqrt(2)/4, 31/96, 31/96
+    return 5/6, sqrt(3)/2, 3/8, 3/8
 
 
 def box(dims, edges, radii, kind, other):

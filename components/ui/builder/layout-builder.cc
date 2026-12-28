@@ -4,6 +4,7 @@
  */
 
 #include "layout-builder.h"
+#include "view/model/bindings.h"
 
 #include "view/attr/layout-attributes.h"
 #include "view/attr/theme-bindings.h"
@@ -12,6 +13,9 @@
 #include "view-factory.h"
 #include "layout-paint.h"
 #include "view/base/element-group.h"
+#if !defined(XOS_UI_DISABLE_VIEW_TOOL_BAR) || !defined(XOS_UI_DISABLE_VIEW_MENU_BAR)
+#include "view/controller/basic/command-bar.h"
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_VIEW)
 #include "view/controller/ext/markdown-view.h"
 #endif
@@ -306,7 +310,20 @@ std::shared_ptr<Element> Build(
         }
         return false;
     };
+    bool hasBindings = false;
     for (const auto& [name, value] : effective) {
+        if (name == "item-template") {
+            if (value.empty() || !effective.contains("bind-model")) {
+                error = Error(element, "item-template requires a name and bind-model");
+                return {};
+            }
+            continue;
+        }
+        if (name.starts_with("bind-") && (name == "bind-model" || name == "bind-selection" ||
+            name == "bind-command" || name == "bind-commands" || name == "bind-menus" || name == "bind-drag")) {
+            hasBindings = true;
+            continue;
+        }
         if (name == "style" || name == kBindController || name == "src" ||
             name == "svg" || name == "json") continue;
         if (name != "animate" && !deferred(name) && !applyProperty(name, value)) {
@@ -372,6 +389,46 @@ std::shared_ptr<Element> Build(
     };
     if (!applyStage(definition->after_children_) || !applyStage(definition->after_configuration_)) {
         return {};
+    }
+    // Bind after presentation properties and before OnCreate. A drag target needs
+    // its data source even when the XML attributes were specified in reverse order.
+    if (hasBindings) {
+        for (const auto name : {"bind-model", "bind-selection", "bind-command", "bind-commands", "bind-menus", "bind-drag"}) {
+            const auto binding = effective.find(name);
+            if (binding == effective.end()) continue;
+            if (binding->first=="bind-commands" || binding->first=="bind-menus") {
+                std::string reason;
+                if (options.bindings_) {
+#if !defined(XOS_UI_DISABLE_VIEW_TOOL_BAR)
+                    if (auto* bar = dynamic_cast<ToolBar*>(view.get()); bar && binding->first == "bind-commands" &&
+                        bar->SetCommands(*options.bindings_, binding->second, &reason)) continue;
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_MENU_BAR)
+                    if (auto* bar = dynamic_cast<MenuBar*>(view.get()); bar && binding->first == "bind-menus" &&
+                        bar->SetMenus(*options.bindings_, binding->second, &reason)) continue;
+#endif
+                }
+                error = Error(element, std::string(name) + " " +
+                            (reason.empty() ? "requires a compatible bar and bindings" : reason));
+                return {};
+            }
+            if (binding->first == "bind-model") {
+                const auto item = effective.find("item-template");
+                if (item != effective.end()) {
+                    if (!options.bindings_ || !options.bindings_->BindItems(*view, binding->second, item->second)) {
+                        error = Error(element, "unknown or incompatible item-template '" + item->second +
+                                              "' for bind-model '" + binding->second + "'");
+                        return {};
+                    }
+                    continue;
+                }
+            }
+            if (!options.bindings_ || !options.bindings_->Bind(*view, name, binding->second)) {
+                error = Error(element, "unknown or incompatible " + std::string(name) + " '" +
+                                       binding->second + "'");
+                return {};
+            }
+        }
     }
     if (element.initialize_ && !(*element.initialize_)(*view)) {
         error = Error(element, "OnCreate target type does not match this component");

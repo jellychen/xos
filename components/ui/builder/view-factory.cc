@@ -37,6 +37,16 @@ ViewFactory::ViewFactory() {
 #if !defined(XOS_UI_DISABLE_VIEW_ACTIVITY_INDICATOR)
     Register<ActivityIndicator>("ActivityIndicator", {.after_configuration_ = {"on-running-changed"}});
 #endif
+#if !defined(XOS_UI_DISABLE_VIEW_SEGMENTED_CONTROL)
+    Register<SegmentedControl>("SegmentedControl", {.after_children_ = {"selected-index"},
+        .after_configuration_ = {"on-selection-changed"}, .accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_BREADCRUMB)
+    Register<Breadcrumb>("Breadcrumb", {.after_configuration_ = {"on-navigate"}, .accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TOAST)
+    Register<Toast>("Toast", {.after_configuration_ = {"on-action", "on-dismissed"}, .accepts_children_ = false});
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_BUTTON)
     Register<Button>("Button");
     Register<Button>("ImageButton");
@@ -125,9 +135,28 @@ ViewFactory::ViewFactory() {
     Register<Label>("Text");
 #endif
     Register<ElementGroup>("LinearLayout");
+#if !defined(XOS_UI_DISABLE_VIEW_TOOL_BAR)
+    Register<ToolBar>("ToolBar", {.accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_MENU_BAR)
+    Register<MenuBar>("MenuBar", {.accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_GRID_VIEW)
+    Register<GridView>("GridView", {.accepts_children_ = false});
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_LIST_VIEW)
     Register<ListView>("ListView", {.accepts_children_ = false});
     Register<ListView>("RecyclerView", {.accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TABLE_VIEW)
+    Register<TableView>("TableView", {
+        .after_children_ = {"column-widths", "column-editable", "frozen-columns"},
+        .accepts_children_ = false});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
+    Register<TreeTableView>("TreeTableView", {
+        .after_children_ = {"column-widths", "column-editable", "frozen-columns"},
+        .accepts_children_ = false});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TREE_VIEW)
     const ViewDefinition tree{

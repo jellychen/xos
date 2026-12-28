@@ -53,7 +53,8 @@ protected:
         pen.setAntiAlias(true);
         pen.setStyle(SkPaint::kStroke_Style);
         pen.setStrokeWidth(1.05f);
-        const bool highlight = IsEnabled() && glyph_ == Glyph::Close && GetState() == ElementState::HOVER;
+        const bool highlight = IsEnabled() && glyph_ == Glyph::Close &&
+                               (GetState() == ElementState::HOVER || GetState() == ElementState::PRESSED);
         pen.setColor(highlight || dark_ ? SK_ColorWHITE : SkColorSetRGB(34, 39, 47));
         if (!IsEnabled()) pen.setAlphaf(.32f);
         const float x = bounds.centerX(), y = bounds.centerY();

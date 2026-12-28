@@ -7,6 +7,7 @@
 #include "../frame-interval.h"
 
 #include "common/files/temporary-directory.h"
+#include "common/strings/base64.h"
 #include "ui/view/animation/affine-interpolation.h"
 #include "ui/view/animation/animation-timeline.h"
 #include "ui/view/animation/frame-clock.h"
@@ -20,6 +21,7 @@
 #include "ui/backend/unicode.h"
 #include "ui/backend/platform/linux/wayland/frame-timestamp.h"
 #include "ui/backend/platform/linux/wayland/key-repeat.h"
+#include "ui/backend/platform/windows/win32-dpi.h"
 #include "ui/backend/utf8-surrounding-text.h"
 #include "ui/backend/window-options.h"
 #include "ui/renderer/text/text-layout.h"
@@ -214,6 +216,7 @@ bool CheckLinuxEventPoll();
  * @param app Native AppKit application.
  * @return True when momentum stays in the accepting viewport and ends on the native phase.
  */
+bool CheckAppKitCommandMenu();
 bool CheckAppKitScrollRouting(Application& app);
 
 /**
@@ -989,7 +992,8 @@ void CheckWaylandKeyRepeatSchedule() {
 /** @brief Simulate asynchronous browser frames independently of the host's resize rate. */
 class SceneBrowser final : public Detail::NativeWebView {
 public:
-    void Place(const SkRect& bounds, const SkRect& clip, float) override {
+    void Place(const SkRect& bounds, const SkRect& clip, float scale) override {
+        scale_  = scale;
         bounds_ = bounds;
         clip_   = clip;
     }
@@ -1003,6 +1007,7 @@ public:
     bool ComposesInScene() const noexcept override { return scene_; }
     sk_sp<SkImage> PrepareScene(SkCanvas&) override { return image_; }
 
+    float          scale_  = 0;
     bool           scene_  = true;
     SkRect         bounds_ = SkRect::MakeEmpty();
     SkRect         clip_   = SkRect::MakeEmpty();
@@ -1093,6 +1098,16 @@ void CheckSceneWebResize() {
     Require(surface->peekPixels(&pixels) && pixels.getColor(119, 99) == SK_ColorGREEN &&
                 pixels.getColor(120, 99) == SK_ColorWHITE,
             "replace retained content with the matching browser frame");
+    Require(window->browser_->scale_ == 2 && window->browser_->bounds_ == SkRect::MakeWH(60,50),
+            "scene browser receives the new display density");
+    draw(120, 100, 1.25f);
+    Require(window->browser_->scale_ == 1.25f && window->browser_->bounds_ == SkRect::MakeWH(96,80),
+            "a fixed physical extent still changes the browser viewport");
+    window->browser_->scene_ = false;
+    draw(144, 120, 1.5f);
+    Require(window->browser_->scale_ == 1.5f && window->browser_->bounds_ == SkRect::MakeWH(96,80) &&
+                window->browser_->clip_ == window->browser_->bounds_,
+            "native browser receives new density even at the same logical viewport");
 }
 
 /**
@@ -1743,6 +1758,252 @@ void CheckElementStates(SkSurface& surface) {
         "restore normal styling and clear old translucent pixels from the tiles");
 }
 
+void CheckChoiceInput() {
+    std::string error;
+    const auto root = BuildLayoutXml(R"xml(
+      <Column>
+        <Button id="outside" text="Outside" height="30"/>
+        <SegmentedControl id="mode" items="Compact|Large|Detail"/>
+        <TabView id="tabs" height="64">
+          <TabPage title="One"/><TabPage title="Two"/><TabPage title="Three"/>
+        </TabView>
+        <RadioButton id="a" text="A" group="sizes" checked="true"/>
+        <RadioButton id="b" text="B" group="other" checked="true"/>
+        <RadioButton id="c" text="C" group="sizes" enabled="false"/>
+        <RadioButton id="d" text="D" group="sizes"/>
+      </Column>)xml", {}, error);
+    auto window = std::make_shared<TestWindow>();
+    window->SendKeyboardFocus(true);
+    window->SetTestReducedMotion(true);
+    auto host = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(root && host && surface, "build keyboard navigation fixture");
+    auto mode = host->Find<SegmentedControl>("mode");
+    auto tabs = host->Find<TabView>("tabs");
+    auto outside = host->Find<Button>("outside");
+    Require(mode && tabs && outside, "find selection controls");
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), {320, 240, 1, 0}); };
+    const auto key = [&](TextCommand key) { return host->OnTextInput(MakeTextCommand(key)); };
+    draw();
+    const auto first = mode->GetChildren()[0], second = mode->GetChildren()[1];
+    const auto last = mode->GetChildren()[2];
+    Require(outside->RequestFocus() && mode->SetSelectedIndex(1) && host->GetFocusedElement() == outside &&
+                key(TextCommand::TAB) && host->GetFocusedElement() == second &&
+                mode->SetSelectedIndex(2) && host->GetFocusedElement() == last,
+            "programmatic selection only moves focus inside its own group");
+    second->SetEnabled(false);
+    Require(key(TextCommand::LEFT) && host->GetFocusedElement() == first &&
+                key(TextCommand::END) && host->GetFocusedElement() == last,
+            "arrows and End skip disabled segments");
+    second->SetEnabled(true);
+    first->SetVisible(false);
+    Require(key(TextCommand::HOME) && host->GetFocusedElement() == second,
+            "Home skips hidden segments");
+    first->SetVisible(true);
+    second->SetEnabled(false);
+    Require(outside->RequestFocus() && key(TextCommand::TAB) && host->GetFocusedElement() == first &&
+                mode->GetSelectedIndex() == 1 && key(TextCommand::RIGHT) && host->GetFocusedElement() == last,
+            "a disabled selection leaves one reachable keyboard entry without changing the value on Tab");
+    second->SetEnabled(true);
+    Require(mode->SetSelectedIndex(1), "restore a selectable middle choice");
+    Require(mode->SetAttribute("direction", "rtl"), "mirror selection strip");
+    draw();
+    Require(key(TextCommand::RIGHT) && mode->GetSelectedIndex() == 0 &&
+                key(TextCommand::RIGHT) && mode->GetSelectedIndex() == 2,
+            "horizontal navigation follows mirrored visual order and wraps");
+    mode->SetOnSelectionChanged([&](std::size_t) { outside->RequestFocus(); });
+    Require(key(TextCommand::RIGHT) && host->GetFocusedElement() == outside,
+            "selection callbacks can redirect focus");
+    mode->SetOnSelectionChanged({});
+    draw();
+    const auto slot = first->GetBounds();
+    const float x = mode->GetBounds().left() + slot.centerX();
+    const float y = mode->GetBounds().top() + slot.centerY();
+    window->SendPointer({PointerEvent::Type::DOWN, x, y});
+    window->SendPointer({PointerEvent::Type::UP, x, y});
+    Require(mode->GetSelectedIndex() == 0 && host->GetFocusedElement() == first,
+            "pointer activation establishes focus on a previously inactive segment");
+    window->SendPointerLeave();
+    draw();
+    const auto revision = first->GetPaintRevision();
+    Require(key(TextCommand::ACTIVATE) && first->GetPaintRevision() != revision &&
+                first->GetBounds() == slot, "keyboard restores focus artwork without resizing");
+    const auto bar = std::dynamic_pointer_cast<ElementGroup>(tabs->GetChildren()[0]);
+    Require(bar && key(TextCommand::TAB) && host->GetFocusedElement() == bar->GetChildren()[0] &&
+                key(TextCommand::LEFT) && tabs->GetSelectedIndex() == 2 &&
+                host->GetFocusedElement() == bar->GetChildren()[2],
+            "one tab stop per strip, arrow keys switch pages");
+    Require(tabs->MoveChild(2, 1) && host->GetFocusedElement() == bar->GetChildren()[1] &&
+                key(TextCommand::HOME) && tabs->GetSelectedIndex() == 0,
+            "focus follows a reordered tab");
+    const auto a = host->Find<RadioButton>("a"), b = host->Find<RadioButton>("b");
+    const auto d = host->Find<RadioButton>("d");
+    Require(a && b && d && key(TextCommand::TAB) && host->GetFocusedElement() == a &&
+                key(TextCommand::DOWN) && host->GetFocusedElement() == d &&
+                d->IsChecked() && !a->IsChecked() && b->IsChecked() &&
+                key(TextCommand::DOWN) && a->IsChecked() && !d->IsChecked(),
+            "arrow keys skip disabled radios and leave other groups untouched");
+}
+
+/** Exercise actual host routing and lifetime, including declarative and programmatic creation. */
+void CheckFeedbackAndNavigation() {
+    using namespace std::chrono_literals;
+    std::string error;
+    auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(R"xml(
+        <Flex>
+          <Button id="anchor" text="Export" tooltip="Export selected images" width="110" height="32"/>
+          <SegmentedControl id="mode" selected-index="1" items="One|Two|Three"/>
+          <Breadcrumb id="path" max-visible="4" items="Home|Work|Design|2026|Export"/>
+        </Flex>)xml", {}, error));
+    Require(root != nullptr, "build navigation and tooltip samples");
+    auto anchor = root->FindViewById("anchor");
+    auto mode = std::dynamic_pointer_cast<SegmentedControl>(root->FindViewById("mode"));
+    auto path = std::dynamic_pointer_cast<Breadcrumb>(root->FindViewById("path"));
+    auto hint = BuildLayout(Builder::Button("Export").Tooltip("Export selected images"), {}, error);
+    auto choice = std::dynamic_pointer_cast<SegmentedControl>(
+        BuildLayout(Builder::SegmentedControl("One|Two|Three").SelectedIndex(1), {}, error));
+    Require(anchor && hint && anchor->GetTooltip() == hint->GetTooltip() && mode && choice &&
+                mode->GetSelectedIndex() == 1 && choice->GetSelectedIndex() == 1 &&
+                path && path->GetChildren().size() == 7, "match XML selection, collapsed paths and hints");
+    auto window = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, true);
+    window->SetTestReducedMotion(true);
+    window->SendKeyboardFocus(true);
+    auto host = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(host && surface, "create a notification viewport");
+    const auto draw = [&] {
+        surface->getCanvas()->clear(SK_ColorWHITE);
+        host->Draw(*surface->getCanvas(), {320, 240, 1, 0});
+    };
+    draw();
+    const auto initial = anchor->GetBounds();
+    host->SetTooltipDelay(0ms);
+    window->SendPointer({PointerEvent::Type::MOVE, 20, 10});
+    draw();
+    SkPixmap pixels;
+    Require(host->IsTooltipVisible() && initial == anchor->GetBounds() && !host->GetFocusedElement() &&
+                surface->peekPixels(&pixels) && pixels.getColor(18, 47) != SK_ColorWHITE,
+            "tooltip paints without altering focus or layout");
+    window->SendPointerLeave();
+    draw();
+    Require(!host->IsTooltipVisible() && anchor->RequestFocus(), "clear tooltip on pointer exit");
+    draw();
+    Require(host->IsTooltipVisible() && host->OnTextInput(MakeTextCommand(TextCommand::ESCAPE)) &&
+                !host->IsTooltipVisible() && host->GetFocusedElement() == anchor,
+            "keyboard hint dismisses without disturbing focus");
+    anchor->SetTooltip("");
+    Require(anchor->GetTooltip().empty(), "clear a tooltip");
+    int signals = 0;
+    mode->SetOnSelectionChanged([&](std::size_t index) { if (index == 2) ++signals; });
+    const auto middle = mode->GetChildren()[1];
+    Require(middle->RequestFocus() && host->OnTextInput(MakeTextCommand(TextCommand::RIGHT)) &&
+                mode->GetSelectedIndex() == 2 && signals == 1 &&
+                host->GetFocusedElement() == mode->GetChildren()[2], "segment focus follows arrow navigation");
+    Require(mode->SetSelectedIndex(2) && mode->SetAttribute("items", "One|Two|Three") && signals == 1 &&
+                mode->GetChildren()[1] == middle && !mode->SetAttribute("items", "One||Three") &&
+                !mode->SetAttribute("selected-index", "3") && mode->GetSelectedIndex() == 2,
+            "ignore repeated and invalid segment configuration without changing the control");
+    const auto selected = window->GetAccessibilityNode(*mode->GetChildren()[2]);
+    Require(selected && selected->role_ == AccessibilityRole::RADIO_BUTTON &&
+                std::get<bool>(selected->value_), "expose selected segment to native accessibility");
+    std::size_t visited = 0;
+    path->SetOnNavigate([&](std::size_t index) { visited = index; });
+    Require(!path->SetMaxVisible(2) && !path->SetAttribute("items", "Home|") &&
+                path->GetChildren()[4]->RequestFocus() && host->OnTextInput(MakeTextCommand(TextCommand::ACTIVATE)) &&
+                visited == 3 && path->GetItems().size() == 5, "collapsed path preserves original indices");
+    const auto overflow = path->GetChildren()[2];
+    Require(overflow->RequestFocus() && host->OnTextInput(MakeTextCommand(TextCommand::ACTIVATE)),
+            "open the collapsed path from the keyboard");
+    draw();
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::ENTER)) && visited == 1 &&
+                host->GetFocusedElement() == overflow, "activate the first hidden path and retain focus");
+    auto card = std::dynamic_pointer_cast<Toast>(BuildLayout(
+        Builder::Toast("Saved", "12 images").Attr("kind", "success").Attr("progress", "0.5"), {}, error));
+    Require(card && !card->GetChildren().empty() && card->GetOptions().progress_ == .5f &&
+                !card->SetAttribute("progress", "nan") && !card->SetProgress(1.1f) &&
+                !card->SetAttribute("duration-ms", "-1") && !card->SetAttribute("kind", "invalid") &&
+                card->GetOptions().progress_ == .5f, "keep last valid toast state");
+    const auto originalFocus = host->GetFocusedElement();
+    int closed = 0;
+    auto shown = Toast::Show(*anchor, {.title_ = "A", .action_ = "OK"}, [&](Toast::Result result) {
+        if (result == Toast::Result::CLOSED) ++closed;
+    });
+    draw();
+    Require(shown && shown->GetParent() && shown->GetBounds().width() > 0 &&
+                shown->GetBounds().width() <= 320 && host->GetFocusedElement() == originalFocus,
+            "stack is visible on small screens and does not take focus");
+    window->SendPointer({PointerEvent::Type::MOVE, 6, 6});
+    Require(anchor->GetStates().Has(ElementState::HOVER) && !shown->GetStates().Has(ElementState::HOVER),
+            "empty space around a banner passes through to the underlying control");
+    window->SendPointerLeave();
+    shown->Dismiss();
+    shown->Dismiss();
+    Require(closed == 1 && !shown->GetParent() && root->GetChildren().size() == 3,
+            "dismiss only once, retiring an empty stack");
+    auto keyboard = Toast::Show(*anchor, {.title_ = "Saved", .action_ = "Open"});
+    draw();
+    const auto actions = std::dynamic_pointer_cast<ElementGroup>(keyboard->GetChildren().front());
+    const auto buttons = std::dynamic_pointer_cast<ElementGroup>(actions->GetChildren().back());
+    Require(buttons->GetChildren().back()->RequestFocus() &&
+                host->OnTextInput(MakeTextCommand(TextCommand::ESCAPE)) &&
+                !keyboard->GetParent() && host->GetFocusedElement() == originalFocus,
+            "escape inside a card returns focus to the original element");
+    int primary = 0;
+    auto confirmation = Toast::Show(*anchor, {.title_ = "Invite", .action_ = "Join"}, [&](Toast::Result result) {
+        if (result == Toast::Result::PRIMARY) ++primary;
+    });
+    draw();
+    const auto confirmBody = std::dynamic_pointer_cast<ElementGroup>(confirmation->GetChildren().front());
+    const auto confirmRow = std::dynamic_pointer_cast<ElementGroup>(confirmBody->GetChildren().back());
+    const auto veto = confirmation->AddEventListener("action", [](ViewEvent& event) { event.PreventDefault(); });
+    Require(confirmRow->GetChildren().back()->RequestFocus() &&
+                host->OnTextInput(MakeTextCommand(TextCommand::ACTIVATE)) &&
+                confirmation->GetParent() && primary == 0, "cancel a toast action without closing");
+    confirmation->RemoveEventListener(veto);
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::ACTIVATE)) && !confirmation->GetParent() &&
+                primary == 1, "perform an accepted toast action exactly once");
+    int replaced = 0;
+    std::vector<std::shared_ptr<Toast>> cards;
+    for (int i = 0; i < 4; ++i) {
+        cards.push_back(Toast::Show(*anchor, {.title_ = "Saved"}, [&](Toast::Result result) {
+            if (result == Toast::Result::REPLACED) ++replaced;
+        }));
+    }
+    Require(replaced == 1 && cards.back() && !cards.front()->GetParent() &&
+            root->GetChildren().size() == 4, "bound the stack and evict the oldest card");
+    for (const auto& item : cards) item->Dismiss();
+    auto delivery = Notification::Delivery::UNAVAILABLE;
+    Notification::Show(*anchor, {.title_ = "Backup", .progress_ = .5f},
+        [&](auto value) { delivery = value; });
+    Require(delivery == Notification::Delivery::IN_APP && root->GetChildren().size() == 4,
+            "interactive notifications are local on every backend");
+    auto stack = std::dynamic_pointer_cast<ElementGroup>(root->GetChildren().back());
+    std::dynamic_pointer_cast<Toast>(stack->GetChildren().front())->Dismiss();
+    int timeouts = 0;
+    auto timed = Toast::Show(*anchor, {.title_ = "Saved", .duration_ = 1ms}, [&](Toast::Result result) {
+        if (result == Toast::Result::TIMEOUT) ++timeouts;
+    });
+    draw();
+    std::this_thread::sleep_for(4ms);
+    draw();
+    Require(timeouts == 1 && !timed->GetParent() && root->GetChildren().size() == 3,
+            "expire at the requested deadline during a host draw");
+    auto paused = Toast::Show(*anchor, {.title_ = "Hold", .duration_ = 10ms});
+    draw();
+    window->SendPointer({PointerEvent::Type::MOVE, 66, 45});
+    std::this_thread::sleep_for(16ms);
+    draw();
+    Require(paused && paused->GetParent() && paused->GetStates().Has(ElementState::HOVER),
+            "pointer over a toast pauses its timer");
+    window->SendPointerLeave();
+    draw();
+    std::this_thread::sleep_for(16ms);
+    draw();
+    Require(!paused->GetParent(), "leaving the notification resumes the remaining lifetime");
+    Notification::Show(*hint, {.title_ = "No owner"}, [&](auto value) { delivery = value; });
+    Require(delivery == Notification::Delivery::UNAVAILABLE, "do not post from a detached element");
+}
+
 /**
  * @brief Validate XML, themes and mutation during event propagation.
  */
@@ -2201,6 +2462,44 @@ void CheckSemanticNotifications() {
  */
 void CheckBorderlessButtons() {
     std::string error;
+    // Centering an icon and a caption can put their bounds just below a whole pixel.
+    // Packing a label down to its measured width must not replace its last glyphs with dots.
+    struct CaptionProbe : Label {
+        using Label::Label;
+        using Label::DrawText;
+        using Label::MeasureContent;
+    };
+    const auto captionSurface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(160, 32));
+    Require(static_cast<bool>(captionSurface), "allocate the caption raster test");
+    for (const auto* text : {"Save", "Search", "保存更改"}) {
+        CaptionProbe caption(text);
+        caption.SetFontSize(12);
+        caption.SetTextColor(SK_ColorBLACK);
+        const auto natural = caption.MeasureContent();
+        const auto render = [&](float width) {
+            auto* canvas = captionSurface->getCanvas();
+            canvas->clear(SK_ColorWHITE);
+            caption.DrawText(*canvas, SkRect::MakeWH(width, 32), false);
+            SkPixmap pixels;
+            Require(captionSurface->peekPixels(&pixels), "read back a single test caption");
+            return std::string(static_cast<const char*>(pixels.addr()), pixels.computeByteSize());
+        };
+        const auto reference = render(160);
+        Require(render(natural.width() - .0001f) == reference && render(natural.width() * .55f) != reference,
+                "keep fractional fits and ellipsize genuine overflow");
+    }
+    const auto automatic = std::dynamic_pointer_cast<Button>(BuildLayout(
+        Builder::Button("Save").Icon("check").FontSize(13).AutoIconSize(), {}, error));
+    const auto declarative = std::dynamic_pointer_cast<Button>(BuildLayoutXml(
+        R"(<Button icon="check" text="Save" font-size="13" icon-size="auto"/>)", {}, error));
+    Require(automatic && declarative && automatic->GetIconSize() == 12 &&
+            automatic->GetIconSize() == declarative->GetIconSize(),
+            "size glyphs against the caption identically in C++ and XML");
+    Require(automatic->SetAttribute("font-size", "17") && automatic->GetIconSize() == 16 &&
+            automatic->SetIconSize(15) && !automatic->SetIconSize(-1) &&
+            !automatic->SetIconSize(std::numeric_limits<float>::infinity()) &&
+            automatic->GetIconSize() == 15 && automatic->SetAttribute("icon-size", "auto") &&
+            automatic->GetIconSize() == 16, "preserve a valid explicit size until automatic sizing resumes");
     const auto button = std::dynamic_pointer_cast<Button>(BuildLayout(
         Builder::Button("Share").Borderless().Icon("share").IconSize(16).IconGap(6).FontSize(13)
             .PaddingHorizontal(10).PaddingVertical(5).Attr("icon-color", "#FF0000"), {}, error));
@@ -3038,6 +3337,8 @@ void CheckComboBox() {
     Require(
         key(TextCommand::DOWN) && combo->GetSelectedIndex() == 1,
         "moving the highlight preserves the committed choice");
+    Require(combo->SetItems({"First", "Second", "Third", "Fourth"}) && combo->IsOpen() &&
+            combo->GetSelectedIndex() == 1, "rebinding an identical list keeps the popup open");
     Require(
         key(TextCommand::ESCAPE) && !combo->IsOpen() && combo->GetSelectedIndex() == 1,
         "Escape dismisses the keyboard preview");
@@ -3845,6 +4146,29 @@ void CheckAnchoredPopup() {
             host->OnTextInput(MakeTextCommand(TextCommand::ENTER)) && anchorClicks == 1,
         "restore keyboard focus to the anchor after dismissing a focused popup view");
 
+    int chosen = 0;
+    const auto openMenu = [&] {
+        return MenuWindow::Open(*anchor, {
+            {.text_ = "Unavailable", .enabled_ = false},
+            {.text_ = "First", .on_select_ = [&] { chosen = 1; }}, {},
+            {.text_ = "Last", .on_select_ = [&] { chosen = 2; }},
+            {.text_ = "Locked", .enabled_ = false}});
+    };
+    const auto key = [&](TextCommand command) { return host->OnTextInput(MakeTextCommand(command)); };
+    Require(openMenu(), "open a menu with inherited appearance");
+    draw();
+    Require(key(TextCommand::DOWN) && key(TextCommand::DOWN) && key(TextCommand::ENTER) &&
+            chosen == 2 && anchorClicks == 1 && !Popup::IsOpen(*anchor),
+            "skip disabled rows and separators without triggering the owner button");
+    Require(openMenu() && key(TextCommand::END) && key(TextCommand::DOWN) &&
+            key(TextCommand::ACTIVATE) && chosen == 1 && host->GetFocusedElement() == anchor,
+            "wrap from the last available menu command and preserve focus");
+    Require(openMenu() && key(TextCommand::HOME) && key(TextCommand::UP) &&
+            key(TextCommand::ESCAPE) && !Popup::IsOpen(*anchor) && chosen == 1,
+            "Escape dismisses a keyboard menu without committing");
+    Require(!MenuWindow::Open(*anchor, {{.text_ = "Bad gap"}}, {}, {.gap_ = -1}),
+            "reject invalid menu geometry at the public boundary");
+
     Require(Popup::Open(*anchor, entry, SkSize::Make(160, 65)), "reuse the detached popup root");
     viewport->ScrollTo(55);
     draw();
@@ -4255,11 +4579,11 @@ void CheckSpinBox() {
     const auto integerBounds = integer->GetBounds();
     Require(
         surface->peekPixels(&pixels) &&
-            pixels.getColor(80, static_cast<int>(decimalBounds.centerY())) == 0xff2e2f34 &&
-            pixels.getColor(80, static_cast<int>(integerBounds.centerY())) == 0xff2e2f34 &&
+            pixels.getColor(80, static_cast<int>(decimalBounds.centerY())) == 0xff292929 &&
+            pixels.getColor(80, static_cast<int>(integerBounds.centerY())) == 0xff292929 &&
             pixels.getColor(
                 static_cast<int>(integerBounds.right()) - 1,
-                static_cast<int>(integerBounds.top())) != 0xff37373c,
+                static_cast<int>(integerBounds.top())) != 0xff303030,
         "paint the themed integer and decimal editors and clip the rail inside the outer shape");
     auto editor = std::dynamic_pointer_cast<TextField>(spin->GetChildren().front());
     Require(
@@ -4612,6 +4936,17 @@ void CheckLabelLinks() {
             plain->SetAttribute("text-overflow", "ellipsis") && paintPlain() == ellipsized &&
             plain->GetText() == "Default shaped text overflow",
         "default one-line overflow paints the ellipsis and preserves the complete caption");
+    plain->SetText("A long filename.jpg");
+    const auto clippedName = paintPlain();
+    plain->SetTextOverflow(Label::TextOverflow::FILENAME);
+    const auto jpeg = paintPlain();
+    plain->SetText("A long filename.pdf");
+    Require(jpeg != clippedName && jpeg != paintPlain() && plain->GetText() == "A long filename.pdf" &&
+                plain->SetAttribute("text-overflow", "ellipsis") && paintPlain() == clippedName &&
+                plain->SetAttribute("text-overflow", "filename") && paintPlain() != clippedName,
+            "preserve distinguishing filename suffixes with the C++ and XML overflow policy");
+    plain->SetText("Default shaped text overflow");
+    plain->SetTextEllipsis(true);
     const auto node = host->QueryAccessibilityNode(*web, AccessibilityQuery::METADATA);
     Require(
         node && node->role_ == AccessibilityRole::LINK && node->name_ == web->GetText(),
@@ -4723,6 +5058,142 @@ void CheckAccessibilityUpdates() {
         window->GetAccessibilityUpdateCount() == 4 && after && after->list_ &&
             after->list_->count_ == 1 && after->list_->generation_ != before->list_->generation_,
         "announce the replacement after the accessible row identities change");
+}
+
+/** Exercise the same window and retained root through density-only and mixed monitor changes. */
+void CheckRuntimeDisplayScale() {
+    using Detail::Win32ClientMetrics;
+    constexpr WindowMetrics initial{320, 240, 1, 60};
+    const auto              proposal = Win32ClientMetrics(initial, 400, 300, 96, 120);
+    const auto              settled  = Win32ClientMetrics(initial, 400, 300, 120);
+    const auto              denser   = Win32ClientMetrics(settled, 400, 300, 144);
+    Require(
+        proposal.MatchesFrame(settled) && proposal.scale_ == 1.25f && denser.scale_ == 1.5f &&
+            !denser.MatchesFrame(settled) &&
+            Win32ClientMetrics(denser, 400, 300, 0).MatchesFrame(denser),
+        "prefer WM_DPICHANGED over an old HWND query and survive an unavailable DPI");
+
+    class ScaleWindow final : public TestWindow {
+    public:
+
+        std::optional<WindowMetrics> proposed_;
+
+        WindowMetrics GetFrameMetrics() const noexcept override {
+            return proposed_ ? *proposed_ : TestWindow::GetFrameMetrics();
+        }
+    };
+
+    const auto    window   = std::make_shared<ScaleWindow>();
+    const auto    root     = std::make_shared<CanvasView>();
+    const auto    host     = ElementHost::Attach(window, root);
+    WindowMetrics expected = initial;
+    int           draws = 0, submitted = 0;
+    root->SetDrawHandler([&](SkCanvas&, const SkRect& bounds) {
+        ++draws;
+        Require(
+            expected.MatchesFrame(window->GetMetrics()) &&
+                std::abs(bounds.width() - expected.GetLogicalWidth()) < .01f &&
+                std::abs(bounds.height() - expected.GetLogicalHeight()) < .01f,
+            "custom draw and retained layout see the same frame during a DPI transition");
+    });
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        ++submitted;
+        Require(frame.metrics_.MatchesFrame(expected), "no previous-density frame submitted");
+    });
+    window->SetTestGeometry(initial);
+    window->PaintForTest();
+    const int baseline = window->GetAccessibilityUpdateCount();
+    expected           = proposal;
+    window->proposed_  = proposal;
+    window->SetTestGeometry(initial);
+    window->PaintForTest(false);
+    Require(
+        host && draws == 2 && submitted == 1 && window->GetAccessibilityUpdateCount() == baseline &&
+            initial.MatchesFrame(window->GetMetrics()),
+        "a rejected speculative DPI frame cannot publish native bounds");
+    window->proposed_.reset();
+    for (auto next : {
+             settled,
+             denser,
+             WindowMetrics{480, 360, 1.5f, 120},
+             WindowMetrics{640, 480, 2, 144},
+             WindowMetrics{402, 302, 1.25f, 60, 321, 241},
+             initial
+    }) {
+        const auto before  = draws;
+        const bool changed = !expected.MatchesFrame(next);
+        expected           = next;
+        window->SetTestGeometry(next);
+        window->PaintForTest();
+        // The canvas prepared for the rejected frame is reusable at exactly the same
+        // density and dimensions. Every other transition needs new pixels.
+        Require(
+            draws == before + int(changed), "redraw the cached canvas only at changed geometry");
+    }
+    Require(
+        submitted == 7 && window->GetAccessibilityUpdateCount() == baseline + 5,
+        "refresh native screen bounds on accepted changes, including identical logical sizes");
+    const int beforeRace = draws;
+    // A change can race surface allocation even when width and height do not change.
+    window->SetTestGeometry({328, 248, 1, 60});
+    window->OnNextSurfaceAllocation([&] {
+        expected = Win32ClientMetrics(initial, 328, 248, 168);
+        window->SetTestGeometry(expected, false);
+    });
+    window->PaintForTest();
+    Require(
+        draws == beforeRace && submitted == 7,
+        "skip old density before painting a same-size backing");
+    window->PaintForTest();
+    Require(draws == beforeRace + 1 && submitted == 8, "retry the latest runtime density");
+
+    // Minimize, change scale while hidden, then restore directly at the new density.
+    window->SetTestGeometry({0, 0, 2, 60});
+    window->PaintForTest();
+    Require(submitted == 8, "an empty drawable has no frame");
+    expected = {640, 480, 2, 60};
+    window->SetTestGeometry(expected);
+    window->PaintForTest();
+    Require(submitted == 9, "restore at the current scale without replaying the old frame");
+
+    class InputWindow final : public TestWindow {
+    public:
+
+        InputWindow() {
+            SetNativeKeyboardFocus(true);
+        }
+
+        TextInputState last_;
+        float          density_ = 0;
+
+        void UpdateNativeTextInput(const TextInputState& state) override {
+            last_    = state;
+            density_ = GetMetrics().scale_;
+        }
+    };
+
+    const auto inputWindow = std::make_shared<InputWindow>();
+    const auto field       = std::make_shared<TextField>();
+    const auto inputHost   = ElementHost::Attach(inputWindow, field);
+    inputWindow->SetTestGeometry(initial);
+    inputWindow->PaintForTest();
+    Require(
+        inputHost && field->SetText("A界BC") && field->RequestFocus(), "focus scaled text input");
+    field->SetSelection(1, 2);
+    inputWindow->PaintForTest();
+    const auto session = inputWindow->last_.focus_session_;
+    for (auto next : {proposal, denser, initial}) {
+        inputWindow->SetTestGeometry(next);
+        inputWindow->PaintForTest();
+        const auto& ime = inputWindow->last_;
+        Require(
+            ime.enabled_ && ime.focus_session_ == session && ime.text_ == u"A界BC" &&
+                ime.anchor_ == 1 && ime.caret_ == 2 && ime.height_ > 0 &&
+                inputWindow->density_ == next.scale_ && ime.x_ >= 0 &&
+                ime.x_ * next.scale_ < next.pixel_width_ &&
+                ime.y_ * next.scale_ < next.pixel_height_,
+            "keep live editor selection and candidate geometry across display changes");
+    }
 }
 
 /**
@@ -10074,12 +10545,12 @@ void CheckFilePicker() {
     std::vector<FilePickerWindow::Result> results;
     const auto places = std::make_shared<FilePickerPlaces>();
     const auto start = [&](FilePickerMode mode, fs::path name = {}, std::string locale = "en",
-                           std::vector<std::string> extensions = {}) {
+                           std::vector<std::string> extensions = {}, std::optional<bool> dark = {}) {
         host.reset();
         root = FilePickerWindow::CreateContent(
             {.mode_ = mode, .directory_ = base, .filename_ = std::move(name),
              .filters_ = {{"Text files", {"txt"}}, {"All files", {}}}, .places_ = places,
-             .locale_ = std::move(locale), .extensions_ = std::move(extensions)},
+             .locale_ = std::move(locale), .extensions_ = std::move(extensions), .dark_ = dark},
             [&](auto result) { results.push_back(std::move(result)); });
         Require(static_cast<bool>(root), "construct the reusable file picker");
         host = ElementHost::Attach(window, root);
@@ -10103,6 +10574,11 @@ void CheckFilePicker() {
     start(FilePickerMode::OPEN_FILE, file.filename());
     Require(activate("bookmark") && places->bookmarks_ == std::vector{base},
             "retain bookmarks in shared picker state");
+    Require(focus("filename") &&
+                host->OnTextInput({.type_ = TextInputEvent::Type::MARK, .text_ = u"候选"}) &&
+                field("filename")->HasMarkedText() && key(TextCommand::ENTER) && results.empty() &&
+                key(TextCommand::ESCAPE) && !field("filename")->HasMarkedText() && results.empty(),
+            "composition keys never confirm a file or close its picker");
     Require(focus("filename") && key(TextCommand::ENTER) && results.size() == 1 &&
                 results.front() == std::vector{file} && places->recent_ == std::vector{base},
             "return the exact native Unicode path and update recent folders");
@@ -10127,8 +10603,13 @@ void CheckFilePicker() {
     const auto list = window->GetAccessibilityNode(*root->FindViewById("entries"));
     Require(list && !list->bounds_.isEmpty(), "locate the visible file list");
     const auto click = [&](std::size_t row, bool extend, bool toggle) {
+        const auto& children = std::static_pointer_cast<ListView>(root->FindViewById("entries"))->GetChildren();
+        const auto first = std::ranges::find_if(children, [](const auto& item) {
+            return !std::dynamic_pointer_cast<ScrollBar>(item);
+        });
+        Require(first != children.end(), "realize the first compact picker row");
         const auto x = list->bounds_.left() + 74;
-        const auto y = list->bounds_.top() + static_cast<float>(row) * 36 + 18;
+        const auto y = list->bounds_.top() + (static_cast<float>(row) + .5f) * (*first)->GetBounds().height();
         window->SendPointer({.type_ = PointerEvent::Type::DOWN, .x_ = x, .y_ = y,
                              .extend_selection_ = extend, .toggle_selection_ = toggle});
         window->SendPointer({PointerEvent::Type::UP, x, y});
@@ -10136,8 +10617,9 @@ void CheckFilePicker() {
     click(1, false, false);
     click(2, true, false);
     click(1, false, true);
-    Require(activate("confirm") && results.size() == 1 && results.front() == std::vector{file},
-            "use Shift to select a range and the desktop modifier to toggle one file");
+    Require(activate("sort-size") && activate("confirm") && results.size() == 1 &&
+                results.front() == std::vector{file},
+            "keep the Shift and toggle selection across a reorder");
 
     start(FilePickerMode::OPEN_DIRECTORY);
     Require(activate("new-folder") && field("folder-name")->SetText("Imported") &&
@@ -10212,6 +10694,127 @@ void CheckFilePicker() {
     host->Draw(*surface->getCanvas(), {790, 416, 1});
     Require(scrollingWidth > 0 && rowWidth() == scrollingWidth,
             "keep details columns aligned when filtering changes scrollbar visibility");
+    const auto pane = root->FindViewById("preview-pane");
+    Require(pane->IsVisible() && key(TextCommand::DOWN) &&
+                field("filename")->GetText() == "visible.txt" && label("preview-name") == "visible.txt",
+            "move from search to the first result and show its details");
+    Require(activate("toggle-preview") && !pane->IsVisible(),
+            "collapse the inspector without changing selection");
+    host->Draw(*surface->getCanvas(), {790, 416, 1});
+    Require(rowWidth() > scrollingWidth && field("filename")->GetText() == "visible.txt",
+            "give the entire inspector width back to the list");
+    Require(activate("toggle-preview") && label("preview-name") == "visible.txt" &&
+                activate("clear-query") && field("query")->GetText().empty(),
+            "restore the inspector and clear the search by button");
+    Require(focus("query") &&
+                host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"no-such-entry"}) &&
+                !pane->IsVisible() && root->FindViewById("empty-state")->IsVisible() &&
+                key(TextCommand::ESCAPE) && field("query")->GetText().empty() &&
+                pane->IsVisible() && results.empty(),
+            "use one empty state and let Escape cancel a search before dismissing the picker");
+    start(FilePickerMode::OPEN_FILE, file.filename());
+    host->Draw(*surface->getCanvas(), {790, 416, 1});
+    const auto preselected = std::dynamic_pointer_cast<ListView>(root->FindViewById("entries"));
+    Require(preselected->GetScrollOffset() > 0 && label("preview-name") == "方案.TXT",
+            "bring an initial selection near the end of a long directory into view");
+    Require(activate("sort-name") && field("filename")->GetText() == "方案.TXT" &&
+                preselected->GetScrollOffset() < 100,
+            "follow the same selected entry after reversing sort order");
+    Require(focus("entries") && key(TextCommand::END) && focus("query") &&
+                host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"visible"}),
+            "filter a scrolled directory without binding stale indices");
+    host->Draw(*surface->getCanvas(), {790, 416, 1});
+    Require(preselected->GetRealizedCount() == 1 && preselected->GetScrollOffset() == 0,
+            "start a narrower search at its first result");
+
+    places->bookmarks_ = {base, folder};
+    start(FilePickerMode::OPEN_FILE, file.filename(), "en", {}, true);
+    const auto bookmarks = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById("bookmarks"));
+    Require(bookmarks && bookmarks->GetChildren().size() == 2, "display nested pinned folders");
+    const auto parent = bookmarks->GetChildren()[0];
+    const auto child = bookmarks->GetChildren()[1];
+    SkPixmap pixels;
+    const auto paint = [&] {
+        host->Draw(*surface->getCanvas(), {900, 550, 1});
+        Require(surface->peekPixels(&pixels), "inspect file picker colors");
+    };
+    const auto fill = [&](const std::shared_ptr<Element>& button, int offset = 0) {
+        const auto node = window->GetAccessibilityNode(*button);
+        Require(node && !node->bounds_.isEmpty(), "locate the rendered shortcut or action");
+        return pixels.getColor(static_cast<int>(node->bounds_.right() - 7),
+                               static_cast<int>(node->bounds_.centerY()) + offset);
+    };
+    paint();
+    const auto primary = root->FindViewById("confirm");
+    Require(SkColorGetB(fill(primary)) > 200 && SkColorGetR(fill(primary)) < 80 &&
+                fill(parent) == 0xFF252525 && fill(child) == 0xFF0A0A0A,
+            "place a blue primary action on a neutral gray sidebar and selection");
+    for (const auto& action : {primary, root->FindViewById("cancel"), root->FindViewById("new-folder")}) {
+        Require(SkColorGetR(fill(action, -9)) > SkColorGetR(fill(action, 9)),
+                "light the top of every raised action from the same direction");
+    }
+    Require(child->RequestFocus() && key(TextCommand::ACTIVATE), "open a nested pinned folder");
+    paint();
+    Require(fill(parent) == 0xFF0A0A0A && fill(child) == 0xFF252525 && activate("back"),
+            "reuse shortcut buttons and highlight just the closest containing folder");
+    paint();
+    Require(fill(parent) == 0xFF252525 && fill(child) == 0xFF0A0A0A,
+            "restore the parent highlight after going back");
+
+    start(FilePickerMode::OPEN_FILE, file.filename(), "zh-CN", {}, false);
+    paint();
+    const auto lightPins = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById("bookmarks"));
+    const auto blue = fill(root->FindViewById("confirm"));
+    Require(lightPins && lightPins->GetChildren().size() == 2 &&
+                fill(lightPins->GetChildren()[0]) == 0xFFE0E9FC &&
+                fill(lightPins->GetChildren()[1]) == 0xFFF2F4F8 &&
+                SkColorGetB(blue) > 200 && SkColorGetG(blue) < 130 && SkColorGetR(blue) < 80,
+            "pair a blue primary action with the silver rail and pale blue selection");
+
+    const auto redPixel = Common::DecodeBase64(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", 128);
+    Require(static_cast<bool>(redPixel), "decode the red preview fixture");
+    const auto& bytes = redPixel.GetValue();
+    std::ofstream(base / "probe-a.png", std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    const auto longName = "probe-z-" + std::string(110, 'w') + ".png";
+    std::ofstream(base / longName) << "broken image";
+    start(FilePickerMode::OPEN_FILE);
+    Require(std::dynamic_pointer_cast<ComboBox>(root->FindViewById("filter"))->SetSelectedIndex(1) &&
+                focus("query") &&
+                host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"probe-"}),
+            "find both the valid and malformed thumbnail fixtures");
+    paint();
+    const auto rows = window->GetAccessibilityNode(*root->FindViewById("entries"));
+    Require(rows && !rows->bounds_.isEmpty(), "locate filtered file artwork");
+    const auto tile = [&](int index) {
+        return pixels.getColor(static_cast<int>(rows->bounds_.left()) + 20,
+                               static_cast<int>(rows->bounds_.top()) + 16 + 32 * index);
+    };
+    Require(tile(0) == SK_ColorRED && tile(1) != SK_ColorRED && activate("sort-name"),
+            "paint a photo in its row and keep a vector icon on decode failure");
+    paint();
+    Require(tile(0) != SK_ColorRED && tile(1) == SK_ColorRED && focus("query") &&
+                key(TextCommand::DOWN) && field("filename")->GetText() == longName &&
+                key(TextCommand::ESCAPE) && field("query")->GetText().empty() && results.empty(),
+            "move artwork with files when sorting and clear search from a result without closing");
+    Require(focus("entries") && key(TextCommand::HOME) && key(TextCommand::RIGHT) &&
+                field("location")->GetText() != originalLocation,
+            "use the right arrow to enter the focused folder");
+    paint();
+    Require(root->FindViewById("empty-state")->IsVisible() && key(TextCommand::LEFT) &&
+                field("location")->GetText() == originalLocation,
+            "retain focus in an empty folder and return to its parent with the left arrow");
+
+    for (const auto backend : {BackendKind::APPKIT, BackendKind::WINDOWS,
+                               BackendKind::X11, BackendKind::WAYLAND}) {
+        auto frame = FilePickerOptions{}.window_;
+        frame.modal_ = true;
+        const bool mac = backend == BackendKind::APPKIT;
+        Require(frame.custom_title_bar_ && frame.ResolveTitleBar(backend) &&
+                    frame.extend_content_into_titlebar_ == mac && frame.borderless_ != mac,
+                "resolve a single integrated picker header on every desktop backend");
+    }
 }
 
 /** @brief Verify rendering, decoration and modal cancellation for both native pickers. */
@@ -10219,6 +10822,7 @@ void CheckNativeFilePicker(BackendKind backend) {
     using namespace std::chrono_literals;
     auto app = Application::Create(backend);
     Require(static_cast<bool>(app), "connect to the specified desktop backend");
+    backend = app->GetBackend();
     auto owner = app->OpenWindow(
         {.title_ = "File picker owner", .width_ = 300, .height_ = 130, .render_mode_ = RenderMode::CPU});
     Require(static_cast<bool>(owner), "open the native owner");
@@ -10259,6 +10863,7 @@ void CheckNativeFilePicker(BackendKind backend) {
     FilePickerOptions options;
     options.window_.owner_ = owner;
     options.window_.render_mode_ = RenderMode::CPU;
+    options.dark_ = false;
     options.directory_ = base;
     auto count = 0;
     const auto open = [&] {
@@ -10284,6 +10889,10 @@ void CheckNativeFilePicker(BackendKind backend) {
     }
     Require(published(), "publish the directory on the common native UI loop");
     waitForFrame(dialog, RenderMode::CPU);
+    if (backend == BackendKind::APPKIT || backend == BackendKind::WINDOWS) {
+        Require(!dialog->GetAppearance().dark_ || dialog->GetAppearance().increased_contrast_,
+                "keep light picker corners and the native window on the same palette");
+    }
     Require(hasControl(*dialog, "close") == dialog->GetAppearance().client_title_bar_required_,
             "show the file picker close control only when the client owns the title bar");
 #if defined(__APPLE__)
@@ -10301,15 +10910,42 @@ void CheckNativeFilePicker(BackendKind backend) {
     }, base);
     Require(dialog && dialog->RequestClose() && app->Pump(0ms) && count == 2,
             "cancel a second picker while a directory read is pending");
-    for (const auto renderer : {RenderMode::CPU, RenderMode::GPU}) {
-        const bool customTitle = renderer == RenderMode::GPU;
-        dialog = ColorPickerWindow::Open(
-            *app, {.borderless_ = customTitle, .owner_ = owner, .render_mode_ = renderer},
-            0xFF026B9E, [&](auto color) {
-                Require(!color && !owner->IsInputBlocked(),
-                        "notify color picker cancellation after restoring owner input");
-                ++count;
-            });
+    options.window_.render_mode_ = RenderMode::GPU;
+    options.window_.width_ = options.window_.min_width_;
+    options.window_.height_ = options.window_.min_height_;
+    options.filename_ = "visible.txt";
+    options.dark_ = true;
+    dialog = open();
+    Require(static_cast<bool>(dialog), "open the compact picker with GPU rendering requested");
+    const auto ready = Window::Clock::now() + 3s;
+    while (!published() && Window::Clock::now() < ready && app->Pump(16ms)) {}
+    Require(published() && hasControl(*dialog, "toggle-preview"),
+            "expose the preview action in a compact native picker");
+    waitForFrame(dialog, RenderMode::GPU);
+    if (backend == BackendKind::APPKIT || backend == BackendKind::WINDOWS) {
+        Require(dialog->GetAppearance().dark_ || dialog->GetAppearance().increased_contrast_,
+                "keep dark picker corners and the native window on the same palette");
+    }
+    if (backend == BackendKind::APPKIT) {
+        const auto controls = dialog->GetTitleBarButtonsBounds();
+        Require(!controls.isEmpty() && std::abs(controls.centerY() - 26.f) < 2 &&
+                    hasControl(*dialog, "caption") && !hasControl(*dialog, "close"),
+                "align AppKit controls with the picker toolbar and avoid a duplicate close button");
+    }
+    Require(dialog->RequestClose() && app->Pump(0ms) && count == 3,
+            "close the compact picker once");
+    for (const auto [renderer, customTitle, dark] : {
+        std::tuple{RenderMode::CPU, false, false}, std::tuple{RenderMode::GPU, false, true},
+        std::tuple{RenderMode::CPU, true, true}, std::tuple{RenderMode::GPU, true, false}}) {
+        WindowOptions pickerOptions{.borderless_ = customTitle, .owner_ = owner,
+                                    .render_mode_ = renderer, .frame_dark_ = dark};
+        const auto done = [&](std::optional<SkColor> color) {
+            Require(!color && !owner->IsInputBlocked(),
+                    "notify color picker cancellation after restoring owner input");
+            ++count;
+        };
+        dialog = customTitle ? ColorPickerWindow::Open(*app, pickerOptions, 0x80026B9E, done)
+                             : ColorPickerWindow::Open(*app, pickerOptions, done);
         Require(dialog && dialog->IsModal() && owner->IsInputBlocked() && !owner->RequestClose(),
                 "block the owner while the color picker is open");
         waitForFrame(dialog, renderer);
@@ -10319,6 +10955,33 @@ void CheckNativeFilePicker(BackendKind backend) {
                 "modal pickers use their action row without duplicate title controls");
         Require(hasControl(*dialog, "apply") && hasControl(*dialog, "cancel"),
                 "retain the bottom actions at the native scale");
+        const auto nodes = dialog->GetAccessibleElements();
+        const auto entry = std::ranges::find_if(nodes, [](const auto& view) {
+            return view->GetId() == "apply";
+        });
+        const auto host = (*entry)->GetElementHost();
+        const auto tree = host ? std::dynamic_pointer_cast<ElementGroup>(host->GetRoot()) : nullptr;
+        Require(tree && tree->FindViewById("picker-titlebar")->IsVisible(),
+                "paint the color picker caption inside the client on every backend");
+        const auto hex = std::static_pointer_cast<TextField>(tree->FindViewById("hex"));
+        Require(hex && hex->GetText() == (customTitle ? "#026B9E80" : "#2865E6"),
+                "open the native picker with a supplied RGBA or the default color");
+        const auto strip = tree->FindViewById("picker-titlebar")->GetBounds();
+        const auto plane = tree->FindViewById("plane")->GetBounds();
+        Require(strip.top() == 0 && strip.height() >= 30 && strip.width() == tree->GetBounds().width() &&
+                    std::abs(strip.bottom() - plane.top()) < 1 &&
+                    dialog->GetTitleBarButtonsBounds().isEmpty(),
+                "reserve exactly one full-width drag strip without a native button overlay");
+        // Inspect the client paint in isolation. Native frames must not read back a GPU texture.
+        auto proof = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(263, 440));
+        tree->Paint(*proof->getCanvas());
+        SkPixmap pixels;
+        const bool useDark = dialog->GetAppearance().increased_contrast_
+                              ? dialog->GetAppearance().dark_ : dark;
+        const auto surface = useDark ? 0xff121212u : SK_ColorWHITE;
+        Require(proof->peekPixels(&pixels) && pixels.getColor(16, 2) == surface &&
+                    pixels.getColor(244, 20) == surface && pixels.getColor(5, 90) == surface,
+                "match the picker title, edge and body surface colors");
         const auto previous = count;
         if (customTitle) {
             const auto elements = dialog->GetAccessibleElements();
@@ -10344,6 +11007,33 @@ void CheckNativeFilePicker(BackendKind backend) {
  * @brief Exercise precise RGBA entry, pointer capture, live preview and final color actions.
  */
 void CheckColorPicker() {
+    {
+        const auto fresh = ColorPickerWindow::CreateContent();
+        const auto clear = ColorPickerWindow::CreateContent(SK_ColorTRANSPARENT);
+        const auto hex = [](const auto& root) {
+            return std::static_pointer_cast<TextField>(root->FindViewById("hex"))->GetText();
+        };
+        Require(fresh && clear && hex(fresh) == "#2865E6" && hex(clear) == "#00000000",
+                "distinguish omitted and explicitly transparent picker colors");
+        std::optional<SkColor> applied;
+        std::vector<SkColor> changes;
+        const auto picker = ColorPickerWindow::CreateContent(
+            [&](auto result) { applied = result; }, [&](SkColor color) { changes.push_back(color); });
+        const auto host = ElementHost::Attach(std::make_shared<TestWindow>(), picker);
+        const auto size = ColorPickerWindow::GetContentSize();
+        picker->Layout(SkSize::Make(size.width(), size.height()));
+        const auto click = [&](const char* name) {
+            return picker->FindViewById(name)->RequestFocus() &&
+                   host->OnTextInput(MakeTextCommand(TextCommand::ENTER));
+        };
+        Require(host && changes.empty() && picker->FindViewById("hex")->RequestFocus() &&
+                    host->OnTextInput(MakeTextCommand(TextCommand::SELECT_ALL)) &&
+                    host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"#11223344"}) &&
+                    changes == std::vector<SkColor>{0x44112233} && click("reset") &&
+                    changes.back() == ColorPickerWindow::kDefaultColor && click("apply") &&
+                    applied == ColorPickerWindow::kDefaultColor,
+                "reset and apply the default without previewing the initial value");
+    }
     std::vector<SkColor>                preview;
     std::vector<std::optional<SkColor>> completed;
     const auto                          root = ColorPickerWindow::CreateContent(
@@ -10353,6 +11043,8 @@ void CheckColorPicker() {
     Require(root != nullptr, "build the native color picker");
     const auto size   = ColorPickerWindow::GetContentSize();
     Require(size.width() == 263, "use the compact color picker width");
+    Require(!root->FindViewById("picker-titlebar")->IsVisible(),
+            "embedded pickers leave the heading to their parent");
     const auto window = std::make_shared<TestWindow>();
     const auto host   = ElementHost::Attach(window, root);
     root->Layout(SkSize::Make(size.width(), size.height()));
@@ -10415,6 +11107,99 @@ void CheckColorPicker() {
     Require(
         entry->GetText() == "#A05C9F" && preview.back() == 0xFFA05C9F,
         "choose a preset through the standard button route");
+}
+
+/** Exercise the precision editors, error recovery, clipboard, and accessible slider paths. */
+void CheckColorPickerEditing() {
+    std::vector<SkColor> preview;
+    auto root = ColorPickerWindow::CreateContent(
+        0x80204060, {}, [&](SkColor color) { preview.push_back(color); });
+    const auto size = ColorPickerWindow::GetContentSize();
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(size.width(), size.height()));
+    auto window = std::make_shared<TestWindow>();
+    auto host = ElementHost::Attach(window, root);
+    Require(root && surface && host, "host a compact picker with precision fields");
+    const auto draw = [&] {
+        host->Draw(*surface->getCanvas(), {size.width(), size.height(), 1});
+    };
+    const auto field = [&](std::string_view id) {
+        return std::dynamic_pointer_cast<TextField>(root->FindViewById(id));
+    };
+    const auto replace = [&](std::string_view id, std::u16string_view text) {
+        return window->PerformAccessibilityAction(*field(id), AccessibilityAction::SET_TEXT, text);
+    };
+    const auto press = [&](std::string_view id) {
+        return window->PerformAccessibilityAction(*root->FindViewById(id), AccessibilityAction::PRESS);
+    };
+    const auto key = [&](TextCommand command) { return host->OnTextInput(MakeTextCommand(command)); };
+    draw();
+    const auto plane = root->FindViewById("plane")->GetBounds();
+    const auto apply = root->FindViewById("apply");
+    const auto copy = root->FindViewById("copy");
+    const auto reset = root->FindViewById("reset");
+    Require(field("red")->GetText() == "32" && field("green")->GetText() == "64" &&
+                field("blue")->GetText() == "96" && field("alpha")->GetText() == "128" &&
+                !reset->IsEnabled() && preview.empty(), "synchronize initial RGBA without a preview");
+    Require(press("copy") && window->GetClipboard() == u"#20406080" && preview.empty(),
+            "copy CSS alpha last, independent of the ARGB attribute representation");
+    Require(replace("red", u"256") && !copy->IsEnabled() && !apply->IsEnabled() &&
+                reset->IsEnabled() && root->FindViewById("hex-hint")->IsVisible() &&
+                !press("copy") && preview.empty(),
+            "show an invalid byte without copying or applying a stale color");
+    draw();
+    Require(plane == root->FindViewById("plane")->GetBounds(),
+            "an error never pushes the color plane or controls");
+    Require(replace("green", u"12") && !apply->IsEnabled() && preview.empty() &&
+                replace("red", u"255") && preview == std::vector<SkColor>{0x80FF0C60} &&
+                field("hex")->GetText() == "#FF0C6080" && apply->IsEnabled(),
+            "validate all drafts and publish one color after correction");
+    Require(key(TextCommand::UP) && preview.size() == 1 && key(TextCommand::DOWN) &&
+                preview.back() == 0x80FE0C60 && field("red")->GetText() == "254",
+            "nudge a channel by one byte without duplicate previews at endpoints");
+    Require(key(TextCommand::TAB) && host->GetFocusedElement() == field("green") &&
+                field("green")->GetSelectionAnchor() == 0 &&
+                field("green")->GetSelectionCaret() == 2,
+            "tab selects the next channel for replacement");
+    Require(replace("alpha", u"0") && field("hex")->GetText() == "#FE0C6000" &&
+                replace("hex", u"  #112233  ") && preview.back() == 0x00112233 &&
+                field("blue")->GetText() == "51", "preserve zero opacity and trim pasted hex");
+    Require(replace("hex", u"#12G") && !apply->IsEnabled() && press("reset") &&
+                preview.back() == 0x80204060 && !reset->IsEnabled() && apply->IsEnabled() &&
+                field("hex")->GetText() == "#20406080" && field("alpha")->GetText() == "128",
+            "restore the exact opening color even during a bad draft");
+    window->SetClipboardWritable(false);
+    Require(press("copy") && root->FindViewById("hex-hint")->IsVisible() && apply->IsEnabled(),
+            "a rejected clipboard write never pretends to succeed or blocks Apply");
+
+    draw();
+    const auto bounds = window->GetAccessibilityNode(*field("red"));
+    Require(bounds.has_value(), "locate the red input");
+    const auto point = SkPoint::Make(bounds->bounds_.centerX(), bounds->bounds_.centerY());
+    window->SendPointer({PointerEvent::Type::DOWN, point.x(), point.y()});
+    window->SendPointer({PointerEvent::Type::UP, point.x(), point.y()});
+    Require(host->GetFocusedElement() == field("red") &&
+                field("red")->GetSelectionAnchor() == 0 && field("red")->GetSelectionCaret() == 2,
+            "first click selects the entire byte");
+    const auto slider = [&](std::string_view id) {
+        return std::static_pointer_cast<ElementGroup>(root->FindViewById(id))->GetChildren().front();
+    };
+    const auto hue = slider("hue");
+    const auto opacity = slider("opacity");
+    const auto angle = std::static_pointer_cast<Label>(root->FindViewById("hue-value"));
+    const auto percent = std::static_pointer_cast<Label>(root->FindViewById("opacity-value"));
+    const auto hueNode = window->GetAccessibilityNode(*hue);
+    Require(hueNode && hueNode->role_ == AccessibilityRole::SLIDER && !hueNode->name_.empty() &&
+                window->SetAccessibilityRangeValue(*hue, 1) && angle->GetText() == "360°" &&
+                replace("alpha", u"255") && angle->GetText() == "360°" &&
+                hue->RequestFocus() && key(TextCommand::LEFT) && angle->GetText() == "359°",
+            "expose a one-degree hue slider and retain the red endpoint across alpha edits");
+    Require(window->SetAccessibilityRangeValue(*opacity, 0) && opacity->RequestFocus(),
+            "adjust opacity through the same native range API");
+    for (int i = 0; i < 50; ++i) Require(key(TextCommand::RIGHT), "step opacity");
+    Require(percent->GetText() == "50%" && SkColorGetA(preview.back()) == 128,
+            "fifty single-percent steps land at half alpha without accumulated rounding");
+    Require(replace("hex", u"#000000FF") && reset->IsEnabled() && press("reset") &&
+                field("hex")->GetText() == "#20406080", "restore from an achromatic edit");
 }
 
 /**
@@ -11518,7 +12303,7 @@ void CheckDialogs(Application& app, const std::shared_ptr<Window>& owner) {
     MessageBoxOptions options;
     options.window_.title_ = "NXR message box check";
     options.window_.owner_ = owner;
-    options.window_.render_mode_ = RenderMode::CPU;
+    options.window_.render_mode_ = owner->GetRequestedRenderMode();
     options.message_ = "Keep the current changes?";
     options.buttons_ = {"Discard", "Keep"};
     options.default_button_ = 1;
@@ -11550,7 +12335,34 @@ void CheckDialogs(Application& app, const std::shared_ptr<Window>& owner) {
     Require(box->IsClosed(), "Escape closes the AppKit message box");
     Require(app.Pump(0ms) && completions == 4 && selection == 0,
             "deliver the configured cancel action result");
+    options.window_.width_ = 280;
+    options.buttons_ = {"Continue editing this document", "Keep all changes", "Save a copy"};
+    options.default_button_ = 2;
+    options.message_.assign(900, 'x');
+    box = show();
+    Require(box && app.Pump(16ms) && box->GetMetrics().GetLogicalHeight() > 112 &&
+            SendAppKitDialogCommand(app, options.window_.title_, true) && app.Pump(0ms) &&
+            selection == 2 && completions == 5, "fit wrapped actions and retain their original indices");
 #endif
+    for (auto kind : {AlertKind::INFO, AlertKind::SUCCESS, AlertKind::WARNING, AlertKind::DANGER}) {
+        AlertOptions alert{.kind_ = kind, .title_ = "NXR decision check",
+                           .message_ = "This action cannot be undone.", .primary_ = "Continue",
+                           .alternative_ = "Review changes", .dark_ = kind == AlertKind::DANGER};
+        std::optional<Alert::Result> result;
+        auto decision = Alert::Show(app, owner, alert, [&](auto choice) {
+            Require(!owner->IsInputBlocked() && !result, "complete once after restoring input");
+            result = choice;
+        });
+        Require(decision && owner->IsInputBlocked() && app.Pump(16ms), "present the alert");
+#if defined(__APPLE__)
+        Require(SendAppKitDialogCommand(app, alert.title_, true) && app.Pump(0ms) &&
+                result == (kind == AlertKind::DANGER ? Alert::Result::CANCEL : Alert::Result::PRIMARY),
+                "Enter never confirms an irreversible alert by default");
+#else
+        decision->Close();
+        Require(app.Pump(0ms) && result == Alert::Result::CANCEL, "dismiss a modal alert safely");
+#endif
+    }
 }
 
 /**
@@ -12386,9 +13198,30 @@ int main(int argc, char** argv) {
         std::cout << "Carousel checks passed\n";
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--color-picker") {
+        XOS::UI::CheckColorPicker();
+        XOS::UI::CheckColorPickerEditing();
+        XOS::UI::CheckLocalizedColorPicker();
+        std::cout << "Color picker interaction checks passed\n";
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--file-picker") {
         XOS::UI::CheckFilePicker();
         std::cout << "File picker interaction checks passed\n";
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-dialogs") {
+        using namespace XOS::UI;
+        auto app = Application::Create(BackendKind::AUTOMATIC);
+        Require(static_cast<bool>(app), "open the default desktop");
+        for (auto mode : {RenderMode::CPU, RenderMode::GPU}) {
+            auto owner = app->OpenWindow({.title_ = "Dialog owner", .width_ = 420, .height_ = 220,
+                                          .render_mode_ = mode});
+            Require(owner && app->Pump(std::chrono::milliseconds(20)), "open a dialog owner");
+            CheckDialogs(*app, owner);
+            owner->Close();
+        }
+        std::cout << "Native dialogs passed\n";
         return 0;
     }
     if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--native-file-picker") {
@@ -12444,6 +13277,12 @@ int main(int argc, char** argv) {
         return XOS::UI::RunNativeWebViewChecks(argc - 1, argv + 1);
     }
 #if defined(__APPLE__)
+    if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-command-menu") {
+        const auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(app && XOS::UI::CheckAppKitCommandMenu(), "install and remove AppKit commands");
+        std::cout << "AppKit native command menu passed\n";
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-scroll-routing") {
         const auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
         XOS::UI::Require(app && XOS::UI::CheckAppKitScrollRouting(*app), "route AppKit momentum");
@@ -12930,6 +13769,8 @@ int main(int argc, char** argv) {
     }
     XOS::UI::CheckWindowMessages();
     XOS::UI::CheckBuilder();
+    XOS::UI::CheckFeedbackAndNavigation();
+    XOS::UI::CheckChoiceInput();
     XOS::UI::CheckUnavailableWebView();
     XOS::UI::CheckSceneWebResize();
     XOS::UI::CheckWaylandKeyRepeatSchedule();
@@ -12966,6 +13807,7 @@ int main(int argc, char** argv) {
     XOS::UI::Require(XOS::UI::CheckTreeView(), "virtualize and edit a million tree nodes");
     XOS::UI::CheckLabelLinks();
     XOS::UI::CheckAccessibilityUpdates();
+    XOS::UI::CheckRuntimeDisplayScale();
     XOS::UI::CheckGeometryDuringSurfaceAllocation();
     XOS::UI::CheckMeasuredList();
     XOS::UI::CheckLayoutDirtiness();
@@ -13052,6 +13894,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckRichText();
     XOS::UI::CheckFilePicker();
     XOS::UI::CheckColorPicker();
+    XOS::UI::CheckColorPickerEditing();
     XOS::UI::CheckLocalizedColorPicker();
     XOS::UI::CheckRichEditor();
     XOS::UI::CheckMarkdownComponents();

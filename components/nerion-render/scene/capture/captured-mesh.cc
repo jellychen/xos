@@ -68,6 +68,7 @@ std::shared_ptr<const Geometry> ResolveCapturedMesh(const Draw& draw) {
  * @param positions Reusable world-space scratch for the current mesh.
  * @param tangent Transform to apply to generated tangent directions.
  * @param normalUv Normalize the UV tangent with the normal matrix before interpolation.
+ * @param precision Directional precision applied after skinning and the normal transform.
  * @param cancelled Optional polling function, checked once per block of vertices or indices.
  * @throws std::length_error For unrepresentable vertex or triangle indices.
  */
@@ -78,6 +79,7 @@ void AppendCapturedMesh(
     std::vector<glm::vec4>&      positions,
     CapturedTangent              tangent,
     bool                         normalUv,
+    CapturedNormal               precision,
     const std::function<bool()>& cancelled) {
     const auto& draw      = scene.draws_[drawIndex];
     const auto& source    = *draw.geometry_;
@@ -137,7 +139,7 @@ void AppendCapturedMesh(
             skinned ? (glm::determinant(axes) != 0 ? glm::inverseTranspose(axes) : glm::mat3{0})
                      : rigidNormal;
         auto& output   = scene.vertices_[first + i];
-        output.normal_ = normalTransform * CaptureVector(vertex.normal_);
+        output.normal_ = CaptureNormal(normalTransform * CaptureVector(vertex.normal_), precision);
         if (normalUv) {
             /*
              * Raster graphs consume the normalized per-vertex attribute.

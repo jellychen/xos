@@ -32,9 +32,44 @@ macOS 同时测试 ANGLE、Metal 与 Vulkan 时，Skia Ganesh 需要启用 `skia
 
 运行 `nerion_tracer_tests metal-native metal-compute vulkan-compute` 检查本机支持的设备。Windows 的 DirectX Compute、CUDA 和支持硬件光追的 Vulkan 需要在相应机器单独运行。测试会对比显式 CPU 参考值，覆盖负 UV、重复与镜像寻址、sRGB 过滤、透明裁剪、法线、高光和零次反弹时的网格光源。
 
-多实例可复用同一 Texture 的像素和采样设置。每次提交仅打包使用的 UV 通道，设备按命中点重建切线空间并对发光三角形按功率采样。RGBA8 使用基础纹理层。扩展属性区的向量索引以 24 位有效整数传递，最多容纳 2²⁴ 个 16 字节向量。GPU 支持不透射、没有法线贴图的 Standard 材质使用标量清漆强度和粗糙度。清漆叠加透射、法线贴图或清漆贴图，以及其他未实现的材质功能（如独立 alphaMap）、裁剪平面或超限输入会返回 `INTEGRATION_UNAVAILABLE`。GPU 模式仍由主机管理场景捕获、数据打包、提交、结果交付以及按需的显示转换。
+多实例可复用同一 Texture 的像素和采样设置。每次提交仅打包使用的 UV 通道，设备按命中点重建切线空间并对发光三角形按功率采样。材质贴图使用 RGBA8 基础层，保留各自的 UV 通道、变换、寻址和过滤方式。
+
+Metal、Vulkan、DirectX、CUDA 和 WebGPU 内核使用同一套 Sr3D 六类材质和贴图描述。每个后端的实机验证需要单独运行。Standard 材质可以同时使用各向异性、粗糙漫反射、凹凸贴图、清漆和有色透射。法线贴图优先于凹凸贴图，底层法线扰动保留清漆层原有的平滑法线。清漆强度和粗糙度独立于介质吸收系数。回归测试会将组合材质的线性 RGB 和覆盖率与 CPU 结果逐像素对照。
+
+| PBR 材质贴图 | 读取通道 |
+| --- | --- |
+| 金属度与粗糙度合图 | B 金属度、G 粗糙度 |
+| 环境光遮蔽 | R，按强度调节环境辐照度 |
+| 各向异性 | RG 切线方向、B 强度 |
+| 粗糙漫反射、凹凸高度 | 各自的 R |
+| 清漆强度、清漆粗糙度 | 分别读取 R 和 G |
+| 透射、厚度 | 分别读取 R 和 G |
+
+各后端的扩展属性区最多容纳 2²⁴ 个 16 字节向量。设备在属性区之后单独寻址纹素，使用 32 位向量偏移，多张大图仍受设备缓冲区和可用内存限制。设备无法表示的材质功能（如独立 `alphaMap`）、裁剪平面或超出属性区限额的输入会返回 `INTEGRATION_UNAVAILABLE`。GPU 模式下，主机负责捕获场景、打包数据、提交任务、交付结果和按需转换显示图像。
 
 性能表不会把 GPU 求交配合主机积分的旧日志作为 GPU 成绩。保留原始计时、场景哈希、各后端的独立像素误差及覆盖范围。局部覆盖的用例只能验证所捕获的内容。
+
+## Sr3D 场景变化与加速结构
+
+每个文档首次启动光追时创建一个 `Tracer::CreateCache()` 句柄，随 `TraceOptions::cache_` 提交。每次重新采集场景与相机，材质、贴图、光源和环境始终取当前值。几何使用已发布的只读版本。调用 `EditVertices()` 后须调用 `MarkNeedsUpdate()` 发布修改。顶点数和面数相同也要检查版本、世界矩阵和绘制范围。
+
+- 完全匹配时复用世界坐标几何。Metal 硬件光追可复用原生加速结构，使用软件 BVH 的原生计算后端可复用节点。
+- 局部修改重新展开对应绘制的顶点和三角形，并更新包围盒。实际有效面数变化、绘制数量变化、布局变化、修改超过三分之一的面或连续更新 16 次后再次修改，均重新构建。蒙皮、变形目标和置换等动态输入跳过缓存。
+- 只保留最后一次成功构建的几何与加速结构。每份上限 128 MiB，进程合计 256 MiB，按缓冲区容量及 Metal 分配大小计费。上限不包含任务运行时的临时资源、成片、管线与降噪设备。超额则放弃保留，不阻塞渲染。
+- 同一文档的并行任务遇到正在使用的缓存时独立准备数据。失败或取消的持有者会丢弃缓存。关闭文档或切换项目后释放句柄，已提交的任务可安全结束。
+- Sr3D 开启 `require_gpu_integration_`。设备或着色功能不可用时返回明确错误。启用 `preview_first_sample_` 和非零预览间隔后会在第一个完整采样时额外发送预览，之后仍按原间隔发送，最终成片单独交付。
+
+在开启追踪的 Sr3D 构建中运行以下测试。将 `D` 换为当前构建目录。计时使用相同场景、相同后端与相同采样数，首轮预热不计入中位数。Mac 上可将 `auto` 替换为 `ray` 或 `compute` 运行缓存回归。
+
+```sh
+D=build/macosx/arm64/release
+xmake build sr3d_trace_cache_tests sr3d_trace_performance sr3d_render_tests
+"$D/sr3d_trace_cache_tests" 15 auto
+mkdir -p build/review/cold build/review/cached
+"$D/sr3d_trace_performance" cold 5 build/review/cold fhd > build/review/cold/timing.csv
+"$D/sr3d_trace_performance" auto 5 build/review/cached fhd > build/review/cached/timing.csv
+"$D/sr3d_render_tests" build/review/materials
+```
 
 ## 同场景全帧对照与 OIDN
 

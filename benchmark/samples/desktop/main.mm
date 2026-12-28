@@ -23,7 +23,7 @@
 #include "morph-showcase.h"
 #include "wide-line-workload.h"
 
-#if defined(NXR_HAS_BULLET)
+#if defined(NXR_HAS_JOLT)
 #include "physics-scene.h"
 #endif
 
@@ -643,12 +643,12 @@ void Run(int argc, char** argv) {
         throw std::logic_error("--samba-skia requires a Skia-enabled build");
 #endif
     } else if (!emptyScene && simulatePhysics) {
-#if defined(NXR_HAS_BULLET)
+#if defined(NXR_HAS_JOLT)
         camera = XOS::Nerion::sample::ConfigurePhysicsScene(scene);
         renderer.SetOutputTransform({XOS::Nerion::ToneMapping::ACES_FILMIC, exposure, true});
-        glfwSetWindowTitle(window.get(), "Nerion — Bullet");
+        glfwSetWindowTitle(window.get(), "Nerion — Jolt");
 #else
-        throw std::logic_error("--physics requires a Bullet-enabled renderer build");
+        throw std::logic_error("--physics requires a Jolt-enabled renderer build");
 #endif
     } else if (!emptyScene && frostedGlass) {
         camera = XOS::Nerion::sample::ConfigureFrostedGlass(scene);
@@ -985,7 +985,7 @@ void Run(int argc, char** argv) {
         }
         updateFaceTitle();
     }
-#if defined(NXR_HAS_BULLET)
+#if defined(NXR_HAS_JOLT)
     double lastPhysics = start;
 #endif
     double nextFrame       = start;
@@ -1129,7 +1129,7 @@ void Run(int argc, char** argv) {
                 points->rotation_.Set(0.24f, time * 0.55f, -0.2f);
             }
             mixer.SetTime(time);
-#if defined(NXR_HAS_BULLET)
+#if defined(NXR_HAS_JOLT)
             if (simulatePhysics) {
                 scene.StepPhysics(static_cast<float>(now - lastPhysics));
                 lastPhysics = now;

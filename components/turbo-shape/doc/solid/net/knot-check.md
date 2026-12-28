@@ -31,7 +31,6 @@ Knot multiplicities that can be removed together.
 | `KnotCheck` | `std::array<std::vector<std::pair<double, std::size_t>>, 2> removed_` | Knot value and number of removed copies by direction. |
 | `KnotCheck` | `NetIndex count_{}` | Certified reduced control counts. |
 | `KnotCheck` | `double bound_ = 0.` | Certified maximum displacement in model units. |
-| `Detail` | `using Polygon = std::array<XYZ, Basis::MaxDegree() + 1>` |  |
 
 ## 函数索引
 

@@ -6,6 +6,7 @@
 
 #include "boundary.h"
 #include "ball-form.h"
+#include "periodic-turn.h"
 
 #include <algorithm>
 #include <limits>
@@ -25,8 +26,17 @@ bool Boundary::IsClosedManifold() const {
         return geometry_->ball_->Closed(*this);
     }
     constexpr auto kNone = std::numeric_limits<std::uint32_t>::max();
-    if (vertices_.size() < 4 || faces_.size() < 4 || edges_.size() < 6 || uses_.size() > kNone ||
-        vertices_.size() > uses_.size() || loops_.size() > uses_.size() ||
+    /*
+     * A full circular edge starts and ends at the same vertex. Each wall has
+     * two opposite uses of its single meridian at distinct parameter limits.
+     * Only the exact, verified sweep may use this incidence.
+     */
+    const bool periodic = geometry_ && geometry_->turn_;
+    if (periodic && !geometry_->turn_->Matches(*this)) {
+        return false;
+    }
+    if ((!periodic && (vertices_.size() < 4 || faces_.size() < 4 || edges_.size() < 6)) ||
+        uses_.size() > kNone || vertices_.size() > uses_.size() || loops_.size() > uses_.size() ||
         faces_.size() > loops_.size() || uses_.size() % 2 || edges_.size() != uses_.size() / 2) {
         return false;
     }
@@ -43,14 +53,18 @@ bool Boundary::IsClosedManifold() const {
         }
         for (unsigned l = 0; l < face.size_; ++l, ++loop) {
             const auto& ring = loops_[loop];
-            if (ring.face_ != f || ring.first_ != use || ring.size_ < (geometry_ ? 2u : 3u) ||
+            if (ring.face_ != f || ring.first_ != use ||
+                ring.size_ < (periodic    ? 1u
+                              : geometry_ ? 2u
+                                          : 3u) ||
                 ring.size_ > uses_.size() - use) {
                 return false;
             }
             for (unsigned j = 0; j < ring.size_; ++j, ++use) {
                 const auto& u = uses_[use];
-                if (u.loop_ != loop || u.vertex_ >= vertices_.size() || owner[u.vertex_] == f ||
-                    u.edge_ >= edges_.size() || u.twin_ >= uses_.size() ||
+                if (u.loop_ != loop || u.vertex_ >= vertices_.size() ||
+                    (!periodic && owner[u.vertex_] == f) || u.edge_ >= edges_.size() ||
+                    u.twin_ >= uses_.size() ||
                     u.next_ != (j + 1 == ring.size_ ? ring.first_ : use + 1)) {
                     return false;
                 }
@@ -63,8 +77,8 @@ bool Boundary::IsClosedManifold() const {
     }
 
     /*
-     * Two uses must traverse their shared edge in opposite directions. Two boundary
-     * occurrences on the same face would be an auxiliary bridge, not a solid edge.
+     * Two uses must traverse their shared edge in opposite directions. The only allowed
+     * same-face pairs are proven opposite sides of a periodic parameter domain.
      */
     for (std::size_t i = 0; i < edges_.size(); ++i) {
         const auto a = edges_[i].x, b = edges_[i].y;
@@ -74,8 +88,9 @@ bool Boundary::IsClosedManifold() const {
         const auto& p = uses_[a];
         const auto& q = uses_[b];
         if (p.edge_ != i || q.edge_ != i || p.twin_ != b || q.twin_ != a ||
-            p.vertex_ == q.vertex_ || p.vertex_ != uses_[q.next_].vertex_ ||
-            q.vertex_ != uses_[p.next_].vertex_ || loops_[p.loop_].face_ == loops_[q.loop_].face_) {
+            (!periodic && p.vertex_ == q.vertex_) || p.vertex_ != uses_[q.next_].vertex_ ||
+            q.vertex_ != uses_[p.next_].vertex_ ||
+            (!periodic && loops_[p.loop_].face_ == loops_[q.loop_].face_)) {
             return false;
         }
     }

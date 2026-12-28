@@ -33,6 +33,9 @@ struct TraceCallbacks {
      * on the submitting event loop, and never inline. Native builds use a background worker.
      */
     std::function<void(std::function<void()>)> schedule_;
+
+    /** @brief Optional notification just before filtering, with the actual sample count. */
+    std::function<void(unsigned)> denoising_;
 };
 
 }  // namespace XOS::Nerion

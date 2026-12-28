@@ -4,6 +4,7 @@
  */
 
 #include "../../components/nerion-render/render.h"
+#include "image-programs.h"
 #include "reference/packet.h"
 #include "../../common/json/nlohmann/json.hpp"
 
@@ -17,7 +18,9 @@
 #include <fstream>
 #include <iostream>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
+#include <type_traits>
 
 namespace XOS::Nerion::Test {
 
@@ -123,9 +126,24 @@ enum class Finish {
     STRIPED,
 
     /**
+     * @brief Dependent image lookups modulate the lit closures on three spheres.
+     */
+    IMAGE_LIT,
+
+    /**
+     * @brief Identical dependent textures evaluated with independent transport programs.
+     */
+    IMAGE_LIT_INDEPENDENT,
+
+    /**
      * @brief Planar and spatial Gabor signals drive spectral colors.
      */
     SPECTRAL,
+
+    /**
+     * @brief Velvet, microfiber and view-dependent cloth on curved surfaces.
+     */
+    FABRIC,
 
     /**
      * @brief Voronoi textures with a fractional radial coordinate transform.
@@ -229,6 +247,37 @@ std::shared_ptr<const Texture> WorldSource(Finish finish) {
     }
     static const auto panorama = StudioPanorama();
     return panorama;
+}
+
+/**
+ * @brief Create directly lit cloth with a diffuse backing and colored fibers.
+ * @param index Sphere identifier from zero to two in the studio scene.
+ * @return Frozen graph shared by the forward, path and reference renderers.
+ * @throws std::invalid_argument If a socket or distribution is rejected.
+ */
+MeshMaterial FabricSphere(unsigned index) {
+    /*
+     * Single-law panels on either side expose angular falloff. The central
+     * surface shares a view signal between fiber width and closure blending.
+     */
+    ShaderGraph graph;
+    if (index == 0) {
+        const auto base   = graph.DiffuseNode({0.37f, 0.015f, 0.046f});
+        const auto velvet = graph.SheenNode({0.96f, 0.24f, 0.32f}, 0.78f, "ASHIKHMIN");
+        return graph.Compile(graph.MixShader(base, velvet, 0.4f));
+    }
+    if (index == 2) {
+        const auto base = graph.DiffuseNode({0.008f, 0.12f, 0.18f});
+        const auto fuzz = graph.SheenNode({0.14f, 0.86f, 0.9f}, 0.63f);
+        return graph.Compile(graph.MixShader(base, fuzz, 0.48f));
+    }
+    const auto rim    = graph.Facing(0.55f);
+    const auto spread = graph.Sum(0.4f, graph.Multiply(rim, 0.45f));
+    const auto fiber  = graph.SheenNode({1.f, 0.72f, 0.32f}, spread);
+    const auto velvet = graph.SheenNode({0.85f, 0.36f, 0.08f}, 0.9f, "ASHIKHMIN");
+    const auto pile   = graph.MixShader(fiber, velvet, rim);
+    const auto base   = graph.DiffuseNode({0.75f, 0.3f, 0.036f});
+    return graph.Compile(graph.MixShader(base, pile, 0.35f));
 }
 
 /**
@@ -436,6 +485,8 @@ std::shared_ptr<Mesh> Populate(Scene& scene, Finish finish) {
         Color{0.04f, 0.45f, 0.12f},
         Color{ 0.1f,  0.2f,  0.7f}
     };
+    constexpr std::array kImageLitSeeds{2u, 47u, 58u};
+    static_assert(kImageLitSeeds.size() == kTints.size());
     for (unsigned i = 0; i < kTints.size(); ++i) {
         graph.Set(bsdf, "baseColor", kTints[i]);
         graph.Set(bsdf, "roughness", 0.25f + 0.25f * i);
@@ -444,11 +495,15 @@ std::shared_ptr<Mesh> Populate(Scene& scene, Finish finish) {
         }
         const auto mesh = scene.CreateChild<Mesh>(
             sphere,
-            finish == Finish::FRACTAL    ? FractalSphere(i)
-            : finish == Finish::CELLULAR ? CellularSphere(i)
-            : finish == Finish::SPECTRAL ? SpectralSphere(i)
-            : finish == Finish::STRIPED  ? Striped(kTints[i])
-                                         : graph.Compile());
+            finish == Finish::FRACTAL     ? FractalSphere(i)
+            : finish == Finish::CELLULAR  ? CellularSphere(i)
+            : finish == Finish::FABRIC    ? FabricSphere(i)
+            : finish == Finish::SPECTRAL  ? SpectralSphere(i)
+            : finish == Finish::IMAGE_LIT ? ImageLitProgram(kImageLitSeeds[i])
+            : finish == Finish::IMAGE_LIT_INDEPENDENT
+                ? IndependentMaterial(ImageLitProgram(kImageLitSeeds[i]))
+            : finish == Finish::STRIPED ? Striped(kTints[i])
+                                        : graph.Compile());
         mesh->cast_shadow_ = mesh->receive_shadow_ = true;
         mesh->position_.Set(1.9f * (float(i) - 1), 0.8f, i == 1 ? 0.5f : 0.f);
     }
@@ -496,8 +551,9 @@ ShaderLink FloorFalloff(ShaderGraph& graph, ShaderNodeId surface, ShaderNodeId n
 
 /**
  * @brief Measure moving-camera frames with synchronous readback and export the final view.
+ * @tparam Target Native raster adapter or a hardware Dawn target.
  * @param root Private reference job directory.
- * @param backend Native device required for every frame.
+ * @param backend Native device required for every frame. Dawn uses its own fixed adapter.
  * @param finish Use spatially varying materials.
  * @param angle Optional ANGLE provider path.
  * @param angular Animate an additional Layer Weight color blend.
@@ -505,6 +561,7 @@ ShaderLink FloorFalloff(ShaderGraph& graph, ShaderNodeId surface, ShaderNodeId n
  * @param bump Vary the world-space height of a shared noise field.
  * @throws std::runtime_error For a switched adapter, frozen frames or missing pixels.
  */
+template <typename Target = RealtimeRenderer>
 void MeasureRealtime(
     const std::filesystem::path& root,
     Backend                      backend,
@@ -584,9 +641,21 @@ void MeasureRealtime(
     scene.shadows_enabled_ = true;
     scene.shadow_map_size_ = 1024;
     scene.SetSsaa({.samples_ = 1});
-    RealtimeRenderer renderer{
-        kWidth, kHeight, {.backend_ = backend, .angle_library_directory_ = angle}
-    };
+    /*
+     * Both drivers must return the same single-sample, linear RGBA8 target.
+     * Construct it in place, including Dawn resources with unique ownership.
+     */
+    constexpr bool kAdapter = std::is_same_v<Target, RealtimeRenderer>;
+    auto           renderer = [&]() -> Target {
+        if constexpr (kAdapter) {
+            return Target{
+                kWidth, kHeight, {.backend_ = backend, .angle_library_directory_ = angle}
+            };
+        } else {
+            return Target{kWidth, kHeight, 1};
+        }
+    }();
+    renderer.UseLinearOutput();
     PerspectiveCamera camera{40, float(kWidth) / kHeight};
 
     /*
@@ -597,7 +666,18 @@ void MeasureRealtime(
     camera.LookAt(0, 0.8f, 0);
     const auto loading = Clock::now();
     const auto setup   = std::chrono::duration<double, std::milli>(loading - construction).count();
-    renderer.Compile(scene, camera);
+    if constexpr (kAdapter) {
+        if (renderer.GetBackend() != backend) {
+            throw std::runtime_error("Unexpected raster backend");
+        }
+        renderer.Compile(scene, camera);
+    } else {
+        /*
+         * Dawn creates its forward pipeline in the constructor. Prime its
+         * per-scene image and shadow bindings without a CPU readback.
+         */
+        renderer.RenderOffscreenAndWait(scene, camera);
+    }
     const auto prepare  = std::chrono::duration<double, std::milli>(Clock::now() - loading).count();
     const auto prepared = renderer.ForwardPipelineBuildCount();
     std::array<double, kFrames> times{};
@@ -665,7 +745,12 @@ void MeasureRealtime(
         finalImage = renderer.RenderToImage(scene, camera);
         const auto elapsed =
             std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-        if (renderer.GetBackend() != backend || finalImage.pixels_.size() != kWidth * kHeight * 4) {
+        if constexpr (kAdapter) {
+            if (renderer.GetBackend() != backend) {
+                throw std::runtime_error("The raster backend changed during playback");
+            }
+        }
+        if (finalImage.pixels_.size() != kWidth * kHeight * 4) {
             throw std::runtime_error("Missing realtime frame");
         }
         if (i == 0) {
@@ -702,35 +787,48 @@ void MeasureRealtime(
               << setup << " prepare_ms " << prepare << " first_ms " << coldFrame << " prepared "
               << prepared << " forward_warm " << warmedBuilds << " builds_after_warm " << rebuilds
               << " graph_p95_us " << updates[95 * kFrames / 100 - 1] << '\n';
+    /*
+     * Native adapters may evict pipelines. Dawn retains each of its fixed
+     * variants for the target lifetime, so every built variant is resident.
+     */
+    const auto resident = [&] {
+        if constexpr (kAdapter) {
+            return renderer.ForwardPipelineCacheSize();
+        } else {
+            return renderer.ForwardPipelineBuildCount();
+        }
+    }();
     std::ofstream timing(root / "timing.json");
     timing.exceptions(std::ios::failbit | std::ios::badbit);
     timing << nlohmann::json{
-        {        "falloff",           finish == Finish::FALLOFF},
-        {            "ies",        finish == Finish::PHOTOMETRY},
-        {          "world",             finish == Finish::WORLD},
-        {        "fractal",                        animateNoise},
-        {       "cellular",          finish == Finish::CELLULAR},
-        {       "spectral",          finish == Finish::SPECTRAL},
-        {           "bump",                                bump},
-        {        "angular",                             angular},
-        {        "program",                             program},
-        {          "setup",                               setup},
-        {        "prepare",                             prepare},
-        {       "prepared",                            prepared},
-        {            "fps",                                 fps},
-        {         "median",                              median},
-        {            "p95",                                 p95},
-        {            "max",                        times.back()},
-        {          "first",                           coldFrame},
-        {         "frames",                             kFrames},
-        {         "missed",                              missed},
-        {        "history",                        frameHistory},
-        {         "warmup",                             kWarmup},
-        {  "forwardBuilds",                        warmedBuilds},
-        {"forwardRebuilds",                            rebuilds},
-        {       "resident", renderer.ForwardPipelineCacheSize()},
-        {     "graphP95Us",     updates[95 * kFrames / 100 - 1]},
-        {         "driver",            renderer.GetDriverName()}
+        {        "falloff",       finish == Finish::FALLOFF},
+        {            "ies",    finish == Finish::PHOTOMETRY},
+        {          "world",         finish == Finish::WORLD},
+        {        "fractal",                    animateNoise},
+        {       "cellular",      finish == Finish::CELLULAR},
+        {         "fabric",        finish == Finish::FABRIC},
+        {       "spectral",      finish == Finish::SPECTRAL},
+        {"imageLitSpheres",     finish == Finish::IMAGE_LIT},
+        {           "bump",                            bump},
+        {        "angular",                         angular},
+        {        "program",                         program},
+        {          "setup",                           setup},
+        {        "prepare",                         prepare},
+        {       "prepared",                        prepared},
+        {            "fps",                             fps},
+        {         "median",                          median},
+        {            "p95",                             p95},
+        {            "max",                    times.back()},
+        {          "first",                       coldFrame},
+        {         "frames",                         kFrames},
+        {         "missed",                          missed},
+        {        "history",                    frameHistory},
+        {         "warmup",                         kWarmup},
+        {  "forwardBuilds",                    warmedBuilds},
+        {"forwardRebuilds",                        rebuilds},
+        {       "resident",                        resident},
+        {     "graphP95Us", updates[95 * kFrames / 100 - 1]},
+        {         "driver",        renderer.GetDriverName()}
     };
     timing.close();
     if (!warmedBuilds || rebuilds) {
@@ -746,14 +844,31 @@ void MeasureRealtime(
     auto snapshot              = Detail::CaptureTraceScene(scene, camera, options);
     Detail::PrepareTraceGeometry(snapshot, {});
     Detail::WritePacket(root, snapshot, options, WorldSource(finish).get(), kWorldStrength);
-    std::vector<float> values;
-    values.reserve(finalImage.pixels_.size());
-    for (auto byte : finalImage.pixels_) {
-        values.push_back(byte / 255.f);
+    const auto save = [&](const Image& image, const char* name) {
+        if (image.pixels_.size() != kWidth * kHeight * 4) {
+            throw std::runtime_error("Invalid linear playback readback");
+        }
+        std::vector<float> values;
+        values.reserve(image.pixels_.size());
+        for (const auto byte : image.pixels_) {
+            values.push_back(byte / 255.f);
+        }
+        std::ofstream pixels(root / name, std::ios::binary);
+        pixels.exceptions(std::ios::failbit | std::ios::badbit);
+        pixels.write(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(float));
+    };
+    save(finalImage, "native.bin");
+    if (finish == Finish::IMAGE_LIT) {
+        /*
+         * Keep the high quality material and shadow settings. Remove
+         * screen effects independently from the Blender control, without
+         * counting this extra frame in the animated workload.
+         */
+        scene.SetScreenSpaceIndirectLight(std::nullopt);
+        scene.SetScreenSpaceAmbientOcclusion(std::nullopt);
+        scene.SetScreenSpaceReflections(std::nullopt);
+        save(renderer.RenderToImage(scene, camera), "screen-off.bin");
     }
-    std::ofstream pixels(root / "native.bin", std::ios::binary);
-    pixels.exceptions(std::ios::failbit | std::ios::badbit);
-    pixels.write(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(float));
 }
 
 /**
@@ -763,6 +878,8 @@ void MeasureRealtime(
  * @param raster Explicit offscreen backend for EEVEE, or AUTOMATIC to run the trace benchmark.
  * @param finish Use the graph with spatially varying color and roughness.
  * @param bump Give the ground the same UV noise relief as the live benchmark.
+ * @param highDefinition Render at 1280 by 720 to measure sustained path throughput.
+ * @param samples Independent camera paths per pixel for the native path integrator.
  * @throws std::exception If a render fails or produces a different sample budget.
  */
 void MeasureFrame(
@@ -770,7 +887,9 @@ void MeasureFrame(
     TraceBackend                 backend,
     Backend                      raster,
     Finish                       finish,
-    bool                         bump) {
+    bool                         bump,
+    bool                         highDefinition,
+    unsigned                     samples) {
     Scene      scene;
     const auto floor = Populate(scene, finish);
     if (finish == Finish::PHOTOMETRY || finish == Finish::FALLOFF) {
@@ -791,12 +910,19 @@ void MeasureFrame(
         floor->SetMaterial(graph.Principled(0.5f, 0.5f, 0.f, normal));
     }
 
-    auto camera = MakePerspectiveCamera(40, 1.6f);
+    /*
+     * Keep sample count and vertical FOV fixed across the two workloads.
+     * The exported camera carries the same aspect and lens as the native frame.
+     */
+    const int  width          = highDefinition ? 1280 : 512;
+    const int  height         = highDefinition ? 720 : 320;
+    const auto pixelsPerFrame = std::size_t(width) * height;
+    auto       camera         = MakePerspectiveCamera(40, float(width) / float(height));
     camera.position_.Set(1.5f, 2.8f, 6);
     camera.LookAt(0, 0.8f, 0);
     Renderer renderer;
-    renderer.SetSize(512, 320);
-    renderer.SetSampling(16, 4);
+    renderer.SetSize(width, height);
+    renderer.SetSampling(samples, 4);
     renderer.options_.backend_ = backend;
 
     /*
@@ -811,9 +937,10 @@ void MeasureFrame(
         scene.SetSsaa({.samples_ = 16, .unbiased_ = false});
         scene.shadows_enabled_ = true;
         scene.shadow_map_size_ = 2048;
-        RealtimeRenderer realtime{512, 320, {.backend_ = raster}};
-        const auto       frame = realtime.RenderToImage(scene, camera);
-        if (frame.pixels_.size() != 512 * 320 * 4 || realtime.GetBackend() != raster) {
+        RealtimeRenderer realtime{width, height, {.backend_ = raster}};
+        realtime.UseLinearOutput();
+        const auto frame = realtime.RenderToImage(scene, camera);
+        if (frame.pixels_.size() != pixelsPerFrame * 4 || realtime.GetBackend() != raster) {
             throw std::runtime_error("Missing requested raster output");
         }
         std::cout << "Offscreen " << realtime.GetDriverName() << '\n';
@@ -828,15 +955,29 @@ void MeasureFrame(
         pixels.write(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(float));
         return;
     }
+    /*
+     * Record all five timings before sorting. A CPU transport fallback on a GPU
+     * would make a comparison of the two device integrators misleading.
+     */
     std::array<double, 5> times{};
+    nlohmann::json        measurements;
     for (unsigned i = 0; i <= times.size(); ++i) {
         const auto start   = Clock::now();
         const auto frame   = renderer.Render(scene, camera);
         const auto elapsed = std::chrono::duration<double>(Clock::now() - start).count();
-        if (!frame || frame.backend_ != backend || frame.sampling_.paths_ != 512 * 320 * 16) {
+        if (!frame || !frame.device_ || frame.backend_ != backend ||
+            frame.gpu_integration_ != (backend != TraceBackend::CPU) || frame.denoised_ ||
+            frame.sampling_.paths_ != pixelsPerFrame * samples ||
+            frame.linear_pixels_.size() != pixelsPerFrame) {
             throw std::runtime_error("Frame failed or sample budget changed: " + frame.error_);
         }
         if (!i) {
+            measurements = {
+                {        "device",   frame.device_->name_},
+                {"gpuIntegration", frame.gpu_integration_},
+                {         "paths", frame.sampling_.paths_},
+                {        "warmup",                elapsed}
+            };
             std::cout << frame.device_->name_ << " warmup s " << elapsed << '\n';
         } else {
             times[i - 1] = elapsed;
@@ -850,8 +991,17 @@ void MeasureFrame(
                 frame.linear_pixels_.size() * sizeof(Color));
         }
     }
+    if (finish == Finish::IMAGE_LIT || finish == Finish::IMAGE_LIT_INDEPENDENT) {
+        measurements["independentPrograms"] = finish == Finish::IMAGE_LIT_INDEPENDENT;
+    }
+    measurements["trials"] = times;
     std::ranges::sort(times);
-    const auto median = times[times.size() / 2];
+    const auto median      = times[times.size() / 2];
+    measurements["median"] = median;
+    std::ofstream report;
+    report.exceptions(std::ios::failbit | std::ios::badbit);
+    report.open(root / "native-trials.json");
+    report << measurements;
     std::cout << "Native median s " << median << " range " << times.front() << " - " << times.back()
               << '\n';
     std::ofstream(root / "native.txt") << median;
@@ -880,36 +1030,59 @@ int main(int argc, char** argv) {
              std::string_view{argv[2]} == "LIVE_WORLD" ||
              std::string_view{argv[2]} == "LIVE_FRACTAL" ||
              std::string_view{argv[2]} == "LIVE_CELLULAR" ||
+             std::string_view{argv[2]} == "LIVE_FABRIC" ||
+             std::string_view{argv[2]} == "LIVE_IMAGE_LIT" ||
              std::string_view{argv[2]} == "LIVE_SPECTRAL")) {
             const std::string_view device{argv[3]};
-            const auto             backend = device == "metal"    ? Backend::METAL
-                                             : device == "vulkan" ? Backend::VULKAN
-                                             : device == "gles"   ? Backend::GLES
-                                             : device == "dx12"
-                                                 ? Backend::D3D12
-                                                 : throw std::invalid_argument("Unknown raster device");
+            const std::string_view mode{argv[2]};
+            const auto             finish  = mode == "LIVE_FALLOFF"     ? Test::Finish::FALLOFF
+                                             : mode == "LIVE_IES"       ? Test::Finish::PHOTOMETRY
+                                             : mode == "LIVE_WORLD"     ? Test::Finish::WORLD
+                                             : mode == "LIVE_FRACTAL"   ? Test::Finish::FRACTAL
+                                             : mode == "LIVE_CELLULAR"  ? Test::Finish::CELLULAR
+                                             : mode == "LIVE_FABRIC"    ? Test::Finish::FABRIC
+                                             : mode == "LIVE_IMAGE_LIT" ? Test::Finish::IMAGE_LIT
+                                             : mode == "LIVE_SPECTRAL"  ? Test::Finish::SPECTRAL
+                                                                        : Test::Finish::STRIPED;
+            const auto             program = mode == "LIVE_PROGRAM";
+            const auto             angular = mode == "LIVE_ANGULAR" || program;
+            const auto             bump    = mode == "LIVE_BUMP";
+#if defined(NXR_RENDER_HAS_DAWN)
+            if (device == "dawn") {
+                Test::MeasureRealtime<WebGpuRenderer>(
+                    argv[1], Backend::AUTOMATIC, finish, {}, angular, program, bump);
+                return 0;
+            }
+#endif
+            const auto backend = device == "metal"    ? Backend::METAL
+                                 : device == "vulkan" ? Backend::VULKAN
+                                 : device == "gles"   ? Backend::GLES
+                                 : device == "dx12"
+                                     ? Backend::D3D12
+                                     : throw std::invalid_argument("Unknown raster device");
             Test::MeasureRealtime(
-                argv[1],
-                backend,
-                std::string_view{argv[2]} == "LIVE_FALLOFF"    ? Test::Finish::FALLOFF
-                : std::string_view{argv[2]} == "LIVE_IES"      ? Test::Finish::PHOTOMETRY
-                : std::string_view{argv[2]} == "LIVE_WORLD"    ? Test::Finish::WORLD
-                : std::string_view{argv[2]} == "LIVE_FRACTAL"  ? Test::Finish::FRACTAL
-                : std::string_view{argv[2]} == "LIVE_CELLULAR" ? Test::Finish::CELLULAR
-                : std::string_view{argv[2]} == "LIVE_SPECTRAL" ? Test::Finish::SPECTRAL
-                                                               : Test::Finish::STRIPED,
-                argc > 4 ? argv[4] : "",
-                std::string_view{argv[2]} == "LIVE_ANGULAR" ||
-                    std::string_view{argv[2]} == "LIVE_PROGRAM",
-                std::string_view{argv[2]} == "LIVE_PROGRAM",
-                std::string_view{argv[2]} == "LIVE_BUMP");
+                argv[1], backend, finish, argc > 4 ? argv[4] : "", angular, program, bump);
             return 0;
         }
-        const std::string_view variant = argc == 4 ? argv[3] : "";
-        if (argc != 3 && !(argc == 4 && (variant == "--procedural" || variant == "--spectral" ||
-                                         variant == "--falloff" || variant == "--ies" ||
-                                         variant == "--world" || variant == "--fractal" ||
-                                         variant == "--cellular" || variant == "--bump"))) {
+        // The quality control adds half as many paths again, preserving all other settings.
+        const bool extra = argc >= 4 && std::string_view{argv[argc - 1]} == "--extra-samples";
+        if (extra) {
+            --argc;
+        }
+
+        // Parse the optional resolution independently of the material preset.
+        const bool highDefinition = argc >= 4 && std::string_view{argv[argc - 1]} == "--hd";
+        if (highDefinition) {
+            --argc;
+        }
+        const std::string_view variant     = argc == 4 ? argv[3] : "";
+        const bool             independent = variant == "--image-lit-independent";
+        if (argc != 3 &&
+            !(argc == 4 &&
+              (independent || variant == "--procedural" || variant == "--fabric" ||
+               variant == "--spectral" || variant == "--image-lit" || variant == "--falloff" ||
+               variant == "--ies" || variant == "--world" || variant == "--fractal" ||
+               variant == "--cellular" || variant == "--bump"))) {
             throw std::invalid_argument("Expected a directory and device");
         }
         const std::string_view kind{argv[2]};
@@ -917,6 +1090,9 @@ int main(int argc, char** argv) {
                                         : kind == "RASTER_VULKAN" ? Backend::VULKAN
                                                                   : Backend::AUTOMATIC;
         const auto backend = (kind == "CPU" || raster != Backend::AUTOMATIC) ? TraceBackend::CPU
+                             : kind == "WEBGPU"   ? TraceBackend::WEBGPU_COMPUTE
+                             : kind == "DX12"     ? TraceBackend::D3D12_COMPUTE
+                             : kind == "DX12RT"   ? TraceBackend::D3D12_RAY_TRACING
                              : kind == "VULKAN"   ? TraceBackend::VULKAN_COMPUTE
                              : kind == "VULKANRT" ? TraceBackend::VULKAN_RAY_TRACING
                              : kind == "METAL"    ? TraceBackend::METAL_COMPUTE
@@ -924,15 +1100,25 @@ int main(int argc, char** argv) {
                              : kind == "CUDA"
                                  ? TraceBackend::CUDA
                                  : throw std::invalid_argument("Unknown benchmark device");
-        const auto finish  = variant == "--falloff"    ? Test::Finish::FALLOFF
-                             : variant == "--ies"      ? Test::Finish::PHOTOMETRY
-                             : variant == "--world"    ? Test::Finish::WORLD
-                             : variant == "--fractal"  ? Test::Finish::FRACTAL
-                             : variant == "--cellular" ? Test::Finish::CELLULAR
-                             : variant == "--spectral" ? Test::Finish::SPECTRAL
-                             : argc == 4               ? Test::Finish::STRIPED
-                                                       : Test::Finish::SOLID;
-        Test::MeasureFrame(argv[1], backend, raster, finish, variant == "--bump");
+        const auto finish  = variant == "--falloff"     ? Test::Finish::FALLOFF
+                             : variant == "--ies"       ? Test::Finish::PHOTOMETRY
+                             : variant == "--world"     ? Test::Finish::WORLD
+                             : variant == "--fractal"   ? Test::Finish::FRACTAL
+                             : variant == "--cellular"  ? Test::Finish::CELLULAR
+                             : variant == "--fabric"    ? Test::Finish::FABRIC
+                             : variant == "--image-lit" ? Test::Finish::IMAGE_LIT
+                             : independent              ? Test::Finish::IMAGE_LIT_INDEPENDENT
+                             : variant == "--spectral"  ? Test::Finish::SPECTRAL
+                             : argc == 4                ? Test::Finish::STRIPED
+                                                        : Test::Finish::SOLID;
+        if (independent && raster != Backend::AUTOMATIC) {
+            throw std::invalid_argument("The independent control requires a path tracer");
+        }
+        if (extra && raster != Backend::AUTOMATIC) {
+            throw std::invalid_argument("Extra camera paths require a path tracer");
+        }
+        Test::MeasureFrame(
+            argv[1], backend, raster, finish, variant == "--bump", highDefinition, extra ? 24 : 16);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

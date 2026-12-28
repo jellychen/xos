@@ -123,10 +123,9 @@ def main():
                     equal[j] += 1
                 else:
                     different[i % 5] += 1
+                    failures.setdefault("value" + str(j), []).append(i)
                 diff = abs(a - b) / max(1., abs(a), abs(b))
                 error[j] = max(error[j], diff)
-                if not diff <= 1.e-10:
-                    failures.setdefault("value" + str(j), []).append(i)
         if line or expected:
             raise ValueError(f"extra fields at {i}")
     if failures:

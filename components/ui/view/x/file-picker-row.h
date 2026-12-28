@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_X_FILE_PICKER_ROW_H
 #define NXR_UI_VIEW_X_FILE_PICKER_ROW_H
 
-#include "file-picker-model.h"
+#include "file-picker-art.h"
 #include "view/attr/attributes.h"
 #include "view/attr/theme.h"
 #include "view/base/element-group.h"
@@ -14,7 +14,6 @@
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
-#include "include/core/SkPathBuilder.h"
 
 #include <array>
 #include <ctime>
@@ -81,27 +80,27 @@ public:
         : activate_(std::move(activate)) {
         EditLayout([](auto node) {
             YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
-            YGNodeStyleSetPadding(node, YGEdgeLeft, 35);
-            YGNodeStyleSetPadding(node, YGEdgeRight, 10);
+            YGNodeStyleSetPadding(node, YGEdgeLeft, 36);
+            YGNodeStyleSetPadding(node, YGEdgeRight, 12);
         });
-        SetCornerRadius(6);
-        name_->SetTextEllipsis(true);
+        SetCornerRadius(7);
+        SetDesktopTransition();
+        name_->SetTextOverflow(Label::TextOverflow::FILENAME);
         name_->EditLayout([](auto node) {
             YGNodeStyleSetFlexBasis(node, 0);
             YGNodeStyleSetFlexGrow(node, 1);
             YGNodeStyleSetPadding(node, YGEdgeRight, 8);
         });
-        modified_->SetAttribute("width", "129");
-        size_->SetAttribute("width", "76");
+        modified_->SetAttribute("width", "122");
+        size_->SetAttribute("width", "69");
         size_->SetAttribute("text-align", "right");
         for (const auto& label : {name_, modified_, size_}) {
             label->SetAttribute("padding-left", "4");
-            label->SetTextEllipsis(true);
             AddChild(label);
         }
         name_->SetFontSize(13);
-        modified_->SetFontSize(11.5);
-        size_->SetFontSize(11.5);
+        modified_->SetFontSize(12);
+        size_->SetFontSize(12);
     }
 
     /** @brief Bind one projected entry to this physical row. */
@@ -111,13 +110,17 @@ public:
         bool               selected,
         bool               cursor,
         const Theme&       theme,
-        bool               chinese) {
+        bool               chinese,
+        bool               dark) {
         if (index_ != index || name_->GetText() != entry.name_) {
             pressed_ = false;
         }
         index_           = index;
-        folder_          = entry.directory_;
-        image_           = !entry.directory_ && !PickerImageKind(entry.filename_).empty();
+        const auto symbol = PickerEntrySymbol(entry);
+        picture_         = PickerPicture(symbol, dark);
+        thumbnail_.reset();
+        awaiting_thumbnail_ = symbol == PickerSymbol::PHOTO && entry.bytes_ &&
+                              *entry.bytes_ > 0 && *entry.bytes_ <= kThumbnailByteLimit;
         cursor_          = cursor;
         selected_        = selected;
         const auto color = [&](std::string_view key, SkColor fallback) {
@@ -127,75 +130,64 @@ public:
         name_->SetText(entry.name_);
         name_->SetTextColor(color(selected ? "@color/picked-ink" : "@color/ink", SK_ColorBLACK));
         modified_->SetText(ModifiedText(entry.modified_, chinese));
-        size_->SetText(SizeText(entry.bytes_));
-        const auto muted = color("@color/muted", SK_ColorGRAY);
+        size_->SetText(entry.directory_ ? "—" : SizeText(entry.bytes_));
+        const auto muted = color(selected ? "@color/picked-ink" : "@color/muted", SK_ColorGRAY);
         modified_->SetTextColor(muted);
         size_->SetTextColor(muted);
-        ink_   = folder_ || image_ ? color("@color/mark", muted) : muted;
-        line_  = color("@color/line", SK_ColorGRAY);
         focus_ = color("@color/focus", muted);
         SetPhysicalBorder(selected ? 1 : 0, color("@color/picked-line", muted));
         SetBackground(selected ? color("@color/highlight", SK_ColorLTGRAY) : SK_ColorTRANSPARENT);
-        if (!selected) {
-            SetStateStyle(
-                ElementState::HOVER, {.background_ = color("@color/hover", SK_ColorLTGRAY)});
-        } else {
-            SetStateStyle(
-                ElementState::HOVER, {.background_ = color("@color/highlight", SK_ColorLTGRAY)});
-        }
+        SetStateStyle(ElementState::HOVER, {
+            .background_ = color(selected ? "@color/highlight" : "@color/hover", SK_ColorLTGRAY)});
+        SetStateStyle(ElementState::PRESSED, {
+            .background_ = color(selected ? "@color/highlight" : "@color/pressed", SK_ColorLTGRAY)});
         Invalidate();
+    }
+
+    /** @brief Larger files are read only after explicit selection for the inspector. */
+    static constexpr std::size_t kThumbnailByteLimit = 2 * 1024 * 1024;
+
+    /** @brief The current projection index, only while a small image is needed. */
+    [[nodiscard]] std::optional<std::size_t> PendingThumbnail() const noexcept {
+        return awaiting_thumbnail_ ? std::optional(index_) : std::nullopt;
+    }
+
+    /** @brief Replace only the artwork. An unavailable preview keeps the file type symbol. */
+    void SetThumbnail(sk_sp<SkImage> image) {
+        awaiting_thumbnail_ = false;
+        if (image) {
+            thumbnail_ = std::move(image);
+            Invalidate();
+        }
     }
 
 protected:
 
-    /** @brief Draw the file/folder mark and the keyboard cursor. */
+    /** @brief Paint a cropped miniature or a vector symbol without changing the row geometry. */
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
-        const auto mid = bounds.centerY();
-        SkPaint    paint;
-        paint.setAntiAlias(true);
-        paint.setColor(ink_);
-        paint.setStyle(SkPaint::kStroke_Style);
-        paint.setStrokeWidth(1.2f);
-        paint.setStrokeJoin(SkPaint::kRound_Join);
-        SkPathBuilder icon;
-        if (folder_) {
-            icon.moveTo(11, mid - 5)
-                .lineTo(16, mid - 5)
-                .lineTo(18, mid - 3)
-                .lineTo(25, mid - 3)
-                .lineTo(25, mid + 5)
-                .lineTo(11, mid + 5)
-                .close();
-        } else if (image_) {
-            icon.moveTo(11, mid - 6)
-                .lineTo(24, mid - 6)
-                .lineTo(24, mid + 6)
-                .lineTo(11, mid + 6)
-                .close();
-            icon.moveTo(11, mid + 4)
-                .lineTo(16, mid)
-                .lineTo(19, mid + 3)
-                .lineTo(21, mid + 1)
-                .lineTo(24, mid + 4);
-            icon.moveTo(20, mid - 3).lineTo(20.2f, mid - 3);
+        if (thumbnail_) {
+            const auto tile = SkRect::MakeXYWH(10, bounds.centerY() - 10, 20, 20);
+            const auto outline = SkRRect::MakeRectXY(tile, 4, 4);
+            SkAutoCanvasRestore restore(&canvas, true);
+            canvas.clipRRect(outline, true);
+            const auto fit = FitRect(SkSize::Make(thumbnail_->dimensions()), tile, true);
+            canvas.drawImageRect(thumbnail_, fit, SkSamplingOptions(SkFilterMode::kLinear));
+            SkPaint edge;
+            edge.setAntiAlias(true);
+            edge.setColor(0x28000000);
+            edge.setStyle(SkPaint::kStroke_Style);
+            edge.setStrokeWidth(0);
+            canvas.drawRRect(outline, edge);
         } else {
-            icon.moveTo(13, mid - 6)
-                .lineTo(20, mid - 6)
-                .lineTo(23, mid - 3)
-                .lineTo(23, mid + 6)
-                .lineTo(13, mid + 6)
-                .close();
-            icon.moveTo(20, mid - 6).lineTo(20, mid - 3).lineTo(23, mid - 3);
-        }
-        canvas.drawPath(icon.detach(), paint);
-        if (!selected_) {
-            paint.setColor(line_);
-            paint.setStrokeWidth(0.5f);
-            canvas.drawLine(35, bounds.bottom(), bounds.right() - 10, bounds.bottom(), paint);
+            DrawPickerSymbol(canvas, picture_, {20, bounds.centerY()}, 20);
         }
         if (cursor_ && !selected_) {
+            SkPaint paint;
+            paint.setAntiAlias(true);
             paint.setColor(focus_);
-            canvas.drawRoundRect(bounds.makeInset(2, 2), 3, 3, paint);
+            paint.setStyle(SkPaint::kStroke_Style);
+            paint.setStrokeWidth(1.25f);
+            canvas.drawRoundRect(bounds.makeInset(1, 1), 7, 7, paint);
         }
     }
 
@@ -231,16 +223,13 @@ private:
     std::function<void(std::size_t, bool, bool)> activate_;
     /** @brief Projection index of the current binding. */
     std::size_t index_ = 0;
-    /** @brief File or folder icon color. */
-    SkColor ink_ = SK_ColorGRAY;
+    /** @brief Immutable file mark shared with the inspector. */
+    const SkPicture* picture_ = nullptr;
+    /** @brief A recycled row never retains the previous file's photograph. */
+    sk_sp<SkImage> thumbnail_;
+    bool awaiting_thumbnail_ = false;
     /** @brief Outline color for the keyboard row. */
     SkColor focus_ = SK_ColorGRAY;
-    /** @brief Subtle divider beneath ordinary rows. */
-    SkColor line_ = SK_ColorGRAY;
-    /** @brief True for a folder. */
-    bool folder_ = false;
-    /** @brief True for a supported raster image. */
-    bool image_ = false;
     /** @brief True for the keyboard cursor. */
     bool cursor_ = false;
     /** @brief True when included in the selection. */

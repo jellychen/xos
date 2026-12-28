@@ -1,0 +1,90 @@
+{
+  "smlib": {
+    "bridge": {
+      "within": 40,
+      "max_scaled_error": 7.815970093361163e-15,
+      "outside": 0,
+      "bits": 10
+    },
+    "chamfer": {
+      "within": 100,
+      "max_scaled_error": 2.4078628794460923e-13,
+      "outside": 0
+    },
+    "chord": {
+      "within": 98,
+      "max_scaled_error": 1.672386069866879e-07,
+      "outside": 2,
+      "numeric": 2
+    },
+    "cut": {
+      "within": 176,
+      "max_scaled_error": 4.060244204343265e-14,
+      "outside": 0,
+      "both_empty": 41,
+      "bits": 33
+    },
+    "duplicate": {
+      "within": 44,
+      "max_scaled_error": 1.1901590823981536e-14,
+      "outside": 0,
+      "bits": 6
+    },
+    "each": {
+      "within": 100,
+      "max_scaled_error": 7.1669731767815034e-12,
+      "outside": 0
+    },
+    "face_contact": {
+      "bits": 32,
+      "max_scaled_error": 6.883382752675923e-15,
+      "outside": 0,
+      "within": 18
+    },
+    "hub": {
+      "within": 25,
+      "max_scaled_error": 5.178531802997367e-15,
+      "outside": 0,
+      "bits": 25
+    },
+    "intersection": {
+      "within": 144,
+      "max_scaled_error": 5.6843418860804784e-14,
+      "outside": 0,
+      "both_empty": 84,
+      "bits": 22
+    },
+    "islands": {
+      "within": 18,
+      "max_scaled_error": 3.7303493627405395e-15,
+      "outside": 0,
+      "bits": 32
+    },
+    "rim": {
+      "within": 100,
+      "max_scaled_error": 6.0858796650971426e-09,
+      "outside": 0
+    },
+    "round": {
+      "within": 96,
+      "max_scaled_error": 1.2385647940991348e-07,
+      "outside": 4,
+      "numeric": 4
+    },
+    "torus": {
+      "within": 100,
+      "max_scaled_error": 1.5661368009805665e-09,
+      "outside": 0
+    },
+    "union": {
+      "within": 150,
+      "max_scaled_error": 1.5158245029548766e-14,
+      "outside": 0,
+      "bits": 100
+    }
+  },
+  "rows": 2200,
+  "smlib_cases": 1600,
+  "smlib_hash": "fb9eb3d8d80d45589bbbf4e0eaad0847d3ba6840655f8870ef3beed33df16ff1",
+  "local_hash": "f252694d91c69a2870a6f9b2c397001a0576a0ca835bac81cbc3102a7b9209b3"
+}

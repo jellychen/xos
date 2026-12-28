@@ -248,6 +248,12 @@ extern "C" int pthread_detach(pthread_t thread) noexcept {
 }
 
 extern "C" void MiniOSReleaseThreadKeys() noexcept __attribute__((weak));
+#if MINIOS_MODULE_c_threads
+/**
+ * @brief Present only when a program uses compiler-provided thread-local variables.
+ */
+extern "C" void MiniOSReleaseStaticTls() noexcept __attribute__((weak));
+#endif
 
 /**
  * @brief Drops cached pages only when the program linked the native allocator.
@@ -265,6 +271,11 @@ extern "C" [[noreturn]] void pthread_exit(void* result) noexcept {
     if (MiniOSReleaseThreadKeys) {
         MiniOSReleaseThreadKeys();
     }
+#if MINIOS_MODULE_c_threads
+    if (MiniOSReleaseStaticTls) {
+        MiniOSReleaseStaticTls();
+    }
+#endif
     if (MiniOSCollectHeap) {
         MiniOSCollectHeap();
     }

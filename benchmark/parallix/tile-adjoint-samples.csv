@@ -1,0 +1,69 @@
+program,symbol,ordinal,signature,inputs,gradient
+copy,warp.tile_load,1,"(a, shape, offset=None, storage='register', bounds_check=True, aligned=False)","a=array(ndim=1, dtype=Any), shape=int32, offset=int32, storage=builtins.str, bounds_check=warp._src.types.bool, aligned=warp._src.types.bool",1
+copy,warp.tile_store,1,"(a, t, offset=None, bounds_check=True, aligned=False)","a=array(ndim=1, dtype=Any), t=tile(shape=tuple[int, ...], dtype=Any), offset=int32, bounds_check=warp._src.types.bool, aligned=warp._src.types.bool",1
+sum,warp.tile_sum,1,(a),"a=tile(shape=tuple[int, ...], dtype=Any)",1
+dot,warp.tile_dot,0,"(a, b)","a=tile(shape=tuple[int, ...], dtype=Any), b=tile(shape=tuple[int, ...], dtype=Any)",1
+broadcast,warp.tile_broadcast,0,"(a, shape)","a=tile(shape=tuple[int, ...], dtype=Any), shape=tuple(int, Ellipsis)",1
+axpy,warp.tile_axpy,0,"(alpha, src, dest)","alpha=Any, src=tile(shape=tuple[int, ...], dtype=Any), dest=tile(shape=tuple[int, ...], dtype=Any)",1
+axpy,warp.tile_extract,0,"(a, i)","a=tile(shape=tuple[int], dtype=Any), i=int32",1
+square,warp.tile_map,0,"(op, a)","op=collections.abc.Callable, a=tile(shape=tuple[int, ...], dtype=Any)",1
+mul,warp.tile_map,1,"(op, a, b)","op=collections.abc.Callable, a=tile(shape=tuple[int, ...], dtype=Any), b=Any",1
+triple,warp.tile_map,2,"(op, a, *args)","op=collections.abc.Callable, a=tile(shape=tuple[int, ...], dtype=Any), *args=Any",1
+transpose,warp.tile_load,0,"(a, shape, offset=None, storage='register', bounds_check=True, aligned=False)","a=array(ndim=1, dtype=Any), shape=tuple(int, Ellipsis), offset=tuple(int, Ellipsis), storage=builtins.str, bounds_check=warp._src.types.bool, aligned=warp._src.types.bool",1
+transpose,warp.tile_transpose,0,(a),"a=tile(shape=tuple[int, int], dtype=Any)",1
+transpose,warp.tile_store,0,"(a, t, offset=None, bounds_check=True, aligned=False)","a=array(ndim=1, dtype=Any), t=tile(shape=tuple[int, ...], dtype=Any), offset=tuple(int, Ellipsis), bounds_check=warp._src.types.bool, aligned=warp._src.types.bool",1
+product,warp.tile_matmul,1,"(a, b, alpha=1.0, precision='default')","a=tile(shape=tuple[int, int], dtype=warp._src.types.Float), b=tile(shape=tuple[int, int], dtype=warp._src.types.Float), alpha=warp._src.types.Float, precision=builtins.str",1
+accumulate,warp.tile_matmul,0,"(a, b, out, alpha=1.0, beta=1.0, precision='default')","a=tile(shape=tuple[int, int], dtype=warp._src.types.Float), b=tile(shape=tuple[int, int], dtype=warp._src.types.Float), out=tile(shape=tuple[int, int], dtype=warp._src.types.Float), alpha=warp._src.types.Float, beta=warp._src.types.Float, precision=builtins.str",1
+shared_add,warp.add,71,"(a, b)","a=tile(shape=tuple[int, ...], dtype=Any), b=tile(shape=tuple[int, ...], dtype=Any)",1
+shared_sub,warp.sub,71,"(a, b)","a=tile(shape=tuple[int, ...], dtype=Any), b=tile(shape=tuple[int, ...], dtype=Any)",1
+shared_mul,warp.mul,176,"(a, b)","a=tile(shape=tuple[int, ...], dtype=Any), b=tile(shape=tuple[int, ...], dtype=Any)",1
+post_mul,warp.mul,177,"(a, b)","a=tile(shape=tuple[int, ...], dtype=Any), b=Any",1
+pre_mul,warp.mul,178,"(a, b)","a=Any, b=tile(shape=tuple[int, ...], dtype=Any)",1
+shared_div,warp.div,121,"(a, b)","a=tile(shape=tuple[int, ...], dtype=Any), b=tile(shape=tuple[int, ...], dtype=Any)",1
+post_div,warp.div,122,"(a, b)","a=tile(shape=tuple[int, ...], dtype=Any), b=Any",1
+pre_div,warp.div,123,"(a, b)","a=Any, b=tile(shape=tuple[int, ...], dtype=Any)",1
+shared_neg,warp.neg,67,(x),"x=tile(shape=tuple[int, ...], dtype=Any)",1
+transfer,warp.tile,0,"(x, preserve_type=False)","x=Any, preserve_type=warp._src.types.bool",1
+transfer,warp.untile,0,(a),"a=tile(shape=tuple[int, ...], dtype=Any)",1
+extract2,warp.tile_extract,1,"(a, i, j)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32",1
+extract3,warp.tile_extract,2,"(a, i, j, k)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, k=int32",1
+extract4,warp.tile_extract,3,"(a, i, j, k, l)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, k=int32, l=int32",1
+reshape,warp.tile_reshape,0,"(t, shape)","t=tile(shape=tuple[int, ...], dtype=Any), shape=tuple(int, Ellipsis)",1
+reshape,warp.tile_squeeze,0,"(t, axis=None)","t=tile(shape=tuple[int, ...], dtype=Any), axis=tuple(int, Ellipsis)",1
+assign,warp.tile_assign,0,"(dst, src, offset=None)","dst=tile(shape=tuple[int, ...], dtype=Any), src=tile(shape=tuple[int, ...], dtype=Any), offset=tuple(int, Ellipsis)",1
+axis,warp.tile_sum,0,"(a, axis)","a=tile(shape=tuple[int, ...], dtype=Any), axis=int32",1
+astype,warp.tile_astype,0,"(t, dtype)","t=tile(shape=tuple[int, ...], dtype=warp._src.types.Scalar), dtype=warp._src.types.Scalar",1
+indexed,warp.tile_slice_indexed,0,"(t, indices)","t=tile(shape=tuple[int, ...], dtype=Any), indices=builtins.tuple",1
+indexed_load,warp.tile_load_indexed,0,"(a, indices, shape, offset=None, axis=0, storage='register')","a=array(ndim=1, dtype=Any), indices=tile(shape=tuple[int], dtype=int32), shape=tuple(int, Ellipsis), offset=tuple(int, Ellipsis), axis=int32, storage=builtins.str",1
+indexed_store,warp.tile_store_indexed,0,"(a, indices, t, offset=None, axis=0)","a=array(ndim=1, dtype=Any), indices=tile(shape=tuple[int], dtype=int32), t=tile(shape=tuple[int, ...], dtype=Any), offset=tuple(int, Ellipsis), axis=int32",1
+scatter_add1,warp.tile_scatter_add,0,"(a, i, value, has_value, atomic=True)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, value=Any, has_value=warp._src.types.bool, atomic=warp._src.types.bool",1
+scatter_add2,warp.tile_scatter_add,1,"(a, i, j, value, has_value, atomic=True)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, value=Any, has_value=warp._src.types.bool, atomic=warp._src.types.bool",1
+scatter_add3,warp.tile_scatter_add,2,"(a, i, j, k, value, has_value, atomic=True)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, k=int32, value=Any, has_value=warp._src.types.bool, atomic=warp._src.types.bool",1
+scatter_add4,warp.tile_scatter_add,3,"(a, i, j, k, l, value, has_value, atomic=True)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, k=int32, l=int32, value=Any, has_value=warp._src.types.bool, atomic=warp._src.types.bool",1
+scatter_masked1,warp.tile_scatter_masked,0,"(a, i, value, has_value)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, value=Any, has_value=warp._src.types.bool",1
+scatter_masked2,warp.tile_scatter_masked,1,"(a, i, j, value, has_value)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, value=Any, has_value=warp._src.types.bool",1
+scatter_masked3,warp.tile_scatter_masked,2,"(a, i, j, k, value, has_value)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, k=int32, value=Any, has_value=warp._src.types.bool",1
+scatter_masked4,warp.tile_scatter_masked,3,"(a, i, j, k, l, value, has_value)","a=tile(shape=tuple[int, ...], dtype=Any), i=int32, j=int32, k=int32, l=int32, value=Any, has_value=warp._src.types.bool",1
+scan,warp.tile_scan_inclusive,0,(a),"a=tile(shape=tuple[int, ...], dtype=warp._src.types.Scalar)",0
+exclusive,warp.tile_scan_exclusive,0,(a),"a=tile(shape=tuple[int, ...], dtype=warp._src.types.Scalar)",0
+scan_min,warp.tile_scan_min_inclusive,0,(a),"a=tile(shape=tuple[int, ...], dtype=warp._src.types.Scalar)",0
+scan_max,warp.tile_scan_max_inclusive,0,(a),"a=tile(shape=tuple[int, ...], dtype=warp._src.types.Scalar)",0
+minimum,warp.tile_min,0,(a),"a=tile(shape=tuple[int, ...], dtype=warp._src.types.Scalar)",0
+maximum,warp.tile_max,0,(a),"a=tile(shape=tuple[int, ...], dtype=warp._src.types.Scalar)",0
+argmin,warp.tile_argmin,0,(a),"a=tile(shape=tuple[int, ...], dtype=warp._src.types.Scalar)",0
+argmax,warp.tile_argmax,0,(a),"a=tile(shape=tuple[int, ...], dtype=warp._src.types.Scalar)",0
+sort,warp.tile_sort,0,"(keys, values)","keys=tile(shape=tuple[int, ...], dtype=Any), values=tile(shape=tuple[int, ...], dtype=Any)",0
+diagonal,warp.tile_diag_add,0,"(a, d)","a=tile(shape=tuple[int, int], dtype=Any), d=tile(shape=tuple[int], dtype=Any)",0
+range,warp.tile_arange,0,"(*args, dtype=None, storage='register')","*args=warp._src.types.Scalar, dtype=warp._src.types.Scalar, storage=builtins.str",0
+ones,warp.tile_ones,1,"(shape, dtype=<class 'float'>, storage='register')","shape=int32, dtype=Any, storage=builtins.str",0
+zeros,warp.tile_zeros,1,"(shape, dtype=<class 'float'>, storage='register')","shape=int32, dtype=Any, storage=builtins.str",0
+full,warp.tile_full,1,"(shape, value, dtype=None, storage='register')","shape=int32, value=Any, dtype=Any, storage=builtins.str",0
+ones_tuple,warp.tile_ones,0,"(shape, dtype=<class 'float'>, storage='register')","shape=tuple(int, Ellipsis), dtype=Any, storage=builtins.str",0
+zeros_tuple,warp.tile_zeros,0,"(shape, dtype=<class 'float'>, storage='register')","shape=tuple(int, Ellipsis), dtype=Any, storage=builtins.str",0
+full_tuple,warp.tile_full,0,"(shape, value, dtype=None, storage='register')","shape=tuple(int, Ellipsis), value=Any, dtype=Any, storage=builtins.str",0
+bits_and,warp.bit_and,35,"(a, b)","a=tile(shape=tuple[int, ...], dtype=Any), b=tile(shape=tuple[int, ...], dtype=Any)",0
+bits_or,warp.bit_or,35,"(a, b)","a=tile(shape=tuple[int, ...], dtype=Any), b=tile(shape=tuple[int, ...], dtype=Any)",0
+bits_xor,warp.bit_xor,35,"(a, b)","a=tile(shape=tuple[int, ...], dtype=Any), b=tile(shape=tuple[int, ...], dtype=Any)",0
+empty_int,warp.tile_empty,1,"(shape, dtype=<class 'float'>, storage='register')","shape=int32, dtype=Any, storage=builtins.str",0
+thread_tuple,warp.tile_from_thread,0,"(shape, value, thread_idx, storage='register')","shape=tuple(int, Ellipsis), value=Any, thread_idx=int32, storage=builtins.str",0
+thread_int,warp.tile_from_thread,1,"(shape, value, thread_idx, storage='register')","shape=int32, value=Any, thread_idx=int32, storage=builtins.str",0

@@ -3,6 +3,7 @@
  * @brief Verifies indexed mesh exchange and the shape of reloaded tessellations.
  */
 
+#include <base/io/mesh/inflate.h>
 #include <solid/solid.h>
 
 #include <array>
@@ -28,6 +29,42 @@ using Path = std::filesystem::path;
 void Require(bool valid, const char* message) {
     if (!valid) {
         throw std::runtime_error(message);
+    }
+}
+
+/**
+ * @brief Checks the exact and bounded decoders with stored blocks and an overlapping copy.
+ */
+void DeflateLimits() {
+    using XOS::TS::Detail::Model::Inflate;
+    using XOS::TS::Detail::Model::InflateBounded;
+
+    constexpr std::string_view stored{
+        "\x01\x03\x00\xfc\xff"
+        "abc",
+        8};
+    constexpr std::string_view fixed{"\x4b\x4c\x4a\x4e\x84\x21\x00", 7};
+    constexpr std::string_view empty{"\x03\x00", 2};
+    Require(InflateBounded(empty, 0).empty(), "empty stream");
+    Require(InflateBounded(stored, 100) == "abc", "stored block");
+    Require(InflateBounded(fixed, 12) == "abcabcabcabc", "bounded copy");
+    Require(Inflate(fixed, 12) == InflateBounded(fixed, 128), "exact byte count");
+
+    const auto reject = [](auto decode, std::string_view bytes, std::size_t limit) {
+        try {
+            (void)decode(bytes, limit);
+        } catch (const std::invalid_argument&) {
+            return;
+        }
+        throw std::runtime_error("unexpected DEFLATE success");
+    };
+    reject(Inflate, fixed, 13);
+    reject(InflateBounded, stored, 2);
+    reject(InflateBounded, fixed, 11);
+    reject(InflateBounded, fixed, 0);
+    reject(InflateBounded, std::string(fixed) + 'x', 12);
+    for (std::size_t n = 0; n < fixed.size(); ++n) {
+        reject(InflateBounded, fixed.substr(0, n), 12);
     }
 }
 
@@ -281,6 +318,7 @@ void Tagged(const char* output) {
  */
 int main(int argc, char** argv) {
     try {
+        DeflateLimits();
         RoundTrip();
         Channels();
         Tagged(argc == 2 ? argv[1] : nullptr);

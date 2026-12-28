@@ -82,6 +82,14 @@ public:
     [[nodiscard]] static std::shared_ptr<const Environment> Studio();
 
     /**
+     * @brief Tint an uploaded lighting atlas without baking a new sky or changing its owner.
+     * @param linear Linear RGB multipliers between zero and one.
+     * @return Lighting-only environment, including matching directional energy.
+     * @throws std::invalid_argument For live GPU captures or an invalid multiplier.
+     */
+    [[nodiscard]] std::shared_ptr<const Environment> TintedLighting(glm::vec3 linear) const;
+
+    /**
      * @brief Prefilter an HDR panorama on the CPU. Call from an asset worker for large images.
      * @param size Panorama dimensions.
      * @param linearRGB Interleaved, top-down RGB floating-point texels.

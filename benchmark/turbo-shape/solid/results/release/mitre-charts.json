@@ -1,0 +1,3924 @@
+{
+  "faces": 4000,
+  "failed": {
+    "100/4": [
+      "integrals"
+    ],
+    "1000/5": [
+      "integrals"
+    ],
+    "10024/5": [
+      "integrals"
+    ],
+    "10048/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10048/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10060/4": [
+      "knots",
+      "uv"
+    ],
+    "10060/5": [
+      "knots",
+      "uv"
+    ],
+    "10090/4": [
+      "knots",
+      "uv"
+    ],
+    "10090/5": [
+      "knots",
+      "uv"
+    ],
+    "10096/4": [
+      "integrals"
+    ],
+    "10102/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10102/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10114/4": [
+      "integrals"
+    ],
+    "10126/4": [
+      "integrals"
+    ],
+    "10132/4": [
+      "integrals"
+    ],
+    "10138/4": [
+      "knots",
+      "uv"
+    ],
+    "10138/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10156/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10156/5": [
+      "knots",
+      "uv"
+    ],
+    "10162/5": [
+      "integrals"
+    ],
+    "10168/4": [
+      "integrals"
+    ],
+    "10180/4": [
+      "integrals"
+    ],
+    "10210/4": [
+      "integrals"
+    ],
+    "10216/4": [
+      "knots",
+      "uv"
+    ],
+    "10216/5": [
+      "knots",
+      "uv"
+    ],
+    "10222/4": [
+      "integrals"
+    ],
+    "10264/5": [
+      "integrals"
+    ],
+    "10276/4": [
+      "integrals"
+    ],
+    "10312/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10312/5": [
+      "knots",
+      "uv"
+    ],
+    "10318/4": [
+      "knots",
+      "uv"
+    ],
+    "10318/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10330/5": [
+      "integrals"
+    ],
+    "10336/5": [
+      "integrals"
+    ],
+    "10342/5": [
+      "integrals"
+    ],
+    "10360/4": [
+      "integrals"
+    ],
+    "10366/4": [
+      "integrals"
+    ],
+    "10372/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10372/5": [
+      "knots",
+      "uv"
+    ],
+    "10384/4": [
+      "integrals"
+    ],
+    "10402/5": [
+      "integrals"
+    ],
+    "10408/4": [
+      "integrals"
+    ],
+    "10426/4": [
+      "integrals"
+    ],
+    "10438/5": [
+      "integrals"
+    ],
+    "10456/4": [
+      "knots",
+      "uv"
+    ],
+    "10456/5": [
+      "knots",
+      "uv"
+    ],
+    "10462/5": [
+      "integrals"
+    ],
+    "10516/5": [
+      "integrals"
+    ],
+    "10558/4": [
+      "knots",
+      "uv"
+    ],
+    "10558/5": [
+      "knots",
+      "uv"
+    ],
+    "10582/4": [
+      "integrals"
+    ],
+    "106/4": [
+      "knots",
+      "uv"
+    ],
+    "106/5": [
+      "knots",
+      "uv"
+    ],
+    "1060/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1060/5": [
+      "knots",
+      "uv"
+    ],
+    "10606/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10606/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10618/4": [
+      "integrals"
+    ],
+    "10624/4": [
+      "knots",
+      "uv"
+    ],
+    "10624/5": [
+      "knots",
+      "uv"
+    ],
+    "10642/5": [
+      "integrals"
+    ],
+    "10654/5": [
+      "integrals"
+    ],
+    "10678/4": [
+      "knots",
+      "uv"
+    ],
+    "10678/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10696/4": [
+      "integrals"
+    ],
+    "10726/4": [
+      "knots",
+      "uv"
+    ],
+    "10726/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10732/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10732/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10762/4": [
+      "integrals"
+    ],
+    "1078/4": [
+      "integrals"
+    ],
+    "10780/5": [
+      "integrals"
+    ],
+    "10792/5": [
+      "integrals"
+    ],
+    "10804/4": [
+      "integrals"
+    ],
+    "10822/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10822/5": [
+      "knots",
+      "uv"
+    ],
+    "10834/4": [
+      "knots",
+      "uv"
+    ],
+    "10834/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10864/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10864/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10936/4": [
+      "integrals"
+    ],
+    "10948/5": [
+      "integrals"
+    ],
+    "1096/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1096/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10960/5": [
+      "integrals"
+    ],
+    "10966/4": [
+      "integrals"
+    ],
+    "10984/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "10984/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11002/4": [
+      "integrals"
+    ],
+    "1102/4": [
+      "knots",
+      "uv"
+    ],
+    "1102/5": [
+      "knots",
+      "uv"
+    ],
+    "11020/4": [
+      "integrals"
+    ],
+    "11056/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11056/5": [
+      "knots",
+      "uv"
+    ],
+    "11062/5": [
+      "integrals"
+    ],
+    "11122/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11122/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11146/4": [
+      "knots",
+      "uv"
+    ],
+    "11146/5": [
+      "knots",
+      "uv"
+    ],
+    "11152/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11152/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11170/4": [
+      "integrals"
+    ],
+    "11182/4": [
+      "integrals"
+    ],
+    "11218/4": [
+      "integrals"
+    ],
+    "11260/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11260/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11272/5": [
+      "integrals"
+    ],
+    "11278/5": [
+      "integrals"
+    ],
+    "11290/4": [
+      "integrals"
+    ],
+    "11320/4": [
+      "knots",
+      "uv"
+    ],
+    "11320/5": [
+      "knots",
+      "uv"
+    ],
+    "11326/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11326/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11332/5": [
+      "integrals"
+    ],
+    "11338/4": [
+      "knots",
+      "uv"
+    ],
+    "11338/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11356/4": [
+      "integrals"
+    ],
+    "11362/4": [
+      "integrals"
+    ],
+    "11374/5": [
+      "integrals"
+    ],
+    "1138/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1138/5": [
+      "knots",
+      "uv"
+    ],
+    "11380/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11380/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11410/5": [
+      "integrals"
+    ],
+    "11464/4": [
+      "integrals"
+    ],
+    "11470/5": [
+      "integrals"
+    ],
+    "11476/4": [
+      "knots",
+      "uv"
+    ],
+    "11476/5": [
+      "knots",
+      "uv"
+    ],
+    "11482/5": [
+      "integrals"
+    ],
+    "11488/5": [
+      "integrals"
+    ],
+    "11494/5": [
+      "integrals"
+    ],
+    "1150/5": [
+      "integrals"
+    ],
+    "11500/5": [
+      "integrals"
+    ],
+    "11512/4": [
+      "knots",
+      "uv"
+    ],
+    "11512/5": [
+      "knots",
+      "uv"
+    ],
+    "11518/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11518/5": [
+      "knots",
+      "uv"
+    ],
+    "11530/4": [
+      "knots",
+      "uv"
+    ],
+    "11530/5": [
+      "knots",
+      "uv"
+    ],
+    "11566/4": [
+      "knots",
+      "uv"
+    ],
+    "11566/5": [
+      "knots",
+      "uv"
+    ],
+    "11572/4": [
+      "integrals"
+    ],
+    "11578/4": [
+      "knots",
+      "uv"
+    ],
+    "11578/5": [
+      "knots",
+      "uv"
+    ],
+    "11584/5": [
+      "integrals"
+    ],
+    "11596/5": [
+      "integrals"
+    ],
+    "11608/5": [
+      "integrals"
+    ],
+    "1162/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1162/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11626/4": [
+      "knots",
+      "uv"
+    ],
+    "11626/5": [
+      "knots",
+      "uv"
+    ],
+    "11638/4": [
+      "integrals"
+    ],
+    "11656/4": [
+      "integrals"
+    ],
+    "11668/5": [
+      "integrals"
+    ],
+    "11704/5": [
+      "integrals"
+    ],
+    "11710/4": [
+      "knots",
+      "uv"
+    ],
+    "11710/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11734/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11734/5": [
+      "knots",
+      "uv"
+    ],
+    "11752/4": [
+      "knots",
+      "uv"
+    ],
+    "11752/5": [
+      "knots",
+      "uv"
+    ],
+    "11782/4": [
+      "integrals"
+    ],
+    "11788/5": [
+      "integrals"
+    ],
+    "11800/4": [
+      "integrals"
+    ],
+    "11836/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11836/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11842/5": [
+      "integrals"
+    ],
+    "11848/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11848/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1186/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1186/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11878/4": [
+      "integrals"
+    ],
+    "11884/5": [
+      "integrals"
+    ],
+    "11896/4": [
+      "integrals"
+    ],
+    "11908/4": [
+      "knots",
+      "uv"
+    ],
+    "11908/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "11968/5": [
+      "integrals"
+    ],
+    "1204/4": [
+      "integrals"
+    ],
+    "1216/4": [
+      "integrals"
+    ],
+    "1222/4": [
+      "integrals"
+    ],
+    "1258/4": [
+      "integrals"
+    ],
+    "1276/5": [
+      "integrals"
+    ],
+    "130/4": [
+      "integrals"
+    ],
+    "1312/5": [
+      "integrals"
+    ],
+    "1318/4": [
+      "knots",
+      "uv"
+    ],
+    "1318/5": [
+      "knots",
+      "uv"
+    ],
+    "1336/4": [
+      "knots",
+      "uv"
+    ],
+    "1336/5": [
+      "knots",
+      "uv"
+    ],
+    "1342/5": [
+      "integrals"
+    ],
+    "1348/5": [
+      "integrals"
+    ],
+    "1378/4": [
+      "integrals"
+    ],
+    "1384/5": [
+      "integrals"
+    ],
+    "1438/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1438/5": [
+      "knots",
+      "uv"
+    ],
+    "1444/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1444/5": [
+      "knots",
+      "uv"
+    ],
+    "1474/5": [
+      "integrals"
+    ],
+    "1510/4": [
+      "integrals"
+    ],
+    "1522/4": [
+      "integrals"
+    ],
+    "1534/4": [
+      "knots",
+      "uv"
+    ],
+    "1534/5": [
+      "knots",
+      "uv"
+    ],
+    "1540/4": [
+      "knots",
+      "uv"
+    ],
+    "1540/5": [
+      "knots",
+      "uv"
+    ],
+    "1564/4": [
+      "knots",
+      "uv"
+    ],
+    "1564/5": [
+      "knots",
+      "uv"
+    ],
+    "1576/4": [
+      "integrals"
+    ],
+    "1582/4": [
+      "knots",
+      "uv"
+    ],
+    "1582/5": [
+      "knots",
+      "uv"
+    ],
+    "1600/5": [
+      "integrals"
+    ],
+    "1624/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1624/5": [
+      "knots",
+      "uv"
+    ],
+    "1666/4": [
+      "integrals"
+    ],
+    "1690/4": [
+      "knots",
+      "uv"
+    ],
+    "1690/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1720/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1720/5": [
+      "knots",
+      "uv"
+    ],
+    "1768/4": [
+      "integrals"
+    ],
+    "1792/5": [
+      "integrals"
+    ],
+    "1816/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1816/5": [
+      "knots",
+      "uv"
+    ],
+    "1828/5": [
+      "integrals"
+    ],
+    "184/4": [
+      "integrals"
+    ],
+    "1846/4": [
+      "integrals"
+    ],
+    "1864/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1864/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1870/4": [
+      "knots",
+      "uv"
+    ],
+    "1870/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1900/5": [
+      "integrals"
+    ],
+    "1906/4": [
+      "integrals"
+    ],
+    "1924/4": [
+      "integrals"
+    ],
+    "1942/4": [
+      "integrals"
+    ],
+    "1954/5": [
+      "integrals"
+    ],
+    "196/4": [
+      "integrals"
+    ],
+    "1990/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "1990/5": [
+      "knots",
+      "uv"
+    ],
+    "1996/4": [
+      "integrals"
+    ],
+    "202/5": [
+      "integrals"
+    ],
+    "2026/4": [
+      "integrals"
+    ],
+    "2044/5": [
+      "integrals"
+    ],
+    "2050/5": [
+      "integrals"
+    ],
+    "2110/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2110/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2122/4": [
+      "knots",
+      "uv"
+    ],
+    "2122/5": [
+      "knots",
+      "uv"
+    ],
+    "214/4": [
+      "integrals"
+    ],
+    "2146/5": [
+      "integrals"
+    ],
+    "2152/4": [
+      "knots",
+      "uv"
+    ],
+    "2152/5": [
+      "knots",
+      "uv"
+    ],
+    "2170/4": [
+      "integrals"
+    ],
+    "2188/4": [
+      "knots",
+      "uv"
+    ],
+    "2188/5": [
+      "knots",
+      "uv"
+    ],
+    "22/5": [
+      "integrals"
+    ],
+    "220/5": [
+      "integrals"
+    ],
+    "2236/5": [
+      "integrals"
+    ],
+    "2242/5": [
+      "integrals"
+    ],
+    "2266/4": [
+      "knots",
+      "uv"
+    ],
+    "2266/5": [
+      "knots",
+      "uv"
+    ],
+    "2272/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2272/5": [
+      "knots",
+      "uv"
+    ],
+    "2296/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2296/5": [
+      "knots",
+      "uv"
+    ],
+    "2302/4": [
+      "knots",
+      "uv"
+    ],
+    "2302/5": [
+      "knots",
+      "uv"
+    ],
+    "2344/5": [
+      "integrals"
+    ],
+    "2350/4": [
+      "integrals"
+    ],
+    "2368/4": [
+      "knots",
+      "uv"
+    ],
+    "2368/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2386/4": [
+      "integrals"
+    ],
+    "2398/4": [
+      "integrals"
+    ],
+    "2482/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2482/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2506/4": [
+      "knots",
+      "uv"
+    ],
+    "2506/5": [
+      "knots",
+      "uv"
+    ],
+    "2524/5": [
+      "integrals"
+    ],
+    "2530/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2530/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2536/5": [
+      "integrals"
+    ],
+    "256/5": [
+      "integrals"
+    ],
+    "2596/4": [
+      "integrals"
+    ],
+    "2602/4": [
+      "integrals"
+    ],
+    "2620/5": [
+      "integrals"
+    ],
+    "2638/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2638/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2680/4": [
+      "knots",
+      "uv"
+    ],
+    "2680/5": [
+      "knots",
+      "uv"
+    ],
+    "2740/5": [
+      "integrals"
+    ],
+    "2758/4": [
+      "integrals"
+    ],
+    "2800/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2800/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2806/5": [
+      "integrals"
+    ],
+    "2812/4": [
+      "knots",
+      "uv"
+    ],
+    "2812/5": [
+      "knots",
+      "uv"
+    ],
+    "2836/4": [
+      "knots",
+      "uv"
+    ],
+    "2836/5": [
+      "knots",
+      "uv"
+    ],
+    "286/4": [
+      "integrals"
+    ],
+    "2878/4": [
+      "integrals"
+    ],
+    "2890/5": [
+      "integrals"
+    ],
+    "2896/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2896/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "2908/5": [
+      "integrals"
+    ],
+    "292/4": [
+      "integrals"
+    ],
+    "2956/4": [
+      "knots",
+      "uv"
+    ],
+    "2956/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "298/5": [
+      "integrals"
+    ],
+    "2980/5": [
+      "integrals"
+    ],
+    "2998/4": [
+      "integrals"
+    ],
+    "3010/5": [
+      "integrals"
+    ],
+    "3046/4": [
+      "integrals"
+    ],
+    "3052/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3052/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3064/4": [
+      "integrals"
+    ],
+    "3070/5": [
+      "integrals"
+    ],
+    "310/4": [
+      "integrals"
+    ],
+    "3100/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3100/5": [
+      "knots",
+      "uv"
+    ],
+    "3112/4": [
+      "integrals"
+    ],
+    "3136/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3136/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3148/4": [
+      "knots",
+      "uv"
+    ],
+    "3148/5": [
+      "knots",
+      "uv"
+    ],
+    "3160/5": [
+      "integrals"
+    ],
+    "3196/4": [
+      "integrals"
+    ],
+    "322/5": [
+      "integrals"
+    ],
+    "3250/4": [
+      "integrals"
+    ],
+    "3286/4": [
+      "knots",
+      "uv"
+    ],
+    "3286/5": [
+      "knots",
+      "uv"
+    ],
+    "3310/5": [
+      "integrals"
+    ],
+    "3316/4": [
+      "knots",
+      "uv"
+    ],
+    "3316/5": [
+      "knots",
+      "uv"
+    ],
+    "3334/4": [
+      "integrals"
+    ],
+    "3346/4": [
+      "knots",
+      "uv"
+    ],
+    "3346/5": [
+      "knots",
+      "uv"
+    ],
+    "3364/4": [
+      "knots",
+      "uv"
+    ],
+    "3364/5": [
+      "knots",
+      "uv"
+    ],
+    "3370/4": [
+      "integrals"
+    ],
+    "3430/4": [
+      "integrals"
+    ],
+    "3478/5": [
+      "integrals"
+    ],
+    "3490/4": [
+      "knots",
+      "uv"
+    ],
+    "3490/5": [
+      "knots",
+      "uv"
+    ],
+    "3514/5": [
+      "integrals"
+    ],
+    "3526/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3526/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3574/4": [
+      "knots",
+      "uv"
+    ],
+    "3574/5": [
+      "knots",
+      "uv"
+    ],
+    "3592/4": [
+      "integrals"
+    ],
+    "3598/4": [
+      "knots",
+      "uv"
+    ],
+    "3598/5": [
+      "knots",
+      "uv"
+    ],
+    "3604/4": [
+      "integrals"
+    ],
+    "3610/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3610/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3616/4": [
+      "knots",
+      "uv"
+    ],
+    "3616/5": [
+      "knots",
+      "uv"
+    ],
+    "3652/5": [
+      "integrals"
+    ],
+    "3676/4": [
+      "integrals"
+    ],
+    "3688/4": [
+      "integrals"
+    ],
+    "370/4": [
+      "integrals"
+    ],
+    "3730/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3730/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3772/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3772/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3778/4": [
+      "integrals"
+    ],
+    "3868/4": [
+      "integrals"
+    ],
+    "388/4": [
+      "knots",
+      "uv"
+    ],
+    "388/5": [
+      "knots",
+      "uv"
+    ],
+    "3928/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "3928/5": [
+      "knots",
+      "uv"
+    ],
+    "3958/4": [
+      "knots",
+      "uv"
+    ],
+    "3958/5": [
+      "knots",
+      "uv"
+    ],
+    "3970/5": [
+      "integrals"
+    ],
+    "3988/5": [
+      "integrals"
+    ],
+    "4000/5": [
+      "integrals"
+    ],
+    "406/4": [
+      "knots",
+      "uv"
+    ],
+    "406/5": [
+      "knots",
+      "uv"
+    ],
+    "4066/5": [
+      "integrals"
+    ],
+    "4072/4": [
+      "integrals"
+    ],
+    "4090/5": [
+      "integrals"
+    ],
+    "4114/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4114/5": [
+      "knots",
+      "uv"
+    ],
+    "412/4": [
+      "integrals"
+    ],
+    "4120/5": [
+      "integrals"
+    ],
+    "4132/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4132/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4144/5": [
+      "integrals"
+    ],
+    "4150/4": [
+      "integrals"
+    ],
+    "4192/5": [
+      "integrals"
+    ],
+    "4198/5": [
+      "integrals"
+    ],
+    "4204/4": [
+      "knots",
+      "uv"
+    ],
+    "4204/5": [
+      "knots",
+      "uv"
+    ],
+    "4210/4": [
+      "integrals"
+    ],
+    "4222/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4222/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4234/4": [
+      "integrals"
+    ],
+    "4240/5": [
+      "integrals"
+    ],
+    "4252/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4252/5": [
+      "knots",
+      "uv"
+    ],
+    "4258/4": [
+      "knots",
+      "uv"
+    ],
+    "4258/5": [
+      "knots",
+      "uv"
+    ],
+    "4282/5": [
+      "integrals"
+    ],
+    "4306/4": [
+      "knots",
+      "uv"
+    ],
+    "4306/5": [
+      "knots",
+      "uv"
+    ],
+    "4318/4": [
+      "knots",
+      "uv"
+    ],
+    "4318/5": [
+      "knots",
+      "uv"
+    ],
+    "4324/4": [
+      "integrals"
+    ],
+    "4360/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4360/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4390/4": [
+      "knots",
+      "uv"
+    ],
+    "4390/5": [
+      "knots",
+      "uv"
+    ],
+    "4414/4": [
+      "integrals"
+    ],
+    "442/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "442/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4468/4": [
+      "integrals"
+    ],
+    "4486/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4486/5": [
+      "knots",
+      "uv"
+    ],
+    "4498/4": [
+      "integrals"
+    ],
+    "4516/4": [
+      "integrals"
+    ],
+    "4528/5": [
+      "integrals"
+    ],
+    "4534/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4534/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "454/4": [
+      "integrals"
+    ],
+    "4558/5": [
+      "integrals"
+    ],
+    "4564/5": [
+      "integrals"
+    ],
+    "4570/5": [
+      "integrals"
+    ],
+    "4582/4": [
+      "knots",
+      "uv"
+    ],
+    "4582/5": [
+      "knots",
+      "uv"
+    ],
+    "4588/4": [
+      "integrals"
+    ],
+    "4594/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4594/5": [
+      "knots",
+      "uv"
+    ],
+    "460/4": [
+      "knots",
+      "uv"
+    ],
+    "460/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4612/5": [
+      "integrals"
+    ],
+    "4636/4": [
+      "knots",
+      "uv"
+    ],
+    "4636/5": [
+      "knots",
+      "uv"
+    ],
+    "4642/5": [
+      "integrals"
+    ],
+    "4648/4": [
+      "integrals"
+    ],
+    "4654/4": [
+      "knots",
+      "uv"
+    ],
+    "4654/5": [
+      "knots",
+      "uv"
+    ],
+    "4660/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4660/5": [
+      "knots",
+      "uv"
+    ],
+    "4666/5": [
+      "integrals"
+    ],
+    "4678/4": [
+      "knots",
+      "uv"
+    ],
+    "4678/5": [
+      "knots",
+      "uv"
+    ],
+    "4690/4": [
+      "knots",
+      "uv"
+    ],
+    "4690/5": [
+      "knots",
+      "uv"
+    ],
+    "4714/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4714/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4726/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4726/5": [
+      "knots",
+      "uv"
+    ],
+    "4834/4": [
+      "integrals"
+    ],
+    "4870/4": [
+      "integrals"
+    ],
+    "4894/4": [
+      "integrals"
+    ],
+    "4924/4": [
+      "integrals"
+    ],
+    "4930/4": [
+      "knots",
+      "uv"
+    ],
+    "4930/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4942/5": [
+      "integrals"
+    ],
+    "4948/5": [
+      "integrals"
+    ],
+    "4960/5": [
+      "integrals"
+    ],
+    "4972/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "4972/5": [
+      "knots",
+      "uv"
+    ],
+    "4990/4": [
+      "knots",
+      "uv"
+    ],
+    "4990/5": [
+      "knots",
+      "uv"
+    ],
+    "5026/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5026/5": [
+      "knots",
+      "uv"
+    ],
+    "5056/4": [
+      "knots",
+      "uv"
+    ],
+    "5056/5": [
+      "knots",
+      "uv"
+    ],
+    "5062/5": [
+      "integrals"
+    ],
+    "5068/5": [
+      "integrals"
+    ],
+    "5080/5": [
+      "integrals"
+    ],
+    "5116/5": [
+      "integrals"
+    ],
+    "514/4": [
+      "knots",
+      "uv"
+    ],
+    "514/5": [
+      "knots",
+      "uv"
+    ],
+    "5140/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5140/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5188/5": [
+      "integrals"
+    ],
+    "5194/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5194/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5206/5": [
+      "integrals"
+    ],
+    "5230/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5230/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5260/4": [
+      "integrals"
+    ],
+    "5266/4": [
+      "integrals"
+    ],
+    "5290/5": [
+      "integrals"
+    ],
+    "5302/5": [
+      "integrals"
+    ],
+    "532/4": [
+      "integrals"
+    ],
+    "5332/5": [
+      "integrals"
+    ],
+    "5356/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5356/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "538/5": [
+      "integrals"
+    ],
+    "5392/4": [
+      "integrals"
+    ],
+    "5404/4": [
+      "integrals"
+    ],
+    "5410/5": [
+      "integrals"
+    ],
+    "5416/4": [
+      "integrals"
+    ],
+    "5422/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5422/5": [
+      "knots",
+      "uv"
+    ],
+    "5428/4": [
+      "knots",
+      "uv"
+    ],
+    "5428/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5452/4": [
+      "integrals"
+    ],
+    "5464/4": [
+      "integrals"
+    ],
+    "5512/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5512/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5518/5": [
+      "integrals"
+    ],
+    "5548/5": [
+      "integrals"
+    ],
+    "556/4": [
+      "integrals"
+    ],
+    "5578/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5578/5": [
+      "knots",
+      "uv"
+    ],
+    "5608/5": [
+      "integrals"
+    ],
+    "5614/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5614/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5620/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5620/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5626/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5626/5": [
+      "knots",
+      "uv"
+    ],
+    "5632/5": [
+      "integrals"
+    ],
+    "5638/4": [
+      "knots",
+      "uv"
+    ],
+    "5638/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5656/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5656/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5662/5": [
+      "integrals"
+    ],
+    "5698/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5698/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5710/4": [
+      "knots",
+      "uv"
+    ],
+    "5710/5": [
+      "knots",
+      "uv"
+    ],
+    "5716/4": [
+      "integrals"
+    ],
+    "5722/5": [
+      "integrals"
+    ],
+    "5764/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5764/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5776/4": [
+      "knots",
+      "uv"
+    ],
+    "5776/5": [
+      "knots",
+      "uv"
+    ],
+    "5812/4": [
+      "integrals"
+    ],
+    "5842/4": [
+      "integrals"
+    ],
+    "5884/4": [
+      "integrals"
+    ],
+    "5902/5": [
+      "integrals"
+    ],
+    "5920/4": [
+      "integrals"
+    ],
+    "5926/4": [
+      "integrals"
+    ],
+    "5974/4": [
+      "knots",
+      "uv"
+    ],
+    "5974/5": [
+      "knots",
+      "uv"
+    ],
+    "598/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "598/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5980/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5980/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "5986/5": [
+      "integrals"
+    ],
+    "6016/5": [
+      "integrals"
+    ],
+    "6028/4": [
+      "integrals"
+    ],
+    "6046/4": [
+      "knots",
+      "uv"
+    ],
+    "6046/5": [
+      "knots",
+      "uv"
+    ],
+    "6064/4": [
+      "integrals"
+    ],
+    "6082/4": [
+      "knots",
+      "uv"
+    ],
+    "6082/5": [
+      "knots",
+      "uv"
+    ],
+    "610/4": [
+      "integrals"
+    ],
+    "6118/4": [
+      "integrals"
+    ],
+    "6136/4": [
+      "knots",
+      "uv"
+    ],
+    "6136/5": [
+      "knots",
+      "uv"
+    ],
+    "6148/4": [
+      "knots",
+      "uv"
+    ],
+    "6148/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6160/4": [
+      "integrals"
+    ],
+    "6184/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6184/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6190/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6190/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6196/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6196/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6202/4": [
+      "integrals"
+    ],
+    "6262/4": [
+      "integrals"
+    ],
+    "6268/5": [
+      "integrals"
+    ],
+    "6274/4": [
+      "integrals"
+    ],
+    "6298/4": [
+      "integrals"
+    ],
+    "6364/4": [
+      "integrals"
+    ],
+    "640/4": [
+      "knots",
+      "uv"
+    ],
+    "640/5": [
+      "knots",
+      "uv"
+    ],
+    "6424/4": [
+      "knots",
+      "uv"
+    ],
+    "6424/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6430/4": [
+      "integrals"
+    ],
+    "6442/4": [
+      "knots",
+      "uv"
+    ],
+    "6442/5": [
+      "knots",
+      "uv"
+    ],
+    "6448/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6448/5": [
+      "knots",
+      "uv"
+    ],
+    "6454/4": [
+      "knots",
+      "uv"
+    ],
+    "6454/5": [
+      "knots",
+      "uv"
+    ],
+    "646/4": [
+      "integrals"
+    ],
+    "6460/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6460/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6478/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6478/5": [
+      "knots",
+      "uv"
+    ],
+    "6490/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6490/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6496/4": [
+      "integrals"
+    ],
+    "6502/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6502/5": [
+      "knots",
+      "uv"
+    ],
+    "6514/4": [
+      "integrals"
+    ],
+    "6520/5": [
+      "integrals"
+    ],
+    "6526/4": [
+      "knots",
+      "uv"
+    ],
+    "6526/5": [
+      "knots",
+      "uv"
+    ],
+    "6550/4": [
+      "integrals"
+    ],
+    "6562/4": [
+      "integrals"
+    ],
+    "6574/5": [
+      "integrals"
+    ],
+    "6586/4": [
+      "integrals"
+    ],
+    "6604/4": [
+      "integrals"
+    ],
+    "6616/4": [
+      "integrals"
+    ],
+    "6634/5": [
+      "integrals"
+    ],
+    "6640/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6640/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6646/4": [
+      "integrals"
+    ],
+    "6676/4": [
+      "integrals"
+    ],
+    "6682/5": [
+      "integrals"
+    ],
+    "6688/4": [
+      "knots",
+      "uv"
+    ],
+    "6688/5": [
+      "knots",
+      "uv"
+    ],
+    "6694/4": [
+      "knots",
+      "uv"
+    ],
+    "6694/5": [
+      "knots",
+      "uv"
+    ],
+    "670/4": [
+      "knots",
+      "uv"
+    ],
+    "670/5": [
+      "knots",
+      "uv"
+    ],
+    "6730/5": [
+      "integrals"
+    ],
+    "6766/5": [
+      "integrals"
+    ],
+    "6784/4": [
+      "integrals"
+    ],
+    "6838/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6838/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "6856/4": [
+      "knots",
+      "uv"
+    ],
+    "6856/5": [
+      "knots",
+      "uv"
+    ],
+    "6862/4": [
+      "knots",
+      "uv"
+    ],
+    "6862/5": [
+      "knots",
+      "uv"
+    ],
+    "6868/4": [
+      "knots",
+      "uv"
+    ],
+    "6868/5": [
+      "knots",
+      "uv"
+    ],
+    "688/4": [
+      "knots",
+      "uv"
+    ],
+    "688/5": [
+      "knots",
+      "uv"
+    ],
+    "6922/4": [
+      "knots",
+      "uv"
+    ],
+    "6922/5": [
+      "knots",
+      "uv"
+    ],
+    "6928/4": [
+      "integrals"
+    ],
+    "6946/5": [
+      "integrals"
+    ],
+    "6952/5": [
+      "integrals"
+    ],
+    "6964/5": [
+      "integrals"
+    ],
+    "6982/5": [
+      "integrals"
+    ],
+    "7024/5": [
+      "integrals"
+    ],
+    "7042/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7042/5": [
+      "knots",
+      "uv"
+    ],
+    "7054/4": [
+      "knots",
+      "uv"
+    ],
+    "7054/5": [
+      "knots",
+      "uv"
+    ],
+    "7060/5": [
+      "integrals"
+    ],
+    "7084/4": [
+      "knots",
+      "uv"
+    ],
+    "7084/5": [
+      "knots",
+      "uv"
+    ],
+    "7120/5": [
+      "integrals"
+    ],
+    "7126/5": [
+      "integrals"
+    ],
+    "7162/4": [
+      "integrals"
+    ],
+    "7174/4": [
+      "knots",
+      "uv"
+    ],
+    "7174/5": [
+      "knots",
+      "uv"
+    ],
+    "7186/4": [
+      "integrals"
+    ],
+    "7198/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7198/5": [
+      "knots",
+      "uv"
+    ],
+    "7204/4": [
+      "integrals"
+    ],
+    "7222/4": [
+      "integrals"
+    ],
+    "7234/4": [
+      "knots",
+      "uv"
+    ],
+    "7234/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "724/5": [
+      "integrals"
+    ],
+    "7252/4": [
+      "knots",
+      "uv"
+    ],
+    "7252/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7258/5": [
+      "integrals"
+    ],
+    "7270/5": [
+      "integrals"
+    ],
+    "7306/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7306/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7330/5": [
+      "integrals"
+    ],
+    "736/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "736/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7366/4": [
+      "knots",
+      "uv"
+    ],
+    "7366/5": [
+      "knots",
+      "uv"
+    ],
+    "7372/4": [
+      "knots",
+      "uv"
+    ],
+    "7372/5": [
+      "knots",
+      "uv"
+    ],
+    "7378/5": [
+      "integrals"
+    ],
+    "7396/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7396/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7420/4": [
+      "knots",
+      "uv"
+    ],
+    "7420/5": [
+      "knots",
+      "uv"
+    ],
+    "7456/4": [
+      "knots",
+      "uv"
+    ],
+    "7456/5": [
+      "knots",
+      "uv"
+    ],
+    "7462/4": [
+      "knots",
+      "uv"
+    ],
+    "7462/5": [
+      "knots",
+      "uv"
+    ],
+    "7480/5": [
+      "integrals"
+    ],
+    "7510/4": [
+      "integrals"
+    ],
+    "7534/4": [
+      "integrals"
+    ],
+    "7576/4": [
+      "integrals"
+    ],
+    "7582/5": [
+      "integrals"
+    ],
+    "7594/4": [
+      "integrals"
+    ],
+    "7600/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7600/5": [
+      "knots",
+      "uv"
+    ],
+    "7606/4": [
+      "knots",
+      "uv"
+    ],
+    "7606/5": [
+      "knots",
+      "uv"
+    ],
+    "7612/5": [
+      "integrals"
+    ],
+    "7666/4": [
+      "integrals"
+    ],
+    "7672/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7672/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "772/4": [
+      "integrals"
+    ],
+    "7720/5": [
+      "integrals"
+    ],
+    "7726/5": [
+      "integrals"
+    ],
+    "7732/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7732/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7744/4": [
+      "knots",
+      "uv"
+    ],
+    "7744/5": [
+      "knots",
+      "uv"
+    ],
+    "7804/4": [
+      "knots",
+      "uv"
+    ],
+    "7804/5": [
+      "knots",
+      "uv"
+    ],
+    "7828/4": [
+      "knots",
+      "uv"
+    ],
+    "7828/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7840/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7840/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7846/4": [
+      "integrals"
+    ],
+    "7864/5": [
+      "integrals"
+    ],
+    "7882/5": [
+      "integrals"
+    ],
+    "7912/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7912/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7918/5": [
+      "integrals"
+    ],
+    "7930/4": [
+      "knots",
+      "uv"
+    ],
+    "7930/5": [
+      "knots",
+      "uv"
+    ],
+    "7936/5": [
+      "integrals"
+    ],
+    "7942/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "7942/5": [
+      "knots",
+      "uv"
+    ],
+    "7978/5": [
+      "integrals"
+    ],
+    "7990/5": [
+      "integrals"
+    ],
+    "8002/5": [
+      "integrals"
+    ],
+    "8008/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8008/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8014/4": [
+      "knots",
+      "uv"
+    ],
+    "8014/5": [
+      "knots",
+      "uv"
+    ],
+    "802/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "802/5": [
+      "knots",
+      "uv"
+    ],
+    "8104/5": [
+      "integrals"
+    ],
+    "8128/4": [
+      "integrals"
+    ],
+    "8152/5": [
+      "integrals"
+    ],
+    "8182/4": [
+      "knots",
+      "uv"
+    ],
+    "8182/5": [
+      "knots",
+      "uv"
+    ],
+    "8188/4": [
+      "integrals"
+    ],
+    "820/5": [
+      "integrals"
+    ],
+    "8236/4": [
+      "knots",
+      "uv"
+    ],
+    "8236/5": [
+      "knots",
+      "uv"
+    ],
+    "8248/4": [
+      "knots",
+      "uv"
+    ],
+    "8248/5": [
+      "knots",
+      "uv"
+    ],
+    "8284/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8284/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8296/4": [
+      "integrals"
+    ],
+    "8338/4": [
+      "integrals"
+    ],
+    "8362/5": [
+      "integrals"
+    ],
+    "8368/5": [
+      "integrals"
+    ],
+    "8380/4": [
+      "knots",
+      "uv"
+    ],
+    "8380/5": [
+      "knots",
+      "uv"
+    ],
+    "8404/4": [
+      "knots",
+      "uv"
+    ],
+    "8404/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8410/4": [
+      "knots",
+      "uv"
+    ],
+    "8410/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8428/4": [
+      "integrals"
+    ],
+    "844/4": [
+      "integrals"
+    ],
+    "8500/4": [
+      "knots",
+      "uv"
+    ],
+    "8500/5": [
+      "knots",
+      "uv"
+    ],
+    "8512/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8512/5": [
+      "knots",
+      "uv"
+    ],
+    "8542/4": [
+      "integrals"
+    ],
+    "8548/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8548/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "856/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "856/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8560/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8560/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "862/4": [
+      "knots",
+      "uv"
+    ],
+    "862/5": [
+      "knots",
+      "uv"
+    ],
+    "8674/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8674/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "868/5": [
+      "integrals"
+    ],
+    "8686/4": [
+      "knots",
+      "uv"
+    ],
+    "8686/5": [
+      "knots",
+      "uv"
+    ],
+    "8692/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8692/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8698/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8698/5": [
+      "knots",
+      "uv"
+    ],
+    "8704/5": [
+      "integrals"
+    ],
+    "8728/4": [
+      "integrals"
+    ],
+    "874/4": [
+      "knots",
+      "uv"
+    ],
+    "874/5": [
+      "knots",
+      "uv"
+    ],
+    "8740/5": [
+      "integrals"
+    ],
+    "8758/5": [
+      "integrals"
+    ],
+    "8794/4": [
+      "integrals"
+    ],
+    "8854/4": [
+      "integrals"
+    ],
+    "886/4": [
+      "knots",
+      "uv"
+    ],
+    "886/5": [
+      "knots",
+      "uv"
+    ],
+    "8860/4": [
+      "integrals"
+    ],
+    "8878/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8878/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "892/5": [
+      "integrals"
+    ],
+    "8920/5": [
+      "integrals"
+    ],
+    "8950/4": [
+      "integrals"
+    ],
+    "8962/4": [
+      "integrals"
+    ],
+    "898/4": [
+      "integrals"
+    ],
+    "8992/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8992/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8998/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "8998/5": [
+      "knots",
+      "uv"
+    ],
+    "9004/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9004/5": [
+      "knots",
+      "uv"
+    ],
+    "9016/4": [
+      "integrals"
+    ],
+    "9034/4": [
+      "knots",
+      "uv"
+    ],
+    "9034/5": [
+      "knots",
+      "uv"
+    ],
+    "9046/4": [
+      "integrals"
+    ],
+    "9052/5": [
+      "integrals"
+    ],
+    "9070/5": [
+      "integrals"
+    ],
+    "9106/4": [
+      "integrals"
+    ],
+    "9118/4": [
+      "knots",
+      "uv"
+    ],
+    "9118/5": [
+      "knots",
+      "uv"
+    ],
+    "9124/5": [
+      "integrals"
+    ],
+    "9130/4": [
+      "knots",
+      "uv"
+    ],
+    "9130/5": [
+      "knots",
+      "uv"
+    ],
+    "9136/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9136/5": [
+      "knots",
+      "uv"
+    ],
+    "9148/4": [
+      "integrals"
+    ],
+    "9160/5": [
+      "integrals"
+    ],
+    "9178/4": [
+      "integrals"
+    ],
+    "9250/5": [
+      "integrals"
+    ],
+    "9268/5": [
+      "integrals"
+    ],
+    "9274/4": [
+      "knots",
+      "uv"
+    ],
+    "9274/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "928/4": [
+      "knots",
+      "uv"
+    ],
+    "928/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9286/4": [
+      "integrals"
+    ],
+    "934/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "934/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9352/5": [
+      "integrals"
+    ],
+    "9364/4": [
+      "integrals"
+    ],
+    "9388/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9388/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9406/4": [
+      "integrals"
+    ],
+    "9430/4": [
+      "knots",
+      "uv"
+    ],
+    "9430/5": [
+      "knots",
+      "uv"
+    ],
+    "9454/5": [
+      "integrals"
+    ],
+    "946/4": [
+      "knots",
+      "uv"
+    ],
+    "946/5": [
+      "knots",
+      "uv"
+    ],
+    "9460/4": [
+      "integrals"
+    ],
+    "9478/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9478/5": [
+      "knots",
+      "uv"
+    ],
+    "9508/5": [
+      "integrals"
+    ],
+    "9574/5": [
+      "integrals"
+    ],
+    "9610/4": [
+      "integrals"
+    ],
+    "9622/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9622/5": [
+      "knots",
+      "uv"
+    ],
+    "9646/4": [
+      "knots",
+      "uv"
+    ],
+    "9646/5": [
+      "knots",
+      "uv"
+    ],
+    "9652/4": [
+      "integrals"
+    ],
+    "9676/5": [
+      "integrals"
+    ],
+    "9688/5": [
+      "integrals"
+    ],
+    "9694/5": [
+      "integrals"
+    ],
+    "9700/4": [
+      "integrals"
+    ],
+    "9712/4": [
+      "integrals"
+    ],
+    "9718/4": [
+      "integrals"
+    ],
+    "9724/5": [
+      "integrals"
+    ],
+    "9754/5": [
+      "integrals"
+    ],
+    "9766/4": [
+      "knots",
+      "uv"
+    ],
+    "9766/5": [
+      "knots",
+      "uv"
+    ],
+    "9772/4": [
+      "integrals"
+    ],
+    "9796/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9796/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9802/4": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9802/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9808/4": [
+      "integrals"
+    ],
+    "9814/4": [
+      "integrals"
+    ],
+    "9844/4": [
+      "integrals"
+    ],
+    "9868/4": [
+      "integrals"
+    ],
+    "9874/5": [
+      "integrals"
+    ],
+    "9880/4": [
+      "knots",
+      "uv"
+    ],
+    "9880/5": [
+      "knots",
+      "uv"
+    ],
+    "9886/5": [
+      "integrals"
+    ],
+    "9916/4": [
+      "knots",
+      "uv"
+    ],
+    "9916/5": [
+      "knots",
+      "uv",
+      "integrals"
+    ],
+    "9928/4": [
+      "integrals"
+    ],
+    "994/5": [
+      "integrals"
+    ],
+    "9958/4": [
+      "integrals"
+    ]
+  },
+  "failed_integrals_by_column": [
+    106,
+    43,
+    104,
+    93,
+    89,
+    109,
+    97,
+    94,
+    69,
+    79,
+    86,
+    106,
+    109,
+    109,
+    42,
+    35,
+    45,
+    255,
+    240,
+    206,
+    139,
+    143,
+    146,
+    353,
+    361,
+    389
+  ],
+  "groups": {
+    "all_close_or_exact": 3135,
+    "integrals_close": 3416,
+    "integrals_different": 584,
+    "knots_close": 3500,
+    "knots_count_different": 314,
+    "knots_different": 186,
+    "support_close": 4000,
+    "uv_close": 3500,
+    "uv_count_different": 314,
+    "uv_different": 186
+  },
+  "hashes": {
+    "inputs": "5502301b5878cae022a4316e69ad569e8d60b3cd9eb2d4bc4796778b6b693b61",
+    "serial": "6239cef011c560ebc8d4b20307172a8fc94441e2f654bfcc05dd945212da63f7",
+    "smlib": "1026083327603e9e41aeb3b05916c19752256cf0fb1dcf780bd8c5ec1f679e8b",
+    "tbb": "6239cef011c560ebc8d4b20307172a8fc94441e2f654bfcc05dd945212da63f7"
+  },
+  "maxima": {
+    "integrals": 5.823923857828334e-07,
+    "knots": 0.23064992583645338,
+    "support": 2.2950530365051236e-12,
+    "uv": 0.06671082595304162
+  },
+  "samples": 2000,
+  "seed": 711309,
+  "tolerance": 1e-09,
+  "worst": {
+    "integrals": {
+      "column": 6,
+      "input": "11848 5 15.25 26.625 15.25 1 0 2 15.25 13.3125 0.0 3.625 15.25 0.0 7.625 2.875",
+      "local": [
+        62.14063348348664,
+        0.0,
+        878.727870388367,
+        60.654928254789205,
+        517.5395416525129,
+        12475.213801397358,
+        105.81137862269614,
+        5325.4467905337115,
+        533.3523893143043,
+        7345.649698800145,
+        901.6570144044751,
+        5431.258169156406,
+        17800.660591931068,
+        12581.025180020055,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "loop": 4,
+      "smlib": [
+        62.14064408191315,
+        6.12282899868308e-13,
+        878.7280315313785,
+        60.65495373028371,
+        517.5395744570499,
+        12475.21625149754,
+        105.81144024647327,
+        5325.446892563327,
+        533.3524686038331,
+        7345.650197651825,
+        901.6574018135718,
+        5431.258332809801,
+        17800.66314406086,
+        12581.027691744017,
+        8.453081782289056e-12,
+        3.739819588488366e-13,
+        3.130909399382178e-12,
+        1.1712173194840044e-10,
+        4.770524639893042e-13,
+        2.389181191004911e-11,
+        1.928283782009782e-12,
+        4.324230568132874e-11,
+        5.4607996961091946e-12,
+        2.4368864374038416e-11,
+        1.4101354385844956e-10,
+        1.1759878441238974e-10
+      ]
+    },
+    "knots": {
+      "column": 37,
+      "input": "3772 5 32.375 37.875 37.75 1 0 2 16.1875 0.0 37.75 1.625 32.375 18.9375 37.75 1.875",
+      "local": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.2364825301306024,
+        0.2364825301306024,
+        0.2364825301306024,
+        0.47146547048549037,
+        0.47146547048549037,
+        0.47146547048549037,
+        0.7050552127722489,
+        0.7050552127722489,
+        0.7050552127722489,
+        0.937501739413913,
+        0.937501739413913,
+        0.937501739413913,
+        1.1690736070171077,
+        1.1690736070171077,
+        1.1690736070171077,
+        1.3999943580770164,
+        1.3999943580770164,
+        1.3999943580770164,
+        1.6304286468962728,
+        1.6304286468962728,
+        1.6304286468962728,
+        1.8878629968054472,
+        1.8878629968054472,
+        1.8878629968054472,
+        2.1452973467146217,
+        2.1452973467146217,
+        2.1452973467146217,
+        2.4013395904649646,
+        2.4013395904649646,
+        2.4013395904649646,
+        2.6573818342153075,
+        2.6573818342153075,
+        2.6573818342153075,
+        2.936550248059267,
+        2.936550248059267,
+        2.936550248059267,
+        3.2157186619032267,
+        3.2157186619032267,
+        3.2157186619032267,
+        3.2157186619032267
+      ],
+      "loop": 4,
+      "smlib": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.23648253013055257,
+        0.23648253013055257,
+        0.23648253013055257,
+        0.47146547048544696,
+        0.47146547048544696,
+        0.47146547048544696,
+        0.7050552127721998,
+        0.7050552127721998,
+        0.7050552127721998,
+        0.9375017394138613,
+        0.9375017394138613,
+        0.9375017394138613,
+        1.1690736070170584,
+        1.1690736070170584,
+        1.1690736070170584,
+        1.3999943580767982,
+        1.3999943580767982,
+        1.3999943580767982,
+        1.6304286468960112,
+        1.6304286468960112,
+        1.6304286468960112,
+        1.8878629968051899,
+        1.8878629968051899,
+        1.8878629968051899,
+        2.1452973467143686,
+        2.1452973467143686,
+        2.1452973467143686,
+        2.4013395904647745,
+        2.4013395904647745,
+        2.4013395904647745,
+        2.6573818342151805,
+        2.6573818342151805,
+        2.6573818342151805,
+        3.1672001738957203,
+        3.1672001738957203,
+        3.1672001738957203,
+        3.215862297330418,
+        3.215862297330418,
+        3.215862297330418,
+        3.215862297330418
+      ]
+    },
+    "support": {
+      "column": 15,
+      "input": "4168 5 27.75 35.375 29.75 1 0 2 0.0 17.6875 0.0 0.625 13.875 35.375 0.0 2.875",
+      "local": [
+        0.25,
+        0.7346604612425378,
+        0.625,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.7071067811865475,
+        0.0,
+        0.0,
+        0.625,
+        1.0,
+        0.625,
+        34.289727632909546,
+        0.0,
+        1.0,
+        0.0,
+        24.246498934270083,
+        0.0,
+        0.7071067811865475,
+        0.0,
+        34.289727632909546,
+        0.625,
+        1.0
+      ],
+      "loop": 4,
+      "smlib": [
+        0.2499999999999998,
+        0.7346604612425696,
+        0.6250000000000001,
+        0.0,
+        6.034062138837726e-13,
+        1.0,
+        -1.4347868248969785e-16,
+        0.0,
+        4.264371117785131e-13,
+        0.7071067811865472,
+        0.0,
+        -2.1316282072803025e-14,
+        0.6250000000006034,
+        1.0,
+        0.6250000000000001,
+        34.28972763291184,
+        1.77280412572145e-12,
+        1.0,
+        -1.4347868248969785e-16,
+        24.246498934271695,
+        1.253326305144323e-12,
+        0.7071067811865472,
+        0.0,
+        34.28972763291182,
+        0.6250000000017728,
+        1.0
+      ]
+    },
+    "uv": {
+      "column": 144,
+      "input": "3772 5 32.375 37.875 37.75 1 0 2 16.1875 0.0 37.75 1.625 32.375 18.9375 37.75 1.875",
+      "local": [
+        1.0,
+        0.7497414454581438,
+        0.0,
+        1.0,
+        0.9660050565410327,
+        0.7495791236871403,
+        0.0,
+        1.0,
+        0.9331767398503006,
+        0.7493390543777166,
+        0.0,
+        1.0,
+        0.9017250337522159,
+        0.7490294940782909,
+        0.0,
+        1.0,
+        0.8704727701113286,
+        0.748721896771479,
+        0.0,
+        1.0,
+        0.8403270237419057,
+        0.748343526335789,
+        0.0,
+        1.0,
+        0.8113862807215996,
+        0.7479073245168573,
+        0.0,
+        1.0,
+        0.7826171254225331,
+        0.7474737089092076,
+        0.0,
+        1.0,
+        0.7548444065028448,
+        0.7469803206114315,
+        0.0,
+        1.0,
+        0.7280738403752733,
+        0.7464409751957158,
+        0.0,
+        1.0,
+        0.7014342925438204,
+        0.7459042693998367,
+        0.0,
+        1.0,
+        0.6756446792826509,
+        0.7453193777006295,
+        0.0,
+        1.0,
+        0.6506560537344417,
+        0.7446987660688107,
+        0.0,
+        1.0,
+        0.6257614563806335,
+        0.7440804896991314,
+        0.0,
+        1.0,
+        0.6015588030031398,
+        0.7434242940103301,
+        0.0,
+        1.0,
+        0.5779749390223374,
+        0.742740563181441,
+        0.0,
+        1.0,
+        0.5544573863951192,
+        0.742058754816012,
+        0.0,
+        1.0,
+        0.5314796128902178,
+        0.7413474053819733,
+        0.0,
+        1.0,
+        0.5089616542080821,
+        0.7406148811797878,
+        0.0,
+        1.0,
+        0.48649113230494945,
+        0.7398839001276358,
+        0.0,
+        1.0,
+        0.4644214515729589,
+        0.7391299769155213,
+        0.0,
+        1.0,
+        0.442673610922302,
+        0.7383598048573519,
+        0.0,
+        1.0,
+        0.41837756866002546,
+        0.7374993914868897,
+        0.0,
+        1.0,
+        0.3944081898482475,
+        0.7366160105026109,
+        0.0,
+        1.0,
+        0.3706416943277241,
+        0.7357164132719918,
+        0.0,
+        1.0,
+        0.3468751988072007,
+        0.7348168160413726,
+        0.0,
+        1.0,
+        0.3233120565044916,
+        0.7339010025644129,
+        0.0,
+        1.0,
+        0.2998670307099207,
+        0.7329757242085886,
+        0.0,
+        1.0,
+        0.2765487866164483,
+        0.732055449402983,
+        0.0,
+        1.0,
+        0.2532578373650058,
+        0.7311222724641285,
+        0.0,
+        1.0,
+        0.2298852136722252,
+        0.7301808101766227,
+        0.0,
+        1.0,
+        0.20651258997944547,
+        0.7292393478891169,
+        0.0,
+        1.0,
+        0.18305859833838423,
+        0.7282896002529594,
+        0.0,
+        1.0,
+        0.15942733504556655,
+        0.7273361840527477,
+        0.0,
+        1.0,
+        0.13366165593748325,
+        0.7262966536828851,
+        0.0,
+        1.0,
+        0.1075972956159096,
+        0.7252491722940906,
+        0.0,
+        1.0,
+        0.0810794847885225,
+        0.7241986000658743,
+        0.0,
+        1.0,
+        0.054561673961135766,
+        0.7231480278376581,
+        0.0,
+        1.0,
+        0.027591119466026496,
+        0.7220943647700202,
+        0.0,
+        1.0,
+        0.0,
+        0.721042471042471,
+        0.0,
+        1.0
+      ],
+      "loop": 4,
+      "smlib": [
+        0.9999999999999999,
+        0.7497414454581437,
+        0.0,
+        1.0,
+        0.9660050565410389,
+        0.7495791236871403,
+        0.0,
+        1.0,
+        0.9331767398503136,
+        0.7493390543777166,
+        0.0,
+        1.0,
+        0.9017250337522357,
+        0.749029494078291,
+        0.0,
+        1.0,
+        0.8704727701113476,
+        0.7487218967714793,
+        0.0,
+        1.0,
+        0.8403270237419157,
+        0.7483435263357903,
+        0.0,
+        1.0,
+        0.8113862807216093,
+        0.7479073245168586,
+        0.0,
+        1.0,
+        0.7826171254225459,
+        0.7474737089092091,
+        0.0,
+        1.0,
+        0.7548444065028714,
+        0.7469803206114317,
+        0.0,
+        1.0,
+        0.7280738403752999,
+        0.7464409751957163,
+        0.0,
+        1.0,
+        0.701434292543846,
+        0.7459042693998372,
+        0.0,
+        1.0,
+        0.6756446792826751,
+        0.74531937770063,
+        0.0,
+        1.0,
+        0.6506560537344667,
+        0.7446987660688111,
+        0.0,
+        1.0,
+        0.6257614563806577,
+        0.7440804896991319,
+        0.0,
+        1.0,
+        0.6015588030031634,
+        0.7434242940103306,
+        0.0,
+        1.0,
+        0.5779749390223613,
+        0.7427405631814415,
+        0.0,
+        1.0,
+        0.5544573863951595,
+        0.7420587548160131,
+        0.0,
+        1.0,
+        0.5314796128901682,
+        0.7413474053819807,
+        0.0,
+        1.0,
+        0.5089616542080408,
+        0.740614881179796,
+        0.0,
+        1.0,
+        0.48649113230490504,
+        0.7398839001276444,
+        0.0,
+        1.0,
+        0.4644214515729911,
+        0.7391299769155264,
+        0.0,
+        1.0,
+        0.4426736109223332,
+        0.7383598048573573,
+        0.0,
+        1.0,
+        0.4183775686600511,
+        0.7374993914868953,
+        0.0,
+        1.0,
+        0.39440818984828685,
+        0.7366160105026159,
+        0.0,
+        1.0,
+        0.3706416943277775,
+        0.7357164132719961,
+        0.0,
+        1.0,
+        0.34687519880726814,
+        0.7348168160413763,
+        0.0,
+        1.0,
+        0.3233120565045739,
+        0.7339010025644158,
+        0.0,
+        1.0,
+        0.29986703071000315,
+        0.7329757242085915,
+        0.0,
+        1.0,
+        0.2765487866165252,
+        0.7320554494029855,
+        0.0,
+        1.0,
+        0.25325783736507573,
+        0.731122272464131,
+        0.0,
+        1.0,
+        0.22988521367228984,
+        0.7301808101766251,
+        0.0,
+        1.0,
+        0.20651258997950395,
+        0.729239347889119,
+        0.0,
+        1.0,
+        0.1830585983384372,
+        0.7282896002529615,
+        0.0,
+        1.0,
+        0.159427335045615,
+        0.7273361840527495,
+        0.0,
+        1.0,
+        0.11237396119592885,
+        0.725437790033478,
+        0.0,
+        1.0,
+        0.0643426623973504,
+        0.7235133335227198,
+        0.0,
+        1.0,
+        0.014368658835480892,
+        0.7215925286295382,
+        0.0,
+        1.0,
+        0.009598643830964676,
+        0.721409187942217,
+        0.0,
+        1.0,
+        0.0048094354327406445,
+        0.7212258276826632,
+        0.0,
+        1.0,
+        3.0841579798034656e-13,
+        0.7210424710424711,
+        0.0,
+        1.0
+      ]
+    }
+  }
+}

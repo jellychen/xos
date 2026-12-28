@@ -16,6 +16,14 @@ namespace XOS::TS::Solid {
 namespace Detail {
 
 /**
+ * @brief Checks welded vertex fans, connectivity and geometric contacts after float rounding.
+ * @param mesh Complete provisional buffers. Weld indices become actual vertex indices.
+ * @param count Number of canonical positions.
+ * @return True only for an oriented and embedded packed triangle boundary.
+ */
+[[nodiscard]] bool AuditPackedShell(RenderMesh& mesh, unsigned count);
+
+/**
  * @brief Checks reciprocal directed edges, a single fan at each vertex and connectivity.
  * @param count Number of canonical positions after welding.
  * @param triangles Indexed triangles on those positions.

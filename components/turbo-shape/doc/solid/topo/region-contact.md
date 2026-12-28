@@ -25,7 +25,6 @@ One unordered pair returned by RegionContacts in ascending order.
 | `ContactKind` | `FACE` | Both regions refer to the same face. |
 | `RegionContact` | `std::array<std::size_t, 2> regions_` | Positions among material regions, skipping the exterior and cavities. |
 | `RegionContact` | `ContactKind kind_` | Highest dimension shared by these regions. |
-| `Solid` | `using Edge = std::array<std::uint64_t, 8>` |  |
 | `Solid` | `using Use = std::pair<std::size_t, Index>` |  |
 | `Solid` | `using Pairs = std::map<std::array<std::size_t, 2>, ContactKind>` |  |
 | `Solid` | `using Occurrences = std::vector<std::pair<Key, Use>>` |  |

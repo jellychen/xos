@@ -273,8 +273,14 @@ std::shared_ptr<const Environment> Environment::FromEquirectangular(
         }
         peak = std::max(peak, value);
     }
-    if (linearRGB.size() == 3) {
-        // A constant panorama needs no cube faces or convolution.
+    /*
+     * A uniform panorama has only one radiance value, irrespective of
+     * source resolution. Exact RGB equality preserves even a one-ULP
+     * directional variation. Stop comparing at the first differing channel.
+     * Keeping the original value avoids convolution, atlas quantization
+     * and a redundant environment proposal on continuing paths.
+     */
+    if (std::equal(linearRGB.begin() + 3, linearRGB.end(), linearRGB.begin())) {
         const glm::vec3 radiance{linearRGB[0], linearRGB[1], linearRGB[2]};
         auto            result =
             std::shared_ptr<Environment>{new Environment(Detail::BakeUniformEnvironment(radiance))};

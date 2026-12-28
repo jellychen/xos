@@ -71,6 +71,14 @@ CursorKind ScrollBar::GetDefaultCursorKindAt(SkPoint position, bool captured) co
  * @return True for a valid property.
  */
 bool ScrollBar::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "hover-only") {
+        if (const auto enabled = Detail::ParseBoolean(value)) {
+            hover_only_ = *enabled;
+            Invalidate();
+            return true;
+        }
+        return false;
+    }
     if (name == kThumbColorAttribute || name == kTrackColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
             auto& current = name == kThumbColorAttribute ? thumb_color_ : track_color_;
@@ -263,6 +271,12 @@ bool ScrollBar::OnFrame(Window::Clock::time_point timestamp) {
 void ScrollBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const auto thumb = Detail::GetScrollThumb(bounds, content_, viewport_, offset_);
     const bool active = dragging_ || GetState() == ElementState::PRESSED;
+    if (hover_only_ && !active) {
+        const auto* viewport = GetParent() ? GetParent() : this;
+        if (!viewport->GetStates().Has(ElementState::HOVER)) {
+            return;
+        }
+    }
     const auto hover = thumb_hovered_ || active || GetState() == ElementState::HOVER
                          ? thumb_hover_color_ : std::nullopt;
     const auto color = active && thumb_drag_color_ ? thumb_drag_color_ : hover;

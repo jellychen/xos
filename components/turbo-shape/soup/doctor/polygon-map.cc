@@ -120,9 +120,10 @@ int MatchRing(
  * @param soup Checked layout.
  * @param map Candidate ring storage.
  * @param report Receives skipped and collapsed source faces.
+ * @param slivers Verified strips excluded only from this retry.
  * @return False for invalid indices or a self-pinched polygon requiring a nonlocal choice.
  */
-bool Read(const Soup& soup, PolygonMap& map, Report& report) {
+bool Read(const Soup& soup, PolygonMap& map, Report& report, std::span<const uint32_t> slivers) {
     const auto indices = soup.FacesIndices().View(), starts = soup.FacesVerticesStart().View();
     std::vector<uint32_t> stamp(soup.VerticesCount(), UINT32_MAX);
 
@@ -139,6 +140,10 @@ bool Read(const Soup& soup, PolygonMap& map, Report& report) {
         const auto begin = map.offsets_.back();
         const auto first = starts.empty() ? end : starts[face];
         end              = first + soup.FacesVerticesCount()[face];
+        if (!slivers.empty() && slivers.front() == face) {
+            slivers = slivers.subspan(1);
+            continue;
+        }
         for (auto i = first; i < end; ++i) {
             if (indices[i] >= stamp.size()) {
                 return false;
@@ -155,22 +160,40 @@ bool Read(const Soup& soup, PolygonMap& map, Report& report) {
             report.degenerate_edges_.push_back({vertex, vertex});
             map.corners_.pop_back();
         }
-        const auto ring = std::span(map.corners_).subspan(begin);
+        /*
+         * Only a repeated id can indicate a retraced spur. Defer the
+         * cyclic reduction until a repeat actually appears.
+         */
+        auto ring = std::span(map.corners_).subspan(begin);
+        for (auto slot : ring) {
+            const auto vertex = indices[slot];
+            if (stamp[vertex] == face) {
+                for (auto corner : ring) {
+                    stamp[indices[corner]] = UINT32_MAX;
+                }
+                if (!map.TrimSpurs(indices, begin, face)) {
+                    report.unresolved_faces_.push_back(face);
+                    return false;
+                }
+                ring = std::span(map.corners_).subspan(begin);
+                for (auto corner : ring) {
+                    const auto id = indices[corner];
+                    if (stamp[id] == face) {
+                        report.unresolved_faces_.push_back(face);
+                        return false;
+                    }
+                    stamp[id] = face;
+                }
+                break;
+            }
+            stamp[vertex] = face;
+        }
         if (ring.size() < 3 || ring.size() != end - first) {
             report.degenerate_faces_.push_back(face);
             if (ring.size() < 3) {
                 map.corners_.resize(begin);
                 continue;
             }
-        }
-
-        for (auto slot : ring) {
-            const auto vertex = indices[slot];
-            if (stamp[vertex] == face) {
-                report.unresolved_faces_.push_back(face);
-                return false;
-            }
-            stamp[vertex] = face;
         }
 
         const auto [owner, opposite] = map.IndexRing(indices, map.source_faces_.size(), rings);
@@ -452,6 +475,62 @@ PolygonMap::IndexRing(std::span<const uint32_t> indices, uint32_t face, RingInde
 }
 
 /**
+ * @brief Reduces consecutive inverse steps while retaining the surviving physical slots.
+ * @param indices Corner-to-vertex ids in original numbering.
+ * @param begin Start of this ring in the imported corner list.
+ * @param face Original face whose first chart slot may advance.
+ * @return Number of removed corners, including nested and seam-crossing retraces.
+ */
+size_t PolygonMap::TrimSpurs(std::span<const uint32_t> indices, size_t begin, uint32_t face) {
+    /*
+     * Write a stack over the last ring. A traversal a-b-a has zero
+     * signed contribution even for a warped polygon. Larger pinched
+     * loops are left for explicit rejection by the caller.
+     */
+    const auto oldEnd = corners_.size();
+    if (oldEnd - begin < 3) {
+        return 0;
+    }
+    const auto firstSlot = corners_[begin];
+    const auto id        = [&](size_t i) { return indices[corners_[i]]; };
+    auto       end       = begin;
+    for (size_t i = begin; i < oldEnd; ++i) {
+        if (end >= begin + 2 && id(end - 2) == id(i)) {
+            --end;
+        } else {
+            corners_[end++] = corners_[i];
+        }
+    }
+
+    /*
+     * A cyclic retrace can straddle the seam. Shift the chart origin
+     * with its physical corner when the old first vertex disappears.
+     */
+    auto first = begin;
+    while (end - first >= 3) {
+        if (id(first) == id(end - 1)) {
+            --end;
+        } else if (id(first) == id(end - 2)) {
+            end -= 2;
+        } else if (id(first + 1) == id(end - 1)) {
+            ++first;
+            --end;
+        } else {
+            break;
+        }
+    }
+    if (first != begin) {
+        if (!uv_starts_.empty()) {
+            uv_starts_[face] += corners_[first] - firstSlot;
+        }
+        std::move(corners_.begin() + first, corners_.begin() + end, corners_.begin() + begin);
+        end -= first - begin;
+    }
+    corners_.resize(end);
+    return oldEnd - end;
+}
+
+/**
  * @brief Validates original geometry buffers independently of the repair order.
  * @param soup Unedited input.
  * @return True if source ranges are safe to read.
@@ -475,10 +554,15 @@ double PolygonMap::Length(uint32_t vertex) const noexcept {
  * @param soup Immutable source buffers.
  * @param report Original defects before normalization.
  * @param options Model-space length and area thresholds.
+ * @param slivers Redundant source strips omitted on a certified retry.
  * @return False when the input cannot be represented safely.
  */
-bool PolygonMap::Build(const Soup& soup, Report& report, const Options& options) {
-    if (!Layout(soup, *this, report) || !Read(soup, *this, report)) {
+bool PolygonMap::Build(
+    const Soup&               soup,
+    Report&                   report,
+    const Options&            options,
+    std::span<const uint32_t> slivers) {
+    if (!Layout(soup, *this, report) || !Read(soup, *this, report, slivers)) {
         return false;
     }
     report.valid_               = true;

@@ -387,8 +387,17 @@ size_t RepairSharedEars(
     for (size_t face = count; face < atlas.polygons_.size(); ++face) {
         const auto owner      = atlas.polygons_[face].owner_;
         const auto sourceFace = atlas.source_faces_[owner];
-        const auto begin      = ancestry.offsets_[sourceFace];
-        const auto end        = ancestry.offsets_[sourceFace + 1];
+        /*
+         * Degenerate source rings can disappear before triangulation.
+         * Map back to the dense parent slot before locating emitted triples.
+         */
+        const auto found = std::ranges::lower_bound(ancestry.source_faces_, sourceFace);
+        if (found == ancestry.source_faces_.end() || *found != sourceFace) {
+            continue;
+        }
+        const auto parent = size_t(found - ancestry.source_faces_.begin());
+        const auto begin  = ancestry.offsets_[parent];
+        const auto end    = ancestry.offsets_[parent + 1];
         patch.clear();
         for (auto part : {size_t(owner), face}) {
             clip.Split(atlas.points_, atlas.polygons_[part].ring_, indices);
@@ -399,7 +408,7 @@ size_t RepairSharedEars(
         if (patch.size() != 3 * (end - begin - 2)) {
             continue;
         }
-        const auto start = 3 * size_t(begin - 2 * sourceFace);
+        const auto start = 3 * size_t(begin - 2 * parent);
         std::ranges::copy(patch, triangles.FacesIndices().Data() + start);
         ++repaired;
     }

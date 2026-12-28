@@ -1,22 +1,29 @@
 /**
  * @file straight.cc
  * @brief Builds shared rails, mitres and corners by traversing original vertex fans.
- * @details C++20 adaptation of SolidCore geometry. See solid/NOTICE.
+ * @details Adapted from SolidCore geometry and SMLib SmFilletCorner. See solid/NOTICE.
  */
 
 #include "section.h"
+#include "fillet-mitre.h"
 #include "roll.h"
+#include "rail-box.h"
+#include "roll-trace.h"
+#include "solid/topo/axis-box.h"
+#include "solid/runtime/work-scope.h"
+#include "solid/affine/orthogonal.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid::Detail {
 namespace {
-using Point             = glm::dvec3;
-using Ring              = std::vector<unsigned>;
-constexpr auto kMissing = std::numeric_limits<unsigned>::max();
+using Point = glm::dvec3;
+using Ring  = std::vector<unsigned>;
 
 /**
  * @brief Solves two independent unit-normal constraints in their common span.
@@ -49,7 +56,6 @@ public:
           points_(shell.vertices_),
           sizes_(shell.uses_.size()),
           planes_(shell.uses_.size()),
-          tips_(shell.vertices_.size(), kMissing),
           ends_(shell.uses_.size()) {
         for (unsigned i = 0; i < ends_.size(); ++i) {
             ends_[i] = glm::uvec2(shell.uses_[i].vertex_);
@@ -92,7 +98,7 @@ public:
             const auto edge = shell_.edges_[edit.edge_];
             for (auto h : {edge.x, edge.y}) {
                 const auto v = Use(h).vertex_;
-                if (!visited[v] && !Corner(h)) {
+                if (!visited[v] && !Corner(h, edits)) {
                     return {};
                 }
                 visited[v] = true;
@@ -110,7 +116,11 @@ public:
             std::vector<PlanarFace> planes;
             planes.reserve(faces_.size());
             for (auto& face : faces_) {
-                planes.push_back({std::move(face.outer_), std::move(face.holes_), std::nullopt});
+                auto& plane = planes.emplace_back(
+                    std::move(face.outer_), std::move(face.holes_), std::nullopt);
+                if (face.surface_) {
+                    plane.plane_ = std::get<PlaneForm>(*face.surface_.Form());
+                }
             }
             return Body::FromFaces(points_, planes);
         }
@@ -226,9 +236,10 @@ private:
     /**
      * @brief Resolves one incident fan before constructing any of its edge strips.
      * @param h A selected edge directed away from the corner.
+     * @param edits Sections in original pick order.
      * @return True if both ends of each original sector have a valid replacement.
      */
-    bool Corner(unsigned h) {
+    bool Corner(unsigned h, std::span<const EdgeBlend> edits) {
         auto g = Turn(h), k = Turn(g);
         if (Turn(k) != h || !Flat(g) || !Flat(k) || Curved(g) || Curved(k)) {
             return false;
@@ -266,6 +277,9 @@ private:
          * Two selected edges meet on the shared face and on the third edge.
          * Their common section is the bisector plane of the other two faces.
          */
+        if (sizes_[h].z > 0. && sizes_[g].z > 0. && sizes_[h].z != sizes_[g].z) {
+            return Unequal(h, g, k, edits);
+        }
         const auto offset = Crossing(h, g);
         const auto along  = glm::dot(a - p, Inward(Use(g).twin_));
         if (!(std::abs(along - sizes_[g].y) <= 1e-11 * std::max(sizes_[g].y, sizes_[h].x) &&
@@ -278,7 +292,121 @@ private:
     }
 
     /**
-     * @brief Intersects three bevel planes or constructs the common ball of a trihedral round.
+     * @brief Builds the paired supports in stock coordinates when the original block is available.
+     * @param joint Orthogonal frame and exact topological endpoints.
+     * @param edits Sections in pick order, before walking the directed vertex fan.
+     * @return Shared trim or no value when a required solve fails.
+     */
+    std::optional<Curve> Intersection(const FilletMitre& joint, std::span<const EdgeBlend> edits) {
+        if (edits.size() != 2 || shell_.vertices_.size() != 8) {
+            return joint.Trace();
+        }
+        Point size(0.);
+        for (const auto& point : shell_.vertices_) {
+            size = glm::max(size, point);
+        }
+        if (!IsAxisBox(shell_, {Point(0.), size}) ||
+            joint.large_ >= std::min({size.x, size.y, size.z})) {
+            return joint.Trace();
+        }
+        if (WorkScope::Cancelled()) {
+            return {};
+        }
+        std::array<Point, 2>  picks;
+        std::array<double, 2> radii;
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto  edge = shell_.edges_[edits[i].edge_];
+            const auto& a    = shell_.vertices_[Use(edge.x).vertex_];
+            const auto& b    = shell_.vertices_[Use(edge.y).vertex_];
+            picks[i]         = (a + b) * .5;
+            radii[i]         = sizes_[edge.x].z;
+        }
+        const auto rails = RailBox::Solve(size, picks, radii);
+        if (!rails) {
+            return {};
+        }
+        const auto support = [&](unsigned i) {
+            const auto& rail = (*rails)[i];
+            return FilletRoll::Create(rail.centers_, rail.first_, rail.second_);
+        };
+        const unsigned first = radii[0] > radii[1] ? 0 : 1;
+        const auto     large = support(first), small = support(1 - first);
+        if (!large || !small) {
+            return {};
+        }
+        rolls_.emplace(std::array{large->chart_, small->chart_});
+        return TraceRolls(joint, *large, *small);
+    }
+
+    /**
+     * @brief Splits the farther rail from the point where the smaller fillet terminates.
+     * @details A single common vertex works only at equal setbacks. The large roll keeps
+     * a short section against the third plane, then follows the mutual intersection.
+     * @param h First selected outgoing use.
+     * @param g Other selected use, sharing the face of g with h.
+     * @param k Unselected outgoing use closing this original fan.
+     * @param edits Sections in original pick order.
+     * @return True after staging both curves and the updated directed face corners.
+     */
+    bool Unequal(unsigned h, unsigned g, unsigned k, std::span<const EdgeBlend> edits) {
+        const auto        v     = Use(h).vertex_;
+        const bool        first = sizes_[h].z > sizes_[g].z;
+        const auto        big = first ? h : g, small = first ? g : h;
+        const FilletMitre joint{
+            shell_.vertices_[v],
+            Normal(first ? h : k),
+            Normal(first ? k : h),
+            Normal(g),
+            sizes_[big].z,
+            sizes_[small].z,
+            glm::distance(shell_.vertices_[v], shell_.vertices_[Use(Use(small).twin_).vertex_]),
+            glm::distance(shell_.vertices_[v], shell_.vertices_[Use(Use(big).twin_).vertex_])};
+
+        /*
+         * The analytic branch uses the three orthogonal face normals, each directed
+         * opposite the remaining edge. Reject concave or skew fans before modifying a loop.
+         */
+        if (glm::length(Along(k) + joint.common_) > 1.e-13 ||
+            glm::length(Along(big) + joint.inner_) > 1.e-13 ||
+            glm::length(Along(small) + joint.outer_) > 1.e-13) {
+            return false;
+        }
+        auto side  = joint.SideArc();
+        auto trace = Intersection(joint, edits);
+        if (!side || !trace) {
+            return false;
+        }
+
+        /*
+         * The side arc belongs to the larger roll and the original opposite face.
+         * The shared edge must be stored exactly once for the two new rolls.
+         */
+        points_[v]       = joint.corner_ - joint.large_ * joint.common_;
+        const auto split = Add(joint.SplitPoint()), contact = Add(joint.Contact());
+        ends_[g] = glm::uvec2(contact);
+        if (first) {
+            ends_[k] = {split, v};
+        } else {
+            ends_[h] = {v, split};
+        }
+        curves_.push_back({
+            {v, split},
+            std::move(*side)
+        });
+        curves_.push_back({
+            {split, contact},
+            std::move(*trace)
+        });
+        if (mitres_.empty()) {
+            mitres_.resize(ends_.size());
+        }
+        mitres_[big]   = split + 1;
+        mitres_[small] = std::numeric_limits<unsigned>::max();
+        return true;
+    }
+
+    /**
+     * @brief Closes three chamfers with a plane or three rolling strips with a ball.
      * @param h First outgoing edge.
      * @param g Second outgoing edge.
      * @param k Last outgoing edge.
@@ -297,20 +425,27 @@ private:
         ends_[g]   = glm::uvec2(Add(p + b));
         ends_[k]   = glm::uvec2(Add(p + c));
         if (r == 0.) {
-            const auto bevel = [&](unsigned i) {
-                const auto delta = sizes_[i].x * Inward(i) - sizes_[i].y * Inward(Use(i).twin_);
-                return glm::normalize(glm::cross(Along(i), delta));
-            };
-            const auto x = bevel(h), y = bevel(g), z = bevel(k);
-            const auto det = glm::dot(x, glm::cross(y, z));
-            if (!(std::abs(det) > 1e-12)) {
+            /*
+             * SmFilletCorner uses the three start points in cyclic order.
+             * The support origin is their centroid, with the normal taken
+             * from the oriented triangle before building the plane axes.
+             */
+            const auto& first  = points_[v];
+            const auto& second = points_[ends_[k].x];
+            const auto& third  = points_[ends_[g].x];
+            auto        normal = glm::cross(second - first, third - first);
+            Point       u{}, w{};
+            if (!Unitize(normal) || !OrthogonalFrame(normal, u, w)) {
                 return false;
             }
-            const auto tip =
-                (glm::dot(x, a) * glm::cross(y, z) + glm::dot(y, b) * glm::cross(z, x) +
-                 glm::dot(z, c) * glm::cross(x, y)) /
-                det;
-            tips_[v] = Add(p + tip);
+            auto patch = Surface::Plane({(first + second + third) / 3., u, w});
+            if (!patch) {
+                return false;
+            }
+            faces_.push_back({
+                std::move(patch), false, {v, ends_[k].x, ends_[g].x},
+                  {}
+            });
             return true;
         }
 
@@ -421,6 +556,51 @@ private:
     }
 
     /**
+     * @brief Bounds one cylinder by a flat end and the already traced mitre.
+     * @param joint Outgoing use at the intersecting end.
+     * @param face Staged oriented cylinder face, without the split vertex.
+     * @return True for an unambiguous quarter cylinder with a free opposite end.
+     */
+    bool Profile(unsigned joint, TrimmedFace& face) {
+        const auto other = Use(joint).twin_;
+        const auto axis  = Along(other);
+        const auto a = Normal(other), b = Normal(joint);
+        const auto radius = sizes_[joint].z;
+        if (mitres_[other] || Selected(Turn(other)) || Selected(Turn(Turn(other))) ||
+            glm::length(glm::cross(a, b) - axis) > 1.e-13 ||
+            glm::length(glm::cross(planes_[other], axis)) > 1.e-13) {
+            return false;
+        }
+
+        /*
+         * Orient the complete circular end from the opposite use. Only the larger
+         * cylinder needs an additional point between the two rails at the mitre.
+         */
+        const auto left = ends_[other].y, right = ends_[Turn(other)].x;
+        const auto center = points_[left] - radius * a;
+        const auto height = std::max(
+            glm::dot(points_[ends_[joint].y] - center, axis),
+            glm::dot(points_[ends_[Turn(joint)].x] - center, axis));
+        const auto mid = mitres_[joint];
+        if (mid != std::numeric_limits<unsigned>::max()) {
+            const auto index = shell_.edges_[Use(joint).edge_].x == joint ? 1 : 3;
+            face.outer_.insert(face.outer_.begin() + index, mid - 1);
+        }
+        auto arc = Curve::Arc(center, radius * a, axis, .5 * std::numbers::pi);
+        if (!arc) {
+            return false;
+        }
+        curves_.push_back({
+            {left, right},
+            std::move(*arc)
+        });
+        const AxialForm wall{AxialKind::LINEAR, radius, radius, height, center, a, axis};
+        const bool      small = mid == std::numeric_limits<unsigned>::max();
+        face.surface_         = rolls_ ? (*rolls_)[small ? 1 : 0].Bind(wall) : Surface::Axial(wall);
+        return bool(face.surface_);
+    }
+
+    /**
      * @brief Joins both corner solutions along one original edge.
      * @param edge Opposite original halfedges.
      * @return True if the new supporting plane or cylinder and its trims are regular.
@@ -429,19 +609,8 @@ private:
         const auto h = edge.x, g = edge.y;
         const auto a = ends_[h].y, b = ends_[Use(g).next_].x;
         const auto c = ends_[g].y, e = ends_[Use(h).next_].x;
-        const auto start = tips_[Use(h).vertex_], finish = tips_[Use(g).vertex_];
         auto&      face = faces_.emplace_back();
-        face.outer_.reserve(4 + (start != kMissing) + (finish != kMissing));
-        face.outer_.push_back(a);
-        if (start != kMissing) {
-            face.outer_.push_back(start);
-        }
-        face.outer_.push_back(b);
-        face.outer_.push_back(c);
-        if (finish != kMissing) {
-            face.outer_.push_back(finish);
-        }
-        face.outer_.push_back(e);
+        face.outer_     = {a, b, c, e};
         if (sizes_[h].z == 0.) {
             if (!rounded_ && !shell_.geometry_) {
                 return true;
@@ -449,6 +618,9 @@ private:
             face.surface_ =
                 Surface::Plane({points_[a], points_[b] - points_[a], points_[e] - points_[a]});
             return bool(face.surface_);
+        }
+        if (!mitres_.empty() && (mitres_[h] || mitres_[g])) {
+            return Profile(mitres_[h] ? h : g, face);
         }
         const auto sign = glm::dot(Inward(h), Normal(g)) < 0. ? 1. : -1.;
         face.surface_   = Roll(
@@ -473,10 +645,20 @@ private:
     std::vector<Point> sizes_, planes_;
 
     /**
-     * @brief Optional mitre index by vertex and entering and leaving indices by use.
+     * @brief Entering and leaving corner indices by use.
      */
-    std::vector<unsigned>   tips_;
     std::vector<glm::uvec2> ends_;
+
+    /**
+     * @brief Lazy per-use mitre marks. Zero denotes a free use, the maximum a small roll,
+     * and a one-based vertex index denotes a split on the large roll.
+     */
+    Ring mitres_;
+
+    /**
+     * @brief Fitted stock frames in descending radius order, independent of pick order.
+     */
+    std::optional<std::array<RollChart, 2>> rolls_;
 
     /**
      * @brief Oriented face loops and one exact curve per nonlinear boundary.

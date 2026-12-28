@@ -43,9 +43,10 @@ struct PlaneLoops {
     /**
      * @brief Orders endpoint pairs, accumulates oriented plane samples and fits the shared support.
      * @param edges Valid clamped spatial curves in input order.
+     * @param support Optional fixed support for retrimming an existing sheet.
      * @return True when every curve belongs to one unambiguous planar cycle.
      */
-    [[nodiscard]] bool Order(std::span<const Curve> edges);
+    [[nodiscard]] bool Order(std::span<const Curve> edges, const PlanarChart* support = nullptr);
 };
 }
 

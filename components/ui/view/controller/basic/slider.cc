@@ -84,7 +84,7 @@ void Slider::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const auto thumb =
         SkRect::MakeXYWH(x - halfWidth, bounds.centerY() - radius, halfWidth * 2, radius * 2);
     const float weight = GetStateWeight(ElementState::FOCUS);
-    const float focus = weight > 0 && IsEnabled() && HasActiveWindow() ? weight : 0.f;
+    const float focus = weight > 0 && !HasPointerFocus() && IsEnabled() && HasActiveWindow() ? weight : 0.f;
     if (focus > 0 && !HasRelief()) {
         paint.setColor(SkColorSetA(focus_color_, static_cast<unsigned>(60 * focus)));
         canvas.drawRoundRect(thumb.makeOutset(2, 2), radius, radius, paint);
@@ -113,6 +113,14 @@ void Slider::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         const float room = std::min({x - bounds.left(), bounds.right() - x, outer});
         const float size = std::min(room, radius + emphasis);
         Detail::ControlThumb(canvas, {x, bounds.centerY()}, size, thumb_color_, pressed);
+        if (focus > 0 && size > 1) {
+            // Draw inside the thumb at either endpoint, where there is no room for an outer halo.
+            const float ring = GetWindowAppearance().increased_contrast_ ? 2.f : 1.5f;
+            paint.setStyle(SkPaint::kStroke_Style);
+            paint.setStrokeWidth(ring);
+            paint.setColor(SkColorSetA(focus_color_, static_cast<unsigned>(255 * focus)));
+            canvas.drawCircle(x, bounds.centerY(), size - ring * .5f, paint);
+        }
         return;
     }
     paint.setColor(0x45000000);

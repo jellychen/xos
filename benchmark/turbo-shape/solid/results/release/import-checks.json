@@ -1,0 +1,19 @@
+{
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "backends": [
+    "serial",
+    "tbb",
+    "sanitized"
+  ],
+  "key_cases": 10000,
+  "lifecycle_cases": 4097,
+  "exchanged_per_direction": 128,
+  "zlib_streams": 4096,
+  "reference_sha256": {
+    "keys": "7e38bf5fdf1adcf207b32996193aaa3cf41fcc112ff1bfb151c1c1bf4de68347",
+    "checks": "46e0c20e257682fa576f7dce74dcf8ef7470f35f3c4dbd08e4048274e29cd303"
+  },
+  "stream_sha256": "213a3214f91dc620196edd8c7d57f4bba031f9957a87ef97545b8651259efcae",
+  "mismatches": 0,
+  "scope": "STEP byte store and shared check state, excluding conversion and healing"
+}

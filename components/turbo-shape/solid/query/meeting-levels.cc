@@ -11,11 +11,11 @@
 #include "face-surface.h"
 #include "direction-plane.h"
 #include "solid/affine/orthogonal.h"
+#include "solid/curve/drawing-angle.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <numbers>
 
 namespace XOS::TS::Solid {
 
@@ -23,58 +23,6 @@ namespace {
 using Point  = glm::dvec3;
 using Kind   = FaceSurfaceKind;
 using Values = std::vector<double>;
-
-/**
- * @brief Evaluates the cosine used by SolidCore extended_levels for an acute cone angle.
- * @details Uses the reduced Sun msun polynomials with the rounding order of cad_geom::det.
- * See solid/NOTICE. A cone needs at most one quadrant reduction.
- * @param angle Half angle in radians.
- * @return Cosine for the implicit double cone.
- */
-double ConeCosine(double angle) noexcept {
-    const double a = std::abs(angle);
-    if (a < 0x1.921fcp-1) {
-        constexpr std::array c{
-            0x1.555555555554cp-5,
-            -0x1.6c16c16c15177p-10,
-            0x1.a01a019cb159p-16,
-            -0x1.27e4f809c52adp-22,
-            0x1.1ee9ebdb4b1c4p-29,
-            -0x1.8fae9be8838d4p-37};
-        const auto z = a * a, q = z * z;
-        const auto low = c[0] + z * (c[1] + z * c[2]), high = c[3] + z * (c[4] + z * c[5]);
-        const auto leading    = 1. - .5 * z;
-        const auto correction = (1. - leading) - .5 * z;
-        return leading + (correction + z * (z * low + q * q * high));
-    }
-    if (!(a <= std::numbers::pi / 2.)) {
-        return std::cos(angle);
-    }
-
-    /* Split pi/2 further when subtraction cancels significant bits. */
-    constexpr std::array head{0x1.921fb544p+0, 0x1.0b4611a6p-34, 0x1.3198a2ep-69};
-    constexpr std::array tail{0x1.0b4611a626331p-34, 0x1.3198a2e037073p-69, 0x1.b839a252049c1p-104};
-    double               remainder = a - head[0], offset = tail[0];
-    for (unsigned i = 1; i < head.size(); ++i) {
-        if (std::abs(remainder - offset) >= (i == 1 ? 0x1p-16 : 0x1p-49)) {
-            break;
-        }
-        const auto before = remainder;
-        remainder -= head[i];
-        offset = tail[i] - ((before - remainder) - head[i]);
-    }
-    const auto           x = remainder - offset, y = (remainder - x) - offset;
-    constexpr std::array s{
-        -0x1.5555555555549p-3,
-        0x1.111111110f8a6p-7,
-        -0x1.a01a019c161d5p-13,
-        0x1.71de357b1fe7dp-19,
-        -0x1.ae5e68a2b9cebp-26,
-        0x1.5d93a5acfd57cp-33};
-    const auto z = x * x, q = z * z, cube = x * z;
-    const auto r = s[1] + z * (s[2] + z * s[3]) + z * q * (s[4] + z * s[5]);
-    return -(x - ((z * (.5 * y - cube * r) - y) - cube * s[0]));
-}
 
 /**
  * @brief Evaluates a polynomial and the absolute Horner bound in coefficient order.
@@ -243,10 +191,11 @@ Levels(const FaceSurface& s, const PlaneForm& plane, std::span<const Point> poin
         out          = {h - s.radius_ - s.minor_, h + s.radius_ + s.minor_};
     } else {
         out.reserve(points.size() * (s.kind_ == Kind::TORUS ? 4 : 2));
-        const auto   m      = glm::dot(n, s.axis_);
-        const auto   u      = n - s.axis_ * m;
-        const double cosine = s.kind_ == Kind::CONE ? ConeCosine(s.half_angle_) : 0.;
-        const auto   c2 = cosine * cosine, r2 = s.radius_ * s.radius_;
+        const auto   m = glm::dot(n, s.axis_);
+        const auto   u = n - s.axis_ * m;
+        const double cosine =
+            s.kind_ == Kind::CONE ? Detail::DrawingDirection(s.half_angle_).x : 0.;
+        const auto c2 = cosine * cosine, r2 = s.radius_ * s.radius_;
         for (auto point : points) {
             const auto w = point - s.origin_;
             const auto p = glm::dot(w, s.axis_), h = glm::dot(w, n), square = glm::dot(w, w);

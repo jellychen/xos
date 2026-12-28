@@ -2,10 +2,10 @@
 
 # sculpter/vertex-tree
 
-[上一级](README.md) · [文档首页](../README.md) · [vertex-tree.cc](../../sculpter/vertex-tree.cc) · [vertex-tree.h](../../sculpter/vertex-tree.h)
+[上一级](README.md) · [文档首页](../README.md) · [vertex-tree.cc](../../sculpter/spatial/vertex-tree.cc) · [vertex-tree.h](../../sculpter/spatial/vertex-tree.h)
 
 ```cpp
-#include <sculpter/vertex-tree.h>
+#include <sculpter/spatial/vertex-tree.h>
 ```
 
 ## `XOS::TS::Sculpter::Detail::VertexTree`
@@ -44,7 +44,7 @@ Bounding box and a vertex range for a leaf or a pair of consecutive child nodes.
 
 ### `XOS::TS::Sculpter::Detail::VertexTree::VertexTree`
 
-实现细节 · [vertex-tree.cc L30](../../sculpter/vertex-tree.cc#L30) · [vertex-tree.h L29](../../sculpter/vertex-tree.h#L29)
+实现细节 · [vertex-tree.cc L30](../../sculpter/spatial/vertex-tree.cc#L30) · [vertex-tree.h L29](../../sculpter/spatial/vertex-tree.h#L29)
 
 ```cpp
 explicit VertexTree(const Surface::Mesh& mesh);
@@ -63,7 +63,7 @@ VertexTree instance(mesh);
 
 ### `XOS::TS::Sculpter::Detail::VertexTree::Gather`
 
-实现细节 · [vertex-tree.cc L106](../../sculpter/vertex-tree.cc#L106) · [vertex-tree.h L45](../../sculpter/vertex-tree.h#L45)
+实现细节 · [vertex-tree.cc L106](../../sculpter/spatial/vertex-tree.cc#L106) · [vertex-tree.h L45](../../sculpter/spatial/vertex-tree.h#L45)
 
 ```cpp
 void Gather(const Surface::Mesh& mesh,
@@ -82,7 +82,7 @@ Collects each vertex at most once across all mirror copies.
 - **参数**　`hits` Reusable output buffer held outside history.
 - **参数**　`visited` Nodes to refit after an accepted deformation.
 
-**内核调用**　[raycast.cc L45](../../sculpter/raycast.cc#L45)
+**内核调用**　[raycast.cc L45](../../sculpter/spatial/raycast.cc#L45)
 
 ```cpp
 tree.Gather(mesh, {&origin, 1}, reach, {&ray, 1}, candidates, visited);
@@ -92,7 +92,7 @@ tree.Gather(mesh, {&origin, 1}, reach, {&ray, 1}, candidates, visited);
 
 ### `XOS::TS::Sculpter::Detail::VertexTree::Refit`
 
-实现细节 · [vertex-tree.cc L194](../../sculpter/vertex-tree.cc#L194) · [vertex-tree.h L59](../../sculpter/vertex-tree.h#L59)
+实现细节 · [vertex-tree.cc L194](../../sculpter/spatial/vertex-tree.cc#L194) · [vertex-tree.h L59](../../sculpter/spatial/vertex-tree.h#L59)
 
 ```cpp
 void Refit(const Surface::Mesh& mesh, std::span<const size_t> visited, double longestSquared);
@@ -113,7 +113,7 @@ index->Refit(*candidate, footprint_.visited_, footprint_.longest_squared_);
 
 ### `XOS::TS::Sculpter::Detail::VertexTree::Append`
 
-实现细节 · [vertex-tree.cc L210](../../sculpter/vertex-tree.cc#L210) · [vertex-tree.h L67](../../sculpter/vertex-tree.h#L67)
+实现细节 · [vertex-tree.cc L210](../../sculpter/spatial/vertex-tree.cc#L210) · [vertex-tree.h L67](../../sculpter/spatial/vertex-tree.h#L67)
 
 ```cpp
 void Append(const Surface::Mesh& mesh, size_t first, double longestSquared);
@@ -134,7 +134,7 @@ index->Append(*refined, source->VerticesSize(), footprint_.longest_squared_);
 
 ### `XOS::TS::Sculpter::Detail::VertexTree::MidpointReach`
 
-实现细节 · [vertex-tree.h L73](../../sculpter/vertex-tree.h#L73)
+实现细节 · [vertex-tree.h L73](../../sculpter/spatial/vertex-tree.h#L73)
 
 ```cpp
 [[nodiscard]] double MidpointReach() const noexcept;
@@ -143,7 +143,7 @@ index->Append(*refined, source->VerticesSize(), footprint_.longest_squared_);
 Bounds the distance of an edge midpoint from either endpoint.
 - **返回**　Half the largest observed edge length in this branch.
 
-**内核调用**　[footprint.cc L210](../../sculpter/footprint.cc#L210)
+**内核调用**　[footprint.cc L210](../../sculpter/stroke/footprint.cc#L210)
 
 ```cpp
 decltype(auto) result = tree.MidpointReach();
@@ -153,7 +153,7 @@ decltype(auto) result = tree.MidpointReach();
 
 ### `XOS::TS::Sculpter::Detail::VertexTree::Partition`
 
-私有 · [vertex-tree.cc L53](../../sculpter/vertex-tree.cc#L53) · [vertex-tree.h L111](../../sculpter/vertex-tree.h#L111)
+私有 · [vertex-tree.cc L53](../../sculpter/spatial/vertex-tree.cc#L53) · [vertex-tree.h L111](../../sculpter/spatial/vertex-tree.h#L111)
 
 ```cpp
 void Partition(const Surface::Mesh& mesh, size_t node, size_t begin, size_t end);
@@ -165,7 +165,7 @@ Bisects the spatial permutation and stores the two children consecutively.
 - **参数**　`begin` First included vertex slot.
 - **参数**　`end` First excluded vertex slot.
 
-**内核调用**　[vertex-tree.cc L67](../../sculpter/vertex-tree.cc#L67)
+**内核调用**　[vertex-tree.cc L67](../../sculpter/spatial/vertex-tree.cc#L67)
 
 ```cpp
 Partition(mesh, first, begin, mid);
@@ -175,7 +175,7 @@ Partition(mesh, first, begin, mid);
 
 ### `XOS::TS::Sculpter::Detail::VertexTree::Update`
 
-私有 · [vertex-tree.cc L77](../../sculpter/vertex-tree.cc#L77) · [vertex-tree.h L118](../../sculpter/vertex-tree.h#L118)
+私有 · [vertex-tree.cc L77](../../sculpter/spatial/vertex-tree.cc#L77) · [vertex-tree.h L118](../../sculpter/spatial/vertex-tree.h#L118)
 
 ```cpp
 void Update(const Surface::Mesh& mesh, size_t node);
@@ -185,7 +185,7 @@ Recomputes the bounds from the current vertices or the two child boxes.
 - **参数**　`mesh` Geometry with unchanged vertex handles.
 - **参数**　`node` Index updated after both children.
 
-**内核调用**　[vertex-tree.cc L200](../../sculpter/vertex-tree.cc#L200)
+**内核调用**　[vertex-tree.cc L200](../../sculpter/spatial/vertex-tree.cc#L200)
 
 ```cpp
 Update(mesh, *it);
@@ -195,7 +195,7 @@ Update(mesh, *it);
 
 ### `XOS::TS::Sculpter::Detail::VertexTree::At`
 
-私有 · [vertex-tree.h L147](../../sculpter/vertex-tree.h#L147)
+私有 · [vertex-tree.h L147](../../sculpter/spatial/vertex-tree.h#L147)
 
 ```cpp
 [[nodiscard]] Surface::Vertex At(size_t index) const;
@@ -205,7 +205,7 @@ Translates appended logical slots without copying the original permutation.
 - **参数**　`index` Logical vertex offset.
 - **返回**　Source or appended handle.
 
-**内核调用**　[vertex-tree.cc L91](../../sculpter/vertex-tree.cc#L91)
+**内核调用**　[vertex-tree.cc L91](../../sculpter/spatial/vertex-tree.cc#L91)
 
 ```cpp
 decltype(auto) result = At(i);

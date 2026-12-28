@@ -8,6 +8,7 @@
 #define TS_SOLID_QUERY_FACE_INDEX_H
 
 #include "contour-index.h"
+#include "sweep-profile.h"
 
 #include "solid/surface/projector.h"
 #include "solid/topo/round-profile.h"
@@ -104,6 +105,27 @@ public:
     }
 
     /**
+     * @brief Distinguishes a verified closed wall from its two-chart counterpart.
+     * @return True for a recognized cylinder or straight tube with paired seam uses.
+     */
+    [[nodiscard]] bool PeriodicRound() const noexcept {
+        return round_ && body_.Shell().geometry_->turn_;
+    }
+
+    /**
+     * @brief Maps a round face to its role in the analytic split-wall calculations.
+     * @param face Valid native face number.
+     * @return Zero or one for the decks, two or three outside and four or five inside.
+     */
+    [[nodiscard]] std::size_t RoundSlot(std::size_t face) const noexcept {
+        if (!PeriodicRound()) {
+            return face;
+        }
+        constexpr std::array<std::size_t, 4> kSlots{0, 2, 1, 4};
+        return kSlots[face];
+    }
+
+    /**
      * @brief Looks up an optional straight-edge contour hierarchy.
      * @param face Native face number.
      * @return Borrowed hierarchy or null for a small or curved face.
@@ -130,7 +152,7 @@ public:
     }
 
     /**
-     * @brief Snapshot followed by optional borrowed supports for split round walls.
+     * @brief Snapshot followed by optional borrowed supports for complete round walls.
      */
     Body                        body_;
     std::optional<RoundProfile> round_;
@@ -150,6 +172,14 @@ public:
      * @brief Sparse crossing indices for large polygons in increasing face order.
      */
     std::vector<ContourIndex> contours_;
+
+    /**
+     * @brief Looks up checked trim data for mixed line and arc distance queries.
+     * @return Borrowed data for a supported straight sweep or null.
+     */
+    [[nodiscard]] const SweepQuery* Sweep() const noexcept {
+        return sweep_.get();
+    }
 
     /**
      * @brief Projects onto a supported trimmed face, clamping to the boundary.
@@ -175,6 +205,11 @@ private:
      */
     std::vector<FaceBox>       tree_;
     std::vector<unsigned char> polygon_;
+
+    /**
+     * @brief Optional verified sweep profile for shell distance and containment.
+     */
+    std::shared_ptr<const SweepQuery> sweep_;
 
     /**
      * @brief Partitions a nonempty leaf range along its widest coordinate.

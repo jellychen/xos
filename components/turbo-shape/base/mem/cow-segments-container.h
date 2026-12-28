@@ -9,8 +9,12 @@
 #include "base/containers/fixed-capacity-array.h"
 #include "cow-shared-ptr.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
+#include <stdexcept>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -403,6 +407,52 @@ public:
         }
 
         return read_table_.empty() ? nullptr : read_table_.data();
+    }
+
+    /**
+     * @brief Detach a batch of pages before parallel edits to disjoint slots.
+     * @param selected Byte per initialized page, nonzero for writable pages.
+     * @param output Writable page bases, null for unselected pages. Pointers expire
+     * on the next snapshot, resize, assignment or other structural change.
+     * @param schedule Synchronous for-each invoking body once per directory block.
+     * @details The caller holds exclusive access to this version. Previous versions
+     * can still be read. Separate the root first, then give each worker exclusive
+     * access to a whole block and the corresponding range of the read table.
+     */
+    template <class Schedule>
+    void PrepareWritePages(
+        std::span<const std::uint8_t> selected,
+        std::span<T*>                 output,
+        const Schedule&               schedule) {
+        const std::size_t count = CountOfCells();
+        if (selected.size() != count || output.size() != count) {
+            throw std::invalid_argument("Invalid writable page selection");
+        }
+        if (!count) {
+            return;
+        }
+        auto& directory = WritableDirectory();
+        schedule(BlockCount(count), [&](std::size_t index) {
+            const auto first = index * block_size_;
+            const auto end   = std::min(first + block_size_, count);
+            auto&      block = directory[index];
+            for (auto page = first; page < end; ++page) {
+                if (!selected[page]) {
+                    output[page] = nullptr;
+                    continue;
+                }
+                if (block.use_count() != 1) {
+                    block = std::make_shared<Block>(*block);
+                }
+                auto& slot     = (*block)[page - first];
+                auto* writable = slot.Get(true);
+                auto* data     = &(*writable)[0];
+                if (!read_table_.empty()) {
+                    read_table_[page] = data;
+                }
+                output[page] = data;
+            }
+        });
     }
 
     /**

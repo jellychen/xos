@@ -50,19 +50,21 @@
 #elif defined(__s390x__)
 #include "s390x/function.h"
 #define XOS_ASM_NATIVE_FUNCTION 1
-#elif defined(__alpha__)
-#include "alpha64/function.h"
-#define XOS_ASM_NATIVE_FUNCTION 1
 #elif defined(__sparc__) && (defined(__arch64__) || __SIZEOF_POINTER__ == 8)
 #include "sparc64/function.h"
 #define XOS_ASM_NATIVE_FUNCTION 1
 #elif defined(__sparc__)
 #include "sparc32/function.h"
 #define XOS_ASM_NATIVE_FUNCTION 1
-#elif defined(__m68k__) && !defined(__mcoldfire__)
-#include "m68k/function.h"
-#define XOS_ASM_NATIVE_FUNCTION 1
 #endif
+#endif
+
+#if defined(XOS_ASM_ARCH_AAPCS32_FUNCTION_H) || defined(XOS_ASM_ARCH_RISCV_FUNCTION_H) || \
+    defined(XOS_ASM_ARCH_WORD_FUNCTION_H) ||                                              \
+    (defined(XOS_ASM_ARCH_X86_FUNCTION_H) &&                                              \
+     (defined(__SSE2__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)))
+#include "integer-leaf.h"
+#define XOS_ASM_LEAF 1
 #endif
 
 #endif

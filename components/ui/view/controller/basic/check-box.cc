@@ -134,12 +134,12 @@ void CheckBox::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const bool rtl       = GetWritingDirection() == YGDirectionRTL;
     const auto x         = rtl ? bounds.right() - kLeading - width : bounds.left() + kLeading;
     const auto indicator = SkRect::MakeXYWH(x, bounds.centerY() - indicator_height_ * .5f, width, indicator_height_);
-    const float focus = GetStateWeight(ElementState::FOCUS);
+    const float focus = HasPointerFocus() ? 0 : GetStateWeight(ElementState::FOCUS);
     if (focus > 0 && IsEnabled() && HasActiveWindow()) {
         SkPaint ring;
         ring.setAntiAlias(true);
         const bool contrast = GetWindowAppearance().increased_contrast_;
-        ring.setColor(SkColorSetA(GetFocusRingColor(), static_cast<unsigned>((contrast ? 205 : 88) * focus)));
+        ring.setColor(SkColorSetA(GetFocusRingColor(), static_cast<unsigned>((contrast ? 255 : 206) * focus)));
         ring.setStyle(SkPaint::kStroke_Style);
         ring.setStrokeWidth(contrast ? 2.f : 1.5f);
         const bool round = width > indicator_height_ || GetAccessibilityRole() == AccessibilityRole::RADIO_BUTTON;

@@ -49,7 +49,7 @@ Samples a polyline at equal arc lengths without changing the supplied leaving ve
 - **参数**　`stations` Sample count from two through 257.
 - **返回**　Station frames or no value for invalid or collapsed sections.
 
-**测试调用**　[solid-patch-test.cc L1503](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1503)
+**测试调用**　[solid-patch-test.cc L1523](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1523)
 
 ```cpp
 PointFrames(chain, {0., 0., 2.}, 5);
@@ -71,7 +71,7 @@ Chooses a consistent direction by matching endpoints of consecutive open section
 - **参数**　`error` Optional reason for refusing the sequence.
 - **返回**　One reversal flag per section, absent for closed or invalid input.
 
-**测试调用**　[solid-patch-test.cc L1511](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1511)
+**测试调用**　[solid-patch-test.cc L1531](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1531)
 
 ```cpp
 OpenSectionTurns({&closed, 1}, &reason);

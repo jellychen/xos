@@ -17,7 +17,6 @@ An incircle has twelve degree-four monomials, each yielding at most sixteen prod
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
-| `Detail` | `using Pair = std::array<double, 2>` |  |
 | `Expansion` | `std::array<double, 1536> terms_` | 文件内部　Only the initialized prefix is live. |
 | `Expansion` | `unsigned size_ = 0` | 文件内部　 |
 
@@ -67,7 +66,7 @@ Tests the open circumdisk without breaking ties on cocircular inputs.
 - **参数**　`d` Query vertex.
 - **返回**　True for a positive oriented incircle determinant.
 
-**内核调用**　[cap-triangulation.cc L525](../../../solid/construct/cap-triangulation.cc#L525)
+**内核调用**　[cap-triangulation.cc L594](../../../solid/construct/cap-triangulation.cc#L594)
 
 ```cpp
 InCircle(p[0], p[1], p[2], p[3]);

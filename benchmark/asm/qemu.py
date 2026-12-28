@@ -51,12 +51,8 @@ def caller(cpu):
         wide = cpu.endswith("64")
         return ("sparc64" if wide else "sparc"), (43 if wide else 2), int(cpu[-2:]), ">", 4, 0, words(
             0x90102023,0x92102007,0x40000004,0x01000000,0x82102001,0x91d0206d if wide else 0x91d02010,endian=">")
-    if cpu == "m68k":
-        return cpu, 4, 32, ">", 2, 0, bytes.fromhex("2f3c00000007 2f3c00000023 6106 2200 7001 4e40")
     if cpu == "s390x":
         return cpu, 22, 64, ">", 1, 0, bytes.fromhex("a7290023 a7390007 a7e50003 0a01")
-    if cpu == "alpha64":
-        return "alpha", 0x9026, 64, "<", 4, 0, words(0x221f0023,0x223f0007,0xd3400003,0x44000410,0x201f0001,0x83)
     raise ValueError(f"No QEMU case for {cpu}")
 
 
@@ -86,16 +82,12 @@ def probe(cpu):
         return words(0xf8a30010,0x4e800020)
     if cpu == "powerpc32":
         return words(0x90a30010,0x90c30014,0x4e800020,endian=">")
-    if cpu == "alpha64":
-        return words(0xb6500010,0x6bfa8001)
     if cpu == "sparc64":
         return words(0xd4722010,0x81c3e008,0x01000000,endian=">")
     if cpu == "sparc32":
         return words(0xd4222010,0xd6222014,0x81c3e008,0x01000000,endian=">")
     if cpu == "s390x":
         return bytes.fromhex("e34020100024 07fe")
-    if cpu == "m68k":
-        return bytes.fromhex("206f0004 216f000c0010 216f00100014 4e75")
     raise ValueError(cpu)
 
 
@@ -107,8 +99,6 @@ def elf(cpu, body, function=False, helper=False):
         start = words(0x38600023,0x38800007,0x48000011,0x7c832378,0x38000001,0x44000002,endian=">")
     if function and cpu == "sparc32":
         start = words(0x90102023,0x92102007,0x40000005,0x01000000,0x90100009,0x82102001,0x91d02010,endian=">")
-    if function and cpu=="m68k":
-        start = bytes.fromhex("2f3c00000007 2f3c00000023 6104 7001 4e40")
     if (order == "<") != (sys.byteorder == "little"):
         body = b"".join(body[i:i+width][::-1] for i in range(0, len(body), width))
     wide = bits == 64
@@ -150,8 +140,12 @@ def generate(cpu, directory, objects):
         raise ValueError(cpu)
     encoder = ARCH/cpu/"function.h"
     if encoder.exists():
+        leaf = ARCH/cpu/"leaf.h"
+        if not leaf.exists():
+            leaf = ARCH/"integer-leaf.h"
+        leaf_args = ["-DXOS_TEST_LEAF", "-include", str(leaf)]
         subprocess.run([os.getenv("CXX","c++"),"-std=c++20","-I",str(ROOT/"components"),
-                        *(["-DXOS_TEST_THUMB"] if cpu=="thumb" else []),"-DResolve=ResolveGuest", "-include",str(encoder),
+                        *(["-DXOS_TEST_THUMB"] if cpu=="thumb" else []),"-DResolve=ResolveGuest", "-include",str(encoder), *leaf_args,
                         str(Path(__file__).with_name("emit-function.cc")), *objects,
                         "-o",str(tool)],check=True)
         extra = subprocess.check_output([tool,"probe"])
@@ -160,10 +154,10 @@ def generate(cpu, directory, objects):
         (directory/name).write_bytes(image)
         (directory/name).chmod(0o755)
         lines.append(f'qemu-{emulator} ./{name}; check {name} 42 $?')
-        for tier in (1, 2, 3):
+        for tier in ("integer", "loop", 1, 2, 3):
             optimized = subprocess.check_output([tool, str(tier)])
             emulator, image = elf(cpu, optimized, True)
-            name = f"{cpu}-opt{tier}"
+            name = f"{cpu}-{tier}" if isinstance(tier, str) else f"{cpu}-opt{tier}"
             (directory/name).write_bytes(image)
             (directory/name).chmod(0o755)
             lines.append(f'qemu-{emulator} ./{name}; check {name} 42 $?')

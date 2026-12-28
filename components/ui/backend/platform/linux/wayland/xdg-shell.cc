@@ -195,12 +195,50 @@ const wl_message kDialogRequests[]{
     {"unset_modal", "", nullptr},
 };
 const wl_interface kDialogInterface{"xdg_dialog_v1", 1, 3, kDialogRequests, 0, nullptr};
+/*
+ * Version 1 attaches a toplevel to a fresh data source before start_drag.
+ */
+const wl_interface* kAttachArgs[]{&kToplevelInterface, nullptr, nullptr};
+const wl_message kDragRequests[]{
+    {"destroy", "", nullptr},
+    {"attach", "oii", kAttachArgs},
+};
+const wl_interface kDragInterface{"xdg_toplevel_drag_v1", 1, 2, kDragRequests, 0, nullptr};
+const wl_interface* kDragArgs[]{&kDragInterface, &wl_data_source_interface};
+const wl_message kDragManagerRequests[]{
+    {"destroy", "", nullptr},
+    {"get_xdg_toplevel_drag", "no", kDragArgs},
+};
+
 const wl_interface* kDialogArgs[]{&kDialogInterface, &kToplevelInterface};
 const wl_message kDialogManagerRequests[]{
     {"destroy",        "", nullptr},
     {"get_xdg_dialog", "no", kDialogArgs},
 };
 
+}
+
+/**
+ * @brief Protocol metadata for moving a toplevel with a drag source.
+ */
+const wl_interface kDragManagerInterface{
+    "xdg_toplevel_drag_manager_v1", 1, 2, kDragManagerRequests, 0, nullptr};
+
+/**
+ * @brief Create the role before start_drag and attach the existing or newly detached window.
+ * @param manager Bound toplevel-drag manager.
+ * @param source New data source, never used for clipboard ownership.
+ * @param toplevel Window that moves with the pointer.
+ * @param grip Offset in logical surface units.
+ * @return Owned drag object or null on allocation failure.
+ */
+wl_proxy* AttachDrag(wl_proxy* manager, wl_data_source* source, wl_proxy* toplevel, SkPoint grip) {
+    auto* drag = wl_proxy_marshal_flags(manager, 1, &kDragInterface, 1, 0, nullptr, source);
+    if (drag) {
+        wl_proxy_marshal_flags(
+            drag, 1, nullptr, 1, 0, toplevel, int(std::round(grip.x())), int(std::round(grip.y())));
+    }
+    return drag;
 }
 
 /**

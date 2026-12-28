@@ -9,6 +9,7 @@
 #include "ui/view/base/element-host.h"
 #include "ui/view/controller/container/tree-model.h"
 #include "ui/view/controller/container/tree-view.h"
+#include "ui/view/model/data-model.h"
 #include "common/files/tempfile/tempfile.h"
 #include "common/files/util.h"
 
@@ -308,6 +309,24 @@ bool CheckWideTree() {
     if (!tree->SetNodeEnabled(disabled, false)) {
         return false;
     }
+    auto shared = std::make_shared<DataModel>();
+    if (!shared->ResetRange(kMillion,kIdBase) || !tree->BindSelection(shared)) return false;
+    labels.clear();
+    std::vector<double> projected;
+    for (int pass = 0; pass < 120; ++pass) {
+        const auto before = Clock::now();
+        const auto last = kIdBase + kMillion - 1 - pass % 2;
+        if (!shared->Selection().SelectRange(kIdBase,last) ||
+            tree->GetSelectedCount() != kMillion - 1 - pass % 2 ||
+            !tree->ToggleSelection(kIdBase+8) ||
+            shared->Selection().Count() != kMillion - 2 - pass % 2 ||
+            shared->Selection().Contains(disabled) || shared->Selection().Contains(kIdBase+8) ||
+            tree->GetSelection() != last || tree->GetRealizedCount()>18) return false;
+        projected.push_back(std::chrono::duration<double,std::micro>(Clock::now()-before).count());
+    }
+    std::ranges::sort(projected);
+    std::cout << "TreeView: shared million-row range + toggle p95 " << projected[113] << " us\n";
+    if (!tree->BindSelection({})) return false;
     labels.clear();
     std::vector<double> ranges;
     ranges.reserve(120);

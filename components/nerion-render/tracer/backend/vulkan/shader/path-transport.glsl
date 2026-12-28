@@ -8,6 +8,30 @@ const float kPathPi = 3.14159265358979323846f;
 const float kPathRayLimit = 3.402823466e38f;
 const uint kPathMiss = 0xffffffffu;
 
+/**
+ * @brief Identifies a sampled phase vertex with no triangle data.
+ */
+const uint kPathVolume = 0xfffffffeu;
+
+/**
+ * @brief Surface model reserved for a discrete portal proposal.
+ */
+const uint kPathPortal = 13u;
+
+/**
+ * @brief Index of the portal counter above nine event and seventeen transparency bits.
+ */
+const uint kPathPortalShift = 26u;
+
+/**
+ * @brief Return the number of skipped alpha hits and portal crossings.
+ * @param flags Packed light path events and crossing counters.
+ * @return Transparent depth, excluding the portal counter in the upper six bits.
+ */
+uint PathTransparentDepth(uint flags) {
+    return bitfieldExtract(flags, 9, 17);
+}
+
 struct PathFace {
     uvec4 verticesAndMaterial;
     uvec4 geometricBits;
@@ -40,6 +64,7 @@ struct PathView {
     vec4 curvature[5];
     vec4 environment;
     vec4 sky;
+    vec4 filmStep; // Raster increments, volume source flag and draw table offset.
 };
 
 struct PathSurface {
@@ -51,8 +76,14 @@ struct PathSurface {
     float roughness;
     float metalness;
     uint model;
+
+    /*
+     * Matte weight affects the film independently of shadow visibility.
+     */
+    float holdout;
     vec3 absorption;
     float transmission;
+    float diffuseWidth;
     float ior;
     bool thinWalled;
     bool tintInterface;
@@ -64,6 +95,8 @@ struct PathSurface {
     vec4 edge;
     vec4 grain; // Frame in XYZ and signed slope control in W.
     vec4 relief; // Unperturbed normal, then masking variance or -1.
+    vec3 glassScale;
+    vec3 glassF0;
 };
 
 struct PathScatter {
@@ -99,6 +132,7 @@ PathView PathLoadView() {
     }
     view.environment = PathReadVector(start + 60u);
     view.sky = PathReadVector(start + 64u);
+    view.filmStep = PathReadVector(start + 68u);
     return view;
 }
 
@@ -169,31 +203,91 @@ vec2 PathFilmPoint(uvec2 sequence, uint index, uint span, uint plane) {
     return uintBitsToFloat(uvec2(sceneWords[offset], sceneWords[offset + 1u]));
 }
 
+/**
+ * @brief Construct the two procedural coordinates using a binary Pascal transform.
+ * @param index Absolute sample number independent of the submission batch.
+ * @param shifts Per-coordinate offsets applied before reversing the bits.
+ * @return Fixed-point sample pair shared by camera, free-flight and probe sampling.
+ */
+uvec2 PathProceduralPair(uint index, uvec2 shifts) {
+    uint row = index;
+    row ^= row >> 16u;
+    row ^= (row >> 8u) & 0x00ff00ffu;
+    row ^= (row >> 4u) & 0x0f0f0f0fu;
+    row ^= (row >> 2u) & 0x33333333u;
+    row ^= (row >> 1u) & 0x55555555u;
+    return bitfieldReverse(uvec2(index * 0x9e3779b9u, row * 0x85ebca6bu) + shifts);
+}
+
+/**
+ * @brief Map a stratified square to a uniform disk using concentric rings.
+ * @param square Two sample coordinates in [-1, 1].
+ * @return Signed radius and angle in radians.
+ */
+vec2 PathConcentricDiskPolar(vec2 square) {
+    bool vertical = abs(square.y) > abs(square.x);
+    vec2 axes = vertical ? square.yx : square;
+    float ratio = axes.x == 0.0 ? 0.0 : axes.y / axes.x;
+    return vec2(axes.x, (vertical ? 2.0 - ratio : ratio) * 0.7853981634);
+}
+
+#include "path-occlusion.glsl"
+
+/*
+ * Per-invocation film position before the one-ULP visibility tie break.
+ * A negative X disables refinement for the rest of the current camera path.
+ */
+vec2 pathEdgeSample;
+
 TraceRay PathCameraRay(PathView view, uvec2 dimensions, uint pixel, uint absoluteSample,
                        uint span, uvec2 filterKey, uvec2 lensKey) {
     /*
-     * Keep the rounded jitter strictly inside the pixel before projection.
+     * Keep the rounded jitter inside the image before projection.
      */
-    vec2 pixelIndex = vec2(pixel % dimensions.x, pixel / dimensions.x);
+    uint outputRow = pixel / dimensions.x;
+    vec2 pixelIndex = vec2(pixel % dimensions.x, outputRow);
     vec2 first = uintBitsToFloat(floatBitsToUint(pixelIndex) + 1u);
     vec2 last = uintBitsToFloat(floatBitsToUint(pixelIndex + 1.0) - 1u);
-    vec2 jitter;
+    vec2 raster;
     uvec2 bits = uvec2(0u);
+    pathEdgeSample = vec2(-1.0);
     if (span == 0u) {
-        uint row = absoluteSample;
-        row ^= row >> 16u;
-        row ^= (row >> 8u) & 0x00ff00ffu;
-        row ^= (row >> 4u) & 0x0f0f0f0fu;
-        row ^= (row >> 2u) & 0x33333333u;
-        row ^= (row >> 1u) & 0x55555555u;
-        bits = bitfieldReverse(uvec2(absoluteSample * 0x9e3779b9u, row * 0x85ebca6bu) + filterKey);
-        jitter = vec2(bits >> 8u) * 5.960464477539063e-8;
+        bits = PathProceduralPair(absoluteSample, filterKey);
+        raster = pixelIndex + vec2(bits >> 8u) * 5.960464477539063e-8;
     } else {
-        jitter = absoluteSample == 0u ? vec2(511.5 / 1022.0)
-                                     : PathFilmPoint(filterKey, absoluteSample, span, 0u);
-        jitter.y = 1.0 - jitter.y;
+        vec2 jitter = absoluteSample == 0u ? vec2(511.5 / 1022.0)
+                                           : PathFilmPoint(filterKey, absoluteSample, span, 0u);
+        /*
+         * Preserve the rounding of the bottom-up film coordinate. Reassociating
+         * the row conversion can move a point sample across a texel boundary.
+         */
+        precise float fromBottom = float(dimensions.y - 1u - outputRow) + jitter.y;
+        precise float fromTop = float(dimensions.y) - fromBottom;
+        raster = vec2(pixelIndex.x + jitter.x, fromTop);
+        if (view.rightOrtho.w > 0.0) {
+            bool tie = any(equal(raster, pixelIndex)) || any(equal(raster, pixelIndex + 1.0));
+            if (!tie) {
+                // Preserve both roundings of the inverse projection for nearest texture lookup.
+                precise vec2 delta = vec2(raster.x, fromBottom) * view.filmStep.xy;
+                precise vec2 xy = view.bounds.xz + delta;
+                precise vec3 offset = view.rightOrtho.xyz * xy.x + view.up.xyz * xy.y;
+                return TraceRay(vec4(view.eyeNear.xyz + offset, view.eyeNear.w), view.forwardFar);
+            }
+            pathEdgeSample = raster / vec2(dimensions);
+        }
     }
-    vec2 film = clamp(pixelIndex + jitter, first, last) / vec2(dimensions);
+    /*
+     * Resolve interior ties toward increasing bottom-up film coordinates.
+     * Leave the exterior boundaries clamped to the image.
+     */
+    vec2 interior = clamp(raster, first, last);
+    if (span != 0u) {
+        if (pixelIndex.x + 1.0 < float(dimensions.x) && raster.x == pixelIndex.x + 1.0)
+            interior.x = uintBitsToFloat(floatBitsToUint(raster.x) + 1u);
+        if (outputRow > 0u && raster.y == pixelIndex.y)
+            interior.y = uintBitsToFloat(floatBitsToUint(raster.y) - 1u);
+    }
+    vec2 film = interior / vec2(dimensions);
     float x = film.x;
     float y = film.y;
     vec3 offset = view.rightOrtho.xyz * mix(view.bounds.x, view.bounds.y, x) +
@@ -211,11 +305,9 @@ TraceRay PathCameraRay(PathView view, uvec2 dimensions, uint pixel, uint absolut
         } else {
             square = PathFilmPoint(lensKey, absoluteSample, span, 1u) * 2.0 - 1.0;
         }
-        bool vertical = abs(square.y) > abs(square.x);
-        vec2 axes = vertical ? square.yx : square;
-        float ratio = axes.x == 0.0 ? 0.0 : axes.y / axes.x;
-        float phi = (vertical ? 2.0 - ratio : ratio) * 0.7853981634;
-        float radius = -view.rightOrtho.w * axes.x;
+        vec2 polar = PathConcentricDiskPolar(square);
+        float phi = polar.y;
+        float radius = -view.rightOrtho.w * polar.x;
         vec3 lens = radius * (view.rightOrtho.xyz * cos(phi) + view.up.xyz * sin(phi));
         origin += lens;
         nearTarget -= lens * (view.eyeNear.w / view.curvature[4].w);
@@ -227,15 +319,111 @@ TraceRay PathCameraRay(PathView view, uvec2 dimensions, uint pixel, uint absolut
 }
 
 TraceRay PathSpawnRay(PathSurface surface, vec3 direction, float limit) {
+    if (kPathVolumeScatter && surface.model == kPathVolume) {
+        return TraceRay(vec4(surface.position, 0.0), vec4(direction, limit));
+    }
     vec3 magnitudes = abs(surface.position);
     float bias = max(1e-6f, max(magnitudes.x, max(magnitudes.y, magnitudes.z)) * (6 * 1.1920928955078125e-7f));
-    float sign = dot(surface.geometric, direction) < 0 ? -1.0f : 1.0f;
-    return TraceRay(vec4(surface.position + sign * bias * surface.geometric, 0),
-            vec4(direction, limit - bias));
+    // Preserve the projected hit except when the ray nearly grazes the triangle.
+    float cosine = dot(surface.geometric, direction);
+    if (abs(cosine) >= 0.25f) {
+        float start = bias / abs(cosine);
+        return TraceRay(vec4(surface.position, start), vec4(direction, max(start, limit - bias)));
+    }
+    float side = cosine < 0.0f ? -1.0f : 1.0f;
+    return TraceRay(vec4(surface.position + side * bias * surface.geometric, 0),
+                    vec4(direction, max(0.0f, limit - bias)));
+}
+
+/**
+ * @brief Restart a ray at a world-space portal destination.
+ * @param leaf Portal holding the position, direction and implicit position flag.
+ * @param incident Original unit direction for the zero-vector case.
+ * @return Ray with the full scene range and the usual surface bias at a local exit.
+ */
+TraceRay PathPortalExit(PathSurface leaf, vec3 incident) {
+    vec3 destination = leaf.ior == 1.0 ? leaf.position : leaf.specular;
+    vec3 displacement = destination - leaf.position;
+
+    /*
+     * Scale before normalizing so a finite, nonzero socket does not disappear
+     * when its squared magnitude underflows or overflows.
+     */
+    vec3 magnitude = abs(leaf.absorption);
+    float largest = max(magnitude.x, max(magnitude.y, magnitude.z));
+    vec3 direction = largest > 0.0 ? normalize(leaf.absorption / largest) : incident;
+    if (dot(displacement, displacement) <= 1e-9) {
+        leaf.position = destination;
+        return PathSpawnRay(leaf, direction, kPathRayLimit);
+    }
+    return TraceRay(vec4(destination, 0.0), vec4(direction, kPathRayLimit));
 }
 
 vec3 PathBarycentric(TraceHit hit) {
     return vec3(1 - hit.u - hit.v, hit.u, hit.v);
+}
+
+/**
+ * @brief Interpolate the unperturbed vertex normal for material probes.
+ * @param face Intersected triangle and unflipped geometric normal.
+ * @param weights Barycentric coordinates in corner order.
+ * @return World-space unit vector with the geometric plane as fallback.
+ */
+vec3 PathProbeNormal(PathFace face, vec3 weights) {
+    uvec3 indices = face.verticesAndMaterial.xyz;
+    vec3 n = PathLoadAttribute(indices.x).xyz * weights.x +
+             PathLoadAttribute(indices.y).xyz * weights.y +
+             PathLoadAttribute(indices.z).xyz * weights.z;
+    float squared = dot(n, n);
+    return squared > 0.0 && PathIsFinite(squared) ? n * inversesqrt(squared)
+                                                 : uintBitsToFloat(face.geometricBits.xyz);
+}
+
+#include "path-bevel.glsl"
+
+/**
+ * @brief Orient an interpolated target normal against the material ray.
+ * @param hit Accepted triangle intersection with barycentric coordinates.
+ * @param incoming World-space direction of the material ray.
+ * @return Smooth unit normal flipped together with its face.
+ */
+vec3 PathRaycastNormal(TraceHit hit, vec3 incoming) {
+    PathFace face = PathLoadFace(hit.primitiveIndex);
+    vec3 geometric = uintBitsToFloat(face.geometricBits.xyz);
+    vec3 n = PathProbeNormal(face, PathBarycentric(hit));
+    return dot(geometric, incoming) > 0.0 ? -n : n;
+}
+
+/**
+ * @brief Query an unnormalized material ray without shading the target.
+ * @param ray Staged world position and direction with the exact parameter limit.
+ * @param point Current unperturbed shading position.
+ * @param source Source triangle, retained for displaced origins.
+ * @param onlyLocal Restrict candidates to the receiver's mesh instance.
+ * @return Closest triangle in the interval or an empty hit at the authored distance.
+ */
+TraceHit PathRaycast(TraceRay ray, vec3 point, uint source, bool onlyLocal) {
+    if (all(equal(ray.direction.xyz, vec3(0))) || any(isnan(ray.origin.xyz)) ||
+        any(isinf(ray.origin.xyz)) || any(isnan(ray.direction.xyz)) ||
+        any(isinf(ray.direction.xyz))) {
+        return TraceHit(ray.direction.w, 0.0, 0.0, kPathMiss);
+    }
+    uint table = 0u;
+    uint owner = 0u;
+    if (onlyLocal) {
+        table = uint(uintBitsToFloat(sceneWords[sceneWords[0] + 71u]));
+        owner = PathProbeOwner(table, source);
+    }
+    uint exclude = all(equal(point, ray.origin.xyz)) ? source : kPathMiss;
+
+    /*
+     * Both BVH implementations use an exclusive far plane. Extend this
+     * query by one representable step to include an exact endpoint hit.
+     */
+    if (ray.direction.w < kPathRayLimit) {
+        ray.direction.w = uintBitsToFloat(floatBitsToUint(ray.direction.w) + 1u);
+    }
+    return PathProbe(ray, exclude, table, owner, false);
 }
 
 /**
@@ -250,24 +438,53 @@ int PathTexel(int index, int size, uint wrap) {
 }
 
 /**
+ * @brief Resolve the image storage shared by material and photometric reads.
+ * @param block First row of the relocated texture descriptor.
+ * @return Address-table word offset or first row of inline texels.
+ */
+uint PathImageBase(uint block) {
+#if NXR_TRACE_IMAGE_ADDRESSES
+    /*
+     * The low bit of sampling.w remains the accumulation reset flag.
+     */
+    uint slot = uint(PathLoadAttribute(block + 1u).w);
+    return (dispatch.sampling.w >> 1u) + 2u * slot;
+#else
+    return block + 3u;
+#endif
+}
+
+/**
+ * @brief Load one raw RGBA16F texel without filtering or color conversion.
+ * @param base Storage selected by PathImageBase.
+ * @param index In-bounds row-major texel offset.
+ * @return Four signed components expanded to calculation precision.
+ */
+vec4 PathHalfTexel(uint base, uint index) {
+#if NXR_TRACE_IMAGE_ADDRESSES
+    PathPixels image = PathPixels(uvec2(sceneWords[base], sceneWords[base + 1u]));
+    return vec4(unpackHalf2x16(image.words[2u * index]),
+                unpackHalf2x16(image.words[2u * index + 1u]));
+#else
+    uint offset = sceneWords[1] + 4u * base + 2u * index;
+    return vec4(unpackHalf2x16(sceneWords[offset]), unpackHalf2x16(sceneWords[offset + 1u]));
+#endif
+}
+
+/**
  * Read RGBA8 or half-float image data. Decode only RGB before filtering, keeping coverage linear.
  */
 vec4 PathTexelColor(uint base, ivec2 pixel, ivec2 size, uint flags) {
     int x = PathTexel(pixel.x, size.x, flags & 3u);
     int y = PathTexel(pixel.y, size.y, (flags >> 2u) & 3u);
     uint index = uint(y * size.x + x);
+    if ((flags & 64u) != 0u) {
+        return PathHalfTexel(base, index);
+    }
 #if NXR_TRACE_IMAGE_ADDRESSES
     PathPixels image = PathPixels(uvec2(sceneWords[base], sceneWords[base + 1u]));
-    if ((flags & 64u) != 0u) {
-        return vec4(unpackHalf2x16(image.words[2u * index]),
-                    unpackHalf2x16(image.words[2u * index + 1u]));
-    }
     vec4 color = unpackUnorm4x8(image.words[index]);
 #else
-    if ((flags & 64u) != 0u) {
-        uint offset = sceneWords[1] + 4u * base + 2u * index;
-        return vec4(unpackHalf2x16(sceneWords[offset]), unpackHalf2x16(sceneWords[offset + 1u]));
-    }
     vec4 color = unpackUnorm4x8(sceneWords[sceneWords[1] + 4u * base + index]);
 #endif
     if ((flags & 32u) != 0u) {
@@ -288,29 +505,46 @@ float PathCoordinate(float value, uint wrap) {
 }
 
 /**
- * Interpolate the draw's selected UV set and sample at texel centers.
+ * @brief Resolve the descriptor's UV set and transform for implicit image inputs.
+ * @param block First row of the descriptor.
+ * @param uvBase First vertex UV row selected by the descriptor.
+ * @param indices Hit face indices.
+ * @param weights Barycentric coordinates in the same vertex order.
+ * @return Normalized image position before wrapping.
  */
-vec4 PathBaseMap(uint block, uvec3 indices, vec3 weights) {
-    vec4 header = PathLoadAttribute(block);
-    ivec2 size = ivec2(header.xy);
-    uint uvBase = uint(header.z);
-    uint flags = uint(header.w);
+vec2 PathMeshUv(uint block, uint uvBase, uvec3 indices, vec3 weights) {
     vec2 uv = PathLoadAttribute(uvBase + indices.x).xy * weights.x +
               PathLoadAttribute(uvBase + indices.y).xy * weights.y +
               PathLoadAttribute(uvBase + indices.z).xy * weights.z;
     float u = dot(PathLoadAttribute(block + 1u).xyz, vec3(uv, 1));
     float v = dot(PathLoadAttribute(block + 2u).xyz, vec3(uv, 1));
-    vec2 st = vec2(PathCoordinate(u, flags & 3u), PathCoordinate(v, (flags >> 2u) & 3u));
+    return vec2(u, v);
+}
+
+/**
+ * @brief Resolve the texel taps from final normalized image coordinates.
+ * @param block Descriptor address for packed or device-addressed texels.
+ * @param header Descriptor dimensions, UV base and sampling flags.
+ * @param uv Normalized coordinates, possibly outside the image.
+ * @param fromShader Use signed cell selection for a program's image lookup.
+ * @return Filtered linear RGBA.
+ */
+vec4 PathFilterMap(uint block, vec4 header, vec2 uv, bool fromShader) {
+    ivec2 size = ivec2(header.xy);
+    uint flags = uint(header.w);
+    vec2 inputUv = fromShader && (flags & 16u) == 0u ? abs(uv) : uv;
+    vec2 st = vec2(PathCoordinate(inputUv.x, flags & 3u), PathCoordinate(inputUv.y, (flags >> 2u) & 3u));
     vec2 point = st * vec2(size) - 0.5f;
-#if NXR_TRACE_IMAGE_ADDRESSES
-    // The low bit of sampling.w remains the accumulation reset flag.
-    uint slot = uint(PathLoadAttribute(block + 1u).w);
-    uint base = (dispatch.sampling.w >> 1u) + 2u * slot;
-#else
-    uint base = block + 3u;
-#endif
+    uint base = PathImageBase(block);
     if ((flags & 16u) == 0u) {
-        return PathTexelColor(base, ivec2(floor(point + 0.5f)), size, flags);
+        ivec2 cell = ivec2(floor(point + 0.5f));
+        if (fromShader) {
+            // Reduce absolute UV first so the float adjacent to a seam survives wrapping.
+            cell = ivec2(st * vec2(size));
+            if (uv.x < 0.0 && !isinf(uv.x)) cell.x = -1 - cell.x;
+            if (uv.y < 0.0 && !isinf(uv.y)) cell.y = -1 - cell.y;
+        }
+        return PathTexelColor(base, cell, size, flags);
     }
     ivec2 lo = ivec2(floor(point));
     vec2 t = fract(point);
@@ -319,6 +553,75 @@ vec4 PathBaseMap(uint block, uvec3 indices, vec3 weights) {
     vec4 c = PathTexelColor(base, lo + ivec2(0, 1), size, flags);
     vec4 d = PathTexelColor(base, lo + ivec2(1, 1), size, flags);
     return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+/**
+ * @brief Evaluate a measured distribution on its nonuniform angular grid.
+ * @param descriptor Relocated RGBA16F coefficient table.
+ * @param angles Clipped azimuth and polar angle in radians.
+ * @return Nonnegative normalized intensity before the signal applies its scale and coverage.
+ */
+float PathPhotometry(uint descriptor, vec2 angles) {
+    /*
+     * Descriptor dimensions keep the original integer counts even when an axis
+     * exceeds binary16 precision. One polar interval spans two coefficient rows.
+     * The azimuth has a boundary column plus three extra taps, or one axial tap.
+     */
+    uvec2 extent = uvec2(PathLoadAttribute(descriptor).xy);
+    uint base = PathImageBase(descriptor);
+    uvec2 counts = uvec2(extent.x == 2u ? 0u : extent.x - 4u, extent.y / 2u);
+    vec2 t = vec2(0.0);
+    uint first = extent.x + 1u;
+    for (uint axis = counts.x == 0u ? 1u : 0u; axis < 2u; ++axis) {
+        /*
+         * Use the first interval whose right endpoint includes the angle.
+         * Both bounds are stored as a high half and a scaled signed residual.
+         */
+        uint stride = axis == 0u ? 1u : extent.x;
+        uint lo = 0u, hi = counts[axis] - 1u;
+        for (;;) {
+            uint mid = lo + (hi - lo) / 2u;
+            vec4 knot = PathHalfTexel(base, (mid + 1u) * stride);
+            vec2 bounds = knot.xz + knot.yw / 4096.0;
+            if (mid < hi && angles[axis] > bounds.y) {
+                lo = mid + 1u;
+            } else if (mid > lo && angles[axis] <= bounds.x) {
+                hi = mid - 1u;
+            } else {
+                float span = bounds.y - bounds.x;
+                if (span > 0.0) t[axis] = (angles[axis] - bounds.x) / span;
+                first += mid * (axis == 0u ? 1u : 2u * extent.x);
+                break;
+            }
+        }
+    }
+    /*
+     * Preserve signed polar results until the final azimuth interpolation.
+     * Axially symmetric measurements need only a single pair of texels.
+     */
+    vec4 taps = vec4(0.0);
+    uint columns = counts.x == 0u ? 1u : 4u;
+    for (uint i = 0u; i < columns; ++i) {
+        vec4 q = PathHalfTexel(base, first + i) + PathHalfTexel(base, first + i + extent.x) / 4096.0;
+        taps[i] = q.x + t.y * (q.y + t.y * (q.z + t.y * q.w));
+    }
+    float result = taps.x;
+    if (columns == 4u) {
+        float slope = 0.5 * (taps.z - taps.x);
+        float delta = taps.z - taps.y;
+        float bend = 0.5 * (taps.w - taps.y) + slope - 2.0 * delta;
+        float inner = delta - slope + (t.x - 1.0) * bend;
+        result = taps.y + t.x * (slope + t.x * inner);
+    }
+    return max(0.0, result) / 2048.0;
+}
+
+/**
+ * Interpolate the draw's selected UV set and sample at texel centers.
+ */
+vec4 PathBaseMap(uint block, uvec3 indices, vec3 weights) {
+    vec4 header = PathLoadAttribute(block);
+    return PathFilterMap(block, header, PathMeshUv(block, uint(header.z), indices, weights), false);
 }
 
 /**
@@ -337,21 +640,374 @@ vec4 PathVertexColor(uvec3 indices, vec3 weights, uint colorBase, uint block) {
     return tint;
 }
 
+vec3 PathTransmittance(vec3 absorption, float distance);
+
+/**
+ * @brief Assign distinct stratified coordinates to the first two scattering intervals.
+ * @param sequence Pixel seed, absolute sample and count of previous free flights.
+ * @param rng Random stream reserved for subsequent flights.
+ * @return Uniform coordinate covering all collision and escape probabilities.
+ */
+float PathIntervalSample(inout uvec3 sequence, inout uint rng) {
+    uint dimension = sequence.z++;
+    if (dimension > 1u) {
+        return PathRandom(rng);
+    }
+    uint bits = dimension == 0u ? bitfieldReverse(sequence.y)
+                                : PathProceduralPair(sequence.y, uvec2(0u)).y;
+    uint scramble = PathPermute(sequence.x ^ (dimension == 0u ? 0x632be59bu : 0xa24baed5u));
+    return float((bits ^ scramble) >> 8u) * 5.960464477539063e-8f;
+}
+
+/**
+ * @brief Integrate a homogeneous RGB source along the whole segment.
+ * @param source Radiance per unit length including throughput at the near endpoint.
+ * @param loss Sum of the participating medium and solid attenuation rates.
+ * @param tint Transmittance under the combined attenuation rate.
+ * @param span Positive ray interval, possibly the distant-light sentinel.
+ * @return Integrated radiance with unbounded lossless channels omitted.
+ */
+vec3 PathSegmentEmission(vec3 source, vec3 loss, vec3 tint, float span) {
+    bvec3 absorbing = greaterThan(loss, vec3(0));
+    vec3 divisor = mix(vec3(1), loss, absorbing);
+    if (span >= kPathRayLimit) {
+        return mix(vec3(0), source / divisor, absorbing);
+    }
+
+    /*
+     * The optical-depth expansion tends to the geometric length for a
+     * transparent channel. Limit its argument before squaring dense lanes.
+     */
+    vec3 depth = min(span * loss, vec3(0.001));
+    vec3 relative = 1.0 - depth * (0.5 - depth / 6.0);
+    vec3 attenuated = source * (1.0 - tint) / divisor;
+    return mix(attenuated, source * (span * relative), lessThan(depth, vec3(0.001)));
+}
+
+/**
+ * @brief Accumulate the deterministic source before sampling a free flight.
+ * @param extinction Total loss per unit distance.
+ * @param phase RGB scattering coefficients and their weighted mean cosine.
+ * @param emission Source per unit length with an independent active layer count in W.
+ * @param absorption Solid attenuation referenced to the origin of this ray.
+ * @param nearT Start of the homogeneous segment along the ray.
+ * @param end Closest geometry or ray limit, replaced by the collision if sampled.
+ * @param sampleVolume Collect source contributions on camera and continuation rays.
+ * @param emissionOnly Integrate the final segment without drawing another collision.
+ * @param flights Path sequence for positive scattering intervals.
+ * @param rng Random state for later free flights.
+ * @param energy Throughput corrected by the collision or survival probability.
+ * @param radiance Accumulated camera radiance.
+ * @return True for scattering strictly inside the segment.
+ */
+bool PathSampleInterval(vec3 extinction, vec4 phase, vec4 emission, vec3 absorption,
+                        float nearT, inout TraceHit end, bool sampleVolume, bool emissionOnly,
+                        inout uvec3 flights, inout uint rng, inout vec3 energy,
+                        inout vec3 radiance) {
+    float limit = end.distance - nearT;
+    if (!(limit > 0.0)) {
+        return false;
+    }
+    vec3 survival = PathTransmittance(extinction, limit);
+    if (kPathVolumeScatter && sampleVolume && any(notEqual(emission.rgb, vec3(0)))) {
+        vec3 source = energy * emission.rgb;
+        vec3 loss = extinction;
+        vec3 tint = survival;
+        if (kPathTransmission && any(greaterThan(absorption, vec3(0)))) {
+            /*
+             * The surface path applies solid attenuation at the next real
+             * vertex. Its prefix to this segment belongs only to the source.
+             */
+            if (nearT > 0.0) {
+                source *= PathTransmittance(absorption, nearT);
+            }
+            loss += absorption;
+            tint = PathTransmittance(loss, limit);
+        }
+        radiance += PathSegmentEmission(source, loss, tint, limit);
+    }
+    if (!kPathVolumeScatter || !sampleVolume || emissionOnly ||
+        !any(greaterThan(phase.rgb, vec3(0)))) {
+        energy *= survival;
+        return false;
+    }
+    float variate = PathIntervalSample(flights, rng);
+    vec3 events = vec3(1.0) - survival;
+    precise float xi = 3.0 * variate;
+    float rate = extinction.r;
+    if (xi >= events.r) {
+        xi -= events.r;
+        rate = extinction.g;
+        if (xi >= events.g) {
+            xi -= events.g;
+            rate = extinction.b;
+            if (xi >= events.b) {
+                float probability = dot(survival, vec3(1.0 / 3.0));
+                energy *= probability > 0.0 ? survival / probability : vec3(0);
+                return false;
+            }
+        }
+    }
+
+    /*
+     * A selected collision interval necessarily has a positive rate.
+     * Reserve the endpoint for the surface even if the ray parameter
+     * rounds up after adding the length of the preceding segments.
+     */
+    float travel = min(-log(1.0 - xi) / rate, limit);
+    vec3 tint = PathTransmittance(extinction, travel);
+    float density = dot(tint * extinction, vec3(1.0 / 3.0));
+    energy *= density > 0.0 ? tint * phase.rgb / density : vec3(0);
+    float last = uintBitsToFloat(floatBitsToUint(end.distance) - 1u);
+    end = TraceHit(min(nearT + travel, last), 0.0, 0.0, kPathVolume);
+    return true;
+}
+
+/**
+ * @brief Reproject an orthographic film tie onto the triangle chosen by visibility.
+ * @param ray Camera ray, updated only if the same triangle covers the exact sample.
+ * @param hit Closest geometric hit before opacity or material evaluation.
+ */
+void PathRefineFilmHit(inout TraceRay ray, inout TraceHit hit) {
+    PathView view = PathLoadView();
+    vec3 offset = view.rightOrtho.xyz * mix(view.bounds.x, view.bounds.y, pathEdgeSample.x) +
+                  view.up.xyz * mix(view.bounds.w, view.bounds.z, pathEdgeSample.y);
+    TraceRay exact = TraceRay(vec4(view.eyeNear.xyz + offset, ray.origin.w), ray.direction);
+#if NXR_TRACE_NATIVE
+    /*
+     * Native triangles live in the BLAS. Do not let a different coplanar
+     * candidate replace or hide the primitive selected by the biased ray.
+     */
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, scene, gl_RayFlagsNoOpaqueEXT, 255u,
+                          exact.origin.xyz, exact.origin.w, exact.direction.xyz, exact.direction.w);
+    while (rayQueryProceedEXT(query)) {
+        if (rayQueryGetIntersectionTypeEXT(query, false) != gl_RayQueryCandidateIntersectionTriangleEXT) {
+            continue;
+        }
+        if (rayQueryGetIntersectionPrimitiveIndexEXT(query, false) == hit.primitiveIndex) {
+            float t = rayQueryGetIntersectionTEXT(query, false);
+            if (t < exact.direction.w) {
+                vec2 uv = rayQueryGetIntersectionBarycentricsEXT(query, false);
+                hit = TraceHit(t, uv.x, uv.y, hit.primitiveIndex);
+                ray = exact;
+            }
+            rayQueryTerminateEXT(query);
+            break;
+        }
+    }
+#else
+    TraceHit refined = TraceHit(exact.direction.w, 0.0, 0.0, kPathMiss);
+    if (TraceTriangle(exact, hit.primitiveIndex, refined)) {
+        hit = refined;
+        ray = exact;
+    }
+#endif
+}
+
+/**
+ * @brief Advance past a rejected intersection, including either sign of zero
+ *        on devices that flush subnormal distances.
+ * @param ray Query with an unchanged origin and endpoint.
+ * @param distance Rejected hit distance.
+ */
+void PathAdvanceMinimum(inout TraceRay ray, float distance) {
+    uint nearBits = floatBitsToUint(max(ray.origin.w, distance)) & 0x7fffffffu;
+    ray.origin.w = uintBitsToFloat(max(nearBits + 1u, 0x00800000u));
+}
+
+/**
+ * @brief Test the open upper slab of a draw touched by a parallel shadow ray.
+ * @param ray Surface shadow query at a triangle edge.
+ * @param draw Candidate draw index.
+ * @param bounds Receiver geometric normal in XYZ and object table offset in W.
+ * @return True if the ray must travel to enter a slab it already leaves at zero.
+ */
+bool PathRejectShadowEdge(TraceRay ray, uint draw, vec4 bounds) {
+    uint box = uint(PathLoadAttribute(uint(bounds.w) + draw).y);
+    if (box == 0u) {
+        return false;
+    }
+    vec3 upper = PathLoadAttribute(box + 1u).xyz;
+    vec3 p = ray.origin.xyz;
+    vec3 d = ray.direction.xyz;
+    bool leaving = (d.x == 0.0 && p.x == upper.x) ||
+                   (d.y == 0.0 && p.y == upper.y) ||
+                   (d.z == 0.0 && p.z == upper.z);
+    if (!leaving) {
+        return false;
+    }
+
+    // Ray Tracing Gems offset applies only to the slab entry test.
+    vec3 normal = dot(bounds.xyz, d) < 0.0 ? -bounds.xyz : bounds.xyz;
+    ivec3 delta = ivec3(256.0 * normal);
+    uvec3 steps = uvec3(mix(delta, -delta, lessThan(p, vec3(0.0))));
+    vec3 shifted = uintBitsToFloat(floatBitsToUint(p) + steps);
+    shifted = mix(shifted, p + normal * (1.0 / 65536.0), lessThan(abs(p), vec3(1.0 / 32.0)));
+    vec3 lower = PathLoadAttribute(box).xyz;
+    for (int axis = 0; axis < 3; ++axis) {
+        if ((d[axis] > 0.0 && shifted[axis] < lower[axis]) ||
+            (d[axis] < 0.0 && shifted[axis] > upper[axis])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * Extinction stores the number of nonempty layers in W. Clearing the last
+ * layer exactly avoids attenuating a distant light by a rounding residual.
+ */
 TraceHit PathIntersect(
-    TraceRay ray,
+    inout TraceRay pathRay,
+    vec4 shadowBounds,
     inout uint rng,
-    inout uint rayFlags) {
+    inout uint rayFlags,
+    bool sampleVolume,
+    bool emissionOnly,
+    inout uvec3 flights,
+    inout vec4 extinction,
+    inout vec4 phase,
+    inout uvec2 contributors,
+    inout vec4 emission,
+    vec3 absorption,
+    inout vec3 energy,
+    inout vec3 radiance) {
+    TraceRay ray = pathRay;
     while (ray.origin.w < ray.direction.w) {
-        TraceHit hit = PATH_QUERY(ray);
+        /*
+         * An active source needs evidence of a finite interval even when
+         * its next boundary lies beyond the film's far clipping plane.
+         */
+        bool     emitting = kPathVolumeScatter && sampleVolume && emission.w > 0.0;
+        TraceRay search   = ray;
+        if (emitting) {
+            search.direction.w = kPathRayLimit;
+        }
+        TraceHit hit = PATH_QUERY(search);
+        if (sampleVolume && pathEdgeSample.x >= 0.0) {
+            if (hit.primitiveIndex != kPathMiss) {
+                PathRefineFilmHit(ray, hit);
+                pathRay.origin.xyz = ray.origin.xyz;
+            }
+            pathEdgeSample.x = -1.0;
+        }
+        if (emitting && hit.primitiveIndex == kPathMiss) {
+            /*
+             * A missing exit at a silhouette must not turn the remaining
+             * camera range into a luminous segment.
+             */
+            hit.distance = ray.direction.w;
+            return hit;
+        }
+
+        /*
+         * Preserve the exclusive endpoint while sampling the visible interval.
+         */
+        if (emitting && hit.distance >= ray.direction.w) {
+            hit = TraceHit(ray.direction.w, 0.0, 0.0, kPathMiss);
+        }
+        if (any(greaterThan(extinction.rgb, vec3(0))) || emitting) {
+            if (PathSampleInterval(extinction.rgb, phase, emission, absorption, ray.origin.w,
+                                   hit, sampleVolume, emissionOnly, flights, rng, energy, radiance)) {
+                return hit;
+            }
+        }
         if (hit.primitiveIndex == kPathMiss) {
             return hit;
         }
         PathFace face = PathLoadFace(hit.primitiveIndex);
+        if (shadowBounds.w > 0.0 && any(lessThanEqual(PathBarycentric(hit), vec3(1e-6))) &&
+            PathRejectShadowEdge(ray, face.verticesAndMaterial.w, shadowBounds)) {
+            PathAdvanceMinimum(ray, hit.distance);
+            continue;
+        }
         PathMaterial material = PathLoadMaterial(face.verticesAndMaterial.w);
         uint flags = uint(material.coverageFlagsModel.z);
         uint side = flags & 3u;
         bool front = dot(ray.direction.xyz, uintBitsToFloat(face.geometricBits).xyz) < 0;
-        if ((side != 0 || front) && (side != 1 || !front)) {
+        if (material.transmissionIorThin.z == -2.0) {
+            /*
+             * The fourth component is additive across overlapping volumes.
+             * An unpaired back face reveals the medium at the camera, so
+             * sample that first segment before processing its exit.
+             */
+            vec3 change = material.absorption.xyz;
+            if (kPathVolumeScatter && sampleVolume) {
+                vec4 layer = material.specularMetalness;
+                layer.w *= dot(layer.rgb, vec3(1.0 / 3.0));
+                uint materialId = face.verticesAndMaterial.w;
+                vec3 source = vec3(material.coverageFlagsModel.xy, material.transmissionIorThin.w);
+                bool emits = any(notEqual(source, vec3(0)));
+                bool scatters = any(greaterThan(layer.rgb, vec3(0)));
+                if (!front && hit.distance > 0.0 && extinction.w == 0.0 &&
+                    emission.w == 0.0 && (emits || scatters)) {
+                    extinction = vec4(change, float(any(greaterThan(change, vec3(0)))));
+                    if (scatters) {
+                        phase = layer;
+                        contributors = uvec2(1u, materialId);
+                    }
+                    if (emits) {
+                        emission = vec4(source, 1.0);
+                    }
+                    if (PathSampleInterval(change, phase, emission, absorption, 0.0, hit,
+                                           true, emissionOnly, flights, rng, energy, radiance)) {
+                        return hit;
+                    }
+                }
+
+                /*
+                 * Signed sources can cancel while both objects are active.
+                 * Clear the sum exactly when its final contributor leaves.
+                 */
+                if (emits) {
+                    if (front) {
+                        emission += vec4(source, 1.0);
+                    } else if (emission.w > 1.0) {
+                        emission -= vec4(source, 1.0);
+                    } else {
+                        emission = vec4(0);
+                    }
+                }
+                /*
+                 * Track scattering objects independently of absorbers.
+                 * XOR restores the single descriptor after a partial exit
+                 * without requiring a per-ray material stack.
+                 */
+                if (scatters && front) {
+                    contributors.x++;
+                    contributors.y ^= materialId;
+                    phase += layer;
+                } else if (scatters && contributors.x > 1u) {
+                    contributors.x--;
+                    contributors.y ^= materialId;
+                    /*
+                     * For an unpaired exit the recovered owner can be outside
+                     * the draw range. Keep the aggregate in that case.
+                     */
+                    if (contributors.x == 1u && contributors.y >= uint(material.transmissionIorThin.y)) {
+                        contributors.y = 0xffffffffu;
+                    }
+                    phase -= layer;
+                    phase.rgb = max(phase.rgb, vec3(0));
+                } else if (scatters) {
+                    contributors = uvec2(0u);
+                    phase = vec4(0);
+                }
+            }
+            if (!front) {
+                energy *= PathTransmittance(max(change - extinction.rgb, vec3(0)), hit.distance);
+            }
+            extinction.rgb = max(extinction.rgb + (front ? change : -change), vec3(0));
+            if (kPathVolumeScatter && any(greaterThan(change, vec3(0)))) {
+                extinction.w += front ? 1.0 : -1.0;
+                if (extinction.w <= 0.0) {
+                    extinction = vec4(0);
+                    phase = vec4(0);
+                    contributors = uvec2(0u);
+                }
+            }
+        } else if ((side != 0 || front) && (side != 1 || !front)) {
             float cutoff = material.coverageFlagsModel.x;
             bool blend = (flags & 8u) != 0;
             if (!blend && cutoff <= 0) {
@@ -364,11 +1020,11 @@ TraceHit PathIntersect(
                 (!blend || alpha >= 1 || (alpha > 0 && PathRandom(rng) < alpha))) {
                 return hit;
             }
-            rayFlags += 512u;
+            if (PathTransparentDepth(rayFlags) < 0x1ffffu) {
+                rayFlags += 512u;
+            }
         }
-        // Move past either sign of zero even on GPUs that flush subnormal distances to zero.
-        uint nearBits = floatBitsToUint(max(ray.origin.w, hit.distance)) & 0x7fffffffu;
-        ray.origin.w = uintBitsToFloat(max(nearBits + 1u, 0x00800000u));
+        PathAdvanceMinimum(ray, hit.distance);
     }
     return TraceHit(ray.direction.w, 0, 0, kPathMiss);
 }
@@ -473,6 +1129,23 @@ float PathInterfaceWeight(float coefficient, float c, bool front) {
     return (rp * rp + rs * rs) * 0.5;
 }
 
+/*
+ * Invocation-private registers survive the returns from PathGather and PathDirect.
+ * The ray loop visits one receiver at a time. A sampled light may run its own
+ * program before the receiver finishes using the original values. Index the two
+ * banks directly so PathLayers arguments never copy a register array.
+ */
+float pathRegisters[2][16];
+
+/**
+ * @brief Select the storage for the event which owns this shading point.
+ * @param events Light path flags with bit eight reserved for a sampled emitter.
+ * @return The receiver bank, or the nested light bank when closure sets are enabled.
+ */
+uint PathRegisterBank(uint events) {
+    return kPathLayers && (events & 256u) != 0u ? 1u : 0u;
+}
+
 /**
  * @brief Interpret scalar material rows from the same storage allocation as the hit.
  * @param base Address of the first instruction.
@@ -481,22 +1154,115 @@ float PathInterfaceWeight(float coefficient, float c, bool front) {
  * @param incidence Absolute shading cosine.
  * @param entering Whether the ray enters the object.
  * @param state Ray mask, transparency count and scattering counters.
- * @param indices Triangle vertices for closure masks.
+ * @param camera Camera-relative position and pixel footprint.
+ * @param hitVectors Position, normals and incoming direction at the hit.
+ * @param geometry Triangle vertex indices followed by the global primitive index.
  * @param weights Barycentric weights at this intersection.
- * @return Color or scalar gain broadcast across RGB.
+ * @return Color or scalar gain for independent programs. Shared outputs remain in the bank.
  */
-vec3 PathProgram(uint base, uint count, float segment, float incidence, bool entering, uvec4 state, vec4 camera, mat4x3 hitVectors,
-                 uvec3 indices, vec3 weights) {
-    float registers[16];
+vec3 PathProgram(uint base, uint count, float segment, float incidence, bool entering,
+                 uvec4 state, vec4 camera, mat4x3 hitVectors, uvec4 geometry, vec3 weights) {
+    uvec3 indices = geometry.xyz;
+    uint bank = PathRegisterBank(state.x);
     float value = 0.0;
+
+    /*
+     * A descriptor is an exact positive integer in an instruction float.
+     * Use the spare high bit to separate computed UVs from mesh UVs,
+     * even for identical descriptors at this hit.
+     */
+    uint cachedAddress = 0u;
+    vec2 cachedUv = vec2(0.0);
+    vec4 cachedColor = vec4(0.0);
+
+    /*
+     * The staging rows double as the last ray's key. A zero limit invalidates
+     * it, and its sign separates instance-only queries from global queries.
+     * Keep the hit local to this program, including sampled light programs.
+     */
+    TraceRay probe = TraceRay(vec4(0), vec4(0));
+    TraceHit result = TraceHit(0.0, 0.0, 0.0, kPathMiss);
+    float key = 0.0;
+    vec3 hitNormal = vec3(0.0);
+    vec2 bevelKey = vec2(0.0);
+    vec3 bevelNormal = vec3(0.0);
     for (uint pc = 0u; pc < min(count, 512u); ++pc) {
         vec4 instruction = PathLoadAttribute(base + pc);
         uint mode = uint(instruction.x);
         uint op = mode & 63u;
-        float a = (mode & 64u) != 0u ? registers[uint(instruction.y)] : instruction.y;
-        float b = (mode & 128u) != 0u ? registers[uint(instruction.z)] : instruction.z;
-        float c = (mode & 256u) != 0u ? registers[uint(instruction.w)] : instruction.w;
+        float a = (mode & 64u) != 0u ? pathRegisters[bank][uint(instruction.y)] : instruction.y;
+        float b = (mode & 128u) != 0u ? pathRegisters[bank][uint(instruction.z)] : instruction.z;
+        float c = (mode & 256u) != 0u ? pathRegisters[bank][uint(instruction.w)] : instruction.w;
         switch (op) {
+        case 0u:
+            value = kPathOcclusion ? PathPackDirection(vec3(a, b, c)) : -2.0;
+            break;
+        case 52u: {
+            if ((mode & 512u) != 0u) {
+                if (kPathOcclusion) {
+                    vec3 staged = vec3(a, b, c);
+                    bool origin = (mode >> 10u) == 0u;
+                    if (any(notEqual(staged, origin ? probe.origin.xyz : probe.direction.xyz))) {
+                        key = 0.0;
+                    }
+                    if (origin) {
+                        probe.origin.xyz = staged;
+                    } else {
+                        probe.direction.xyz = staged;
+                    }
+                }
+                continue;
+            }
+            uint channel = uint(b);
+            value = channel == 2u ? a : 0.0;
+            if (!kPathOcclusion || !(a > 0.0)) {
+                break;
+            }
+            float interval = c != 0.0 ? -a : a;
+            if (interval != key) {
+                probe.direction.w = a;
+                result = PathRaycast(probe, hitVectors[0], geometry.w, c != 0.0);
+                key = interval;
+                hitNormal = vec3(0.0);
+            }
+            if (result.primitiveIndex == kPathMiss) {
+                break;
+            }
+            if (channel == 0u) {
+                value = 1.0;
+            } else if (channel == 1u) {
+                uint table = uint(uintBitsToFloat(sceneWords[sceneWords[0] + 71u]));
+                value = float(PathProbeOwner(table, result.primitiveIndex) ==
+                              PathProbeOwner(table, geometry.w));
+            } else if (channel == 2u) {
+                value = result.distance;
+            } else if (channel < 6u) {
+                /*
+                 * A hit test needs no material or vertex fetches. Defer those
+                 * until the first normal channel and reuse all three components.
+                 */
+                if (all(equal(hitNormal, vec3(0)))) {
+                    hitNormal = PathRaycastNormal(result, probe.direction.xyz);
+                }
+                value = hitNormal[channel - 3u];
+            }
+            break;
+        }
+        case 63u:
+            value = 1.0;
+            if (kPathOcclusion) {
+                if ((mode & 512u) == 0u && (uint(b) & 1024u) != 0u) {
+                    if (any(notEqual(bevelKey, vec2(a, b)))) {
+                        bevelKey = vec2(a, b);
+                        bevelNormal = PathBevel(hitVectors[0], hitVectors[1], hitVectors[2],
+                                                geometry.w, entering, a, uint(b) & 255u);
+                    }
+                    value = bevelNormal[uint(c)];
+                } else {
+                    value = PathAmbientOcclusion(hitVectors[0], hitVectors[1], geometry.w, a, uint(b), c);
+                }
+            }
+            break;
         case 1u:
         case 2u:
         case 3u:
@@ -564,9 +1330,34 @@ vec3 PathProgram(uint base, uint count, float segment, float incidence, bool ent
         case 40u: value = a == 0.0 && b == 0.0 ? 0.0 : atan(a, b); break;
         case 41u: value = sinh(a); break;
         case 42u: value = cosh(a); break;
-        case 43u: value = tanh(a); break;
+        case 43u: value = tanh(clamp(a, -10.0, 10.0)); break;
         case 44u: value = radians(a); break;
         case 45u: value = degrees(a); break;
+
+        /*
+         * Keep the gamma exponent's zero case separate from signed POWER.
+         * RGB ties prefer red, then green. The following math wraps the hue.
+         */
+        case 53u: value = b == 0.0 ? 1.0 : (a > 0.0 ? pow(a, b) : a); break;
+        case 54u: {
+            float peak = max(max(a, b), c);
+            float span = peak - min(min(a, b), c);
+            if (span == 0.0) {
+                value = 0.0;
+            } else {
+                float numerator = peak == a ? b - c : (peak == b ? c - a : a - b);
+                float sector = peak == a ? 0.0 : (peak == b ? 2.0 : 4.0);
+                value = sector + numerator / span;
+            }
+            break;
+        }
+
+        /*
+         * Reconstruct each RGB channel without clipping the resulting radiance.
+         */
+        case 55u: value = clamp(abs(a - 3.0) - 1.0, 0.0, 1.0) * b + c; break;
+        case 56u: value = clamp(2.0 - abs(a - 2.0), 0.0, 1.0) * b + c; break;
+        case 57u: value = clamp(2.0 - abs(a - 4.0), 0.0, 1.0) * b + c; break;
         case 46u: return vec3(a,b,c);
         case 50u: {
             int component = int(a);
@@ -614,17 +1405,62 @@ vec3 PathProgram(uint base, uint count, float segment, float incidence, bool ent
             if (a < 3.0) value = camera[int(a)] / max(1e-30, d);
             break;
         }
-        case 48u: value = kPathLayers ? PathBaseMap(uint(a), indices, weights).r : 0.0; break;
+        case 48u:
+        case 58u:
+        case 59u:
+        case 60u:
+        case 61u:
+        case 62u: {
+            uint descriptor = uint(a);
+            /*
+             * The tagged red instruction takes angles, not UVs. Preserve the
+             * cached image sample for the next ordinary or fused image read.
+             */
+            if (kPathLayers && op == 58u && (mode & 512u) != 0u) {
+                value = PathPhotometry(descriptor, vec2(b, c));
+                break;
+            }
+            bool fromShader = op != 48u;
+            uint key = fromShader ? descriptor | 0x80000000u : descriptor;
+            vec2 uv = vec2(b, c);
+            if (kPathLayers && (key != cachedAddress || (fromShader && uv != cachedUv))) {
+                vec4 header = PathLoadAttribute(descriptor);
+                if (!fromShader) {
+                    uv = PathMeshUv(descriptor, uint(header.z), indices, weights);
+                }
+                cachedColor = PathFilterMap(descriptor, header, uv, fromShader);
+                cachedAddress = key;
+                cachedUv = uv;
+            }
+            /*
+             * Coalesced explicit reads own four consecutive registers. Source
+             * UVs have already been consumed, so they may alias this range.
+             */
+            if (op == 62u) {
+                uint destination = mode >> 10u;
+                for (uint channel = 0u; channel < 4u; ++channel) {
+                    pathRegisters[bank][destination + channel] = cachedColor[channel];
+                }
+                continue;
+            }
+            value = cachedColor[fromShader ? op - 58u : uint(b)];
+            break;
+        }
         case 47u: {
             uint socket = uint(a);
+            uint transmissionDepth = kPathVolumeScatter ? state.w & 0xffffu : state.w;
+            uint volumeDepth = kPathVolumeScatter ? state.w >> 16u : 0u;
             switch (socket) {
             case 8u: value = segment; break;
-            case 9u: value = float(state.y + state.z + state.w + uint((state.x & 258u) != 0u)); break;
+            case 9u:
+                value = float(state.y + state.z + transmissionDepth + volumeDepth +
+                              uint((state.x & 258u) != 0u));
+                break;
             case 10u: value = float(state.y); break;
             case 11u: value = float(state.z); break;
-            case 12u: value = float(state.x >> 9u); break;
-            case 13u: value = float(state.w); break;
-            case 14u: value = 0.0; break;
+            case 12u: value = float(PathTransparentDepth(state.x)); break;
+            case 13u: value = float(transmissionDepth); break;
+            case 14u: value = float(state.x >> kPathPortalShift); break;
             default: value = float((state.x >> socket) & 1u); break;
             }
             break;
@@ -632,7 +1468,7 @@ vec3 PathProgram(uint base, uint count, float segment, float incidence, bool ent
         default: return vec3(0.0);
         }
         if ((mode & 512u) != 0u) value = clamp(value, 0.0, 1.0);
-        registers[mode >> 10u] = value;
+        pathRegisters[bank][mode >> 10u] = value;
     }
     return vec3(value);
 }
@@ -645,18 +1481,37 @@ vec3 PathProgram(uint base, uint count, float segment, float incidence, bool ent
  * @param front Whether the ray enters the geometric front face.
  * @param segment Distance along the incident ray in world units.
  * @param state Transport state of the incident ray.
+ * @param camera Camera-relative position with pixel footprint in W.
+ * @param inputs Original geometric frame for independent channel evaluation.
+ * @param ids Triangle vertex indices and source primitive index for material probes.
+ * @param bary Interpolation weights at the current hit.
  * @return Linear channel gain or a unit gain if disconnected.
  */
-vec3 PathChannelGain(uint start, vec3 n, vec3 v, bool front, float segment, uvec4 state, vec4 camera, mat4x3 inputs, uvec3 ids, vec3 bary) {
+vec3 PathChannelGain(uint start, vec3 n, vec3 v, bool front, float segment, uvec4 state,
+                     vec4 camera, mat4x3 inputs, uvec4 ids, vec3 bary) {
     vec4 header = PathLoadAttribute(start);
     if (header.w == 0.0) {
         return vec3(1);
     }
     vec4 a = PathLoadAttribute(start + 1u);
-    if (header.w == -0.5 || header.w == -0.25) {
+    bool resolved = kPathLayers && header.w == -0.375;
+    if (header.w == -0.5 || header.w == -0.25 || resolved) {
         float gain = header.z;
-        if (header.w == -0.25) {
-            vec3 tint = PathProgram(start + uint(header.x), uint(header.y), segment, abs(dot(n, v)), front, state, camera, inputs, ids, bary);
+        if (header.w == -0.25 || resolved) {
+            /*
+             * A redirected channel names three live roots. The channel's
+             * endpoints and clamp mode still apply to scalar signals.
+             */
+            vec3 tint;
+            if (resolved) {
+                uvec3 slots = uvec3(header.xyz);
+                uint bank = PathRegisterBank(state.x);
+                tint = vec3(pathRegisters[bank][slots.x], pathRegisters[bank][slots.y],
+                            pathRegisters[bank][slots.z]);
+            } else {
+                tint = PathProgram(start + uint(header.x), uint(header.y), segment, abs(dot(n, v)),
+                                   front, state, camera, inputs, ids, bary);
+            }
             if (a.w == 0.0) return tint;
             gain = tint.x;
         } else if (segment < kPathRayLimit) {
@@ -727,6 +1582,7 @@ PathSurface PathReadLeaf(TraceRay ray, TraceHit hit, uvec4 state, vec4 camera,
     vec4 emission = vec4(0);
     vec4 grain = vec4(0);
     vec2 gains = vec2(1.0);
+    float diffuseWidth = material.transmissionIorThin.x > 0.0 ? 0.0 : material.absorption.z;
     uint extra = uint(material.absorption.w);
     if (kPathColorMap && extra != 0u) {
         vec4 maps = PathLoadAttribute(extra);
@@ -747,24 +1603,116 @@ PathSurface PathReadLeaf(TraceRay ray, TraceHit hit, uvec4 state, vec4 camera,
         } else if (maps.y > 0.0f) {
             material.specularMetalness.xyz *= PathBaseMap(uint(maps.y), indices, weights).r;
         }
-        grain = PathGrain(extra,indices,weights,normal);
         emission = PathEmission(extra, indices, weights);
-        if ((uint(material.coverageFlagsModel.z) & 16u) != 0u) {
+        bool hasResponse = (uint(material.coverageFlagsModel.z) & 16u) != 0u;
+        float diffuseResponse = 1.0;
+        if (hasResponse) {
             vec3 v = -ray.direction.xyz;
             float radius = max(hit.distance - ray.origin.w, 0.0);
-            material.colorRoughness.xyz *= PathChannelGain(extra + 6u, normal, v, front, radius, state, camera, inputs, indices, weights);
-            emission.xyz *= PathChannelGain(extra + 9u, normal, v, front, radius, state, camera, inputs, indices, weights);
-            gains.x *= PathChannelGain(extra + 12u, normal, v, front, radius, state, camera, inputs, indices, weights).x;
-            gains.y *= PathChannelGain(extra + 15u, normal, v, front, radius, state, camera, inputs, indices, weights).x;
+            uvec4 geometry = uvec4(indices, hit.primitiveIndex);
+            material.colorRoughness.xyz *= PathChannelGain(extra + 6u, normal, v, front, radius,
+                                                          state, camera, inputs, geometry, weights);
+            emission.xyz *= PathChannelGain(extra + 9u, normal, v, front, radius, state, camera,
+                                            inputs, geometry, weights);
+            /*
+             * Portals consume signed vectors. A paired width response carries
+             * the diffuse gain in Y, including when read from shared registers.
+             */
+            vec3 first = PathChannelGain(extra + 12u, normal, v, front, radius, state, camera,
+                                         inputs, geometry, weights);
+            vec3 second = PathChannelGain(extra + 15u, normal, v, front, radius, state, camera,
+                                          inputs, geometry, weights);
+            if (material.coverageFlagsModel.w == float(kPathPortal)) {
+                material.specularMetalness.xyz *= first;
+                material.absorption.xyz *= second;
+            } else {
+                gains *= vec2(first.x, second.x);
+                diffuseResponse = first.y;
+
+                /*
+                 * An optional signed normal program follows the four response
+                 * descriptors. It reads the same original frame as the gains.
+                 */
+                float rows = PathLoadAttribute(extra + 8u).w;
+                if (rows > 0.0) {
+                    vec3 axis = PathProgram(extra + 18u, uint(rows), radius, abs(dot(normal, v)),
+                                            front, state, camera, inputs, geometry, weights);
+                    float squared = dot(axis, axis);
+                    if (squared > 0.0 && PathIsFinite(squared) &&
+                        dot(axis, geometric) > 0.0 && dot(axis, v) > 0.0) {
+                        vec3 original = normal;
+                        normal = axis * inversesqrt(squared);
+                        float cosine = dot(original, normal);
+                        if (cosine < 1.0) {
+                            float variance = (1.0 / max(cosine * cosine, 1e-20) - 1.0) * 0.125;
+                            relief = vec4(original, clamp(variance, 0.0, 1.0));
+                        }
+                    }
+                }
+            }
         }
+        grain = PathGrain(extra, indices, weights, normal);
         float model = material.coverageFlagsModel.w;
-        material.colorRoughness.w = clamp(material.colorRoughness.w * gains.x, model >= 6.0 ? 0.0 : 0.015, 1.0);
-        if (model == 6.0 || model == 7.0) {
+        bool glass = (uint(material.coverageFlagsModel.z) & 96u) == 96u;
+
+        /*
+         * Standalone Diffuse also uses the original roughness gain. Principled
+         * keeps GGX independent. Clamp once after all diffuse factors combine.
+         */
+        bool standaloneDiffuse = model == 1.0;
+        if (standaloneDiffuse || model == 2.0) {
+            uint diffuseMap = uint(PathLoadAttribute(extra + 4u).w);
+            float width = PathLoadAttribute(extra + 5u).w;
+            float gain = standaloneDiffuse ? gains.x : (width < 0.0 ? diffuseResponse : 1.0);
+            if (diffuseMap != 0u) {
+                gain *= PathBaseMap(diffuseMap, indices, weights).r;
+            }
+            diffuseWidth = clamp(abs(width) * gain, 0.0, 1.0);
+        }
+        if (!standaloneDiffuse) {
+            float minimum = model >= 6.0 || glass ? 0.0 : 0.015;
+            material.colorRoughness.w = clamp(material.colorRoughness.w * gains.x, minimum, 1.0);
+        }
+        if (glass || model == 6.0 || model == 7.0) {
             material.transmissionIorThin.y = max(1e-5, material.transmissionIorThin.y * gains.y);
         } else {
             material.specularMetalness.w = clamp(material.specularMetalness.w * gains.y, 0.0, 1.0);
         }
     }
+    /*
+     * Only the nonmetal fraction can transmit. Renormalize Principled
+     * reflection after the dielectric sampler takes its share.
+     */
+    if (kPathTransmission && material.transmissionIorThin.x > 0.0) {
+        float metal = material.specularMetalness.w;
+        material.transmissionIorThin.x *= 1.0 - metal;
+        if (metal >= 1.0) {
+            material.absorption.xyz = vec3(0);
+        } else if (metal > 0.0 && (uint(material.coverageFlagsModel.z) & 96u) == 64u) {
+            material.specularMetalness.w = metal / max(metal, 1.0 - material.transmissionIorThin.x);
+        }
+    }
+    /*
+     * Only material 11 consumes a pointer into the attribute buffer.
+     * Clamp the integer corner while retaining a full upper-edge fraction.
+     */
+    if (material.coverageFlagsModel.w == 11.0) {
+        vec2 p = 31.0 * vec2(clamp(dot(normal, -ray.direction.xyz), 0.0, 1.0),
+                             max(material.colorRoughness.w, 0.001));
+        uvec2 base = min(uvec2(p), uvec2(30));
+        uint i = uint(material.specularMetalness.x) + base.x + 32u * base.y;
+        vec2 f = p - vec2(base);
+        vec3 low = mix(PathLoadAttribute(i), PathLoadAttribute(i + 1u), f.x).xyz;
+        vec3 high = mix(PathLoadAttribute(i + 32u), PathLoadAttribute(i + 33u), f.x).xyz;
+        vec3 fit = mix(low, high, f.y);
+        if (min(fit.x, fit.z) < 1e-5) fit = vec3(0);
+        material.specularMetalness = vec4(fit, 0.0);
+        material.colorRoughness.rgb *= fit.z;
+    } else if (material.coverageFlagsModel.w == 12.0) {
+        float sigma = max(0.01, material.colorRoughness.w);
+        material.specularMetalness.x = 1.0 / (sigma * sigma);
+    }
+
     /*
      * Resolve the cone after texture and SVM modulation. The Fresnel lanes
      * hold core, falloff and cap height. Avoid cancellation near zero.
@@ -784,15 +1732,18 @@ PathSurface PathReadLeaf(TraceRay ray, TraceHit hit, uvec4 state, vec4 camera,
         material.specularMetalness.xyz,
         material.colorRoughness.w,
         material.specularMetalness.w,
-        uint(material.coverageFlagsModel.w),
+        (material.coverageFlagsModel.w == 10.0f ? 1u : uint(material.coverageFlagsModel.w)),
+            material.coverageFlagsModel.w == 10.0f ? 1.0f : 0.0f,
         material.absorption.xyz,
         material.transmissionIorThin.x,
+        diffuseWidth,
         material.transmissionIorThin.y,
         material.transmissionIorThin.z > 0,
         material.transmissionIorThin.z < 0,
         front,
         vec3(1),
-        emission, uint(material.coverageFlagsModel.z) >> 5u, vec4(1), vec4(0,0,0,1), grain, relief
+        emission, uint(material.coverageFlagsModel.z) >> 5u, vec4(1), vec4(0,0,0,1), grain, relief,
+        vec3(1), vec3(0)
     );
 }
 
@@ -865,11 +1816,26 @@ void PathPrepareGgx(inout PathSurface s, float mu) {
         r = sqrt(sqrt(axes.x * axes.y));
     }
     float a = (s.ior-1.0)/(s.ior+1.0);
+    /*
+     * Resolve the glass layer before adjusting the paint IOR. The
+     * underlying glass has circular slopes even for a brushed metal.
+     */
+    if (kPathTransmission && model == 2u && s.transmission > 0.0 && !s.thinWalled) {
+        s.glassF0 = clamp(s.specular * (a * a), 0.0, 1.0);
+        if (multi) {
+            float z = sqrt(abs(a));
+            bool entering = (s.ior >= 1.0) == s.front;
+            float energy = PathBlock(entering ? 1056u : 9504u, s.roughness, mu, z);
+            float mean = PathSlice(entering ? 5152u : 13600u, 16u, s.roughness, z);
+            s.glassScale = PathReturn(sqrt(clamp(s.color, 0.0, 1.0)), energy, mean);
+        }
+    }
     if (model == 3u) {
         if (multi) {
             float z = sqrt(abs(a));
-            float energy = PathBlock(s.front ? 1056u : 9504u, r, mu, z);
-            float mean = PathSlice(s.front ? 5152u : 13600u, 16u, r, z);
+            bool entering = (s.ior >= 1.0) == s.front;
+            float energy = PathBlock(entering ? 1056u : 9504u, r, mu, z);
+            float mean = PathSlice(entering ? 5152u : 13600u, 16u, r, z);
             s.glossScale = PathReturn(s.color, energy, mean);
         }
         return;
@@ -960,8 +1926,10 @@ float PathDiffuseIntegral(float cosine) {
     return s * (acos(c) - s * c + (2.0 / 3.0) * (ratio - 1.0));
 }
 
-// Return diffuse reflectance times pi. Only opaque materials reserve absorption.z
-// for this lobe. The cosine-weighted sampling PDF is independent of its width.
+/*
+ * Return diffuse reflectance times pi. The cosine-weighted sampling
+ * density is independent of the diffuse width and medium extinction.
+ */
 vec3 PathRoughDiffuse(vec3 color, float width, float nv, float nl, float alignment) {
     const float projected = 0.5 - 2.0 / (3.0 * kPathPi);
     const float mean = 2.0 / 3.0 - 28.0 / (15.0 * kPathPi);
@@ -1010,8 +1978,8 @@ vec3 PathEvaluateReflection(PathSurface surface, vec3 view, vec3 light, out floa
     }
     float diffusePdf = nl / kPathPi;
     vec3 albedo = surface.color;
-    if (surface.transmission == 0.0 && surface.absorption.z > 0.0) {
-        albedo = PathRoughDiffuse(albedo, surface.absorption.z, nv, nl, dot(view, light));
+    if (surface.diffuseWidth >= 1e-5 && surface.metalness < 1.0) {
+        albedo = PathRoughDiffuse(albedo, surface.diffuseWidth, nv, nl, dot(view, light));
     }
     if (surface.model != 2) {
         pdf = diffusePdf;
@@ -1083,11 +2051,39 @@ vec3 PathVisibleMicrofacet(
     return tangent * microfacet.x + bitangent * microfacet.y + n * microfacet.z;
 }
 
+/*
+ * Project the viewer onto the cloth plane without subtracting near-equal vectors.
+ */
+vec3 PathFiberTangent(vec3 n, vec3 v) {
+    vec3 b = cross(n, v);
+    if (dot(b, b) < 1e-12) {
+        b = abs(n.z) < 0.99 ? vec3(0, 0, 1) : vec3(1, 0, 0);
+    }
+    return normalize(cross(b, n));
+}
+
 vec3 PathSampleReflection(PathSurface surface, vec3 view, vec3 variates, out bool choseDiffuse) {
     float selector = variates.x;
     float azimuth = 2 * kPathPi * variates.y;
     float elevation = variates.z;
     vec2 disk = vec2(cos(azimuth), sin(azimuth)) * sqrt(elevation);
+    if (surface.model == 11u || surface.model == 12u) {
+        choseDiffuse = true;
+        vec3 n = surface.normal;
+        vec3 t = PathFiberTangent(n, view);
+        vec3 b = cross(n, t);
+        vec3 wo;
+        if (surface.model == 11u) {
+            if (surface.specular.x <= 0.0) return vec3(0);
+            float z = sqrt(1.0 - elevation);
+            wo = normalize((disk.x - z * surface.specular.y) * t + disk.y * b +
+                           z * surface.specular.x * n);
+        } else {
+            float z = 1.0 - elevation;
+            wo = n * z + sqrt(1.0 - z * z) * (cos(azimuth) * t + sin(azimuth) * b);
+        }
+        return dot(surface.geometric, wo) > 0.0 ? wo : vec3(0);
+    }
     if (surface.model == 8u || surface.model == 9u) {
         choseDiffuse = surface.model == 8u;
         vec3 center = choseDiffuse ? surface.normal : reflect(-view, surface.normal);
@@ -1162,11 +2158,12 @@ float PathBeckmannShadow(float cosine, float a2) {
 }
 
 bool PathRoughDielectric(PathSurface surface) {
-    if (surface.model >= 6u) {
+    if (surface.model >= 6u || (surface.scattering & 3u) == 3u) {
         float a = surface.roughness * surface.roughness;
         return abs(PathRelativeIor(surface)-1.0)>=1e-4 && a*a>2e-10;
     }
-    return surface.ior > 1 && (surface.roughness > 0.015f || surface.grain.w != 0.0);
+    bool stretched = surface.grain.w != 0.0 && (surface.thinWalled || (surface.scattering & 3u) != 2u);
+    return surface.ior > 1 && (surface.roughness > 0.015f || stretched);
 }
 
 float PathFresnel(float cosine, float eta, bool thinWalled) {
@@ -1186,13 +2183,28 @@ vec3 PathDielectricTint(PathSurface surface) {
     return (surface.thinWalled || surface.tintInterface) ? surface.color : sqrt(surface.color);
 }
 
+/*
+ * The probability of each branch comes from the real index. Its tint
+ * and multiple-scattering recovery contribute only to throughput.
+ */
+vec3 PathGlassWeight(PathSurface s, float probability, bool reflected) {
+    float a = (s.ior - 1.0) / (s.ior + 1.0);
+    float blend = clamp((probability - a*a) / (1.0 - a*a), 0.0, 1.0);
+    vec3 reflection = mix(s.glassF0, vec3(1), blend);
+    float mass = reflected ? probability : 1.0 - probability;
+    vec3 tint = reflected ? reflection : (1.0 - reflection) * sqrt(clamp(s.color, 0.0, 1.0));
+    return mass > 0.0 ? s.glassScale * tint / mass : vec3(0);
+}
+
 vec3 PathEvaluateDielectric(
     PathSurface surface, vec3 view, vec3 outgoing, out float pdf) {
     pdf = 0;
     vec3 normal = surface.normal;
     float nv = dot(normal, view);
     float nl = dot(normal, outgoing);
-    if (nv <= 0 || (surface.model >= 6u ? nl >= 0 : nl * dot(surface.geometric, outgoing) <= 0)) {
+    bool mixed = (surface.scattering & 3u) == 2u && !surface.thinWalled;
+    bool glass = (surface.scattering & 3u) == 3u || mixed;
+    if (nv <= 0 || nl == 0 || (!glass && (surface.model >= 6u ? nl > 0 : nl * dot(surface.geometric, outgoing) <= 0))) {
         return vec3(0);
     }
     float eta = PathRelativeIor(surface);
@@ -1207,20 +2219,30 @@ vec3 PathEvaluateDielectric(
     vec3 halfVector = (dot(sum, normal) < 0 ? -sum : sum) / sqrt(norm2);
     float vh = dot(view, halfVector);
     float lh = dot(refracted ? outgoing : visible, halfVector);
-    if (surface.model < 6u && (vh <= 0 || (refracted ? lh >= 0 : lh <= 0))) {
+    if (!glass && surface.model < 6u && (vh <= 0 || (refracted ? lh >= 0 : lh <= 0))) {
         return vec3(0);
     }
     float cosine = abs(nl);
-    if (surface.model >= 6u) {
-        if (reflected || 1.0-vh*vh >= eta*eta) return vec3(0);
+    if (glass || surface.model >= 6u) {
         /*
-         * Project direct samples over the full transmission hemisphere.
+         * Weight both the projected density and response with the same
+         * branch probability. Energy recovery only applies to the response.
          */
-        float jacobian = abs(vh * lh) * eta * eta / norm2;
-        if (surface.model == 6u) {
-            vec3 terms = PathDirectionalGgx(surface,view,visible,halfVector,nv,cosine);
+        if (!glass && 1.0-vh*vh >= eta*eta) return vec3(0);
+        float jacobian = reflected ? 0.25 : abs(vh * lh) * eta * eta / norm2;
+        vec3 gain = surface.color * surface.glossScale;
+        if (glass) {
+            float f = PathFresnel(abs(vh), eta, false);
+            jacobian *= reflected ? f : 1.0 - f;
+            if (mixed) {
+                gain = PathGlassWeight(surface, f, reflected);
+            }
+        }
+        if (surface.model != 7u && surface.scattering != 15u) {
+            vec3 terms = mixed ? PathGgx(surface.roughness, nv, cosine, normal, halfVector)
+                               : PathDirectionalGgx(surface,view,visible,halfVector,nv,cosine);
             pdf = (4.0*jacobian)*terms.z;
-            return surface.color * (4.0*jacobian*terms.x*terms.y*cosine);
+            return gain * (4.0*jacobian*terms.x*terms.y*cosine);
         }
         float a = surface.roughness*surface.roughness;
         vec3 plane = cross(normal,halfVector);
@@ -1234,8 +2256,7 @@ vec3 PathEvaluateDielectric(
     }
     vec3 terms = PathDirectionalGgx(surface, view, visible, halfVector, nv, cosine);
     float fresnel = PathFresnel(vh, eta, surface.thinWalled);
-    bool glass = (surface.scattering & 3u) == 3u;
-    vec3 response = (glass ? surface.glossScale : vec3(1)) * (terms.x * terms.y * cosine);
+    vec3 response = vec3(terms.x * terms.y * cosine);
     if (reflected) {
         pdf = fresnel * terms.z;
         return (surface.tintInterface ? surface.color : vec3(1)) * (fresnel * response);
@@ -1248,13 +2269,39 @@ vec3 PathEvaluateDielectric(
     if (refracted) {
         float denominator = lh + vh / eta;
         conversion = 4 * vh * (-lh / max(denominator * denominator, 1e-20f));
-        radianceScale = glass ? 1.0 : 1 / (eta * eta);
+        radianceScale = 1 / (eta * eta);
     }
     pdf = (1 - fresnel) * terms.z * conversion;
     return (1 - fresnel) * PathDielectricTint(surface) * (response * conversion * radianceScale);
 }
 
 vec3 PathEvaluate(PathSurface surface, vec3 view, vec3 outgoing, out float pdf) {
+    if (surface.model == 11u || surface.model == 12u) {
+        pdf = 0.0;
+        vec3 n = surface.normal;
+        float nv = dot(view, n);
+        float nl = dot(outgoing, n);
+        if (min(nv, nl) <= 0.0 || dot(surface.geometric, outgoing) <= 0.0) return vec3(0);
+        if (surface.model == 11u) {
+            float a = surface.specular.x;
+            if (a == 0.0) return vec3(0);
+            vec3 t = PathFiberTangent(n, view);
+            vec3 warped = a * outgoing + nl * ((1.0 - a) * n + surface.specular.y * t);
+            float norm = a / dot(warped, warped);
+            pdf = nl * norm * norm / kPathPi;
+            return surface.color * pdf;
+        }
+        vec3 h = normalize(view + outgoing);
+        float nh = dot(h, n);
+        float vh = abs(dot(h, view));
+        if (abs(nh) >= 0.99999 || vh <= 1e-5) return vec3(0);
+        float q = surface.specular.x;
+        float inv = 1.0 / (1.0 - nh * nh);
+        float d = exp(-q * nh * nh * inv) * q * inv * inv / kPathPi;
+        float mask = min(1.0, 2.0 * max(nh / vh, 1e-5) * min(nv, nl));
+        pdf = 0.5 / kPathPi;
+        return surface.color * (d * mask / (4.0 * nv));
+    }
     if (surface.model == 8u || surface.model == 9u) {
         pdf = 0.0f;
         if (dot(surface.normal, view) <= 0 || dot(surface.normal, outgoing) <= 0 ||
@@ -1289,7 +2336,11 @@ vec3 PathEvaluate(PathSurface surface, vec3 view, vec3 outgoing, out float pdf) 
     return response;
 }
 
-PathScatter PathSampleDielectric(PathSurface surface, vec3 view, vec3 variates) {
+PathScatter PathSampleDielectric(PathSurface surface, vec3 view, vec3 variates, inout uint rng) {
+    bool mixed = (surface.scattering & 3u) == 2u && !surface.thinWalled;
+    if (mixed) {
+        surface.grain.w = 0.0;
+    }
     float selector = variates.x;
     float azimuth = 2 * kPathPi * variates.y;
     float elevation = variates.z;
@@ -1300,7 +2351,8 @@ PathScatter PathSampleDielectric(PathSurface surface, vec3 view, vec3 variates) 
     bool rough = PathRoughDielectric(surface);
     vec3 normal = surface.normal;
     vec3 halfVector = normal;
-    if (rough && surface.model == 7u) {
+    if (rough && (surface.model == 7u || surface.scattering == 15u)) {
+        if (surface.scattering == 15u) variates.x = PathRandom(rng);
         halfVector = PathVisibleSlopes(view,normal,surface.roughness*surface.roughness,variates);
     } else if (rough) {
         vec3 axis = abs(normal.z) < 0.99f ? vec3(0, 0, 1) : vec3(1, 0, 0);
@@ -1320,7 +2372,8 @@ PathScatter PathSampleDielectric(PathSurface surface, vec3 view, vec3 variates) 
         }
         return PathScatter(ray,surface.color,!rough);
     }
-    bool reflected = selector < PathFresnel(cosine, eta, surface.thinWalled);
+    float fraction = PathFresnel(cosine, eta, surface.thinWalled);
+    bool reflected = selector < fraction;
     vec3 outgoing = reflect(-view, halfVector);
     if (!reflected) {
         outgoing = surface.thinWalled ? reflect(outgoing, normal) : refract(-view, halfVector, 1 / eta);
@@ -1328,6 +2381,9 @@ PathScatter PathSampleDielectric(PathSurface surface, vec3 view, vec3 variates) 
     float sign = reflected ? 1.0f : -1.0f;
     if (!(sign * dot(normal, outgoing) > 0 && sign * dot(surface.geometric, outgoing) > 0)) {
         return PathScatter(vec3(0), vec3(0), false);
+    }
+    if (mixed && !rough) {
+        return PathScatter(outgoing, PathGlassWeight(surface, fraction, reflected), true);
     }
     bool glass = (surface.scattering & 3u) == 3u;
     float ratio = surface.thinWalled || glass ? 1.0f : eta;
@@ -1341,6 +2397,232 @@ vec3 PathTransmittance(vec3 absorption, float distance) {
     }
     return distance < kPathRayLimit
         ? exp(-absorption * distance) : mix(vec3(0), vec3(1), equal(absorption, vec3(0)));
+}
+
+/**
+ * @brief Keep the angular distribution independent of the spectral flight weight.
+ * @param aggregate RGB scattering strength and the weighted anisotropy.
+ * @param contributors Number of scattering objects and XOR of their material indices.
+ * @return Phase descriptor including the complete list for a material mixture.
+ */
+vec4 PathVolumeDescriptor(vec4 aggregate, uvec2 contributors) {
+    if (contributors.x == 1u && contributors.y != 0xffffffffu) {
+        PathMaterial owner = PathLoadMaterial(contributors.y);
+        if (owner.transmissionIorThin.z == -2.0) {
+            return owner.colorRoughness;
+        }
+    }
+    float sum = dot(aggregate.rgb, vec3(1.0 / 3.0));
+    float g = sum > 0.0 ? aggregate.w / sum : 0.0;
+    return vec4(clamp(g, -0.999, 0.999), 0, 0, 0);
+}
+
+/**
+ * @brief Choose the sampler for a phase continuation without changing throughput.
+ * @param descriptor Single phase or the material range of the aggregate proposal.
+ * @param rng Random state advanced only for mixtures.
+ * @return Phase parameters of the selected leaf.
+ */
+vec4 PathChooseVolumeLobe(vec4 descriptor, inout uint rng) {
+    if (descriptor.y != -2.0) {
+        return descriptor;
+    }
+
+    /*
+     * The selector rolls over only positive masses. Roundoff past the
+     * last interval retains its leaf, including a trailing run of zeros.
+     */
+    uint first = uint(descriptor.x);
+    uint limit = first + uint(descriptor.z);
+    float selector = PathRandom(rng);
+    vec4 chosen = vec4(0);
+    for (uint index = first; index < limit; ++index) {
+        PathMaterial proposal = PathLoadMaterial(index);
+        float mass = proposal.specularMetalness.w;
+        if (mass > 0.0) {
+            chosen = proposal.colorRoughness;
+            if (selector < mass) {
+                break;
+            }
+            selector -= mass;
+        }
+    }
+    return chosen;
+}
+
+/**
+ * @brief Calculate the Fournier-Forand power quotient through its removable singularity.
+ * @param delta Positive scaled angular distance from the forward pole.
+ * @param exponent Precomputed power between zero and one.
+ * @return Quotient and its derivative with respect to delta.
+ */
+vec2 PathForandQuotient(float delta, float exponent) {
+    float gap = 1.0 - delta;
+    if (abs(gap) < 0.02) {
+        float quadratic = 0.5 * exponent * (exponent - 1.0);
+        float cubic = quadratic * (exponent - 2.0) / 3.0;
+        return vec2(1.0 - exponent + gap * (quadratic - gap * cubic),
+                    2.0 * gap * cubic - quadratic);
+    }
+    float value = pow(delta, exponent);
+    float derivative = exponent * value / delta;
+    return vec2((value - delta) / gap, (derivative * gap + value - 1.0) / (gap * gap));
+}
+
+/**
+ * @brief Use squared separation from the phase peak to avoid cancellation.
+ * @param incident Unit vector along the arriving ray.
+ * @param direction Unit vector toward the next vertex.
+ * @param g Signed anisotropy bounded by 0.999 in magnitude.
+ * @return Henyey-Greenstein density per unit solid angle.
+ */
+float PathHenyeyGreenstein(vec3 incident, vec3 direction, float g) {
+    vec3 delta = g < 0.0 ? incident + direction : incident - direction;
+    float magnitude = abs(g);
+    float width = 1.0 - magnitude;
+    float base = width * width + magnitude * dot(delta, delta);
+    return width * (1.0 + magnitude) / (4.0 * kPathPi * base * sqrt(base));
+}
+
+/**
+ * @brief Evaluate an individual angular proposal.
+ * @param axis Unit vector from the previous point.
+ * @param next Unit direction toward the light or subsequent vertex.
+ * @param lobe HG and Draine pair, or a packed Fournier-Forand coefficient set.
+ * @return Probability density with respect to solid angle.
+ */
+float PathVolumeDensity(vec3 axis, vec3 next, vec4 lobe) {
+    float mu = dot(axis, next);
+    if (lobe.y < 0.0) {
+        if (abs(mu) >= 1.0 || lobe.z == 0.0) {
+            return 0.0;
+        }
+        float t = (1.0 - mu) * 0.5;
+        vec2 terms = PathForandQuotient(lobe.x * t, lobe.z);
+        float radial = 1.0 - terms.x + (1.0 - t) * lobe.x * terms.y;
+        float angular = lobe.w * (3.0 * mu * mu - 1.0) * 0.25;
+        return max(0.0, radial + angular) / (4.0 * kPathPi);
+    }
+    float hg = PathHenyeyGreenstein(axis, next, lobe.x);
+    if (lobe.y == 0.0) {
+        return hg;
+    }
+    float correction = 1.0 + lobe.y * min(mu * mu, 1.0);
+    float normalization = 1.0 + lobe.y * (1.0 + 2.0 * lobe.x * lobe.x) / 3.0;
+    return hg * correction / normalization;
+}
+
+/**
+ * @brief Marginalize over all phase samplers for both MIS techniques.
+ * @param axis Unit direction arriving at the volume.
+ * @param next Unit direction toward a light or continuation vertex.
+ * @param descriptor Aggregate phase header or a single angular model.
+ * @return Scalar density using normalized mean scattering stored in each leaf.
+ */
+float PathVolumeMixture(vec3 axis, vec3 next, vec4 descriptor) {
+    if (descriptor.y != -2.0) {
+        return PathVolumeDensity(axis, next, descriptor);
+    }
+    uint first = uint(descriptor.x);
+    uint limit = first + uint(descriptor.z);
+    float result = 0.0;
+    for (uint index = first; index < limit; ++index) {
+        PathMaterial leaf = PathLoadMaterial(index);
+        float probability = leaf.specularMetalness.w;
+        if (probability > 0.0) {
+            result += probability * PathVolumeDensity(axis, next, leaf.colorRoughness);
+        }
+    }
+    return result;
+}
+
+/**
+ * @brief Resolve a forward peak by searching in the sine of the half angle.
+ * @param coefficients Packed q, model flag, exponent and angular correction.
+ * @param target Uniform cumulative probability.
+ * @return Cosine of the polar angle and radial magnitude.
+ */
+vec2 PathForandDirection(vec4 coefficients, float target) {
+    float lower = 0.0;
+    float upper = 1.0;
+#ifdef GL_EXT_control_flow_attributes
+    [[dont_unroll]]
+#endif
+    for (int i = 0; i < 20; ++i) {
+        float center = (lower + upper) * 0.5;
+        float t = center * center;
+        float cosine = 1.0 - 2.0 * t;
+        float h = PathForandQuotient(coefficients.x * t, coefficients.z).x;
+        float probability = t + (1.0 - t) * h +
+                            coefficients.w * 0.125 * cosine * (1.0 - cosine * cosine);
+        if (probability < target) {
+            lower = center;
+        } else {
+            upper = center;
+        }
+    }
+    float sine = 0.5 * (lower + upper);
+    float t = sine * sine;
+    return vec2(1.0 - 2.0 * t, 2.0 * sqrt(t * (1.0 - t)));
+}
+
+/**
+ * @brief Draw the normalized HG or Draine polar direction.
+ * @param parameters Signed anisotropy and nonnegative angular correction.
+ * @param xi First polar variate, shared with the HG fast path.
+ * @param rng State advanced by rejection tests and retries for Draine.
+ * @return Cosine and sine of the sampled angle.
+ */
+vec2 PathDraineDirection(vec2 parameters, float xi, inout uint rng) {
+    if (parameters.x == 0.0 && parameters.y == 1.0) {
+        float rayleigh = clamp(2.0 * sinh(asinh(4.0 * xi - 2.0) / 3.0), -1.0, 1.0);
+        return vec2(rayleigh, sqrt(1.0 - rayleigh * rayleigh));
+    }
+    float h = abs(parameters.x);
+    float height;
+    float cosine;
+#ifdef GL_EXT_control_flow_attributes
+    [[dont_unroll]]
+#endif
+    for (uint trial = 0u; trial < 96u; ++trial) {
+        float scale = (1.0 - h) / (1.0 - h + 2.0 * h * xi);
+        height = clamp(2.0 * (1.0 - xi) * (1.0 + h * xi) * scale * scale, 0.0, 2.0);
+        cosine = parameters.x < 0.0 ? height - 1.0 : 1.0 - height;
+        if (parameters.y == 0.0) {
+            break;
+        }
+        float accept = (1.0 + parameters.y * cosine * cosine) / (1.0 + parameters.y);
+        if (PathRandom(rng) < accept || trial == 95u) {
+            break;
+        }
+        xi = PathRandom(rng);
+    }
+    return vec2(cosine, sqrt(height * (2.0 - height)));
+}
+
+/**
+ * @brief Apply one common azimuth to the selected phase sampler.
+ * @param axis Unit direction along the incoming ray.
+ * @param lobe Resolved descriptor of one scattering closure.
+ * @param coordinates Uniform points for polar angle and azimuth.
+ * @param rng Additional stream for Draine rejection sampling.
+ * @return Normalized continuation direction in world space.
+ */
+vec3 PathScatterVolume(vec3 axis, vec4 lobe, vec2 coordinates, inout uint rng) {
+    vec2 polar;
+    if (lobe.y < 0.0) {
+        if (lobe.z == 0.0) {
+            return axis;
+        }
+        polar = PathForandDirection(lobe, coordinates.x);
+    } else {
+        polar = PathDraineDirection(lobe.xy, coordinates.x, rng);
+    }
+    float phi = 2.0 * kPathPi * coordinates.y;
+    vec2 xy = vec2(cos(phi), sin(phi)) * polar.y;
+    vec3 seed = abs(axis.z) < 0.99 ? vec3(0, 0, 1) : vec3(1, 0, 0);
+    vec3 x = normalize(cross(seed, axis));
+    return normalize(x * xy.x + cross(axis, x) * xy.y + axis * polar.x);
 }
 
 bool PathCrossesVolume(PathSurface surface, vec3 direction) {
@@ -1383,15 +2665,48 @@ struct PathLayers {
     float cosine;
     bool front;
     mat4x3 vectors;
+
+    /*
+     * Track whether a mixture includes a portal and whether there is also
+     * an ordinary surface to receive direct light and denoising guides.
+     */
+    bool has_portal_;
+    bool has_surface_;
+
+    /*
+     * Only a portal above the weighted tint cutoff changes primary sampling.
+     */
+    bool samples_portal_;
 };
 
-float PathLayerWeight(PathLayers layers, uint index) {
-    vec4 link = PathLoadAttribute(layers.header + 6u + index);
-    if (link.z == 0.0) return link.x;
-    return PathProgram(layers.header + uint(link.y), uint(link.z),
+/**
+ * @brief Evaluate a joint stream or a scalar weight using the original triangle frame.
+ * @param layers Root record before summing the independent leaf normals.
+ * @param start Base-relative first instruction row.
+ * @param count Number of rows in the stream.
+ * @return Scalar weight for independent evaluation, unused by the joint stream.
+ */
+float PathLayerProgram(PathLayers layers, uint start, uint count) {
+    return PathProgram(layers.header + start, count,
                        max(layers.hit.distance - layers.ray.origin.w, 0.0),
                        layers.cosine, layers.front, layers.state, layers.camera, layers.vectors,
-                       layers.face.verticesAndMaterial.xyz, PathBarycentric(layers.hit)).x;
+                       uvec4(layers.face.verticesAndMaterial.xyz, layers.hit.primitiveIndex),
+                       PathBarycentric(layers.hit)).x;
+}
+
+/**
+ * @brief Load one mixture coefficient without changing the authored branch order.
+ * @param layers Closure range for the current path vertex.
+ * @param index Local leaf index.
+ * @return Unnormalized coefficient from a joint result, constant or independent expression.
+ */
+float PathLayerWeight(PathLayers layers, uint index) {
+    vec4 link = PathLoadAttribute(layers.header + 6u + index);
+    if (link.w > 0.0) {
+        return pathRegisters[PathRegisterBank(layers.state.x)][uint(link.w) - 1u];
+    }
+    if (link.z == 0.0) return link.x;
+    return PathLayerProgram(layers, uint(link.y), uint(link.z));
 }
 
 PathSurface PathLayerSurface(PathLayers layers, uint index) {
@@ -1399,9 +2714,19 @@ PathSurface PathLayerSurface(PathLayers layers, uint index) {
                         PathLoadMaterial(layers.first + index));
 }
 
-float PathLayerMass(PathSurface leaf) {
+/**
+ * @brief Calculate a proposal's contribution to layer selection and mixture PDFs.
+ * @param leaf Resolved material after all signed vector and tint responses.
+ * @param weight Add or Mix coefficient, including any parent nodes.
+ * @return Weighted average importance with negligible portal tints excluded.
+ */
+float PathLayerMass(PathSurface leaf, float weight) {
     float level = dot(leaf.color, vec3(1.0 / 3.0));
-    return (leaf.scattering & 3u) == 2u ? max(0.05, level) : level;
+    if (leaf.model == kPathPortal) {
+        float mass = level * weight;
+        return mass >= 1e-5 ? mass : 0.0;
+    }
+    return weight * ((leaf.scattering & 3u) == 2u ? max(0.05, level) : level);
 }
 
 void PathPrepareLayer(inout PathSurface leaf, PathLayers layers) {
@@ -1425,44 +2750,76 @@ vec3 PathLayerAmbient(PathView view, PathSurface leaf) {
  */
 PathSurface PathGather(TraceRay ray, TraceHit hit, uvec4 state, PathView view,
                        float minPdf, bool endpoint, float footprint, out PathLayers layers) {
-    vec3 toHit = ray.origin.xyz - view.eyeNear.xyz + hit.distance * ray.direction.xyz;
-    layers.camera = vec4(toHit * mat3(view.rightOrtho.xyz, view.up.xyz, view.forwardFar.xyz), footprint);
-    layers.ray = ray;
     layers.hit = hit;
-    layers.state = state;
-    layers.face = PathLoadFace(hit.primitiveIndex);
     layers.count = 0u;
     layers.indirect = vec3(0);
     layers.importance = 0.0;
+    layers.has_portal_ = false;
+    layers.has_surface_ = false;
+    layers.samples_portal_ = false;
+    if (kPathVolumeScatter && hit.primitiveIndex == kPathVolume) {
+        /*
+         * The light sampler only needs the actual interior point. A phase
+         * vertex has no geometry, surface coverage loss or ambient term.
+         */
+        vec3 position = ray.origin.xyz + hit.distance * ray.direction.xyz;
+        return PathSurface(position, vec3(0), vec3(0), vec3(0), vec3(0), 0.0, 0.0,
+                           kPathVolume, 0.0, vec3(0), 0.0, 0.0, 1.0, false, false, false,
+                           vec3(0), vec4(0), 0u, vec4(0), vec4(0), vec4(0), vec4(0),
+                           vec3(1), vec3(0));
+    }
+    vec3 toHit = ray.origin.xyz - view.eyeNear.xyz + hit.distance * ray.direction.xyz;
+    layers.camera = vec4(toHit * mat3(view.rightOrtho.xyz, view.up.xyz, view.forwardFar.xyz), footprint);
+    layers.ray = ray;
+    layers.state = state;
+    layers.face = PathLoadFace(hit.primitiveIndex);
     layers.minRoughness = minPdf < view.gradient[0].w ?
         sqrt(0.5 * sqrt(1 - minPdf / view.gradient[0].w)) : 0.0;
     PathMaterial material = PathLoadMaterial(layers.face.verticesAndMaterial.w);
     PathSurface root = PathReadLeaf(ray, hit, state, layers.camera, layers.face, material);
     if (!kPathLayers || root.model != 4u) {
-        if (!endpoint) {
+        if (!endpoint && root.model != kPathPortal) {
             PathPrepareLayer(root, layers);
             layers.indirect = PathLayerAmbient(view, root);
         }
         return root;
     }
     layers.header = uint(material.absorption.w);
-    uvec2 range = uvec2(PathLoadAttribute(layers.header + 3u).xy);
+    uvec3 range = uvec3(PathLoadAttribute(layers.header + 3u).xyz);
     layers.first = range.x;
     layers.count = range.y;
     layers.front = root.front;
     layers.vectors = mat4x3(root.position, root.normal, root.geometric, -ray.direction.xyz);
     layers.cosine = abs(dot(root.normal, ray.direction.xyz));
+
+    /*
+     * The joint stream immediately follows the leaf directory. In this
+     * representation no independent weight or leaf shader can overwrite
+     * the saved roots during light evaluation or continuation sampling.
+     */
+    if (range.z != 0u) {
+        PathLayerProgram(layers, 6u + range.y, range.z);
+    }
     root.color = vec3(0);
     root.emission.xyz = vec3(0);
     for (uint i = 0u; i < layers.count; ++i) {
         float weight = PathLayerWeight(layers, i);
         if (!(weight > 0.0)) continue;
         PathSurface leaf = PathLayerSurface(layers, i);
+        root.holdout += weight * leaf.holdout;
+        if (leaf.holdout > 0.0) continue;
         root.emission.xyz += weight * leaf.emission.xyz;
         if (!endpoint) {
+            float mass = PathLayerMass(leaf, weight);
+            layers.importance += mass;
+            if (leaf.model == kPathPortal) {
+                layers.has_portal_ = true;
+                layers.samples_portal_ = layers.samples_portal_ || mass > 0.0;
+                continue;
+            }
+            layers.has_surface_ = true;
             root.color += weight * leaf.color;
             layers.indirect += weight * PathLayerAmbient(view, leaf);
-            layers.importance += weight * PathLayerMass(leaf);
         }
     }
     return root;
@@ -1472,6 +2829,10 @@ PathSurface PathGather(TraceRay ray, TraceHit hit, uvec4 state, PathView view,
  * Spectra use graph weights. Proposal densities use normalized sampling masses.
  */
 vec3 PathEvaluateLayers(PathLayers layers, PathSurface surface, vec3 view, vec3 direction, out float pdf) {
+    if (kPathVolumeScatter && surface.model == kPathVolume) {
+        pdf = PathVolumeMixture(-view, direction, surface.dielectric);
+        return vec3(pdf);
+    }
     if (!kPathLayers || layers.count == 0u) return PathEvaluate(surface, view, direction, pdf);
     vec3 result = vec3(0);
     pdf = 0.0;
@@ -1480,7 +2841,10 @@ vec3 PathEvaluateLayers(PathLayers layers, PathSurface surface, vec3 view, vec3 
         float weight = PathLayerWeight(layers, i);
         if (!(weight > 0.0)) continue;
         PathSurface leaf = PathLayerSurface(layers, i);
-        float probability = weight * PathLayerMass(leaf) / layers.importance;
+        if (leaf.model == kPathPortal) {
+            continue;
+        }
+        float probability = PathLayerMass(leaf, weight) / layers.importance;
         PathPrepareLayer(leaf, layers);
         float density;
         result += weight * PathEvaluate(leaf, view, direction, density);
@@ -1501,7 +2865,7 @@ float PathSelectLayer(PathLayers layers, inout float selector, inout PathSurface
         float weight = PathLayerWeight(layers, i);
         if (!(weight > 0.0)) continue;
         PathSurface leaf = PathLayerSurface(layers, i);
-        float mass = weight * PathLayerMass(leaf);
+        float mass = PathLayerMass(leaf, weight);
         if (!(mass > 0.0)) continue;
         surface = leaf;
         gain = weight * layers.importance / mass;
@@ -1760,20 +3124,28 @@ vec4 IntegrateVulkanPath(
     inout vec3 normalSum) {
     vec3 radiance = vec3(0);
     vec3 throughput = vec3(1);
+    vec4 volume = vec4(0);
+    vec4 phase = vec4(0);
+    vec4 emission = vec4(0);
+    uvec2 contributors = uvec2(0u);
+    uvec3 flights = uvec3(pixelSeed, absoluteSample, 0u);
     vec3 absorption = vec3(0);
     float coverage = 0;
     float scatteringPdf = 0;
-    float minimumPdf = view.gradient[0].w;
+    // A camera ray has no previous scattering event, even with glossy filtering off.
+    float minimumPdf = kPathRayLimit;
     bool hasEnvironment = kPathEnvironment;
     bool uniformEnvironment = hasEnvironment && sceneWords[8] == 1u && sceneWords[9] == 1u;
     uint previousLightChoices = 0u;
     uint emitterCount = kPathColorMap ? uint(view.gradient[2].w) : 0u;
     uint previousEnvironmentChoices = 0;
     /*
-     * X holds the low nine ray bits and the transparent count. YZW
-     * accumulate accepted diffuse, glossy and transmission events.
+     * X packs ray flags and separate transparent and portal counters.
+     * Y and Z accumulate diffuse and glossy events. W holds transmission
+     * depth below the volume count when the phase sampler is enabled.
      */
-    vec2 filmStep = PathReadVector(sceneWords[0] + 68u).xy;
+    vec4 filmStep = view.filmStep;
+    bool traceSources = kPathVolumeScatter && filmStep.z > 0.0;
     float spread = 0.0;
     float footprint = abs(filmStep.x);
     if (filmStep.x != 0.0 && view.rightOrtho.w <= 0.0) {
@@ -1788,14 +3160,28 @@ vec4 IntegrateVulkanPath(
                         distance(d, normalize(p + view.up.xyz * filmStep.y)));
     }
     uvec4 state = uvec4(1u, 0u, 0u, 0u);
-    for (uint bounce = 0; bounce <= maxBounces; ++bounce) {
-        TraceHit hit = PathIntersect(ray, rng, state.x);
+    bool emissionOnly = false;
+    bool needsGuide = (dispatch.sampling.z & 0x80000000u) != 0u;
+    for (uint bounce = 0; bounce <= maxBounces || emissionOnly;) {
+        /*
+         * A terminal source ray still crosses transparent and null boundaries.
+         * Stop before evaluating the endpoint or the world on a miss.
+         */
+        TraceHit hit = PathIntersect(ray, vec4(0), rng, state.x, true, emissionOnly, flights, volume, phase,
+                                     contributors, emission, absorption, throughput, radiance);
+        if (emissionOnly) {
+            break;
+        }
         if (hit.primitiveIndex == kPathMiss) {
             if (bounce == 0) {
                 if (kPathSky) {
-                    return vec4(PathRadiance(1u, view.sky, vec2(view.curvature[2].w, view.curvature[3].w), ray.direction.xyz, view.up.w), 1);
+                    vec2 curvature = vec2(view.curvature[2].w, view.curvature[3].w);
+                    radiance += throughput * PathRadiance(1u, view.sky, curvature,
+                                                           ray.direction.xyz, view.up.w);
+                    return vec4(radiance, 1);
                 }
-                return vec4(view.background.xyz * view.background.w, view.background.w);
+                radiance += throughput * view.background.xyz * view.background.w;
+                return vec4(radiance, view.background.w);
             }
             if (hasEnvironment) {
                 float weight = scatteringPdf > 0 && previousEnvironmentChoices > 0
@@ -1806,26 +3192,46 @@ vec4 IntegrateVulkanPath(
             }
             break;
         }
-        coverage = 1;
         throughput *= PathTransmittance(absorption, hit.distance);
         PathLayers layers;
         footprint += spread * hit.distance;
+        if (kPathOcclusion) {
+            pathOcclusionKey = uvec2(pixelSeed ^ (bounce * 0x9e3779b9u), absoluteSample);
+            pathBevelAllowed = minimumPdf >= 8.0;
+        }
         PathSurface surface = PathGather(ray, hit, state, view, minimumPdf, false, footprint, layers);
+        bool volumeVertex = kPathVolumeScatter && hit.primitiveIndex == kPathVolume;
+        bool portal = surface.model == kPathPortal;
+        bool portalOnly = portal || (layers.has_portal_ && !layers.has_surface_);
+        if (volumeVertex) {
+            /*
+             * A volume has no dielectric response. Use this quartet for
+             * the complete distribution throughout the current vertex.
+             */
+            surface.dielectric = PathVolumeDescriptor(phase, contributors);
+        }
+        if (bounce == 0u) {
+            coverage = 1.0f - surface.holdout;
+            if (coverage == 0.0f) break;
+        }
         /*
-         * Reuse the resolved primary hit after texture and opacity tests.
-         * Later bounces contribute energy only, never guide attributes.
+         * A camera path can reach several hits at bounce zero. A mixed
+         * surface owns the guide even if its chosen leaf is a portal.
          */
-        if (bounce == 0u && (dispatch.sampling.z & 0x80000000u) != 0u) {
+        if (needsGuide && !volumeVertex && !portalOnly && bounce == 0u) {
             albedo += clamp(surface.color, 0.0, 1.0);
             normalSum += surface.normal;
+            needsGuide = false;
         }
         /**
-         * Weight an emitter reached through BSDF sampling against direct light sampling.
+         * Visible radiance survives an empty mesh-light distribution.
+         * Evaluate the reverse density only for a competing strategy.
          */
-        if (emitterCount > 0u && surface.emission.w > 0.0f) {
+        if (any(notEqual(surface.emission.xyz, vec3(0.0)))) {
             float weight = 1.0f;
             float cosine = abs(dot(surface.geometric, ray.direction.xyz));
-            if (scatteringPdf > 0.0f && previousLightChoices > 0u && cosine > 1e-8f) {
+            if (emitterCount != 0u && surface.emission.w > 0.0 && scatteringPdf > 0.0 &&
+                previousLightChoices != 0u && cosine > 1e-8) {
                 uvec3 ids = PathLoadFace(hit.primitiveIndex).verticesAndMaterial.xyz;
                 uint positions = uint(PathLoadAttribute(uint(view.gradient[1].w)).z);
                 float density = PathLightProjection(
@@ -1849,8 +3255,9 @@ vec4 IntegrateVulkanPath(
         vec3 viewDirection = -ray.direction.xyz;
         radiance += throughput * layers.indirect;
         TraceRay shadow;
+        vec4 shadowBounds = vec4(0);
         vec3 direct = vec3(0);
-        if (lightChoices > 0) {
+        if (!portalOnly && lightChoices > 0) {
             uint light = 0;
             if (lightChoices > 1) {
                 uint shift = PathPermute(pixelSeed ^ ((bounce + 1u) * 0xa511e9b3u) ^ ((absoluteSample >> 4u) * 0x68bc21ebu));
@@ -1859,8 +3266,14 @@ vec4 IntegrateVulkanPath(
                 light = min(uint(selector * float(lightChoices)), lightChoices - 1u);
             }
             if (light < lightCount) {
-                direct = throughput * PathDirect(layers, surface, viewDirection, PathLoadLight(light), absorption, shadow, rng) *
+                PathLight source = PathLoadLight(light);
+                direct = throughput * PathDirect(layers, surface, viewDirection, source, absorption, shadow, rng) *
                          float(lightChoices);
+                bool directional = source.position.w < 0.0 && !(kPathRectLight && source.decay.y != 0.0);
+                if (filmStep.w > 0.0 && view.rightOrtho.w > 0.0 && !volumeVertex && directional &&
+                    any(equal(source.position.xyz, vec3(0.0)))) {
+                    shadowBounds = vec4(surface.geometric, filmStep.w);
+                }
             } else if (emitterCount > 0u && light + 1u == lightChoices) {
                 /**
                  * Select a triangle by emitted power and sample its area uniformly.
@@ -1944,71 +3357,144 @@ vec4 IntegrateVulkanPath(
                 }
             }
         }
-        bool continues = bounce < maxBounces && (layers.count == 0u || layers.importance > 0.0);
-        if (continues) {
+        /*
+         * The extra ray cannot reach an emitter through a competing MIS
+         * technique. Retain the original direct-light weights above and
+         * finish their shadow test before the next traversal.
+         */
+        emissionOnly = traceSources && bounce == maxBounces;
+        bool hasProposal = layers.count == 0u || layers.importance > 0.0;
+        bool continues = (bounce < maxBounces || emissionOnly) && hasProposal;
+        bool relocated = (state.x >> kPathPortalShift) != 0u;
+        if (continues && volumeVertex) {
+            /*
+             * The phase proposal has unit response over PDF. Its solid
+             * angle density still competes with direct sampling at a light.
+             */
+            vec2 angles = primaryScatter.yz;
+            if (bounce > 0u || relocated) {
+                angles.x = PathRandom(rng);
+                angles.y = PathRandom(rng);
+            }
+            vec4 proposal = PathChooseVolumeLobe(surface.dielectric, rng);
+            vec3 direction = PathScatterVolume(ray.direction.xyz, proposal, angles, rng);
+            if (!emissionOnly) {
+                scatteringPdf = PathVolumeMixture(ray.direction.xyz, direction, surface.dielectric);
+                minimumPdf = min(minimumPdf, scatteringPdf);
+            }
+            if (kPathColorMap) {
+                state.x = (state.x & ~511u) | 128u;
+                state.w += 1u << 16u;
+            }
+            ray = PathSpawnRay(surface, direction, kPathRayLimit);
+        } else if (continues || portal || (layers.has_portal_ && hasProposal)) {
             bool dielectric = kPathTransmission && surface.transmission > 0 &&
                               PathRandom(rng) < surface.transmission;
             vec3 variates = primaryScatter;
-            if (bounce > 0) {
-                variates.x = bounce == 1
+            if (!portal && (bounce > 0 || relocated)) {
+                variates.x = bounce == 1 && !relocated
                     ? float((PathPermute(pixelSeed ^ 0x94d049bbu) + absoluteSample * 0x6a09e667u) >> 8u) * 5.960464477539063e-8f
                     : PathRandom(rng);
                 variates.y = PathRandom(rng);
                 variates.z = PathRandom(rng);
+            } else if (layers.samples_portal_) {
+                /*
+                 * Stratify the first portal mixture over the absolute film
+                 * sequence. Keep the two directional coordinates and RNG
+                 * stream independent of the selected closure.
+                 */
+                uint gray = absoluteSample ^ (absoluteSample >> 1u);
+                uint lobeOffset = PathPermute(pixelSeed ^ 0xe7037ed1u);
+                uint selector = bitfieldReverse(gray) ^ lobeOffset;
+                variates.x = float(selector >> 8u) * 5.960464477539063e-8f;
             }
             float deltaGain = PathSelectLayer(layers, variates.x, surface);
             if (layers.count > 0u) {
+                portal = surface.model == kPathPortal;
                 dielectric = kPathTransmission && surface.transmission > 0.0 && PathRandom(rng) < surface.transmission;
             }
-            bool choseDiffuse = false;
-            PathScatter scatter = dielectric
-                ? PathSampleDielectric(surface, viewDirection, variates)
-                : PathScatter(PathSampleReflection(surface, viewDirection, variates, choseDiffuse), vec3(1), false);
-            vec3 next = scatter.direction;
-            continues = dot(next, next) > 0;
-            scatteringPdf = 0;
-            if (continues && scatter.delta) {
-                throughput *= scatter.weight * deltaGain;
-            } else if (continues) {
-                float pdf;
-                vec3 response = PathEvaluateLayers(layers, surface, viewDirection, next, pdf);
-                continues = pdf > 0;
+
+            /*
+             * Selection includes all lobes even at the last shaded vertex.
+             * A portal changes only the two crossing depths and starts a
+             * new MIS segment. The incoming ray type and media stay intact.
+             */
+            if (portal) {
+                continues = PathTransparentDepth(state.x) < 32u &&
+                            (layers.count != 0u || PathLayerMass(surface, 1.0) > 0.0);
                 if (continues) {
-                    throughput *= response / pdf;
-                    scatteringPdf = pdf;
-                    minimumPdf = min(minimumPdf, pdf);
+                    throughput *= deltaGain * surface.color;
+                    ray = PathPortalExit(surface, ray.direction.xyz);
+                    state.x += (1u << kPathPortalShift) + 512u;
+                    emissionOnly = false;
+                    minimumPdf = kPathRayLimit;
+                    scatteringPdf = 0.0;
+                    previousLightChoices = 0u;
+                    previousEnvironmentChoices = 0u;
+                }
+            } else if (continues) {
+                bool choseDiffuse = false;
+                PathScatter scatter = dielectric
+                    ? PathSampleDielectric(surface, viewDirection, variates, rng)
+                    : PathScatter(PathSampleReflection(surface, viewDirection, variates,
+                                                       choseDiffuse), vec3(1), false);
+                vec3 next = scatter.direction;
+                continues = dot(next, next) > 0;
+                scatteringPdf = 0;
+                if (continues && scatter.delta) {
+                    throughput *= scatter.weight * deltaGain;
+                } else if (continues) {
+                    float pdf;
+                    vec3 response = PathEvaluateLayers(layers, surface, viewDirection, next, pdf);
+                    continues = pdf > 0;
+                    if (continues) {
+                        throughput *= response / pdf;
+                        scatteringPdf = pdf;
+                        minimumPdf = min(minimumPdf, pdf);
+                    }
+                }
+                if (continues && dielectric && PathCrossesVolume(surface, next)) {
+                    absorption = surface.front ? surface.absorption : vec3(0);
+                }
+                if (continues) {
+                    if (kPathColorMap) {
+                        bool transmit = surface.model == 5u ||
+                                        (dielectric && dot(surface.geometric, next) < 0.0);
+                        state.x = (state.x & ~511u) | (choseDiffuse ? 4u : 8u) |
+                                  (scatter.delta ? 16u : 0u) | (transmit ? 64u : 32u);
+                        if (transmit) state.w++;
+                        else if (choseDiffuse) state.y++;
+                        else state.z++;
+                    }
+                    ray = PathSpawnRay(surface, normalize(next), kPathRayLimit);
                 }
             }
-            if (continues && dielectric && PathCrossesVolume(surface, next)) {
-                absorption = surface.front ? surface.absorption : vec3(0);
-            }
-            if (continues) {
-                float peak = max(throughput.x, max(throughput.y, throughput.z));
-                continues = peak > 0 && PathIsFinite(peak);
-                if (continues && bounce >= 3) {
-                    float survive = sqrt(min(peak, 1.0f));
-                    continues = PathRandom(rng) < survive;
-                    throughput /= survive;
-                }
-                if (kPathColorMap) {
-                    bool transmit = surface.model == 5u || (dielectric && dot(surface.geometric, next) < 0.0);
-                    state.x = (state.x & ~511u) | (choseDiffuse ? 4u : 8u) |
-                              (scatter.delta ? 16u : 0u) | (transmit ? 64u : 32u);
-                    if (transmit) state.w++;
-                    else if (choseDiffuse) state.y++;
-                    else state.z++;
-                }
-                ray = PathSpawnRay(surface, normalize(next), kPathRayLimit);
+        }
+        if (continues) {
+            float peak = max(throughput.x, max(throughput.y, throughput.z));
+            continues = peak > 0 && PathIsFinite(peak);
+            if (continues && !portal && !emissionOnly && bounce >= 3) {
+                float survive = sqrt(min(peak, 1.0f));
+                continues = PathRandom(rng) < survive;
+                throughput /= survive;
             }
         }
         if (any(notEqual(direct, vec3(0)))) {
             uint shadowFlags = 2u;
-            uint blocker = PathIntersect(shadow, rng, shadowFlags)
-                .primitiveIndex;
+            vec4 localExtinction = volume;
+            vec4 unusedPhase = vec4(0);
+            uvec2 unusedContributors = uvec2(0u);
+            vec4 unusedEmission = vec4(0);
+            uint blocker = PathIntersect(shadow, shadowBounds, rng, shadowFlags, false, false, flights,
+                                         localExtinction, unusedPhase, unusedContributors,
+                                         unusedEmission, vec3(0), direct, radiance).primitiveIndex;
             if (blocker == kPathMiss || blocker == lightTriangle) radiance += direct;
         }
         if (!continues) {
             break;
+        }
+        if (!portal) {
+            ++bounce;
         }
     }
     return vec4(radiance, coverage);

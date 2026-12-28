@@ -1,7 +1,8 @@
 {
   "output": {
     "inputs": {
-      "surface": "surface"
+      "surface": "surface",
+      "volume": "volume"
     },
     "outputs": {},
     "properties": {}
@@ -76,6 +77,100 @@
       ]
     }
   },
+  "volumeAbsorption": {
+    "inputs": {
+      "color": "color",
+      "density": "float"
+    },
+    "outputs": {
+      "volume": "volume"
+    },
+    "properties": {}
+  },
+  "volumeScatter": {
+    "inputs": {
+      "color": "color",
+      "density": "float",
+      "anisotropy": "float",
+      "ior": "float",
+      "backscatter": "float",
+      "alpha": "float",
+      "diameter": "float"
+    },
+    "outputs": {
+      "volume": "volume"
+    },
+    "properties": {
+      "phase": [
+        "HENYEY_GREENSTEIN",
+        "FOURNIER_FORAND",
+        "DRAINE",
+        "RAYLEIGH",
+        "MIE"
+      ]
+    }
+  },
+  "volumeCoefficients": {
+    "inputs": {
+      "absorption": "vec3",
+      "scatter": "vec3",
+      "emission": "vec3",
+      "anisotropy": "float",
+      "ior": "float",
+      "backscatter": "float",
+      "alpha": "float",
+      "diameter": "float"
+    },
+    "outputs": {
+      "volume": "volume"
+    },
+    "properties": {
+      "phase": [
+        "HENYEY_GREENSTEIN",
+        "FOURNIER_FORAND",
+        "DRAINE",
+        "RAYLEIGH",
+        "MIE"
+      ]
+    }
+  },
+  "principledVolume": {
+    "inputs": {
+      "color": "color",
+      "density": "float",
+      "anisotropy": "float",
+      "absorptionColor": "color",
+      "emissionStrength": "float",
+      "emissionColor": "color",
+      "blackbodyIntensity": "float",
+      "blackbodyTint": "color",
+      "temperature": "float"
+    },
+    "outputs": {
+      "volume": "volume"
+    },
+    "properties": {
+      "colorAttribute": "STRING",
+      "densityAttribute": "STRING",
+      "temperatureAttribute": "STRING"
+    }
+  },
+  "sheen": {
+    "inputs": {
+      "color": "color",
+      "roughness": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {
+      "distribution": [
+        "MICROFIBER",
+        "ASHIKHMIN"
+      ]
+    }
+  },
   "translucent": {
     "inputs": {
       "color": "color",
@@ -99,7 +194,8 @@
     "properties": {
       "distribution": [
         "MULTI_GGX",
-        "GGX"
+        "GGX",
+        "BECKMANN"
       ]
     }
   },
@@ -162,6 +258,24 @@
         "PHYSICAL_CONDUCTOR"
       ]
     }
+  },
+  "rayPortal": {
+    "inputs": {
+      "color": "color",
+      "position": "vec3",
+      "direction": "vec3"
+    },
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {}
+  },
+  "holdout": {
+    "inputs": {},
+    "outputs": {
+      "surface": "surface"
+    },
+    "properties": {}
   },
   "transparent": {
     "inputs": {},
@@ -392,6 +506,7 @@
   "coordinates": {
     "inputs": {},
     "outputs": {
+      "generated": "vec3",
       "uv": "vec3"
     },
     "properties": {}
@@ -1021,6 +1136,21 @@
       "normalize": "bool"
     }
   },
+  "skyTexture": {
+    "inputs": {
+      "vector": "vec3"
+    },
+    "outputs": {
+      "color": "color"
+    },
+    "properties": {
+      "skyType": [
+        "PREETHAM"
+      ],
+      "sunDirection": "vec3",
+      "turbidity": "float"
+    }
+  },
   "environmentTexture": {
     "inputs": {
       "vector": "vec3"
@@ -1113,6 +1243,51 @@
     },
     "properties": {
       "layerName": "STRING"
+    }
+  },
+  "bevel": {
+    "inputs": {
+      "radius": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "normal": "vec3"
+    },
+    "properties": {
+      "samples": "INT"
+    }
+  },
+  "raycast": {
+    "inputs": {
+      "position": "vec3",
+      "direction": "vec3",
+      "length": "float"
+    },
+    "outputs": {
+      "isHit": "float",
+      "selfHit": "float",
+      "hitDistance": "float",
+      "hitPosition": "vec3",
+      "hitNormal": "vec3"
+    },
+    "properties": {
+      "onlyLocal": "bool"
+    }
+  },
+  "ambientOcclusion": {
+    "inputs": {
+      "color": "color",
+      "distance": "float",
+      "normal": "vec3"
+    },
+    "outputs": {
+      "color": "color",
+      "ao": "float"
+    },
+    "properties": {
+      "samples": "INT",
+      "inside": "bool",
+      "onlyLocal": "bool"
     }
   },
   "wireframe": {

@@ -8,31 +8,9 @@
 
 ## 函数索引
 
-- [`Initial`](#cc26) · [`Split`](#cc72) · [`IsPole`](#cc100) · [`FindNormal`](#cc126)
+- [`Split`](#cc72) · [`IsPole`](#cc100) · [`FindNormal`](#cc126)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
-
-<a id="cc26"></a>
-
-### `XOS::TS::Solid::Detail::Initial`
-
-文件内部 · [adaptive-grid.cc L26](../../../solid/tessellation/adaptive-grid.cc#L26)
-
-```cpp
-std::vector<double> Initial(const Surface& surface, const Grid& grid, int d);
-```
-
-Adds mandatory knot locations and samples within polynomial spans.
-- **参数**　`surface` Exact shape.
-- **参数**　`grid` Native parameter limits and minimum spacing requests.
-- **参数**　`d` Parameter axis.
-- **返回**　Sorted grid lines, empty when a full break would connect separate sheets.
-
-**内核调用**　[adaptive-grid.cc L171](../../../solid/tessellation/adaptive-grid.cc#L171)
-
-```cpp
-Initial(surface, grid, 0);
-```
 
 <a id="cc72"></a>
 

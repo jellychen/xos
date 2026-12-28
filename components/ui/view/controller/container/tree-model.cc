@@ -22,7 +22,15 @@ std::unique_ptr<TreeModel> TreeModel::Create(std::span<const TreeNode> nodes) {
     auto       model = std::make_unique<TreeModel>();
     const auto size  = static_cast<std::uint32_t>(nodes.size());
     model->entries_.reserve(size);
-    model->indices_.reserve(size);
+    // Dense IDs need neither a hash table nor a heap node per row. A sparse
+    // snapshot still validates every ID and uses the normal lookup index.
+    for (std::uint32_t i = 0; i < size; ++i) {
+        if (nodes[i].id_ < nodes.front().id_ || nodes[i].id_ - nodes.front().id_ != i) {
+            model->consecutive_ids_ = false;
+            model->indices_.reserve(size);
+            break;
+        }
+    }
     auto parent = no_node_;
     for (std::uint32_t index = 0; index < size; ++index) {
         const auto& source = nodes[index];
@@ -32,7 +40,8 @@ std::unique_ptr<TreeModel> TreeModel::Create(std::span<const TreeNode> nodes) {
             parent       = closed.parent_;
         }
         const auto depth = parent == no_node_ ? 0 : model->entries_[parent].node_.depth_ + 1;
-        if (source.depth_ != depth || !model->indices_.emplace(source.id_, index).second) {
+        if (source.depth_ != depth ||
+            (!model->consecutive_ids_ && !model->indices_.emplace(source.id_, index).second)) {
             return {};
         }
         model->entries_.push_back({source, parent, size});
@@ -48,6 +57,13 @@ std::unique_ptr<TreeModel> TreeModel::Create(std::span<const TreeNode> nodes) {
  * @return Preorder index or no_node_.
  */
 std::uint32_t TreeModel::Find(std::uint64_t id) const noexcept {
+    if (consecutive_ids_) {
+        if (entries_.empty() || id < entries_.front().node_.id_) {
+            return no_node_;
+        }
+        const auto delta = id - entries_.front().node_.id_;
+        return delta < entries_.size() ? static_cast<std::uint32_t>(delta) : no_node_;
+    }
     const auto found = indices_.find(id);
     return found == indices_.end() ? no_node_ : found->second;
 }
@@ -213,6 +229,9 @@ std::size_t TreeModel::VisibleCount(bool enabledOnly) const noexcept {
  * @return Preorder index.
  */
 std::uint32_t TreeModel::Select(std::size_t rank, bool enabledOnly) const noexcept {
+    if (VisibleCount(enabledOnly) == entries_.size()) {
+        return static_cast<std::uint32_t>(rank);
+    }
     return static_cast<std::uint32_t>(visibility_.Select(rank, enabledOnly));
 }
 
@@ -223,6 +242,12 @@ std::uint32_t TreeModel::Select(std::size_t rank, bool enabledOnly) const noexce
  * @return Visible rank or no value.
  */
 std::optional<std::size_t> TreeModel::Rank(std::uint32_t index, bool enabledOnly) const noexcept {
+    if (index >= entries_.size()) {
+        return {};
+    }
+    if (VisibleCount(enabledOnly) == entries_.size()) {
+        return index;
+    }
     return visibility_.Rank(index, enabledOnly);
 }
 
@@ -232,6 +257,9 @@ std::optional<std::size_t> TreeModel::Rank(std::uint32_t index, bool enabledOnly
  * @return Number of preceding interactive rows.
  */
 std::size_t TreeModel::CountEnabledBefore(std::uint32_t index) const noexcept {
+    if (index <= entries_.size() && VisibleCount(true) == entries_.size()) {
+        return index;
+    }
     return visibility_.CountBefore(index, true);
 }
 

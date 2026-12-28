@@ -15,23 +15,24 @@ Emits checked Part 21 records using one monotonically assigned identifier space.
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
 | `ShellWriter` | `Text text_` | 文件内部　Transactional text storage, next identifier and reusable references per solid. |
+| `ShellWriter` | `unsigned parameter_context_ = 0` | 文件内部　 |
 | `ShellWriter` | `unsigned next_ = 15` | 文件内部　 |
 | `ShellWriter` | `std::vector<unsigned> edges_, faces_, bounds_` | 文件内部　 |
 
 ## 函数索引
 
-- [`Write`](#cc34) · [`Ref`](#cc128) · [`Begin`](#cc138) · [`List`](#cc149) · [`Represent`](#cc165) · [`Coordinates`](#cc182)
-- [`Placement`](#cc200) · [`Label`](#cc220) · [`Target`](#cc245) · [`Products`](#cc280) · [`Support`](#cc392) · [`Wall`](#cc404)
-- [`Circle`](#cc430) · [`Sheet`](#cc469) · [`Spline`](#cc498) · [`SpatialCurve`](#cc514) · [`Edge`](#cc585) · [`Bound`](#cc638)
-- [`Shell`](#cc665)
+- [`Write`](#cc37) · [`Ref`](#cc134) · [`Begin`](#cc144) · [`List`](#cc155) · [`Represent`](#cc171) · [`Coordinates`](#cc188)
+- [`Placement`](#cc206) · [`Label`](#cc226) · [`Target`](#cc251) · [`Products`](#cc286) · [`Support`](#cc398) · [`Wall`](#cc410)
+- [`Circle`](#cc436) · [`Sheet`](#cc475) · [`Spline`](#cc504) · [`SpatialCurve`](#cc520) · [`Contact`](#cc592) · [`FaceSupport`](#cc638)
+- [`Edge`](#cc659) · [`Bound`](#cc717) · [`Shell`](#cc744)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc34"></a>
+<a id="cc37"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Write`
 
-文件内部 · [step-shell-writer.cc L34](../../../solid/io/step-shell-writer.cc#L34)
+文件内部 · [step-shell-writer.cc L37](../../../solid/io/step-shell-writer.cc#L37)
 
 ```cpp
 bool Write(std::span<const Body> bodies,
@@ -47,17 +48,17 @@ Emits one AP214 product with explicit millimeter units.
 - **参数**　`assembly` Product structure or null for an independent collection.
 - **返回**　True after writing a complete document.
 
-**内核调用**　[step-shell-writer.cc L755](../../../solid/io/step-shell-writer.cc#L755)
+**内核调用**　[step-shell-writer.cc L848](../../../solid/io/step-shell-writer.cc#L848)
 
 ```cpp
 ShellWriter{}.Write(bodies, output, sheets, assembly);
 ```
 
-<a id="cc128"></a>
+<a id="cc134"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Ref`
 
-文件内部 · [step-shell-writer.cc L128](../../../solid/io/step-shell-writer.cc#L128)
+文件内部 · [step-shell-writer.cc L134](../../../solid/io/step-shell-writer.cc#L134)
 
 ```cpp
 void Ref(unsigned id);
@@ -66,17 +67,17 @@ void Ref(unsigned id);
 Emits a reference.
 - **参数**　`id` Already assigned record number.
 
-**内核调用**　[step-shell-writer.cc L210](../../../solid/io/step-shell-writer.cc#L210)
+**内核调用**　[step-shell-writer.cc L216](../../../solid/io/step-shell-writer.cc#L216)
 
 ```cpp
 Ref(x);
 ```
 
-<a id="cc138"></a>
+<a id="cc144"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Begin`
 
-文件内部 · [step-shell-writer.cc L138](../../../solid/io/step-shell-writer.cc#L138)
+文件内部 · [step-shell-writer.cc L144](../../../solid/io/step-shell-writer.cc#L144)
 
 ```cpp
 unsigned Begin(std::string_view prefix);
@@ -86,17 +87,17 @@ Starts the next record.
 - **参数**　`prefix` Entity name and initial fields.
 - **返回**　Identifier of the new record.
 
-**按签名构造的调用片段**
+**内核调用**　[step-shell-writer.cc L766](../../../solid/io/step-shell-writer.cc#L766)
 
 ```cpp
-decltype(auto) result = self.Begin(prefix);
+Begin( "(GEOMETRIC_REPRESENTATION_CONTEXT(2) " "PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D " "SPACE',''));\n");
 ```
 
-<a id="cc149"></a>
+<a id="cc155"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::List`
 
-文件内部 · [step-shell-writer.cc L149](../../../solid/io/step-shell-writer.cc#L149)
+文件内部 · [step-shell-writer.cc L155](../../../solid/io/step-shell-writer.cc#L155)
 
 ```cpp
 void List(std::span<const unsigned> ids);
@@ -105,17 +106,17 @@ void List(std::span<const unsigned> ids);
 Writes a list of entity references.
 - **参数**　`ids` Identifiers in source order.
 
-**内核调用**　[step-shell-writer.cc L169](../../../solid/io/step-shell-writer.cc#L169)
+**内核调用**　[step-shell-writer.cc L175](../../../solid/io/step-shell-writer.cc#L175)
 
 ```cpp
 List(roots);
 ```
 
-<a id="cc165"></a>
+<a id="cc171"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Represent`
 
-文件内部 · [step-shell-writer.cc L165](../../../solid/io/step-shell-writer.cc#L165)
+文件内部 · [step-shell-writer.cc L171](../../../solid/io/step-shell-writer.cc#L171)
 
 ```cpp
 void Represent(std::span<const unsigned> roots, bool sheets);
@@ -125,17 +126,17 @@ Associates like roots with their own representation and the common product.
 - **参数**　`roots` Solid or surface model IDs.
 - **参数**　`sheets` Whether the roots are open surfaces.
 
-**内核调用**　[step-shell-writer.cc L116](../../../solid/io/step-shell-writer.cc#L116)
+**内核调用**　[step-shell-writer.cc L122](../../../solid/io/step-shell-writer.cc#L122)
 
 ```cpp
 Represent(roots, true);
 ```
 
-<a id="cc182"></a>
+<a id="cc188"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Coordinates`
 
-文件内部 · [step-shell-writer.cc L182](../../../solid/io/step-shell-writer.cc#L182)
+文件内部 · [step-shell-writer.cc L188](../../../solid/io/step-shell-writer.cc#L188)
 
 ```cpp
 unsigned Coordinates(const glm::dvec3& p, bool direction = false);
@@ -146,17 +147,17 @@ Emits a Cartesian point or direction using round-trippable doubles.
 - **参数**　`direction` True for a direction.
 - **返回**　Entity identifier.
 
-**内核调用**　[step-shell-writer.cc L675](../../../solid/io/step-shell-writer.cc#L675)
+**内核调用**　[step-shell-writer.cc L758](../../../solid/io/step-shell-writer.cc#L758)
 
 ```cpp
 Coordinates(p);
 ```
 
-<a id="cc200"></a>
+<a id="cc206"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Placement`
 
-文件内部 · [step-shell-writer.cc L200](../../../solid/io/step-shell-writer.cc#L200)
+文件内部 · [step-shell-writer.cc L206](../../../solid/io/step-shell-writer.cc#L206)
 
 ```cpp
 unsigned Placement(const PlaneForm& plane, bool reverse);
@@ -167,17 +168,17 @@ Creates a unit placement shared by a plane and its concentric circles.
 - **参数**　`reverse` Whether the face uses the back of this plane.
 - **返回**　Placement entity identifier.
 
-**内核调用**　[step-shell-writer.cc L281](../../../solid/io/step-shell-writer.cc#L281)
+**内核调用**　[step-shell-writer.cc L287](../../../solid/io/step-shell-writer.cc#L287)
 
 ```cpp
 Placement({}, false);
 ```
 
-<a id="cc220"></a>
+<a id="cc226"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Label`
 
-文件内部 · [step-shell-writer.cc L220](../../../solid/io/step-shell-writer.cc#L220)
+文件内部 · [step-shell-writer.cc L226](../../../solid/io/step-shell-writer.cc#L226)
 
 ```cpp
 bool Label(std::string_view value);
@@ -187,17 +188,17 @@ Emits a quoted Part 21 name with literal apostrophes escaped.
 - **参数**　`value` Owned product or occurrence name.
 - **返回**　False for control bytes that cannot be encoded in a single record.
 
-**内核调用**　[step-shell-writer.cc L359](../../../solid/io/step-shell-writer.cc#L359)
+**内核调用**　[step-shell-writer.cc L365](../../../solid/io/step-shell-writer.cc#L365)
 
 ```cpp
 Label(use.name_);
 ```
 
-<a id="cc245"></a>
+<a id="cc251"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Target`
 
-文件内部 · [step-shell-writer.cc L245](../../../solid/io/step-shell-writer.cc#L245)
+文件内部 · [step-shell-writer.cc L251](../../../solid/io/step-shell-writer.cc#L251)
 
 ```cpp
 unsigned Target(const glm::dmat4& transform, bool& placement);
@@ -208,17 +209,17 @@ Emits a relative frame or a general affine transformation operator.
 - **参数**　`placement` Receives true for an orthonormal right-handed frame.
 - **返回**　Entity ID of the target. Operators retain their independent column scales.
 
-**内核调用**　[step-shell-writer.cc L311](../../../solid/io/step-shell-writer.cc#L311)
+**内核调用**　[step-shell-writer.cc L317](../../../solid/io/step-shell-writer.cc#L317)
 
 ```cpp
 Target(use.transform_, frame);
 ```
 
-<a id="cc280"></a>
+<a id="cc286"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Products`
 
-文件内部 · [step-shell-writer.cc L280](../../../solid/io/step-shell-writer.cc#L280)
+文件内部 · [step-shell-writer.cc L286](../../../solid/io/step-shell-writer.cc#L286)
 
 ```cpp
 bool Products(const Assembly& assembly, std::span<const unsigned> roots);
@@ -229,17 +230,17 @@ Serializes product definitions once and their placements separately.
 - **参数**　`roots` STEP body identifiers in local definition order.
 - **返回**　False if any name or reference cannot be represented.
 
-**内核调用**　[step-shell-writer.cc L101](../../../solid/io/step-shell-writer.cc#L101)
+**内核调用**　[step-shell-writer.cc L107](../../../solid/io/step-shell-writer.cc#L107)
 
 ```cpp
 Products(*assembly, roots);
 ```
 
-<a id="cc392"></a>
+<a id="cc398"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Support`
 
-文件内部 · [step-shell-writer.cc L392](../../../solid/io/step-shell-writer.cc#L392)
+文件内部 · [step-shell-writer.cc L398](../../../solid/io/step-shell-writer.cc#L398)
 
 ```cpp
 unsigned Support(unsigned frame);
@@ -249,17 +250,17 @@ Associates one plane with an existing placement.
 - **参数**　`frame` Axis placement identifier.
 - **返回**　Plane entity identifier.
 
-**内核调用**　[step-shell-writer.cc L471](../../../solid/io/step-shell-writer.cc#L471)
+**内核调用**　[step-shell-writer.cc L477](../../../solid/io/step-shell-writer.cc#L477)
 
 ```cpp
 Support(frame);
 ```
 
-<a id="cc404"></a>
+<a id="cc410"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Wall`
 
-文件内部 · [step-shell-writer.cc L404](../../../solid/io/step-shell-writer.cc#L404)
+文件内部 · [step-shell-writer.cc L410](../../../solid/io/step-shell-writer.cc#L410)
 
 ```cpp
 unsigned Wall(const AxialForm& form);
@@ -269,17 +270,17 @@ Preserves the analytic cylinder or frustum of a native rational wall.
 - **参数**　`form` Original placement and radius in millimeters.
 - **返回**　Analytic wall entity or zero for an unrepresentable semi-angle.
 
-**内核调用**　[step-shell-writer.cc L700](../../../solid/io/step-shell-writer.cc#L700)
+**内核调用**　[step-shell-writer.cc L642](../../../solid/io/step-shell-writer.cc#L642)
 
 ```cpp
 Wall(*wall);
 ```
 
-<a id="cc430"></a>
+<a id="cc436"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Circle`
 
-文件内部 · [step-shell-writer.cc L430](../../../solid/io/step-shell-writer.cc#L430)
+文件内部 · [step-shell-writer.cc L436](../../../solid/io/step-shell-writer.cc#L436)
 
 ```cpp
 unsigned Circle(const CircularSheet& sheet, unsigned frame, bool inner);
@@ -291,17 +292,17 @@ Writes a full turn with a single shared start and end vertex.
 - **参数**　`inner` Whether to orient the use clockwise around a hole.
 - **返回**　Face bound identifier.
 
-**内核调用**　[step-shell-writer.cc L475](../../../solid/io/step-shell-writer.cc#L475)
+**内核调用**　[step-shell-writer.cc L481](../../../solid/io/step-shell-writer.cc#L481)
 
 ```cpp
 Circle(sheet, frame, true);
 ```
 
-<a id="cc469"></a>
+<a id="cc475"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Sheet`
 
-文件内部 · [step-shell-writer.cc L469](../../../solid/io/step-shell-writer.cc#L469)
+文件内部 · [step-shell-writer.cc L475](../../../solid/io/step-shell-writer.cc#L475)
 
 ```cpp
 bool Sheet(const CircularSheet& sheet);
@@ -311,17 +312,17 @@ Encodes an open sheet separately from closed solid roots.
 - **参数**　`sheet` Checked disk or annulus.
 - **返回**　True if all records fit the output buffer.
 
-**内核调用**　[step-shell-writer.cc L110](../../../solid/io/step-shell-writer.cc#L110)
+**内核调用**　[step-shell-writer.cc L116](../../../solid/io/step-shell-writer.cc#L116)
 
 ```cpp
 Sheet(sheet);
 ```
 
-<a id="cc498"></a>
+<a id="cc504"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Spline`
 
-文件内部 · [step-shell-writer.cc L498](../../../solid/io/step-shell-writer.cc#L498)
+文件内部 · [step-shell-writer.cc L504](../../../solid/io/step-shell-writer.cc#L504)
 
 ```cpp
 unsigned Spline(const Basis& u, const Basis* v, std::span<const glm::dvec4> points);
@@ -333,17 +334,17 @@ Emits a native spline and returns its final entity record.
 - **参数**　`points` Homogeneous controls in native order.
 - **返回**　Spline record identifier, or zero on failure.
 
-**内核调用**　[step-shell-writer.cc L701](../../../solid/io/step-shell-writer.cc#L701)
+**内核调用**　[step-shell-writer.cc L645](../../../solid/io/step-shell-writer.cc#L645)
 
 ```cpp
 Spline(net->basis_[0], &net->basis_[1], net->controls_);
 ```
 
-<a id="cc514"></a>
+<a id="cc520"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::SpatialCurve`
 
-文件内部 · [step-shell-writer.cc L514](../../../solid/io/step-shell-writer.cc#L514)
+文件内部 · [step-shell-writer.cc L520](../../../solid/io/step-shell-writer.cc#L520)
 
 ```cpp
 unsigned SpatialCurve(const Boundary& shell, glm::uvec2 pair, const Curve& curve);
@@ -355,39 +356,88 @@ Emits a native spatial spline, restoring a full closed rim when lossless.
 - **参数**　`curve` Exact bounded edge curve.
 - **返回**　STEP entity number, or zero on failure.
 
-**内核调用**　[step-shell-writer.cc L600](../../../solid/io/step-shell-writer.cc#L600)
+**内核调用**　[step-shell-writer.cc L678](../../../solid/io/step-shell-writer.cc#L678)
 
 ```cpp
 SpatialCurve(shell, pair, *curve);
 ```
 
-<a id="cc585"></a>
+<a id="cc592"></a>
+
+### `XOS::TS::Solid::Detail::ShellWriter::Contact`
+
+文件内部 · [step-shell-writer.cc L592](../../../solid/io/step-shell-writer.cc#L592)
+
+```cpp
+unsigned Contact(const Boundary& shell,
+    glm::uvec2 pair,
+    const Curve& curve,
+    std::span<const unsigned> supports);
+```
+
+Writes a three-dimensional spline with both increasing parameter curves.
+- **参数**　`shell` Checked source shell.
+- **参数**　`pair` Positive and negative use of one spatial edge.
+- **参数**　`curve` Shared spatial edge.
+- **参数**　`supports` STEP surface identifiers in face order.
+- **返回**　SURFACE_CURVE or SEAM_CURVE identifier, zero on failure.
+
+**内核调用**　[step-shell-writer.cc L679](../../../solid/io/step-shell-writer.cc#L679)
+
+```cpp
+Contact(shell, pair, *curve, supports);
+```
+
+<a id="cc638"></a>
+
+### `XOS::TS::Solid::Detail::ShellWriter::FaceSupport`
+
+文件内部 · [step-shell-writer.cc L638](../../../solid/io/step-shell-writer.cc#L638)
+
+```cpp
+unsigned FaceSupport(const Boundary& shell, unsigned index, bool reverse);
+```
+
+Emits a support before its referring trims or face.
+- **参数**　`shell` Source boundary.
+- **参数**　`index` Face identifier.
+- **参数**　`reverse` Selects the reversed placement for a plane.
+- **返回**　Support identifier or zero when its net cannot be encoded.
+
+**内核调用**　[step-shell-writer.cc L794](../../../solid/io/step-shell-writer.cc#L794)
+
+```cpp
+FaceSupport(shell, i, reverse);
+```
+
+<a id="cc659"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Edge`
 
-文件内部 · [step-shell-writer.cc L585](../../../solid/io/step-shell-writer.cc#L585)
+文件内部 · [step-shell-writer.cc L659](../../../solid/io/step-shell-writer.cc#L659)
 
 ```cpp
-unsigned Edge(const Boundary& shell, glm::uvec2 pair, unsigned base);
+unsigned Edge(const Boundary& shell, glm::uvec2 pair, unsigned base, std::span<const unsigned> supports);
 ```
 
 Emits one spatial curve and one topological edge shared by two oriented edge uses.
 - **参数**　`shell` Source shell.
 - **参数**　`pair` Directed use indices, the first defining the positive direction.
 - **参数**　`base` First point record, followed by its vertex and the remaining pairs.
+- **参数**　`supports` Prewritten surfaces for explicit parameter curves, empty otherwise.
 - **返回**　Edge curve identifier.
 
-**内核调用**　[step-shell-writer.cc L683](../../../solid/io/step-shell-writer.cc#L683)
+**内核调用**　[step-shell-writer.cc L783](../../../solid/io/step-shell-writer.cc#L783)
 
 ```cpp
-Edge(shell, e, base);
+Edge(shell, e, base, supports);
 ```
 
-<a id="cc638"></a>
+<a id="cc717"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Bound`
 
-文件内部 · [step-shell-writer.cc L638](../../../solid/io/step-shell-writer.cc#L638)
+文件内部 · [step-shell-writer.cc L717](../../../solid/io/step-shell-writer.cc#L717)
 
 ```cpp
 unsigned Bound(const Boundary& shell, const Loop& loop, bool outer);
@@ -399,17 +449,17 @@ Writes every original trim edge exactly once for this loop.
 - **参数**　`outer` Whether this is the exterior ring.
 - **返回**　Face bound identifier.
 
-**内核调用**　[step-shell-writer.cc L708](../../../solid/io/step-shell-writer.cc#L708)
+**内核调用**　[step-shell-writer.cc L800](../../../solid/io/step-shell-writer.cc#L800)
 
 ```cpp
 Bound(shell, shell.loops_[face.first_ + j], j == 0);
 ```
 
-<a id="cc665"></a>
+<a id="cc744"></a>
 
 ### `XOS::TS::Solid::Detail::ShellWriter::Shell`
 
-文件内部 · [step-shell-writer.cc L665](../../../solid/io/step-shell-writer.cc#L665)
+文件内部 · [step-shell-writer.cc L744](../../../solid/io/step-shell-writer.cc#L744)
 
 ```cpp
 bool Shell(const Body& body);
@@ -419,7 +469,7 @@ Serializes one solid without emitting triangulation diagonals or coincident copi
 - **参数**　`body` Verified closed body.
 - **返回**　True if the per-document record and byte limits still hold.
 
-**内核调用**　[step-shell-writer.cc L95](../../../solid/io/step-shell-writer.cc#L95)
+**内核调用**　[step-shell-writer.cc L101](../../../solid/io/step-shell-writer.cc#L101)
 
 ```cpp
 Shell(body);

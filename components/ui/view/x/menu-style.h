@@ -32,7 +32,7 @@ struct MenuStyle {
     /**
      * @brief Fill behind the menu rows.
      */
-    SkColor background_ = SkColorSetRGB(250, 251, 253);
+    SkColor background_ = SK_ColorWHITE;
 
     /**
      * @brief Color of the panel's border and row separators.
@@ -42,7 +42,7 @@ struct MenuStyle {
     /**
      * @brief Fill applied to the hovered row.
      */
-    SkColor hover_ = SkColorSetRGB(192, 220, 255);
+    SkColor hover_ = 0xFFE7EFFF;
 
     /**
      * @brief Text and submenu indicators of actionable entries.
@@ -52,7 +52,7 @@ struct MenuStyle {
     /**
      * @brief Text color for disabled entries.
      */
-    SkColor disabled_text_ = SkColorSetRGB(137, 145, 159);
+    SkColor disabled_text_ = 0xFF737A88;
 
     /**
      * @brief Renderer requested by each independent menu window.

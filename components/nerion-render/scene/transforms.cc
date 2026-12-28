@@ -5,6 +5,9 @@
 
 #include "transforms.h"
 #include "../svm/geometry-fields.h"
+#include "../svm/closure-set.h"
+#include "../svm/forward/visibility-depth.h"
+#include "../svm/forward/volume-binding.h"
 #include "../svm/object-binding.h"
 #include "ibl/rotation.h"
 #include "../adapter/draw-material-pool.h"
@@ -101,6 +104,33 @@ struct CameraMaterial {
     std::optional<CaptureShading> capture_;
 
     /**
+     * @brief World-space radius supplied to draw-specific AO programs.
+     */
+    float occlusion_distance_{};
+
+    /**
+     * @brief At least one camera material reads projected opaque depth.
+     */
+    bool needs_depth_{};
+
+    /**
+     * @brief Include placement identity and normals only for live Raycast programs.
+     */
+    bool needs_raycast_{};
+
+    /**
+     * @brief Record depth use before a placement can expand to an instance batch.
+     * @param material Selected draw material with all dead graph edges discarded.
+     */
+    void TrackDepth(const MeshMaterial& material) noexcept {
+        const auto* surface = material.Standard();
+        if (surface && surface->closures_) {
+            needs_depth_ |= surface->closures_->depth_slot_ != std::dynamic_extent;
+            needs_raycast_ |= surface->closures_->raycast_slot_ != std::dynamic_extent;
+        }
+    }
+
+    /**
      * @brief Choose the surface variant independently of geometry expansion.
      * @return True for both projected raster passes and forward triangle captures.
      */
@@ -139,6 +169,7 @@ struct CameraMaterial {
             }
         }
         snapshot.opacity_ = material_->Opacity() * opacity;
+        TrackDepth(snapshot);
         /*
          * Native lines and the depth, shadow-only and sprite shaders keep their own
          * coverage rules. Normal materials use the same stochastic mask as lit meshes.
@@ -189,7 +220,8 @@ struct CameraMaterial {
                 draw.model_,
                 view,
                 draw.object_instance_,
-                Forward());
+                Forward(),
+                occlusion_distance_);
             draw.material_       = DrawMaterial{std::move(snapshot)};
             draw.instance_group_ = 0;
         }
@@ -1084,6 +1116,7 @@ void CompleteInstanceProjection(
  * @param pointCulling Conservative coverage of point sprites in this View.
  * @param cameraMaterial Deferred replacement snapshots and instance coverage inputs.
  * @param materialPool Stable storage for authored mesh group snapshots.
+ * @param scatterPairs Indices of volume draw pairs waiting for the complete light list.
  * @param jointPalettes Frame-local palettes shared by primitives using the same skin and model.
  * @param instancePlacements Preprojected placements shared by compatible material groups.
  * @param targetSize Full physical raster extent for projecting Gaussian covariance.
@@ -1111,6 +1144,7 @@ void Collect(
     const PointCulling&        pointCulling,
     CameraMaterial&            cameraMaterial,
     DrawMaterialPool&          materialPool,
+    std::vector<std::size_t>&  scatterPairs,
     JointPaletteCache&         jointPalettes,
     InstancePlacementCache&    instancePlacements,
     PixelSize                  targetSize,
@@ -1196,7 +1230,11 @@ void Collect(
             }
             const auto& surface    = replacement ? *replacement : authored;
             const auto& baseBounds = geometry->LocalBounds();
-            const bool  keepCaster = shadows && node.cast_shadow_ && opacity > 0;
+            const auto* standard   = surface.Standard();
+            const bool  volume = cameraMaterial.Forward() && !replacement && !mirror && standard &&
+                                standard->has_volume_ &&
+                                (standard->volume_only_ || surface.Transmissive());
+            const bool keepCaster = shadows && node.cast_shadow_ && opacity > 0;
             // The shared-pose projection path only emits camera ranges. Keep it intact for
             // large inherited caster sets, which otherwise need a second placement traversal.
             const bool cull = baseBounds && (!keepCaster || !batchPlacements) &&
@@ -1258,7 +1296,8 @@ void Collect(
                             world,
                             lighting.world_to_view_,
                             0,
-                            cameraMaterial.Forward());
+                            cameraMaterial.Forward(),
+                            cameraMaterial.occlusion_distance_);
                     }
                     recorded.opacity_    = opacity;
                     recorded.alpha_hash_ = alphaHash;
@@ -1287,6 +1326,9 @@ void Collect(
                 };
                 auto material = reuse ? materialPool.UsePublished(published)
                                             : materialPool.Store(authored, configure);
+                if (cameraMaterial.Forward() && !replacement) {
+                    cameraMaterial.TrackDepth(material.Get());
+                }
 
                 /*
                  * Build the UV frame before expanding Parametric corners so
@@ -1389,11 +1431,34 @@ void Collect(
                                 model,
                                 lighting.world_to_view_,
                                 slot + 1,
-                                cameraMaterial.Forward());
+                                cameraMaterial.Forward(),
+                                cameraMaterial.occlusion_distance_);
                         });
                     item.instance_group_ = 0;
                 }
-                if (instanced && replacement) {
+                const bool scatter = volume && standard->has_volume_scatter_;
+                if (volume && !scatter) {
+                    item.material_ =
+                        materialPool.Store(item.Material(), [&](MeshMaterial& material) {
+                            BindForwardVolume(
+                                material,
+                                baseBounds ? &*baseBounds : nullptr,
+                                model,
+                                lighting,
+                                camera.NearPlane(),
+                                !item.pose_);
+                        });
+                    item.instance_group_ = 0;
+                    if (standard->volume_only_) {
+                        item.cast_shadow_    = false;
+                        item.receive_shadow_ = false;
+                    }
+                }
+                /*
+                 * Captured ray queries must distinguish instances after
+                 * their borrowed scene object pointers have been released.
+                 */
+                if (instanced && (replacement || cameraMaterial.capture_)) {
                     item.object_instance_ = slot + 1;
                 }
                 if (!cameraVisible) {
@@ -1407,10 +1472,22 @@ void Collect(
                 }
                 // An active color target consumes the instance tint at the base vertex.
                 item.instance_tint_ = item.pose_ && item.pose_->vertex_tint_ ? Vec3{1, 1, 1} : tint;
+                if (scatter) {
+                    item.cast_shadow_    = false;
+                    item.receive_shadow_ = false;
+                    if (cameraVisible) {
+                        /*
+                         * Depth ties use insertion order. Reserve both draws together
+                         * and resolve after lights from later siblings are known.
+                         */
+                        scatterPairs.push_back(draws.size() - 1);
+                        draws.push_back(item);
+                    }
+                }
             };
             if (instanced) {
                 const auto* visibility = cull ? frustum : nullptr;
-                if (batchPlacements && !perPlacement && !authored.Transparent() &&
+                if (batchPlacements && !perPlacement && !volume && !authored.Transparent() &&
                     !authored.Transmissive() && !replacement) {
                     using Coverage        = CameraFrustum::Coverage;
                     const auto placements = instanced->Instances();
@@ -1829,6 +1906,7 @@ void Collect(
                     pointCulling,
                     cameraMaterial,
                     materialPool,
+                    scatterPairs,
                     jointPalettes,
                     instancePlacements,
                     targetSize,
@@ -1861,6 +1939,7 @@ void Collect(
                             pointCulling,
                             cameraMaterial,
                             materialPool,
+                            scatterPairs,
                             jointPalettes,
                             instancePlacements,
                             targetSize,
@@ -1908,6 +1987,7 @@ void Collect(
             pointCulling,
             cameraMaterial,
             materialPool,
+            scatterPairs,
             jointPalettes,
             instancePlacements,
             targetSize,
@@ -2054,8 +2134,13 @@ SceneDrawRange AppendSceneDraws(
     const auto*    replacement = workbench ? workbench : scene.override_material_.get();
     const auto*    override    = replacement && !coverageOnly ? &replacement->Published() : nullptr;
     CameraMaterial cameraMaterial{
-        override, {}, override || coverageOnly || capture ? 0 : volumeExtent, capture};
-    DrawMaterialPool materialPool;
+        override,
+        {},
+        override || coverageOnly || capture ? 0 : volumeExtent,
+        capture,
+        scene.ambient_occlusion_distance_};
+    DrawMaterialPool         materialPool;
+    std::vector<std::size_t> scatterPairs;
     // Cache frame-local pose data before any camera or light pass can borrow its storage.
     JointPaletteCache      jointPalettes;
     InstancePlacementCache instancePlacements;
@@ -2081,6 +2166,7 @@ SceneDrawRange AppendSceneDraws(
         pointCulling,
         cameraMaterial,
         materialPool,
+        scatterPairs,
         jointPalettes,
         instancePlacements,
         targetSize,
@@ -2092,7 +2178,38 @@ SceneDrawRange AppendSceneDraws(
          * a path tracer captures the scene without allocating shadow maps.
          */
         scene.IsHighQualityRenderingEnabled());
+    for (const auto index : scatterPairs) {
+        BindForwardScatter(
+            draws[index],
+            draws[index + 1],
+            materialPool,
+            lighting,
+            camera.NearPlane(),
+            scene.volume_shadows_enabled_);
+    }
     const auto count = draws.size() - first;
+    /*
+     * Freeze one camera-depth input after applying material overrides.
+     * Exclude shadow-only packets and never mutate the source graph or a
+     * material that may already be in flight on another view.
+     */
+    const auto bindVisibility = [&] {
+        if ((!cameraMaterial.needs_depth_ && !cameraMaterial.needs_raycast_) ||
+            !cameraMaterial.Forward() || !count || coverageOnly) {
+            return;
+        }
+        auto                           packets = std::span{draws}.subspan(first, count);
+        std::shared_ptr<const Texture> rays;
+        const auto                     depth = BuildVisibilityDepth(
+            packets,
+            lighting.world_to_view_,
+            rasterProjection,
+            raster,
+            scene.ClippingPlanes(),
+            scene.local_clipping_enabled_,
+            cameraMaterial.needs_raycast_ ? &rays : nullptr);
+        BindVisibilityDepth(packets, depth, rays, materialPool);
+    };
     if (capture && (!shadowPlan || !shadowPlan->faces_)) {
         /*
          * Preserve the original capture order and apply camera overrides
@@ -2103,6 +2220,7 @@ SceneDrawRange AppendSceneDraws(
                 cameraMaterial.Apply(draw, lighting.world_to_view_);
             }
         }
+        bindVisibility();
         return {count, std::nullopt};
     }
     if (count == 0) {
@@ -2271,6 +2389,7 @@ SceneDrawRange AppendSceneDraws(
             PackShadowSampleBounds(draws, *shadows);
         }
     }
+    bindVisibility();
     const auto allDraws = std::span{draws}.subspan(first);
     // All placements in the one-group case share the same clipping and coverage controls.
     const auto coverage = orderedBatch && allDraws.size() == count ? allDraws.first(1) : allDraws;

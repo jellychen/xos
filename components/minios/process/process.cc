@@ -19,6 +19,9 @@
 #include "graphics/session.h"
 
 #include "abi/file.h"
+#if MINIOS_MODULE_identity
+#include "abi/identity.h"
+#endif
 #include "abi/spawn-actions.h"
 #include "abi/spawn-attributes.h"
 #include "abi/syscall.h"
@@ -3189,6 +3192,21 @@ bool Dispatch(Thread& thread, bool& groupWake) noexcept {
         case Syscall::DISPLAY_ACQUIRE:
         case Syscall::DISPLAY_PRESENT:
         case Syscall::DISPLAY_INPUT:   result = DispatchGraphics(process, call, args); break;
+#endif
+#if MINIOS_MODULE_identity
+        case Syscall::GET_HOST_NAME:
+            result =
+                !args[1] || process.space_.Write(
+                                args[0], kSystemIdentity.native_.nodename, HostNameBytes(args[1]))
+                    ? 0
+                    : -kFault;
+            break;
+        case Syscall::UNAME:
+            result = process.space_.Write(
+                         args[0], &kSystemIdentity.native_, sizeof(kSystemIdentity.native_))
+                         ? 0
+                         : -kFault;
+            break;
 #endif
         case Syscall::NICE:
         case Syscall::GET_PRIORITY:

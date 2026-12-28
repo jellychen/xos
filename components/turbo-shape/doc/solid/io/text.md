@@ -21,7 +21,7 @@ Appends validated numeric and literal fields without per-number heap allocations
 
 ## 函数索引
 
-- [`Add`](#h27) · [`Index`](#h39) · [`Real`](#h49) · [`Valid`](#h76) · [`Finish`](#h85) · [`StepSpline`](#h111)
+- [`Add`](#h27) · [`Index`](#h39) · [`Real`](#h49) · [`Valid`](#h76) · [`Finish`](#h85) · [`StepSpline`](#h112)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -121,18 +121,19 @@ Publishes an entire successful document.
 decltype(auto) result = text.Finish(xml);
 ```
 
-<a id="h111"></a>
+<a id="h112"></a>
 
 ### `XOS::TS::Solid::Detail::StepSpline`
 
-实现细节 · [step-writer.cc L83](../../../solid/io/step-writer.cc#L83) · [text.h L111](../../../solid/io/text.h#L111)
+实现细节 · [step-writer.cc L84](../../../solid/io/step-writer.cc#L84) · [text.h L112](../../../solid/io/text.h#L112)
 
 ```cpp
 bool StepSpline(Text& out,
     std::size_t& next,
     const Basis& u,
     const Basis* v,
-    std::span<const glm::dvec4> controls);
+    std::span<const glm::dvec4> controls,
+    bool parameter = false);
 ```
 
 Writes exact STEP spline geometry into a shared numbering space.
@@ -141,9 +142,10 @@ Writes exact STEP spline geometry into a shared numbering space.
 - **参数**　`u` Curve or primary surface space.
 - **参数**　`v` Secondary surface space, null for a curve.
 - **参数**　`controls` Homogeneous controls in U-fastest order.
+- **参数**　`parameter` Write a two-dimensional parameter curve.
 - **返回**　True after writing all points and the spline.
 
-**内核调用**　[step-shell-writer.cc L500](../../../solid/io/step-shell-writer.cc#L500)
+**内核调用**　[step-shell-writer.cc L506](../../../solid/io/step-shell-writer.cc#L506)
 
 ```cpp
 StepSpline(text_, next, u, v, points);

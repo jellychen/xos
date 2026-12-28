@@ -59,7 +59,7 @@ Moves periodic coordinates outside the active interval back across the seam.
 - **参数**　`uv` Native coordinates.
 - **返回**　Seam preserving representative.
 
-**内核调用**　[surface.cc L332](../../../solid/surface/surface.cc#L332)
+**内核调用**　[surface.cc L396](../../../solid/surface/surface.cc#L396)
 
 ```cpp
 decltype(auto) result = domain_.Wrap({t, t});

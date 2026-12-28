@@ -71,6 +71,7 @@ private:
      * @brief Exclusive upper bound on edge travel before neighboring cuts overlap.
      */
     float limit_ = 0;
+    float maximum_ = 0;
 
     /**
      * @brief Source positions and directions for each inserted corner.

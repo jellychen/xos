@@ -6,6 +6,7 @@
 #ifndef NXR_NERION_RENDER_SHADER_SHADER_NODE_H
 #define NXR_NERION_RENDER_SHADER_SHADER_NODE_H
 
+#include "curve-mapping.h"
 #include "ramp-stop.h"
 #include "../core/color.h"
 #include "../scene/texture.h"
@@ -30,6 +31,7 @@ class IesProfile;
 
 namespace Detail {
 class GroupBuilder;
+struct PreethamSky;
 }
 
 /**
@@ -117,15 +119,19 @@ struct ShaderNode {
     std::shared_ptr<const IesProfile> ies_;
 
     /**
+     * @brief Daylight coefficients shared by both integrators in a frozen program.
+     */
+    std::shared_ptr<const Detail::PreethamSky> sky_;
+
+    /**
      * @brief Optional sorted stops shared across immutable graph revisions.
      */
     std::shared_ptr<const std::vector<RampStop>> ramp_;
 
     /**
-     * @brief Per-axis piecewise linear curves, with slot three for the combined RGB curve.
-     * @details Only edited curves allocate storage. Other channels map their inputs unchanged.
+     * @brief Controls and compiled lookup shared only by the curve nodes that need them.
      */
-    using Curves = std::array<std::vector<glm::vec2>, 4>;
+    using Curves = CurveMapping;
     std::shared_ptr<const Curves> curves_;
 
     /**

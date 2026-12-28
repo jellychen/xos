@@ -34,7 +34,7 @@ Returns the oriented normal of an orthonormal sketch plane.
 - **参数**　`plane` Local frame.
 - **返回**　World normal in the order of the plane axes.
 
-**测试调用**　[solid-patch-test.cc L1913](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1913)
+**测试调用**　[solid-patch-test.cc L1933](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1933)
 
 ```cpp
 PlaneNormal(frame);
@@ -55,7 +55,7 @@ Maps local coordinates into the sketch plane.
 - **参数**　`uv` Local point.
 - **返回**　World position at zero height.
 
-**测试调用**　[solid-patch-test.cc L1913](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1913)
+**测试调用**　[solid-patch-test.cc L1933](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1933)
 
 ```cpp
 PlanePoint(frame, {1., 2.});
@@ -76,7 +76,7 @@ Compares plane supports independently of orientation.
 - **参数**　`b` Second orthonormal plane.
 - **返回**　True for parallel normals within 1e-9 and separation at most 1e-6.
 
-**测试调用**　[solid-patch-test.cc L1914](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1914)
+**测试调用**　[solid-patch-test.cc L1934](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1934)
 
 ```cpp
 SamePlane(frame, {frame.origin_, z, y});
@@ -98,7 +98,7 @@ Samples a circle on an orthonormal sketch frame.
 - **参数**　`start` First polar angle in radians.
 - **返回**　Three points in positive order.
 
-**测试调用**　[solid-patch-test.cc L1917](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1917)
+**测试调用**　[solid-patch-test.cc L1937](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1937)
 
 ```cpp
 CirclePoints(frame, 1., 0.);
@@ -120,7 +120,7 @@ Reconstructs the three points defining the supporting circle of a sketch arc.
 - **参数**　`plane` Orthonormal sketch frame.
 - **返回**　World samples beginning at the supplied point.
 
-**测试调用**　[solid-patch-test.cc L1918](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1918)
+**测试调用**　[solid-patch-test.cc L1938](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1938)
 
 ```cpp
 ArcCirclePoints({}, {1., 0.}, frame);

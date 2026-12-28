@@ -22,7 +22,7 @@ Describes how two orthonormal planes appear under orthographic projection.
 ## 函数索引
 
 - [`IsBigNet`](#h33) · [`RelatePlanes`](#h41) · [`ProjectPoints`](#h51) · [`ProjectControl`](#h65) · [`ProjectBeziers`](#h84) · [`ProjectFit`](#h102)
-- [`ProjectArcs`](#h119) · [`Scale`](#cc31) · [`Classify`](#cc53) · [`Coalesce`](#cc114)
+- [`ProjectArcs`](#h119) · [`Scale`](#cc39) · [`Classify`](#cc61) · [`Coalesce`](#cc122) · [`ClassifyDrawing`](#cc440)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -30,7 +30,7 @@ Describes how two orthonormal planes appear under orthographic projection.
 
 ### `XOS::TS::Solid::IsBigNet`
 
-头文件接口 · [projection.cc L169](../../../solid/curve/projection.cc#L169) · [projection.h L33](../../../solid/curve/projection.h#L33)
+头文件接口 · [projection.cc L177](../../../solid/curve/projection.cc#L177) · [projection.h L33](../../../solid/curve/projection.h#L33)
 
 ```cpp
 bool IsBigNet(const Curve& curve) noexcept;
@@ -40,17 +40,17 @@ Identifies a control net charged against the shared large-edge budget.
 - **参数**　`curve` Native spatial spline.
 - **返回**　True above 4096 native controls.
 
-**按签名构造的调用片段**
+**内核调用**　[planar-projection.cc L216](../../../solid/curve/planar-projection.cc#L216)
 
 ```cpp
-decltype(auto) result = XOS::TS::Solid::IsBigNet(curve);
+IsBigNet(curve);
 ```
 
 <a id="h41"></a>
 
 ### `XOS::TS::Solid::RelatePlanes`
 
-头文件接口 · [projection.cc L179](../../../solid/curve/projection.cc#L179) · [projection.h L41](../../../solid/curve/projection.h#L41)
+头文件接口 · [projection.cc L187](../../../solid/curve/projection.cc#L187) · [projection.h L41](../../../solid/curve/projection.h#L41)
 
 ```cpp
 PlaneRelation RelatePlanes(const PlaneForm& source, const PlaneForm& target) noexcept;
@@ -71,7 +71,7 @@ decltype(auto) result = XOS::TS::Solid::RelatePlanes(source, target);
 
 ### `XOS::TS::Solid::ProjectPoints`
 
-头文件接口 · [projection.cc L192](../../../solid/curve/projection.cc#L192) · [projection.h L51](../../../solid/curve/projection.h#L51)
+头文件接口 · [projection.cc L200](../../../solid/curve/projection.cc#L200) · [projection.h L51](../../../solid/curve/projection.h#L51)
 
 ```cpp
 std::vector<glm::dvec2> ProjectPoints(const PlaneForm& source,
@@ -85,7 +85,7 @@ Applies a single affine map to a sequence of sketch points.
 - **参数**　`points` Borrowed source coordinates.
 - **返回**　Projected target-plane coordinates in input order.
 
-**内核调用**　[projection.cc L231](../../../solid/curve/projection.cc#L231)
+**内核调用**　[projection.cc L239](../../../solid/curve/projection.cc#L239)
 
 ```cpp
 ProjectPoints(source, target, points);
@@ -95,7 +95,7 @@ ProjectPoints(source, target, points);
 
 ### `XOS::TS::Solid::ProjectControl`
 
-头文件接口 · [projection.cc L221](../../../solid/curve/projection.cc#L221) · [projection.h L65](../../../solid/curve/projection.h#L65)
+头文件接口 · [projection.cc L229](../../../solid/curve/projection.cc#L229) · [projection.h L65](../../../solid/curve/projection.h#L65)
 
 ```cpp
 std::optional<SketchProjection> ProjectControl(const PlaneForm& source,
@@ -119,7 +119,7 @@ Projects a control spline and checks its resulting sketch representation.
 - **参数**　`maxCoord` Exclusive absolute coordinate bound.
 - **返回**　Owned projected geometry or no value when the representation is invalid.
 
-**内核调用**　[projection.cc L258](../../../solid/curve/projection.cc#L258)
+**内核调用**　[projection.cc L266](../../../solid/curve/projection.cc#L266)
 
 ```cpp
 ProjectControl(source, target, piece, 3, {}, {}, collapse, maxCoord);
@@ -129,7 +129,7 @@ ProjectControl(source, target, piece, 3, {}, {}, collapse, maxCoord);
 
 ### `XOS::TS::Solid::ProjectBeziers`
 
-头文件接口 · [projection.cc L249](../../../solid/curve/projection.cc#L249) · [projection.h L84](../../../solid/curve/projection.h#L84)
+头文件接口 · [projection.cc L257](../../../solid/curve/projection.cc#L257) · [projection.h L84](../../../solid/curve/projection.h#L84)
 
 ```cpp
 std::optional<std::vector<SketchProjection>> ProjectBeziers(const PlaneForm& source,
@@ -157,7 +157,7 @@ decltype(auto) result = XOS::TS::Solid::ProjectBeziers(source, target, pieces, c
 
 ### `XOS::TS::Solid::ProjectFit`
 
-头文件接口 · [projection.cc L279](../../../solid/curve/projection.cc#L279) · [projection.h L102](../../../solid/curve/projection.h#L102)
+头文件接口 · [projection.cc L287](../../../solid/curve/projection.cc#L287) · [projection.h L102](../../../solid/curve/projection.h#L102)
 
 ```cpp
 std::optional<std::vector<SketchProjection>> ProjectFit(const PlaneForm& source,
@@ -189,7 +189,7 @@ decltype(auto) result = XOS::TS::Solid::ProjectFit(source, target, points, perio
 
 ### `XOS::TS::Solid::ProjectArcs`
 
-头文件接口 · [projection.cc L326](../../../solid/curve/projection.cc#L326) · [projection.h L119](../../../solid/curve/projection.h#L119)
+头文件接口 · [projection.cc L334](../../../solid/curve/projection.cc#L334) · [projection.h L119](../../../solid/curve/projection.h#L119)
 
 ```cpp
 std::optional<std::vector<SketchProjection>> ProjectArcs(const PlaneForm& source,
@@ -205,17 +205,17 @@ Projects a connected circle chain to an ellipse, rational conics or a complete l
 - **参数**　`maxCoord` Exclusive sketch coordinate limit.
 - **返回**　Ordered exact images or no value for an invalid chain or failed classification.
 
-**测试调用**　[solid-patch-test.cc L2672](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2672)
+**测试调用**　[solid-patch-test.cc L2692](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2692)
 
 ```cpp
 ProjectArcs(plane, side, std::span(&circle, 1));
 ```
 
-<a id="cc31"></a>
+<a id="cc39"></a>
 
 ### `XOS::TS::Solid::Scale`
 
-文件内部 · [projection.cc L31](../../../solid/curve/projection.cc#L31)
+文件内部 · [projection.cc L39](../../../solid/curve/projection.cc#L39)
 
 ```cpp
 double Scale(const PlaneForm& source,
@@ -229,17 +229,17 @@ Computes a scale for affine projection roundoff before fitting.
 - **参数**　`points` Original samples.
 - **返回**　Largest input magnitude including translation.
 
-**内核调用**　[projection.cc L235](../../../solid/curve/projection.cc#L235)
+**内核调用**　[projection.cc L243](../../../solid/curve/projection.cc#L243)
 
 ```cpp
 Scale(source, target, points);
 ```
 
-<a id="cc53"></a>
+<a id="cc61"></a>
 
 ### `XOS::TS::Solid::Classify`
 
-文件内部 · [projection.cc L53](../../../solid/curve/projection.cc#L53)
+文件内部 · [projection.cc L61](../../../solid/curve/projection.cc#L61)
 
 ```cpp
 std::optional<SketchProjection> Classify(std::vector<glm::dvec2>&& points,
@@ -261,17 +261,17 @@ Retains a spline or verifies its entire point or line image.
 - **参数**　`limit` Exclusive sketch coordinate bound.
 - **返回**　Exact projected geometry or no value for invalid input.
 
-**内核调用**　[projection.cc L394](../../../solid/curve/projection.cc#L394)
+**内核调用**　[projection.cc L488](../../../solid/curve/projection.cc#L488)
 
 ```cpp
-Classify( {p, q, r}, 2, std::array{0., 0., 0., 1., 1., 1.}, std::array{1., w, 1.}, scale, true, maxCoord);
+Classify(std::vector(s.points_), s.degree_, {}, {}, scale, true, maxCoord);
 ```
 
-<a id="cc114"></a>
+<a id="cc122"></a>
 
 ### `XOS::TS::Solid::Coalesce`
 
-文件内部 · [projection.cc L114](../../../solid/curve/projection.cc#L114)
+文件内部 · [projection.cc L122](../../../solid/curve/projection.cc#L122)
 
 ```cpp
 void Coalesce(std::vector<SketchProjection>& items);
@@ -280,8 +280,36 @@ void Coalesce(std::vector<SketchProjection>& items);
 Merges collinear images of one connected source, including retraced portions.
 - **参数**　`items` Mutable images in original curve order.
 
-**内核调用**　[projection.cc L264](../../../solid/curve/projection.cc#L264)
+**内核调用**　[projection.cc L272](../../../solid/curve/projection.cc#L272)
 
 ```cpp
 Coalesce(images);
+```
+
+<a id="cc440"></a>
+
+### `XOS::TS::Solid::ClassifyDrawing`
+
+文件内部 · [projection.cc L440](../../../solid/curve/projection.cc#L440)
+
+```cpp
+std::optional<std::vector<SketchProjection>> ClassifyDrawing(const PlaneForm& plane,
+    std::span<const PlanarPiece> pieces,
+    std::size_t limit,
+    double maxCoord,
+    std::size_t* nets);
+```
+
+Debits all optional merges before the first mandatory classification.
+- **参数**　`plane` Target plane.
+- **参数**　`pieces` Ordered input.
+- **参数**　`limit` Maximum controls per spline.
+- **参数**　`maxCoord` Exclusive coordinate bound.
+- **参数**　`nets` Optional body-wide budget.
+- **返回**　All classified images or no value on failure.
+
+**内核调用**　[projection.cc L551](../../../solid/curve/projection.cc#L551)
+
+```cpp
+ClassifyDrawing(plane, pieces, limit, maxCoord, &nets);
 ```

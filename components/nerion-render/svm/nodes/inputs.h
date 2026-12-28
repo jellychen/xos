@@ -6,10 +6,12 @@
 #ifndef NXR_NERION_RENDER_SVM_NODES_INPUTS_H
 #define NXR_NERION_RENDER_SVM_NODES_INPUTS_H
 
+#include "volume-coefficients.h"
 #include "cell-pattern.h"
 #include "checker-binding.h"
 #include "partial-vector.h"
 #include "radial-tiling.h"
+#include "world-coordinates.h"
 #include "../../shader/shader-node.h"
 #include "../../scene/material/standard.h"
 
@@ -30,12 +32,14 @@ using Operand = std::variant<
     glm::vec3,
     glm::vec4,
     VoronoiSample,
+    WorldCoordinates,
     RadialSegment,
     PartialVector,
     TextureCoordinates,
     CheckerBinding,
     std::shared_ptr<const Texture>,
     std::shared_ptr<MeshStandardMaterial>,
+    VolumeCoefficients,
     std::monostate>;
 
 /**
@@ -96,6 +100,13 @@ struct Inputs {
      */
     [[nodiscard]] glm::vec3
     Vector(std::string_view name, glm::vec3 fallback, unsigned* missing = nullptr) const;
+
+    /**
+     * @brief Decide whether a point mapping preserves the primary UV plane.
+     * @return True for a UV source with no third-axis translation or tilt.
+     * @throws std::domain_error If the connected transform parameters are not uniform.
+     */
+    [[nodiscard]] bool PlanarMapping() const;
 
     /**
      * @brief Recover a texture coordinate source from a linked Vector input.

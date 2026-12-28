@@ -36,8 +36,8 @@ Owns reusable ray and crossing buffers for exactly one scan.
 ## 函数索引
 
 - [`CrossDirection`](#cc41) · [`WallScanner`](#cc86) · [`Run`](#cc99) · [`Position`](#cc165) · [`Selected`](#cc174) · [`Crossings`](#cc183)
-- [`ReadBack`](#cc233) · [`CheckNarrowBacks`](#cc259) · [`FindBacks`](#cc307) · [`Nearest`](#cc366) · [`Blocked`](#cc385) · [`Miss`](#cc400)
-- [`Enclosed`](#cc432) · [`Read`](#cc452) · [`Samples`](#cc533) · [`ScanLine`](#cc613)
+- [`ReadBack`](#cc234) · [`CheckNarrowBacks`](#cc260) · [`FindBacks`](#cc308) · [`Nearest`](#cc368) · [`Blocked`](#cc387) · [`Miss`](#cc402)
+- [`Enclosed`](#cc434) · [`Read`](#cc454) · [`Samples`](#cc535) · [`ScanLine`](#cc615)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -56,7 +56,7 @@ Normalizes before crossing to apply a size-independent angular cutoff.
 - **参数**　`b` Second axis.
 - **返回**　Unit normal or no value for dependent axes.
 
-**内核调用**　[wall-scanner.cc L697](../../../solid/query/wall-scanner.cc#L697)
+**内核调用**　[wall-scanner.cc L703](../../../solid/query/wall-scanner.cc#L703)
 
 ```cpp
 Detail::CrossDirection(query.x_, query.y_);
@@ -77,7 +77,7 @@ Borrows an immutable index for a synchronous batch.
 - **参数**　`query` Validated scan input.
 - **参数**　`direction` Unit inward direction.
 
-**内核调用**　[wall-scanner.cc L701](../../../solid/query/wall-scanner.cc#L701)
+**内核调用**　[wall-scanner.cc L707](../../../solid/query/wall-scanner.cc#L707)
 
 ```cpp
 auto instance = Detail::WallScanner(*this, query, *z);
@@ -96,7 +96,7 @@ std::optional<WallScan> Run();
 Collects the back planes, then classifies points and segments independently.
 - **返回**　Complete readings or no result for an unresolved scan.
 
-**内核调用**　[wall-scanner.cc L701](../../../solid/query/wall-scanner.cc#L701)
+**内核调用**　[wall-scanner.cc L707](../../../solid/query/wall-scanner.cc#L707)
 
 ```cpp
 Detail::WallScanner(*this, query, *z).Run();
@@ -116,7 +116,7 @@ Maps a local sample onto the mating plane.
 - **参数**　`at` Local coordinates.
 - **返回**　World position.
 
-**内核调用**　[wall-scanner.cc L615](../../../solid/query/wall-scanner.cc#L615)
+**内核调用**　[wall-scanner.cc L617](../../../solid/query/wall-scanner.cc#L617)
 
 ```cpp
 Position(a);
@@ -136,7 +136,7 @@ Checks a face against the small input selection.
 - **参数**　`face` Candidate face.
 - **返回**　True for a selected mating face.
 
-**内核调用**　[wall-scanner.cc L476](../../../solid/query/wall-scanner.cc#L476)
+**内核调用**　[wall-scanner.cc L478](../../../solid/query/wall-scanner.cc#L478)
 
 ```cpp
 Selected(first.hit_.face_);
@@ -156,17 +156,17 @@ Extracts alternating material crossings while skipping tangencies and duplicate 
 - **参数**　`on` Position on the mating plane.
 - **返回**　False for a refused ray, unsupported support or exceeded hit budget.
 
-**内核调用**　[wall-scanner.cc L234](../../../solid/query/wall-scanner.cc#L234)
+**内核调用**　[wall-scanner.cc L235](../../../solid/query/wall-scanner.cc#L235)
 
 ```cpp
 Crossings(on);
 ```
 
-<a id="cc233"></a>
+<a id="cc234"></a>
 
 ### `XOS::TS::Solid::Detail::WallScanner::ReadBack`
 
-文件内部 · [wall-scanner.cc L233](../../../solid/query/wall-scanner.cc#L233)
+文件内部 · [wall-scanner.cc L234](../../../solid/query/wall-scanner.cc#L234)
 
 ```cpp
 bool ReadBack(Point on, bool& entered, bool& level);
@@ -178,17 +178,17 @@ Accepts a back plane only after a ray actually enters through the selected face.
 - **参数**　`level` Whether all selected entries still coincide with the mating plane.
 - **返回**　False if a required crossing is unresolved.
 
-**内核调用**　[wall-scanner.cc L348](../../../solid/query/wall-scanner.cc#L348)
+**内核调用**　[wall-scanner.cc L350](../../../solid/query/wall-scanner.cc#L350)
 
 ```cpp
 ReadBack(on, entered, level);
 ```
 
-<a id="cc259"></a>
+<a id="cc260"></a>
 
 ### `XOS::TS::Solid::Detail::WallScanner::CheckNarrowBacks`
 
-文件内部 · [wall-scanner.cc L259](../../../solid/query/wall-scanner.cc#L259)
+文件内部 · [wall-scanner.cc L260](../../../solid/query/wall-scanner.cc#L260)
 
 ```cpp
 bool CheckNarrowBacks(bool& entered, bool& level);
@@ -199,17 +199,17 @@ Checks planar backs too narrow to be sampled by the regular grid.
 - **参数**　`level` Whether selected entry points remain coplanar.
 - **返回**　False if the probe could not resolve a candidate ray.
 
-**内核调用**　[wall-scanner.cc L354](../../../solid/query/wall-scanner.cc#L354)
+**内核调用**　[wall-scanner.cc L356](../../../solid/query/wall-scanner.cc#L356)
 
 ```cpp
 CheckNarrowBacks(entered, level);
 ```
 
-<a id="cc307"></a>
+<a id="cc308"></a>
 
 ### `XOS::TS::Solid::Detail::WallScanner::FindBacks`
 
-文件内部 · [wall-scanner.cc L307](../../../solid/query/wall-scanner.cc#L307)
+文件内部 · [wall-scanner.cc L308](../../../solid/query/wall-scanner.cc#L308)
 
 ```cpp
 bool FindBacks();
@@ -224,11 +224,11 @@ Discovers overlapping back planes across the box of each mating face.
 FindBacks();
 ```
 
-<a id="cc366"></a>
+<a id="cc368"></a>
 
 ### `XOS::TS::Solid::Detail::WallScanner::Nearest`
 
-文件内部 · [wall-scanner.cc L366](../../../solid/query/wall-scanner.cc#L366)
+文件内部 · [wall-scanner.cc L368](../../../solid/query/wall-scanner.cc#L368)
 
 ```cpp
 std::pair<double, bool> Nearest(Point on) const noexcept;
@@ -238,17 +238,17 @@ Extends each eligible back plane to the sample to detect ribs and steps.
 - **参数**　`on` Position on the mating plane.
 - **返回**　Positive depth and taper flag, or zero and false without a back plane.
 
-**内核调用**　[wall-scanner.cc L413](../../../solid/query/wall-scanner.cc#L413)
+**内核调用**　[wall-scanner.cc L415](../../../solid/query/wall-scanner.cc#L415)
 
 ```cpp
 Nearest(on);
 ```
 
-<a id="cc385"></a>
+<a id="cc387"></a>
 
 ### `XOS::TS::Solid::Detail::WallScanner::Blocked`
 
-文件内部 · [wall-scanner.cc L385](../../../solid/query/wall-scanner.cc#L385)
+文件内部 · [wall-scanner.cc L387](../../../solid/query/wall-scanner.cc#L387)
 
 ```cpp
 std::optional<bool> Blocked(Point from, Point direction);
@@ -259,17 +259,17 @@ Checks for material beyond a point in a test direction.
 - **参数**　`direction` Direction of the test ray.
 - **返回**　Forward obstruction, or no value on failure.
 
-**内核调用**　[wall-scanner.cc L438](../../../solid/query/wall-scanner.cc#L438)
+**内核调用**　[wall-scanner.cc L440](../../../solid/query/wall-scanner.cc#L440)
 
 ```cpp
 Blocked(point, d);
 ```
 
-<a id="cc400"></a>
+<a id="cc402"></a>
 
 ### `XOS::TS::Solid::Detail::WallScanner::Miss`
 
-文件内部 · [wall-scanner.cc L400](../../../solid/query/wall-scanner.cc#L400)
+文件内部 · [wall-scanner.cc L402](../../../solid/query/wall-scanner.cc#L402)
 
 ```cpp
 std::optional<Column> Miss(Point on, double entry);
@@ -280,17 +280,17 @@ Separates a through hole from a gap between selected faces.
 - **参数**　`entry` Depth of the first lower step, if present.
 - **返回**　Hole or exterior verdict, absent for a refused lateral ray.
 
-**内核调用**　[wall-scanner.cc L474](../../../solid/query/wall-scanner.cc#L474)
+**内核调用**　[wall-scanner.cc L476](../../../solid/query/wall-scanner.cc#L476)
 
 ```cpp
 Miss(on, depth);
 ```
 
-<a id="cc432"></a>
+<a id="cc434"></a>
 
 ### `XOS::TS::Solid::Detail::WallScanner::Enclosed`
 
-文件内部 · [wall-scanner.cc L432](../../../solid/query/wall-scanner.cc#L432)
+文件内部 · [wall-scanner.cc L434](../../../solid/query/wall-scanner.cc#L434)
 
 ```cpp
 std::optional<bool> Enclosed(Point point);
@@ -300,17 +300,17 @@ Tests the transverse and diagonal directions through the section.
 - **参数**　`point` Midpoint of a gap between two successive walls.
 - **返回**　Whether the void is enclosed, absent if a transverse ray fails.
 
-**内核调用**　[wall-scanner.cc L506](../../../solid/query/wall-scanner.cc#L506)
+**内核调用**　[wall-scanner.cc L508](../../../solid/query/wall-scanner.cc#L508)
 
 ```cpp
 Enclosed(.5 * back.hit_.point_ + .5 * next.hit_.point_);
 ```
 
-<a id="cc452"></a>
+<a id="cc454"></a>
 
 ### `XOS::TS::Solid::Detail::WallScanner::Read`
 
-文件内部 · [wall-scanner.cc L452](../../../solid/query/wall-scanner.cc#L452)
+文件内部 · [wall-scanner.cc L454](../../../solid/query/wall-scanner.cc#L454)
 
 ```cpp
 std::optional<Column> Read(UV at);
@@ -320,17 +320,17 @@ Classifies the first entry and up to two wall passages.
 - **参数**　`at` Location in the scan frame.
 - **返回**　Verdict and final flat exit depth, absent when any required ray fails.
 
-**内核调用**　[wall-scanner.cc L616](../../../solid/query/wall-scanner.cc#L616)
+**内核调用**　[wall-scanner.cc L618](../../../solid/query/wall-scanner.cc#L618)
 
 ```cpp
 Read(a);
 ```
 
-<a id="cc533"></a>
+<a id="cc535"></a>
 
 ### `XOS::TS::Solid::Detail::WallScanner::Samples`
 
-文件内部 · [wall-scanner.cc L533](../../../solid/query/wall-scanner.cc#L533)
+文件内部 · [wall-scanner.cc L535](../../../solid/query/wall-scanner.cc#L535)
 
 ```cpp
 std::vector<double> Samples(Point start, Point delta, double length) const;
@@ -342,17 +342,17 @@ Inserts a witness in every projected trim interval missed by the uniform grid.
 - **参数**　`length` Segment length in model units.
 - **返回**　Increasing parameters ending at one.
 
-**内核调用**　[wall-scanner.cc L624](../../../solid/query/wall-scanner.cc#L624)
+**内核调用**　[wall-scanner.cc L626](../../../solid/query/wall-scanner.cc#L626)
 
 ```cpp
 Samples(Position(a), Position(b) - Position(a), length);
 ```
 
-<a id="cc613"></a>
+<a id="cc615"></a>
 
 ### `XOS::TS::Solid::Detail::WallScanner::ScanLine`
 
-文件内部 · [wall-scanner.cc L613](../../../solid/query/wall-scanner.cc#L613)
+文件内部 · [wall-scanner.cc L615](../../../solid/query/wall-scanner.cc#L615)
 
 ```cpp
 bool ScanLine(const WallLine& line, std::vector<WallRun>& runs);

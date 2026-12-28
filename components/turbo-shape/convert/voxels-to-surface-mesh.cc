@@ -102,4 +102,12 @@ std::shared_ptr<Surface::Mesh> VoxelConversion::ToMesh(const Voxels* voxels, dou
     return {};
 }
 
+std::shared_ptr<Surface::Mesh> VoxelConversion::ToTriangles(const Voxels* voxels) {
+    Adapter adapter;
+    if (VoxelsBuildMesh::BuildTriangles(voxels, &adapter) && adapter.has_content_) {
+        return adapter.mesh_;
+    }
+    return {};
+}
+
 }

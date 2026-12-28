@@ -5,11 +5,14 @@
 
 #include "trace-device-scene.h"
 #include "trace-environment.h"
-#include "trace-ggx.h"
+#include "trace-storage-layout.h"
+#include "sheen-data.h"
 #include "trace-device-attributes.h"
 #include "../svm/closure-set.h"
 #include "../svm/conductor.h"
+#include "../svm/ray-portal.h"
 #include "../svm/geometry-fields.h"
+#include "../svm/nodes/volume-distribution.h"
 
 #include <glm/common.hpp>
 #include <glm/vector_relational.hpp>
@@ -18,7 +21,9 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -80,11 +85,18 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(
         }
 
         /*
-         * Opaque materials use the free blue absorption component for uniform
-         * diffuse roughness. Transmission retains all three attenuation coefficients.
+         * Opaque materials store diffuse roughness in the free blue absorption lane.
+         * A standalone Diffuse leaf multiplies this base by its green texture channel
+         * and hit program. Principled keeps that channel for its independent GGX width.
+         * Transmission retains all three attenuation coefficients.
          */
         if (standard->transmission_ <= 0) {
-            absorption.z = std::clamp(standard->diffuse_roughness_, 0.f, 1.f);
+            const bool modulated =
+                standard->microfacet_ == MicrofacetModel::DIFFUSE ||
+                standard->diffuse_roughness_map_ ||
+                (standard->view_response_ && standard->view_response_->paired_roughness_);
+            absorption.z = modulated ? standard->diffuse_roughness_
+                                     : std::clamp(standard->diffuse_roughness_, 0.f, 1.f);
         }
         const auto sheen = Rgb(standard->sheen_color_);
         if (standard->iridescence_ > 0) {
@@ -92,7 +104,7 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(
             return {};
         }
         if (glm::any(glm::greaterThan(sheen, glm::vec3{0}))) {
-            unsupported = "GPU tracing does not support the sheen lobe";
+            unsupported = "GPU tracing does not support layered sheen on a standard material";
             return {};
         }
         if (standard->specular_color_map_ || standard->specular_intensity_map_ ||
@@ -100,27 +112,34 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(
             unsupported = "GPU tracing does not support separate specular or occlusion maps";
             return {};
         }
-        const bool refraction = IsRefraction(standard->microfacet_);
+        const bool opticalBoundary = IsOpticalBoundary(standard->microfacet_);
         if (standard->transmission_ > 0 &&
-            ((!refraction && standard->metallic_roughness_map_) || standard->thickness_map_ ||
-             standard->transmission_map_ || standard->dispersion_ > 0)) {
+            (standard->thickness_map_ || standard->transmission_map_ ||
+             standard->dispersion_ > 0)) {
             unsupported = "GPU tracing requires uniform transmission parameters without dispersion";
             return {};
         }
-        const auto ior =
-            refraction ? std::max(standard->ior_, 1.e-5f) : std::clamp(standard->ior_, 1.0f, 3.0f);
-        const auto f0 = (ior - 1) / (ior + 1);
-        tint.w        = std::clamp(
-            standard->roughness_, refraction || IsToon(standard->microfacet_) ? 0.f : 0.015f, 1.0f);
+        const auto ior = opticalBoundary ? std::max(standard->ior_, 1.e-5f)
+                                         : std::clamp(standard->ior_, 1.0f, 3.0f);
+        const auto f0  = (ior - 1) / (ior + 1);
+        tint.w         = std::clamp(
+            standard->roughness_,
+            opticalBoundary || IsToon(standard->microfacet_) || IsSheen(standard->microfacet_)
+                        ? 0.f
+                        : 0.015f,
+            1.0f);
         specular = {
             glm::clamp(
                 f0 * f0 * standard->specular_intensity_ * Rgb(standard->specular_color_),
                 0.0f,
                 1.0f),
             std::clamp(standard->metalness_, 0.0f, 1.0f)};
-        const auto transmission =
-            (1 - specular.w) * std::clamp(standard->transmission_, 0.0f, 1.0f);
-        const auto thin = !(standard->thickness_ > 0);
+        /*
+         * Resolve the metal fraction at the hit, after maps and SVM gains.
+         * Even a metal factor of one can become transmissive at a later hit.
+         */
+        const auto transmission = std::clamp(standard->transmission_, 0.0f, 1.0f);
+        const auto thin         = !(standard->thickness_ > 0);
 
         /*
          * The signed boundary mode preserves the existing packed material stride.
@@ -138,9 +157,34 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(
         }
 
         /*
-         * Retain the metallic edge tint even if the dielectric level is zero.
+         * Combine graph absorption with the refractive surface's own attenuation.
          */
-        if (standard->conductor_) {
+        if (!standard->volume_only_ && !thin && transmission > 0) {
+            absorption += glm::vec4{standard->volume_absorption_, 0.f};
+        }
+
+        if (standard->volume_only_) {
+            optical.z = -2.f;
+            /*
+             * Null boundaries have no surface lobe. Reuse its four slots for
+             * scattering and mean cosine, keeping visibility on total extinction.
+             */
+            const auto& distribution = standard->volume_distribution_;
+            tint                     = distribution && distribution->lobes_.size() == 1
+                                           ? distribution->lobes_.front().phase_
+                                           : glm::vec4{standard->volume_anisotropy_, 0.f, 0.f, 0.f};
+            specular                 = {standard->volume_scattering_, standard->volume_anisotropy_};
+            absorption = {standard->volume_absorption_ + standard->volume_scattering_, 0.f};
+        } else if (const auto& portal = standard->ray_portal_) {
+            /*
+             * Model 13 has neither a Fresnel layer nor an interior medium.
+             * Preserve all signed vector components and use the unused IOR
+             * field as a hit-position selector. The record stays five rows.
+             */
+            specular   = {portal->position_.value_or(glm::vec3{}), 0.f};
+            absorption = {portal->direction_, 0.f};
+            optical.y  = portal->position_ ? 0.f : 1.f;
+        } else if (standard->conductor_) {
             /*
              * Pure conductors have neither a coating nor an interior medium.
              * Unpack n and k before evaluating any layered lighting terms.
@@ -163,8 +207,13 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(
          * They use the existing index and thickness slots without consuming flag bits.
          * Eight and nine carry the two Toon axes. Material slots G and B
          * carry core size and fade width until the hit resolves the cone.
+         * Ten is an opaque black leaf with a unit camera matte weight.
          */
         kind = standard->closures_                                             ? 4u
+               : standard->ray_portal_                                         ? 13u
+               : standard->microfacet_ == MicrofacetModel::MICROFIBER          ? 11u
+               : standard->microfacet_ == MicrofacetModel::ASHIKHMIN           ? 12u
+               : standard->microfacet_ == MicrofacetModel::HOLDOUT             ? 10u
                : standard->microfacet_ == MicrofacetModel::TOON_DIFFUSE        ? 8u
                : standard->microfacet_ == MicrofacetModel::TOON_GLOSSY         ? 9u
                : standard->microfacet_ == MicrofacetModel::REFRACTION_GGX      ? 6u
@@ -213,11 +262,14 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(
 
     /*
      * The lower five bits are fixed raster, coverage and angular flags.
+     * Glass has no Principled level. Its low level bit selects Gaussian slopes
+     * in addition to the glass and single-scatter bits. Keep the five-row stride.
      */
-    const auto scattering = parameters && kind == 2u
-                                ? (static_cast<unsigned>(parameters->microfacet_) << 5) |
-                                      (parameters->multiple_scattering_ ? 0u : 128u)
-                                : 0u;
+    const auto scattering =
+        parameters && parameters->microfacet_ == MicrofacetModel::GLASS_BECKMANN ? (15u << 5)
+        : parameters && kind == 2u ? (static_cast<unsigned>(parameters->microfacet_) << 5) |
+                                         (parameters->multiple_scattering_ ? 0u : 128u)
+                                   : 0u;
     const auto flags = (level << 8) | scattering | static_cast<unsigned>(side) | (flat ? 4u : 0u) |
                        (blend ? 8u : 0u) | (angular ? 16u : 0u);
     return std::array{
@@ -227,6 +279,73 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(
         optical,
         absorption
     };
+}
+
+/**
+ * @brief Append flat phase lists after every indexed draw and surface closure.
+ * @param draws Draw records in the order visible to device traversal.
+ * @param records Five vectors per material, with unused surface slots available at null boundaries.
+ * @return False if a list address would lose precision in a device float.
+ */
+bool PackVolumeDistributions(std::span<const Draw> draws, std::vector<glm::vec4>& records) {
+    /**
+     * @brief First integer beyond which consecutive record indices cannot be represented.
+     */
+    constexpr std::size_t kLimit = 1u << 24;
+    if (draws.size() > kLimit) {
+        return false;
+    }
+
+    /*
+     * Invisible boundaries do not refract. Store the exclusive index bound
+     * in their unused IOR so a partial overlap can validate a recovered owner.
+     */
+    std::unordered_map<const VolumeDistribution*, glm::vec4> ranges;
+    for (std::size_t i = 0; i < draws.size(); ++i) {
+        const auto* material = draws[i].Material().Standard();
+        if (!material || !material->volume_only_) {
+            continue;
+        }
+        /*
+         * A null interface has neither a coverage threshold, opacity nor
+         * surface tint map. Use those slots for signed RGB volume emission.
+         * Write all three even for ordinary absorption and scattering.
+         */
+        const auto source    = material->volume_emission_;
+        records[i * 5 + 2].x = source.x;
+        records[i * 5 + 2].y = source.y;
+        records[i * 5 + 3].y = float(draws.size());
+        records[i * 5 + 3].w = source.z;
+        if (!material->volume_distribution_) {
+            continue;
+        }
+        const auto* distribution = material->volume_distribution_.get();
+        const auto& lobes        = distribution->lobes_;
+        if (lobes.size() < 2) {
+            continue;
+        }
+        auto [entry, inserted] = ranges.try_emplace(distribution);
+        if (inserted) {
+            const auto first = records.size() / 5;
+            if (first >= kLimit || lobes.size() > kLimit - first) {
+                return false;
+            }
+            entry->second = {float(first), -2.f, float(lobes.size()), 0.f};
+            for (const auto& lobe : lobes) {
+                records.insert(
+                    records.end(),
+                    {
+                        lobe.phase_,
+                        glm::vec4{lobe.scattering_, lobe.probability_},
+                        glm::vec4{},
+                        glm::vec4{0.f, 1.f, -2.f, 0.f},
+                        glm::vec4{}
+                });
+            }
+        }
+        records[i * 5] = entry->second;
+    }
+    return true;
 }
 
 }  // namespace
@@ -241,11 +360,11 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(
  * @return Shared inputs for compatible device backends.
  */
 std::optional<TraceDeviceScene> PackTraceDeviceScene(
-    const TraceScene& scene,
-    TraceStopToken    stop,
-    TraceBackend      backend,
-    std::string_view& unsupported,
-    unsigned          textureLimit) {
+    const TraceScene&             scene,
+    TraceStopToken                stop,
+    [[maybe_unused]] TraceBackend backend,
+    std::string_view&             unsupported,
+    unsigned                      textureLimit) {
     if (stop.stop_requested()) {
         return {};
     }
@@ -253,15 +372,15 @@ std::optional<TraceDeviceScene> PackTraceDeviceScene(
         unsupported = "GPU integration does not support scene or local clipping planes";
         return {};
     }
-    const bool supportsRoughDiffuse =
-        backend == TraceBackend::WEBGPU_COMPUTE || backend == TraceBackend::METAL_COMPUTE ||
-        backend == TraceBackend::METAL_RAY_TRACING || backend == TraceBackend::VULKAN_COMPUTE ||
-        backend == TraceBackend::VULKAN_RAY_TRACING;
     const auto&      lighting = scene.lighting_;
     TraceDeviceScene packed;
     packed.film_ = scene.film_;
     bool vertexColors{};
     bool extended{};
+    /*
+     * Only a reachable microfiber leaf needs the shared 16 KiB lookup table.
+     */
+    bool microfiber{};
     /*
      * Triangle material IDs stay stable. Append the leaf records after all roots
      * using the same immutable material ABI, including their own texture bindings.
@@ -287,24 +406,14 @@ std::optional<TraceDeviceScene> PackTraceDeviceScene(
     if (!expanded.empty()) {
         draws = expanded;
     }
+    /*
+     * Pure absorbers also need explicit zero source coefficients in the
+     * generic device kernels, even when no HG shader specialization is active.
+     */
+    bool nullBoundaries = false;
     packed.materials_.reserve(draws.size() * 5);
     for (const auto& draw : draws) {
         if (stop.stop_requested()) {
-            return {};
-        }
-        if (const auto* parameters = draw.Material().Standard();
-            parameters && parameters->view_response_) {
-            if (parameters->transmission_ > 0 && !IsRefraction(parameters->microfacet_) &&
-                parameters->view_response_->Active(ViewResponse::METALNESS)) {
-                unsupported = "Dynamic metalness needs a per-hit transmission weight";
-                return {};
-            }
-        }
-        if (const auto* surface = draw.Material().Standard();
-            surface && surface->diffuse_roughness_ > 0 &&
-            (!supportsRoughDiffuse || surface->diffuse_roughness_map_ ||
-             surface->transmission_ > 0)) {
-            unsupported = "The selected GPU integrator cannot represent this rough diffuse lobe";
             return {};
         }
         extended |= NeedsTraceAttributes(draw);
@@ -312,6 +421,12 @@ std::optional<TraceDeviceScene> PackTraceDeviceScene(
         if (!material) {
             return {};
         }
+        if (const auto* surface = draw.Material().Standard();
+            surface && surface->has_volume_scatter_) {
+            packed.shader_features_ |= TraceDeviceScene::volume_scatter_feature_;
+        }
+        nullBoundaries |= (*material)[3].z == -2.f;
+        microfiber |= (*material)[2].w == 11.f;
         if ((*material)[3].x > 0) {
             packed.shader_features_ |= TraceDeviceScene::transmission_feature_;
         }
@@ -349,13 +464,18 @@ std::optional<TraceDeviceScene> PackTraceDeviceScene(
     packed.view_[14].w = scene.lens_.y;
 
     /*
-     * The final camera row precedes the energy lookup. A zero film step
-     * keeps ordinary paths out of the differential calculation.
+     * Orthographic projection uses both components of the inverse raster
+     * scale. Pinhole cameras need the differential only for wire widths.
      */
-    if (scene.geometry_fields_ & kWireframeField) {
+    if (scene.orthographic_ || (scene.geometry_fields_ & kWireframeField)) {
         packed.view_[17] = {scene.film_step_, 0, 0};
     }
-    const auto atlas = [](const Texture& texture, const glm::vec4& rotation, float intensity) {
+    /*
+     * A material edit can enable a final source-only traversal without
+     * changing the program, pipeline or ray acceleration structure.
+     */
+    packed.view_[17].z = scene.volume_emission_ ? 1.f : 0.f;
+    const auto atlas   = [](const Texture& texture, const glm::vec4& rotation, float intensity) {
         return glm::vec4{rotation.w, rotation.y, intensity, texture.IsRgba16f() ? 1.0f : 2.0f};
     };
     if (scene.environment_ && scene.environment_intensity_ > 0) {
@@ -432,6 +552,65 @@ std::optional<TraceDeviceScene> PackTraceDeviceScene(
         unsupported = "GPU material attributes exceed the record budget or use invalid textures";
         return {};
     }
+    const bool ownersNeeded = packed.shader_features_ & TraceDeviceScene::occlusion_feature_;
+    const bool boundsNeeded = !scene.shadow_bounds_.empty() && !scene.faces_.empty();
+    if (ownersNeeded || boundsNeeded) {
+        /*
+         * A mesh may have several draw groups. A material index alone
+         * cannot distinguish those groups from different mesh instances.
+         * Keep exact float indices and leave existing attribute offsets intact.
+         */
+        constexpr std::size_t kLimit = 1u << 24;
+        const auto            base   = packed.vertices_.size();
+        const auto            count  = scene.draws_.size();
+        const auto            stride = boundsNeeded ? 3u : 1u;
+        if (base >= kLimit || count > (kLimit - base) / stride) {
+            unsupported = "Visibility records exceed the GPU attribute address range";
+            return {};
+        }
+        packed.view_[17].w = float(base);
+        std::map<std::pair<std::uint64_t, std::size_t>, std::size_t> owners;
+        packed.vertices_.resize(base + stride * count, glm::vec4{0});
+        for (std::size_t i = 0; i < count; ++i) {
+            if ((i & 4095u) == 0 && stop.stop_requested()) {
+                return {};
+            }
+            auto& record = packed.vertices_[base + i];
+            if (ownersNeeded) {
+                const auto& draw  = scene.draws_[i];
+                const auto  group = std::pair{draw.sort_id_, draw.object_instance_};
+                record.x          = float(owners.try_emplace(group, i).first->second);
+            }
+            /*
+             * Y is zero when no parallel exit is possible. A separate
+             * tail keeps the one-row object stride and all existing bindings.
+             */
+            if (boundsNeeded) {
+                const auto address            = base + count + 2 * i;
+                record.y                      = float(address);
+                packed.vertices_[address]     = {scene.shadow_bounds_[i][0], 0.f};
+                packed.vertices_[address + 1] = {scene.shadow_bounds_[i][1], 0.f};
+            }
+        }
+    }
+    if (microfiber && !scene.faces_.empty()) {
+        /*
+         * Keep the fixed material stride. Each microfiber leaf points to the
+         * same immutable tail of the attribute buffer via its unused F0 lane.
+         * Test the offset before converting the integer address to a float.
+         */
+        const auto base = packed.vertices_.size();
+        if (base > (1u << 24) - kSheenData.size()) {
+            unsupported = "Sheen coefficients exceed the GPU attribute address range";
+            return {};
+        }
+        packed.vertices_.insert(packed.vertices_.end(), kSheenData.begin(), kSheenData.end());
+        for (std::size_t i = 0; i < packed.materials_.size(); i += 5) {
+            if (packed.materials_[i + 2].w == 11.f) {
+                packed.materials_[i + 1].x = static_cast<float>(base);
+            }
+        }
+    }
     for (std::size_t index = 0; index < scene.vertices_.size(); ++index) {
         if ((index & 4095u) == 0 && stop.stop_requested()) {
             return {};
@@ -461,6 +640,10 @@ std::optional<TraceDeviceScene> PackTraceDeviceScene(
                  ? static_cast<std::uint32_t>(vertexCount)
                  : 0u});
     }
+    if (nullBoundaries && !PackVolumeDistributions(draws, packed.materials_)) {
+        unsupported = "Volume phase lists exceed the GPU material address range";
+        return {};
+    }
     return packed;
 }
 
@@ -474,59 +657,22 @@ std::optional<TraceDeviceScene> PackTraceDeviceScene(
 std::size_t PackTraceDeviceStorage(
     const TraceDeviceScene& scene,
     std::span<std::byte>    destination) {
-    static_assert(sizeof(glm::vec4) == 16 && sizeof(glm::uvec4) == 16);
-    const std::array<const Texture*, 2> atlases{scene.environment_.get(), scene.sky_.get()};
-    const bool                          sharedAtlas = atlases[0] && atlases[0] == atlases[1];
-    const std::array<std::span<const std::byte>, 8> parts{
-        std::as_bytes(std::span{scene.view_}),
-        std::as_bytes(std::span{scene.vertices_}),
-        std::as_bytes(std::span{scene.faces_}),
-        std::as_bytes(std::span{scene.materials_}),
-        std::as_bytes(std::span{scene.lighting_}),
-        std::as_bytes(std::span{scene.environment_cdf_}),
-        atlases[0] ? atlases[0]->PixelBytes() : std::span<const std::byte>{},
-        atlases[1] && !sharedAtlas ? atlases[1]->PixelBytes() : std::span<const std::byte>{}};
-
-    /*
-     * Append constant grid data to the first section directly in the device staging buffer.
-     */
-    const auto energy = std::as_bytes(TraceGgxEnergy());
-
-    // Word offsets for each section, followed by the atlas (width, height) pairs.
-    std::array<std::uint32_t, 12> header{};
-    /*
-     * Store the film plane just before the camera. The section directory keeps
-     * every subsequent offset independent of the selected camera sample count.
-     */
-    static_assert(sizeof(glm::vec2) == 8);
-    const auto film  = std::as_bytes(scene.film_.Data());
-    auto       bytes = sizeof(header) + film.size();
-    for (std::size_t i = 0; i < parts.size(); ++i) {
-        if (parts[i].size() > UINT32_MAX - bytes) {
-            throw std::length_error("Trace input exceeds four gigabytes of GPU storage");
-        }
-        header[i] = static_cast<std::uint32_t>(bytes / sizeof(std::uint32_t));
-        bytes += parts[i].size();
-        if (i == 0) {
-            bytes += energy.size();
-        }
-    }
+    const TraceStorageLayout layout{scene};
     if (destination.empty()) {
-        return bytes;
+        return layout.bytes_;
     }
-    if (destination.size() < bytes) {
+    if (destination.size() < layout.bytes_) {
         throw std::length_error("Trace scene storage is too small");
     }
-    if (sharedAtlas) {
-        header[7] = header[6];
-    }
-    for (std::size_t i = 0; i < atlases.size(); ++i) {
-        if (atlases[i]) {
-            const auto size   = atlases[i]->GetImage().size_;
-            header[8 + i * 2] = size.width_;
-            header[9 + i * 2] = size.height_;
-        }
-    }
+
+    /*
+     * Copy constants directly into the mapped destination, avoiding a second
+     * copy of either the GGX table or the complete packed scene.
+     */
+    const auto& header = layout.header_;
+    const auto& parts  = layout.parts_;
+    const auto  film   = layout.film_;
+    const auto  energy = layout.energy_;
     std::memcpy(destination.data(), header.data(), sizeof(header));
     std::memcpy(destination.data() + sizeof(header), film.data(), film.size());
     std::memcpy(
@@ -541,7 +687,7 @@ std::size_t PackTraceDeviceStorage(
                 parts[i].size());
         }
     }
-    return bytes;
+    return layout.bytes_;
 }
 
 /**

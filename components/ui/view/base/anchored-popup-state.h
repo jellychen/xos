@@ -6,6 +6,7 @@
 #ifndef NXR_UI_VIEW_BASE_ANCHORED_POPUP_STATE_H
 #define NXR_UI_VIEW_BASE_ANCHORED_POPUP_STATE_H
 
+#include "backend/text-input-event.h"
 #include "include/core/SkRect.h"
 #include "include/core/SkSize.h"
 
@@ -18,6 +19,12 @@ class Element;
 class ElementHost;
 
 namespace Detail {
+
+/** Nonactivating command surfaces keep native focus in the owner. */
+struct PopupCommandTarget {
+    virtual ~PopupCommandTarget() = default;
+    virtual bool HandlePopupCommand(TextCommand command) = 0;
+};
 
 /**
  * @brief Temporary second root retained independently of the main layout tree.

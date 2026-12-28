@@ -17,7 +17,10 @@ namespace Doctor = XOS::TS::SoupDoctor;
 std::vector<Doctor::Edge> nonManifold;
 std::vector<Doctor::Edge> open;
 std::vector<uint32_t> faces;
+std::vector<Doctor::Edge> shortEdges;
+std::vector<uint32_t> degenerateFaces;
 
+const bool measured = Doctor::FindDegeneracies(soup, shortEdges, degenerateFaces);
 const bool edgesComplete = Doctor::FindEdgeDefects(soup, nonManifold, open);
 const auto status = Doctor::FindSelfIntersectingFaces(soup, faces);
 ```
@@ -27,6 +30,7 @@ const auto status = Doctor::FindSelfIntersectingFaces(soup, faces);
 | `FindNonManifoldEdges(soup, edges)` | 三个或更多输入面共用的边，较小的顶点编号在前 |
 | `FindOpenEdges(soup, edges)` | 只有一个输入面使用的边，按该面的绕序返回起点和终点 |
 | `FindEdgeDefects(soup, nonManifold, open)` | 从同一批边中取出上述两类，输出容器必须不同 |
+| `FindDegeneracies(soup, shortEdges, degenerateFaces)` | 短边的无向端点对和退化原面号，分别排序去重 |
 | `FindSelfIntersectingFaces(soup, faces)` | 所有已确认的自交面编号，升序去重 |
 | `FindSelfIntersections(soup, groups)` | 分区结果，每组包含原面号 `faces_` 和面配对 `pairs_` |
 | `CheckSelfIntersections(soup)` | 确认第一处接触即可结束，不需要完整选区时使用 |
@@ -44,6 +48,19 @@ const auto status = Doctor::FindSelfIntersectingFaces(soup, faces);
 不同区域穿透而出现在多个组中，面环自身交叉的配对可以是 `{f, f}`。分组依据是局部面邻接，
 不输出交线。合法共边不算自交。
 
+### 检查退化
+
+`FindDegeneracies` 返回 `true` 表示检查完成。此时两个数组都为空，才表示没有检出退化。
+布局、坐标或顶点编号非法时返回 `false` 并清空输出。单独检查无需建立自交检测树。
+已有完整报告时可读 `report.HasDegeneracies()`、`report.degenerate_edges_` 和
+`report.degenerate_faces_`。输入上的面号包括少于三个角的环、连续重复角、原路折返、
+含短边的面以及面积或高度不达标的面。
+
+长度阈值取 `minimum_length_` 与 `relative_tolerance_` 乘连通部件包围盒对角线的较大值。
+无法归属到部件的原面使用自身范围。面积阈值至少为长度阈值平方的一半，
+也可用 `minimum_area_` 提高。多边面通过有向面积向量和最长边测量，允许顶点不共面。
+自交面可能因有向面积抵消而命中，不能据此直接删面。
+
 ## 修复
 
 ```cpp
@@ -59,14 +76,32 @@ const bool usable = pipeline.Run(soup, options, &report);
   决定实际检查的分片曲面。没有整体切换到三角形策略的隐式回退。
 - `TRIANGLES` 先执行受检三角化，再处理流形、水密和自交。成功结果均为三角面。
   `keep_largest_component_` 默认为关。显式开启可丢失较小零件或内腔。
-- `repair_manifold_`、`repair_watertight_`、`repair_self_intersections_` 控制允许的修改。
-  顺序固定。前置条件不满足或最终验证失败时返回 `false`，保持原输入。
+- 准备阶段先整理面环、扇区和绕序，再收缩短边、处理退化面，然后封口和修复自交。
+  对应开关依次为 `repair_manifold_`、`repair_degeneracies_`、`repair_watertight_`、
+  `repair_self_intersections_`。四项默认开启。改变连接关系也需要开启流形修复。
+  前置条件不满足或最终验证失败时返回 `false`，保持原输入。
+- 关闭 `repair_degeneracies_` 时，原始退化输入在任何转换前返回 `RepairError::DEGENERATE`。
+  最终验收始终检查退化、水密、流形、方向、重合点和自交。
 - `protected_faces_` 和 `max_changed_faces_` 限制可编辑的区域。`max_deviation_` 默认无限，
   如有保形硬限制，应按模型单位设置。有限值会检查双向几何包络，包括新封口和被遮挡的旧面。
   预算耗尽或无法确认时拒绝提交。
 - `report.details_` 记录各阶段状态、耗时、位移和补面规模。`report.changed_faces_`
   对应成功编辑前的编号。失败看 `report.repair_error_`，其余诊断针对保留下来的版本。
   `report.IsClean()` 反映几何检查，不能替代对修复返回值或设计公差的判断。
+
+### 退化修复如何选择局部修改
+
+- 导入时清理重复角和往返折线，保留原角的 UV。短边收缩优先采用受保护的端点，
+  其次选有较多相邻面支撑的端点。连续极短边累积超过允许距离时拒绝这次收缩。
+- 薄三角形优先与共面邻面交换对角线，检查两片新三角形的方向、面积和高度，
+  保留坐标和边界。非共面的折痕不能通过这种方式压平。
+- 首次失败后最多重试一次。可将只出现一次的短边采样点并入相邻共享顶点，
+  或移除全部落在同一线段容差内、且该边已由两侧正常面反向共用的冗余薄片。
+  重试仍受保护面、几何误差和最终检查约束。多边形策略始终保留其策略选择。
+- `report.details_.degeneracies_` 记录最后一次尝试的局部清理状态与用时。
+  导入、转换和重试前的筛选不计入这段用时。可查看 `collapsed_edges_`、
+  `flipped_diagonals_`、`removed_faces_` 和 `supported_slivers_`，最后一项是重试时
+  通过两侧支撑检查的原面编号。只有 `committed_` 为真才写回新网格。
 
 ### 如何判断修复是否保住了形状
 
@@ -227,6 +262,119 @@ const bool accepted = Doctor::Pipeline{}.Run(soup, design, &audit);
 [内存对照](../../../../benchmark/turbo-shape/soup-doctor-arena.csv) 用同一套串行 C++20、Clang -O2
 构建交替运行两版。时间取多轮中位数，分配另用独立进程统计修复期间的 C++ new 请求次数与累计字节，
 不代表峰值常驻内存。十万面组仅测分配。
+
+### 可复现的冒烟测试与代码覆盖率
+
+在仓库根目录运行下列命令。脚本通过 `benchmark/run-clean.py` 隔离构建，开启线程和人工辅助，
+对测试、局部修复、人工辅助和压力测试四个可执行文件合并 LLVM 计数。输出目录保留报告和逐行执行次数。
+
+```sh
+python3 -B benchmark/turbo-shape/soup-doctor-coverage.py \
+    --samples 1000000 --jobs 4 --output /private/tmp/soup-doctor-check --require-100
+```
+
+`--jobs` 控制同时执行的测试进程数。`--require-100` 要求五项计数全部覆盖，否则写完报告后返回 1。
+去掉该参数仍会检查用例、计数和源文件完整性。以下结果来自 macOS arm64 Release 和 Apple LLVM 17，
+包含 Doctor 的 33 个实现文件和一个带执行计数的头文件。严格检查尚未通过。
+
+| 指标 | 覆盖数 | 总数 | 比例 |
+| --- | ---: | ---: | ---: |
+| 函数 | 346 | 346 | 100% |
+| 函数实例 | 358 | 358 | 100% |
+| 行 | 7,443 | 7,466 | 99.6919% |
+| 代码区域 | 4,972 | 4,987 | 99.6992% |
+| 分支结果 | 3,869 | 3,956 | 97.8008% |
+
+[逐文件记录](../../../../benchmark/turbo-shape/soup-doctor-coverage.csv) 中 `degeneracy.cc` 五项全部覆盖。
+[未覆盖行](../../../../benchmark/turbo-shape/soup-doctor-missing-lines.csv) 和
+[分支明细](../../../../benchmark/turbo-shape/soup-doctor-uncovered.csv) 保留了索引容量上限、
+轮廓追踪中断、补片验证失败和发布前复核等路径。分支明细另列部分实例未命中的条件。
+本次有 87 个结果在所有实例中都未执行，另有 1 个条件结果只在部分实例中执行。
+
+`--samples` 为每条路径的种子数。种子 0 至 999,999 分别生成单盒或相交、相接的双盒，
+再进行 1 至 6 次随机操作，包含翻面、缺角、重合点、极短边、重复面、空面和坐标扰动。
+不同种子可能产生等价网格。两条路径使用同一批输入。
+
+| 默认流程 | 运行次数 | 验收通过 | 拒绝并保留输入 |
+| --- | ---: | ---: | ---: |
+| 多边形 | 1,000,000 | 512,415 | 487,585 |
+| 先三角化 | 1,000,000 | 502,726 | 497,274 |
+
+[逐批结果](../../../../benchmark/turbo-shape/soup-doctor-mutations.csv) 中 `strategy` 为 0 表示多边形，1 表示先三角化。
+各 `error_N` 对应 [RepairError](report.h) 的枚举值。通过时复查闭合流形、自交、退化和二次运行不提交。
+拒绝时核对错误码、顶点与索引缓冲地址、数据和面环长度。任意破损输入缺乏唯一的目标形状，拒绝次数单独统计。
+保形误差使用下节具有完整参考的样本测量。
+
+在构建输出目录下，以下命令依次运行定向回归、复现一个指定种子和遍历 48 个策略组合。
+
+```sh
+./ts-soup-doctor-paths
+./ts-soup-doctor-paths --mutate 1 12345
+./ts-soup-doctor-paths --policies 10000
+```
+
+策略组合包括多边形、先三角化、先三角化并仅保留最大连通分量。每组遍历退化、非流形、
+水密和自交修复的 16 种开关组合。480,000 次调用中 55,760 次通过，424,240 次拒绝并保留输入。
+定向回归另覆盖 25 至 257 边的翘曲端面，要求只修改端面、保留全部顶点和侧壁。
+两组非平面环形补片分别触发三角化不完整和投影反转，要求失败时仅撤销本次追加的补片。
+
+串行关闭人工辅助与并行开启人工辅助的 Release 构建分别复跑 `--degenerate`、`--degenerate-triangles`、
+`--hunt`、`--hunt-triangles`。每组从种子 0 起取 10,000 个参考样本，每件 1 个缺陷站点。
+每个构建共 40,000 次验收全部达标，去掉计时后各列一致。最大相对采样形差为 1.22 × 10⁻¹⁶ 以下，
+最大相对体积误差为 4.45 × 10⁻¹⁶ 以下。两种策略各 10,000 份二进制快照逐字节一致。
+另对 Doctor 和路径测试启用 ASan 与 UBSan，执行定向回归、每条路径最后 10,000 个变异种子
+和 512 个种子的策略矩阵，均未报告异常。本次未启用泄漏检测。
+
+### 退化与交织缺陷压力测试
+
+[按缺陷分组的参考结果](../../../../benchmark/turbo-shape/soup-doctor-degeneracy.csv)
+列出每组的样本数、失败类型和最坏种子。参考误差 `max_shape` 与 `max_volume` 针对已知完好模型。
+`max_lost` 和 `max_added` 对照破损输入，会包含去掉的隔板和补上的缺口。
+无法可靠三角化的破损输入留空。距离为采样值，不能作为整个连续曲面的误差上界。
+
+| 生成器 | 输入数 | 多边形通过 | 三角形通过 | 验收内容 |
+| --- | ---: | ---: | ---: | --- |
+| `--degeneracies` | 100,000 | 100,000 | 100,000 | 凹面、翘曲面、极短边、折返、二角环、退化薄片、UV 间隙 |
+| `--degenerate 1` | 100,000 | 100,000 | 100,000 | 八类缺陷，按完整参考模型验收 |
+| `--hunt 1` | 100,000 | 100,000 | 100,000 | 双层壳、隔板、T 形裂缝、翘曲重复面等 |
+| `--degenerate 0` | 128 | 128 | 128 | 每件 10,002 至 10,008 面，多处重复缺陷 |
+| `--tangle` | 1,500 | 1,500 | 1,500 | 连续自交、交织、多壳、开口 |
+
+第一组在两条策略上分别要求修复后所有顶点坐标与参考完全一致，体积绝对误差小于
+`1e-7`，UV 的顶点标识正确，且没有推断补面。多边形策略另检查保留面数。
+每次还检查关闭退化修复时拒绝、破坏源数据或违反约束时回滚、重复运行不替换缓冲。
+这些额外调用不计为新模型。第二组两策略相对体积误差均为零。
+另有 100,000 次指定回滚和 12,000 次独立回滚，全部拒绝并保留输入。回滚组交替使用两条策略。
+
+[大模型逐次结果](../../../../benchmark/turbo-shape/soup-doctor-damaged-chain.csv)
+来自 macOS arm64 Release 并行构建，一次计时覆盖 `Pipeline::Run`，不含生成和独立复检。
+每种规模使用三个轴向及两条策略。每处穿插还加入重复隔板、开口、短边、回折和退化面。
+除完整检查外，另从导出的面环验证单一连通分量、欧拉示性数和解析体积。
+
+| 每件穿插数 | 输入面数 | 通过 | 最大体积相对误差 | 单次耗时 |
+| ---: | ---: | ---: | ---: | ---: |
+| 4,351 | 108,790–108,791 | 6/6 | 2.671 × 10⁻¹² 以下 | 1.74–2.02 秒 |
+| 10,001 | 250,040–250,041 | 6/6 | 1.145 × 10⁻¹⁰ 以下 | 4.19–4.61 秒 |
+
+串行关闭人工辅助、并行开启人工辅助两种构建均跑完第一组，各核对两条路径的 10,000 份旧版快照。
+原快照字段逐字节一致，用时和新增字段不参与比较。ASan 与 UBSan 抽查 Doctor 默认回归、
+2,500 个混合样本、两条路径各 1,000 个常规退化样本及每件 101 处穿插的模型，未报告错误。
+macOS `leaks` 对 1,000 个混合样本的两条路径报告 0 泄漏。以上仅覆盖列出的合成数据和构建。
+
+```sh
+./ts-soup-doctor-test --degeneracies 100000
+./ts-soup-doctor-test --tangle 1500
+./ts-soup-doctor-test --damaged-chain 4351
+./ts-soup-doctor-test --damaged-chain 10001
+for mode in degenerate degenerate-triangles hunt hunt-triangles; do
+    ./ts-soup-doctor-stress 100000 0 "--$mode" 1 > "$mode.csv"
+done
+for mode in degenerate degenerate-triangles; do
+    ./ts-soup-doctor-stress 128 0 "--$mode" 0 > "$mode-large.csv"
+done
+./ts-soup-doctor-stress 100000 100000 --reject 1 > rollback.csv
+./ts-soup-doctor-stress 12000 0 --reject 1 > rollback-12000.csv
+```
 
 ### 局部保形压力测试
 

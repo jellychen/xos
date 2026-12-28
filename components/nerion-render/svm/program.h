@@ -13,6 +13,7 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <span>
@@ -20,6 +21,10 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace XOS::Nerion {
+class Texture;
+}
 
 namespace XOS::Nerion::Detail {
 
@@ -37,6 +42,18 @@ public:
      * @brief Maximum instruction count per output and number of scalar lanes.
      */
     static constexpr unsigned kLimit = 512, kLanes = 16;
+
+    /**
+     * @brief Per-invocation scalar registers. Every read follows a compiler-proven write.
+     */
+    using Registers = std::array<float, kLanes>;
+
+    /**
+     * @brief Borrow the closure's complete texture table for the duration of one evaluation.
+     * @details Entries share immutable sampler state across workers. Their indices match
+     * the prefiltered mask prefix followed by views that require computed coordinates.
+     */
+    using ImageViews = std::span<const std::shared_ptr<const Texture>>;
 
     /**
      * @brief Resolve Fresnel or Layer Weight at a boundary.
@@ -75,19 +92,47 @@ public:
      * @param cosine Absolute dot product of the oriented normal and incoming direction.
      * @param front True when viewing the front of the primitive.
      * @param path Incoming ray flags and accumulated path depths. Defaults to a camera ray.
-     * @param masks Per-hit blend mask samples, empty outside closure weight programs.
+     * @param masks Prefiltered RGBA samples for the static prefix of the texture table.
      * @param camera Shading position in the active camera's right, up and forward basis.
      * @param point Geometric frame before evaluating any leaf-specific normal map.
+     * @param views Texture table for explicit UV reads. Unbound indices return zero.
      * @return Final RGB result or a scalar broadcast to three channels.
      */
     [[nodiscard]] glm::vec3 Evaluate(
-        float                  distance,
-        float                  cosine,
-        bool                   front,
-        const LightPathState&  path   = {},
-        std::span<const float> masks  = {},
-        glm::vec3              camera = {},
-        const ShadingPoint&    point  = {}) const noexcept;
+        float                      distance,
+        float                      cosine,
+        bool                       front,
+        const LightPathState&      path   = {},
+        std::span<const glm::vec4> masks  = {},
+        glm::vec3                  camera = {},
+        const ShadingPoint&        point  = {},
+        ImageViews                 views  = {}) const noexcept;
+
+    /**
+     * @brief Execute validated rows and retain all live registers for multi-output programs.
+     * @param rows Single-output bytecode or one linked schedule from the signal compiler.
+     * @param lanes Storage private to this invocation, uninitialized on entry.
+     * @param distance Length of the ray segment after clipping.
+     * @param cosine Absolute oriented incident cosine.
+     * @param front True on the exterior of the surface.
+     * @param path Actual ray flags and depth counters.
+     * @param masks Prefiltered implicit-coordinate image views.
+     * @param camera Coordinates in the active camera frame.
+     * @param point Unperturbed hit frame and interpolated attributes.
+     * @param views Immutable image table for explicit-coordinate reads.
+     * @return Terminal color for a standalone program. Shared callers use the register map.
+     */
+    static glm::vec3 Execute(
+        std::span<const glm::vec4> rows,
+        Registers&                 lanes,
+        float                      distance,
+        float                      cosine,
+        bool                       front,
+        const LightPathState&      path,
+        std::span<const glm::vec4> masks,
+        glm::vec3                  camera,
+        const ShadingPoint&        point,
+        ImageViews                 views) noexcept;
 
     /**
      * @brief Expose immutable rows for backend-specific storage allocation.
@@ -111,6 +156,16 @@ public:
      */
     [[nodiscard]] unsigned ObjectFields() const noexcept {
         return object_fields_;
+    }
+
+    /**
+     * @brief Inspect draw-time literal locations in program order.
+     * @return Borrowed pairs of scalar destination offset and uniform source index.
+     * @details The span is valid for the program lifetime. Sources after the
+     * fixed placement array address named attributes in the same graph.
+     */
+    [[nodiscard]] std::span<const std::pair<unsigned, unsigned>> ObjectInputs() const noexcept {
+        return object_inputs_;
     }
 
     /**

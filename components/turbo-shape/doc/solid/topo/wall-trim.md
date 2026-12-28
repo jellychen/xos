@@ -18,8 +18,8 @@
 
 ## 函数索引
 
-- [`BindWall`](#h28) · [`CheckRim`](#h40) · [`WallUV`](#h50) · [`Angle`](#cc29) · [`ChooseSeam`](#cc42) · [`CheckSpan`](#cc91)
-- [`ProfileSpan`](#cc190) · [`BindProfile`](#cc220) · [`BindSide`](#cc354)
+- [`BindWall`](#h28) · [`CheckRim`](#h40) · [`WallUV`](#h50) · [`Angle`](#cc30) · [`ChooseSeam`](#cc43) · [`CheckSpan`](#cc92)
+- [`ProfileSpan`](#cc191) · [`BindProfile`](#cc221) · [`BindSide`](#cc366)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -27,7 +27,7 @@
 
 ### `XOS::TS::Solid::Detail::BindWall`
 
-实现细节 · [wall-trim.cc L466](../../../solid/topo/wall-trim.cc#L466) · [wall-trim.h L28](../../../solid/topo/wall-trim.h#L28)
+实现细节 · [wall-trim.cc L478](../../../solid/topo/wall-trim.cc#L478) · [wall-trim.h L28](../../../solid/topo/wall-trim.h#L28)
 
 ```cpp
 bool BindWall(Boundary& shell, TrimGeometry& geometry, unsigned face, double resolution);
@@ -40,7 +40,7 @@ Selects an unused seam and verifies a conical or cylindrical trim.
 - **参数**　`resolution` Geometric roundoff allowance.
 - **返回**　True for a four-sided wall or a verified cylindrical profile.
 
-**内核调用**　[patch-shell.cc L479](../../../solid/topo/patch-shell.cc#L479)
+**内核调用**　[patch-shell.cc L482](../../../solid/topo/patch-shell.cc#L482)
 
 ```cpp
 Detail::BindWall(shell, *geometry, i, resolution);
@@ -50,7 +50,7 @@ Detail::BindWall(shell, *geometry, i, resolution);
 
 ### `XOS::TS::Solid::Detail::CheckRim`
 
-实现细节 · [wall-trim.cc L421](../../../solid/topo/wall-trim.cc#L421) · [wall-trim.h L40](../../../solid/topo/wall-trim.h#L40)
+实现细节 · [wall-trim.cc L433](../../../solid/topo/wall-trim.cc#L433) · [wall-trim.h L40](../../../solid/topo/wall-trim.h#L40)
 
 ```cpp
 bool CheckRim(const Curve& curve, const AxialForm& wall, bool forward, double resolution, double& gap);
@@ -74,7 +74,7 @@ CheckRim(edge, local, forward, resolution, map.gap_);
 
 ### `XOS::TS::Solid::Detail::WallUV`
 
-实现细节 · [wall-trim.cc L450](../../../solid/topo/wall-trim.cc#L450) · [wall-trim.h L50](../../../solid/topo/wall-trim.h#L50)
+实现细节 · [wall-trim.cc L462](../../../solid/topo/wall-trim.cc#L462) · [wall-trim.h L50](../../../solid/topo/wall-trim.h#L50)
 
 ```cpp
 glm::dvec2 WallUV(const AxialForm& wall, const glm::dvec3& point, unsigned side) noexcept;
@@ -86,17 +86,17 @@ Projects a spatial boundary point to a verified wall.
 - **参数**　`side` Lower or upper rim, then left or right rail.
 - **返回**　Longitude in radians and height in model units.
 
-**内核调用**　[patch-mass.cc L521](../../../solid/topo/patch-mass.cc#L521)
+**内核调用**　[patch-mass.cc L525](../../../solid/topo/patch-mass.cc#L525)
 
 ```cpp
 WallUV(wall, p, side);
 ```
 
-<a id="cc29"></a>
+<a id="cc30"></a>
 
 ### `XOS::TS::Solid::Detail::Angle`
 
-文件内部 · [wall-trim.cc L29](../../../solid/topo/wall-trim.cc#L29)
+文件内部 · [wall-trim.cc L30](../../../solid/topo/wall-trim.cc#L30)
 
 ```cpp
 double Angle(const AxialForm& wall, const Point& point) noexcept;
@@ -107,17 +107,17 @@ Computes a signed longitude relative to the supplied zero ray.
 - **参数**　`point` Spatial point off the axis.
 - **返回**　Principal angle in radians.
 
-**内核调用**　[wall-trim.cc L47](../../../solid/topo/wall-trim.cc#L47)
+**内核调用**　[wall-trim.cc L48](../../../solid/topo/wall-trim.cc#L48)
 
 ```cpp
 Angle(wall, end);
 ```
 
-<a id="cc42"></a>
+<a id="cc43"></a>
 
 ### `XOS::TS::Solid::Detail::ChooseSeam`
 
-文件内部 · [wall-trim.cc L42](../../../solid/topo/wall-trim.cc#L42)
+文件内部 · [wall-trim.cc L43](../../../solid/topo/wall-trim.cc#L43)
 
 ```cpp
 bool ChooseSeam(AxialForm& wall,
@@ -133,17 +133,17 @@ Moves the periodic cut into the gap between the two rails.
 - **参数**　`resolution` Positional allowance.
 - **返回**　True when the two projected control sectors are disjoint on the circle.
 
-**内核调用**　[wall-trim.cc L516](../../../solid/topo/wall-trim.cc#L516)
+**内核调用**　[wall-trim.cc L541](../../../solid/topo/wall-trim.cc#L541)
 
 ```cpp
 ChooseSeam(wall, rails, reversed ? a : b, resolution);
 ```
 
-<a id="cc91"></a>
+<a id="cc92"></a>
 
 ### `XOS::TS::Solid::Detail::CheckSpan`
 
-文件内部 · [wall-trim.cc L91](../../../solid/topo/wall-trim.cc#L91)
+文件内部 · [wall-trim.cc L92](../../../solid/topo/wall-trim.cc#L92)
 
 ```cpp
 bool CheckSpan(const Curve& span,
@@ -165,17 +165,17 @@ Certifies the radial defect over a complete positive-weight Bezier span.
 - **参数**　`gap` Running bound on the spatial distance to the support.
 - **返回**　True for one continuous monotone interval that avoids the cut.
 
-**内核调用**　[wall-trim.cc L439](../../../solid/topo/wall-trim.cc#L439)
+**内核调用**　[wall-trim.cc L451](../../../solid/topo/wall-trim.cc#L451)
 
 ```cpp
 CheckSpan(span, wall, 0, forward, resolution, gap);
 ```
 
-<a id="cc190"></a>
+<a id="cc191"></a>
 
 ### `XOS::TS::Solid::Detail::ProfileSpan`
 
-文件内部 · [wall-trim.cc L190](../../../solid/topo/wall-trim.cc#L190)
+文件内部 · [wall-trim.cc L191](../../../solid/topo/wall-trim.cc#L191)
 
 ```cpp
 bool ProfileSpan(const Curve& span,
@@ -199,17 +199,17 @@ Subdivides a loose implicit bound, retaining the native spatial edge.
 - **参数**　`depth` Remaining bisections on each branch.
 - **返回**　True if every subinterval satisfies the profile constraints.
 
-**内核调用**　[wall-trim.cc L327](../../../solid/topo/wall-trim.cc#L327)
+**内核调用**　[wall-trim.cc L339](../../../solid/topo/wall-trim.cc#L339)
 
 ```cpp
 ProfileSpan(span, placed, role, forward, resolution, gap, 6, limit);
 ```
 
-<a id="cc220"></a>
+<a id="cc221"></a>
 
 ### `XOS::TS::Solid::Detail::BindProfile`
 
-文件内部 · [wall-trim.cc L220](../../../solid/topo/wall-trim.cc#L220)
+文件内部 · [wall-trim.cc L221](../../../solid/topo/wall-trim.cc#L221)
 
 ```cpp
 bool BindProfile(Boundary& shell, TrimGeometry& g, unsigned face, double resolution);
@@ -222,17 +222,17 @@ Certifies one flat base and an angularly ordered opposite chain with vertical st
 - **参数**　`resolution` Positional roundoff limit.
 - **返回**　True for an injective chart with no repeated interval or axial backtracking.
 
-**内核调用**　[wall-trim.cc L492](../../../solid/topo/wall-trim.cc#L492)
+**内核调用**　[wall-trim.cc L509](../../../solid/topo/wall-trim.cc#L509)
 
 ```cpp
 BindProfile(shell, geometry, face, resolution);
 ```
 
-<a id="cc354"></a>
+<a id="cc366"></a>
 
 ### `XOS::TS::Solid::Detail::BindSide`
 
-文件内部 · [wall-trim.cc L354](../../../solid/topo/wall-trim.cc#L354)
+文件内部 · [wall-trim.cc L366](../../../solid/topo/wall-trim.cc#L366)
 
 ```cpp
 bool BindSide(Boundary& shell,
@@ -252,7 +252,7 @@ Associates a wall edge with its exact angular or height coordinate.
 - **参数**　`resolution` Local roundoff limit.
 - **返回**　True when all knots and span interiors are valid.
 
-**内核调用**　[wall-trim.cc L537](../../../solid/topo/wall-trim.cc#L537)
+**内核调用**　[wall-trim.cc L562](../../../solid/topo/wall-trim.cc#L562)
 
 ```cpp
 BindSide(shell, geometry, placed, id, forward == positive, resolution);

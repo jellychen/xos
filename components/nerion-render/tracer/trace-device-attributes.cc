@@ -7,16 +7,34 @@
 #include "trace-anisotropy.h"
 #include "trace-emitters.h"
 #include "../svm/closure-set.h"
+#include "../svm/shared-signals.h"
 #include "../svm/opcode.h"
 #include "../svm/geometry-fields.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <unordered_map>
 
 namespace XOS::Nerion::Detail {
 namespace {
+
+/**
+ * @brief Resolve a leaf's original texture table and optional shared channel registers.
+ * @details The parent owns both pointers for the lifetime of the captured draw list.
+ */
+struct TraceLeafBinding {
+    /**
+     * @brief Source for image-view relocation when the independent interpreter is needed.
+     */
+    const ClosureSet* parent_{};
+
+    /**
+     * @brief Non-null when all programs in the parent share one hit-local register file.
+     */
+    const SignalOutputs* outputs_{};
+};
 
 /**
  * @brief Keep vector indices exact when passed through floating point material fields.
@@ -85,14 +103,40 @@ bool RegisterMap(
     return true;
 }
 
+/**
+ * @brief Resolve a diffuse width field independently of specular texture coordinates.
+ * @param draw Frozen material retaining the field for both sizing and upload.
+ * @return Borrowed texture or null for an inactive multiplier.
+ */
+const Texture* DiffuseWidthMap(const Draw& draw) noexcept {
+    const auto* surface = draw.Material().Standard();
+    return surface && surface->diffuse_roughness_ > 0.f ? surface->diffuse_roughness_map_.get()
+                                                        : nullptr;
+}
+
+/**
+ * @brief Check whether a medium occupies the usual diffuse-width slot.
+ * @param surface Frozen material or null for a non-standard draw.
+ * @return True when even a constant width needs an auxiliary record.
+ */
+bool NeedsMediumWidth(const MeshStandardParameters* surface) noexcept {
+    return surface && surface->transmission_ > 0.f && surface->diffuse_roughness_ > 0.f;
+}
+
 }  // namespace
 
+/**
+ * @brief Determine whether any hit needs data beyond the material record.
+ * @param draw Captured surface or closure leaf.
+ * @return True for a sampled field, procedural input or additional shading frame.
+ */
 bool NeedsTraceAttributes(const Draw& draw) noexcept {
     const auto* surface  = draw.Material().Surface();
     const auto* standard = draw.Material().Standard();
     return (standard && (standard->view_response_ || standard->closures_ ||
                          TraceAnisotropy(*standard) != 0.f)) ||
-           draw.Material().map_ || ParametersMap(draw) ||
+           draw.Material().map_ || ParametersMap(draw) || DiffuseWidthMap(draw) ||
+           NeedsMediumWidth(standard) ||
            (surface && (surface->normal_map_ || Emission(draw) != glm::vec3{}));
 }
 
@@ -147,6 +191,9 @@ bool PackTraceAttributes(
             }
             if (const auto* standard = material.Standard()) {
                 collect(standard->metallic_roughness_map_);
+                if (DiffuseWidthMap(draw)) {
+                    collect(standard->diffuse_roughness_map_);
+                }
                 if (TraceAnisotropy(*standard) < 0.f) {
                     collect(standard->anisotropy_map_);
                 }
@@ -164,6 +211,14 @@ bool PackTraceAttributes(
             }
         }
     }
+    /*
+     * The draw list contains all roots followed by their leaves in traversal order.
+     * Resolve an exact layout in this sizing pass so the upload never reserves
+     * independent channel programs for a jointly scheduled graph.
+     */
+    const auto                    firstLeaf = scene.draws_.size();
+    std::vector<TraceLeafBinding> bindings;
+    bindings.reserve(draws.size() - firstLeaf);
     const bool                                      indexed = !packed.images_.empty();
     std::size_t                                     count   = first;
     std::unordered_map<const Texture*, std::size_t> offsets;
@@ -181,11 +236,13 @@ bool PackTraceAttributes(
         const auto* surface  = draw.Material().Surface();
         const auto* normal   = surface ? surface->normal_map_.get() : nullptr;
         const auto* specular = ParametersMap(draw);
+        const auto* diffuse  = DiffuseWidthMap(draw);
         const bool  emissive = Emission(draw) != glm::vec3{};
         const auto* color    = draw.Material().map_.get();
         if (!RegisterMap(color, offsets, count, channels, indexed) ||
             !RegisterMap(normal, offsets, count, channels, indexed) ||
             !RegisterMap(specular, offsets, count, channels, indexed) ||
+            !RegisterMap(diffuse, offsets, count, channels, indexed) ||
             !RegisterMap(
                 emissive ? surface->emissive_map_.get() : nullptr,
                 offsets,
@@ -201,7 +258,8 @@ bool PackTraceAttributes(
         const bool  angular  = standard && standard->view_response_;
         const auto* set      = standard ? standard->closures_.get() : nullptr;
         const float stretch  = standard && !set ? TraceAnisotropy(*standard) : 0.f;
-        if (normal || specular || emissive || angular || set || stretch != 0.f) {
+        if (normal || specular || diffuse || emissive || angular || set || stretch != 0.f ||
+            NeedsMediumWidth(standard)) {
             if (stretch < 0.f) {
                 authoredTangents = true;
                 if (!RegisterMap(
@@ -210,15 +268,31 @@ bool PackTraceAttributes(
                 }
             }
             const auto  prefix = std::size_t(stretch != 0.f);
-            std::size_t rows   = prefix + 6 + (angular ? standard->view_response_->TraceRows() : 0);
+            std::size_t rows   = prefix + 6;
+            if (angular) {
+                const bool shared = i >= firstLeaf && bindings.at(i - firstLeaf).outputs_;
+                rows += shared ? ViewResponse::COUNT * 3 : standard->view_response_->TraceRows();
+            }
             if (set) {
                 for (const auto& mask : set->masks_) {
                     if (!RegisterMap(mask.get(), offsets, count, channels, indexed)) {
                         return false;
                     }
                 }
-                for (const auto& leaf : set->leaves_) {
-                    rows += 1 + (leaf.program_ ? leaf.program_->Rows().size() : 0);
+                const auto* plan = set->PathSignals();
+                rows += set->leaves_.size();
+                if (plan) {
+                    rows += plan->code_.size();
+                    for (const auto& output : plan->outputs_) {
+                        bindings.push_back({set, &output});
+                    }
+                } else {
+                    for (const auto& leaf : set->leaves_) {
+                        bindings.push_back({set, nullptr});
+                        if (leaf.program_) {
+                            rows += leaf.program_->Rows().size();
+                        }
+                    }
                 }
             }
             if (rows >= kRecordLimit || count > kRecordLimit - rows ||
@@ -345,6 +419,11 @@ bool PackTraceAttributes(
          * shader program reusable across scenes and material instances.
          */
         const auto control = static_cast<unsigned>(instruction.x);
+        if ((control & kSvmOpMask) == unsigned(SvmOp::AMBIENT_OCCLUSION) ||
+            (control & kSvmOpMask) == unsigned(SvmOp::RAYCAST)) {
+            packed.shader_features_ |= TraceDeviceScene::occlusion_feature_;
+            return;
+        }
         if ((control & kSvmOpMask) != unsigned(SvmOp::GEOMETRY)) {
             return;
         }
@@ -388,7 +467,12 @@ bool PackTraceAttributes(
             instruction.z = float(generatedBase);
         }
     };
-    std::size_t leafBase = scene.draws_.size();
+    /*
+     * Leaf draws follow all roots in the same order as the closure records.
+     * Keep their parent table during upload only. A shared instruction
+     * stream must never store device addresses in the material snapshot.
+     */
+    std::size_t leafBase = firstLeaf;
     const auto  address  = [&](const Texture* map) { return map ? float(offsets.at(map)) : 0.0f; };
     for (std::size_t i = 0; i < draws.size(); ++i) {
         if ((i & 1023u) == 0 && stop.stop_requested()) {
@@ -403,6 +487,8 @@ bool PackTraceAttributes(
         const auto* normal  = surface.normal_map_.get();
         auto*       block   = packed.vertices_.data() + offset;
         block[3].w          = 0.f;
+        block[4].w          = 0.f;
+        block[5].w          = 0.f;
         block[0]            = {
             address(normal),
             /*
@@ -440,23 +526,50 @@ bool PackTraceAttributes(
              */
             const auto& set  = *standard->closures_;
             const auto  size = set.leaves_.size();
-            block[3]         = {float(leafBase), float(size), 0, 0};
+            const auto* plan = set.PathSignals();
+            block[3] = {float(leafBase), float(size), plan ? float(plan->code_.size()) : 0.f, 0};
             leafBase += size;
-            auto cursor = 6 + size;
-            for (std::size_t j = 0; j < size; ++j) {
-                const auto& leaf = set.leaves_[j];
-                const auto  code =
-                    leaf.program_ ? leaf.program_->Rows() : std::span<const glm::vec4>{};
-                block[6 + j] = {leaf.weight_, float(cursor), float(code.size()), 0};
+
+            /*
+             * Weight records occupy the same address in both layouts. W is a
+             * one-based output register, leaving zero for inline or independent
+             * weights. Only one of the two code layouts is ever submitted.
+             */
+            std::size_t cursor = 6 + size;
+            const auto  append = [&](std::span<const glm::vec4> code) {
                 for (auto row : code) {
-                    if ((unsigned(row.x) & kSvmOpMask) == unsigned(SvmOp::MASK)) {
+                    if (ReadsImageView(unsigned(row.x))) {
                         row.y = address(set.masks_.at(unsigned(row.y)).get());
                     }
                     bindGeometry(row, draw.color_binding_);
                     block[cursor++] = row;
                 }
+            };
+            if (plan) {
+                append(plan->code_);
+            }
+            for (std::size_t j = 0; j < size; ++j) {
+                const auto& leaf = set.leaves_[j];
+                const auto  code =
+                    !plan && leaf.program_ ? leaf.program_->Rows() : std::span<const glm::vec4>{};
+                const float lane = plan ? float(plan->outputs_[j].weight_ + 1) : 0.f;
+                block[6 + j]     = {leaf.weight_, float(cursor), float(code.size()), lane};
+                append(code);
             }
         } else if (standard) {
+            /*
+             * Keep all RGB attenuation coefficients in the five-row material.
+             * The last two matrix columns use XYZ only. W stores the red map
+             * address and the nonnegative width before texture modulation.
+             * A negative width selects the second output of the SVM terminal.
+             * Zero needs no program evaluation, regardless of its sign.
+             */
+            const float width = std::max(0.f, standard->diffuse_roughness_);
+            block[4].w        = address(DiffuseWidthMap(draw));
+            block[5].w = standard->view_response_ && standard->view_response_->paired_roughness_
+                             ? -width
+                             : width;
+
             /*
              * The inverse-transpose columns use XYZ only. Point the first W
              * at an optional prefix so all older map and SVM offsets stay fixed.
@@ -471,14 +584,36 @@ bool PackTraceAttributes(
                     stretch < 0 ? address(standard->anisotropy_map_.get()) : 0.f};
             }
             if (standard->view_response_) {
-                const auto&          response = *standard->view_response_;
-                std::span<glm::vec4> rows{block + 6, response.TraceRows()};
-                response.PackTrace(rows);
-                if (generatedCount || wires ||
-                    (scene.geometry_fields_ & (kVertexColorFields | kPrimaryUvFields |
-                                               kUvTangentFields | kRestPositionField))) {
+                const auto& response = *standard->view_response_;
+                const auto  binding =
+                    i < firstLeaf ? TraceLeafBinding{} : bindings.at(i - firstLeaf);
+                if (binding.outputs_) {
+                    /*
+                     * Fixed channel headers retain endpoint remapping. Their RGB
+                     * lane numbers are not bytecode and must not be relocated.
+                     */
+                    binding.outputs_->Pack(
+                        response,
+                        std::span<glm::vec4, ViewResponse::COUNT * 3>{
+                            block + 6, ViewResponse::COUNT * 3});
+                } else {
+                    std::span<glm::vec4> rows{block + 6, response.TraceRows()};
+                    response.PackTrace(rows);
+                    const auto* parent = binding.parent_;
+                    /*
+                     * A query with a literal radius needs no vertex stream.
+                     * Inspect only the executable rows, including such constant-input programs.
+                     */
                     for (auto& instruction : rows.subspan(ViewResponse::COUNT * 3)) {
-                        bindGeometry(instruction, draw.color_binding_);
+                        if (ReadsImageView(unsigned(instruction.x))) {
+                            if (!parent) {
+                                return false;
+                            }
+                            instruction.y =
+                                address(parent->masks_.at(unsigned(instruction.y)).get());
+                        } else {
+                            bindGeometry(instruction, draw.color_binding_);
+                        }
                     }
                 }
             }

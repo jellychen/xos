@@ -1,0 +1,16 @@
+{
+  "solidcraft": "2e34587e1c246dbce92b509ae07a7022344798c8",
+  "boxes": 32,
+  "variants": 16,
+  "rows": 512,
+  "exact_matches": 512,
+  "native_rejected": 96,
+  "local_rejected": 96,
+  "reference_sha256": "918460968b3c1b7c6ae4a8e4bf8abcbbfce774a2e19e04813c2fdd7d2e21a9be",
+  "local_sha256": {
+    "serial": "918460968b3c1b7c6ae4a8e4bf8abcbbfce774a2e19e04813c2fdd7d2e21a9be",
+    "tbb": "918460968b3c1b7c6ae4a8e4bf8abcbbfce774a2e19e04813c2fdd7d2e21a9be",
+    "sanitized": "918460968b3c1b7c6ae4a8e4bf8abcbbfce774a2e19e04813c2fdd7d2e21a9be"
+  },
+  "scope": "one planar shell with straight segments"
+}

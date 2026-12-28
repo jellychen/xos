@@ -54,9 +54,10 @@ void DisarmForegroundTimer() noexcept;
 
 /**
  * @brief Loads and runs an executable file from the mounted system image.
- * @param name NUL-terminated image basename.
+ * @param argc Number of tokens including the executable name.
+ * @param argv Borrowed console tokens beginning with the image basename.
  */
-void RunForegroundProgram(const char* name) noexcept;
+void RunForegroundProgram(unsigned argc, const char* const* argv) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

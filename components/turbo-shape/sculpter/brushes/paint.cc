@@ -4,6 +4,7 @@
  */
 
 #include "operations.h"
+#include "surface/mesh.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,13 +19,10 @@ namespace {
  * @param footprint Sample strength and mirror weights.
  * @return False on a missing change or an incompatible attribute type.
  */
-bool PaintMask(Surface::Mesh& target, const Footprint& footprint) {
-    auto mask = target.GetVertexProperty<float>("v:sculpt:mask");
+bool PaintMask(auto& target, const Footprint& footprint) {
+    auto mask = target.template EnsureVertexProperty<float>("v:sculpt:mask", 0.f);
     if (!mask) {
-        if (target.HasVertexProperty("v:sculpt:mask")) {
-            return false;
-        }
-        mask = target.AddVertexProperty<float>("v:sculpt:mask", 0.0f);
+        return false;
     }
     const double strength = footprint.brush_.strength_;
     bool         changed  = false;
@@ -32,7 +30,8 @@ bool PaintMask(Surface::Mesh& target, const Footprint& footprint) {
         const auto   old = mask[hit.vertex_];
         const double weight =
             strength * std::abs(strength) * footprint.sample_.pressure_ * hit.peak_;
-        const auto value = static_cast<float>(std::clamp(old + weight, 0.0, 1.0));
+        const auto value = static_cast<float>(
+            std::clamp(old + weight * (weight > 0.0 ? 1.0 - old : old), 0.0, 1.0));
         if (!std::isfinite(value)) {
             return false;
         }
@@ -50,13 +49,10 @@ bool PaintMask(Surface::Mesh& target, const Footprint& footprint) {
  * @param footprint Positive or inverted label stroke.
  * @return True when at least one face changed group.
  */
-bool PaintSets(Surface::Mesh& target, const Footprint& footprint) {
-    auto groups = target.GetFaceProperty<int>("f:sculpt:set");
+bool PaintSets(auto& target, const Footprint& footprint) {
+    auto groups = target.template EnsureFaceProperty<int>("f:sculpt:set", 0);
     if (!groups) {
-        if (target.HasFaceProperty("f:sculpt:set")) {
-            return false;
-        }
-        groups = target.AddFaceProperty<int>("f:sculpt:set", 0);
+        return false;
     }
     const auto label   = footprint.brush_.strength_ > 0 ? footprint.brush_.face_set_ : 0;
     bool       changed = false;
@@ -73,7 +69,10 @@ bool PaintSets(Surface::Mesh& target, const Footprint& footprint) {
             }
             center /= count;
             for (size_t j = 0; j < footprint.count_; ++j) {
-                if (hit.weights_[j] > 0 && footprint.Weight(center, j) > 0.0) {
+                const double strength  = footprint.brush_.strength_;
+                const double influence = footprint.Weight(center, j) * strength * strength *
+                                         footprint.sample_.pressure_ * hit.freedom_;
+                if (hit.weights_[j] > 0 && influence > 0.05) {
                     groups.Set(face, label);
                     changed = true;
                     break;
@@ -85,79 +84,127 @@ bool PaintSets(Surface::Mesh& target, const Footprint& footprint) {
 }
 
 /**
- * @brief Samples neighboring colors from the original version to avoid traversal-order bias.
- * @param mesh Source surface.
- * @param colors Immutable source colors.
- * @param hit Affected vertex.
- * @param drag Directional transport vector, zero for isotropic averaging.
- * @return Weighted mean or the unchanged current color with no contributing neighbor.
+ * @brief Pull a surface color from two rings upstream to avoid a grid-aligned smear.
+ * @param mesh Unmodified source for all vertices in this step.
+ * @param colors Original linear RGB samples.
+ * @param hit Current vertex and fitted normal.
+ * @param direction Tangent transport direction before projection.
+ * @param reach Characteristic length used by the smear profile.
+ * @return Normalized sample color. A stationary tip preserves the existing color.
  */
-glm::dvec3 MeanColor(
-    const Surface::Mesh&                      mesh,
-    const Surface::VertexProperty<glm::vec3>& colors,
-    const Hit&                                hit,
-    const glm::dvec3&                         drag) {
-    glm::dvec3 total(0.0);
-    double     weight = 0.0;
+glm::dvec3 Transport(
+    const auto& mesh,
+    const auto& colors,
+    const Hit&  hit,
+    glm::dvec3  direction,
+    double      reach) {
+    const auto tangent = [&](const glm::dvec3& v) {
+        return BrushUnit(v - hit.normal_ * glm::dot(v, hit.normal_));
+    };
+    direction = tangent(direction);
+    glm::dvec3 total(0.);
+    double     weight = 0.;
     for (auto neighbor : mesh.Vertices(hit.vertex_)) {
-        const auto direction = glm::normalize(hit.point_ - Position(mesh, neighbor));
-        const auto amount =
-            drag == glm::dvec3(0.0) ? 1.0 : std::max(0.0, glm::dot(direction, drag));
-        total += glm::dvec3(colors[neighbor]) * amount;
-        weight += amount;
+        const auto via = Position(mesh, neighbor);
+        for (auto vertex : mesh.Vertices(neighbor)) {
+            if (vertex == hit.vertex_) {
+                continue;
+            }
+            const auto   point = Position(mesh, vertex);
+            const auto   path  = hit.point_ - point;
+            const double dot   = glm::dot(tangent(path), direction);
+            const double edge  = glm::length(point - via);
+            if (dot > 0. && edge > 0.) {
+                const double w = dot * dot * (reach + std::abs(glm::length(path) - reach)) / edge;
+                total += glm::dvec3(colors[vertex]) * w;
+                weight += w;
+            }
+        }
     }
-    return weight > 0.0 ? total / weight : glm::dvec3(colors[hit.vertex_]);
+    return weight > 0. ? total / weight : glm::dvec3(colors[hit.vertex_]);
 }
 
 /**
- * @brief Applies the distinct mix, blend, smear and contrast rules in linear color space.
- * @param mesh Unchanged input geometry.
- * @param source Optional original color column.
- * @param hit Vertex influence.
- * @param footprint Brush settings and drag.
- * @return Clamped linear RGB.
+ * @brief Sample the wet pigment across the central half of each reflected stamp.
+ * @param source Color channel before the current paint pass.
+ * @param patch Filtered neighborhood.
+ * @return Sampled color or the brush pigment on empty support.
  */
-glm::vec3 Color(
-    const Surface::Mesh&                      mesh,
-    const Surface::VertexProperty<glm::vec3>& source,
-    const Hit&                                hit,
-    const Footprint&                          footprint) {
-    const auto tool     = footprint.brush_.tool_;
-    const auto original = source ? glm::dvec3(source[hit.vertex_]) : glm::dvec3(1.0);
-    auto       goal     = glm::dvec3(footprint.brush_.color_);
-    double     factor   = footprint.brush_.strength_ * hit.peak_ * hit.freedom_;
-    if (tool != Tool::PAINT_HARD && tool != Tool::PAINT_SOFT) {
-        factor *= footprint.sample_.pressure_;
-    }
-    switch (tool) {
-    case Tool::AIRBRUSH: factor *= 0.1; break;
-    case Tool::SMEAR:    {
-        const auto drag = footprint.Reflect(hit, footprint.sample_.drag_);
-        goal = source && glm::length(drag) > 0.0 ? MeanColor(mesh, source, hit, drag) : original;
-        break;
-    }
-    case Tool::SHARPEN:
-    case Tool::BLUR:
-    case Tool::BLEND_HARD:
-    case Tool::BLEND_SOFT:
-    case Tool::BLEND_SQUARE:
-    case Tool::PAINT_BLEND:  {
-        const auto mean = source ? MeanColor(mesh, source, hit, glm::dvec3(0.0)) : original;
-        if (tool == Tool::PAINT_BLEND) {
-            goal = (goal + mean) * 0.5;
-        } else if (tool == Tool::SHARPEN) {
-            goal = original + (original - mean);
-        } else {
-            goal = mean;
-            if (tool != Tool::BLUR) {
-                factor *= 0.5;
+glm::dvec3 WetColor(const auto& source, const Footprint& patch) {
+    glm::dvec3 sum(0.);
+    double     weight = 0.;
+    const auto radius = patch.brush_.radius_ * .5;
+    for (const auto& hit : patch.hits_) {
+        for (size_t j = 0; j < patch.count_; ++j) {
+            const auto offset = hit.point_ - patch.centers_[j];
+            if (hit.weights_[j] && glm::dot(offset, offset) < radius * radius) {
+                sum += glm::dvec3(source[hit.vertex_]) * hit.freedom_;
+                weight += hit.freedom_;
+                break;
             }
         }
-        break;
     }
-    default: break;
+    return weight > 0. ? sum / weight : glm::dvec3(patch.brush_.color_);
+}
+
+/**
+ * @brief Evaluate transfer, blur or pigment flow in linear color space.
+ * @param mesh Input surface.
+ * @param source Color samples before the dab.
+ * @param base Stroke-start color at this vertex.
+ * @param pigment Dry or wet choice for the entire stamp.
+ * @param hit Single affected vertex.
+ * @param footprint Current pressure, mask and brush settings.
+ * @return Clamped output color.
+ */
+glm::vec3 Color(
+    const auto&       mesh,
+    const auto&       source,
+    const glm::dvec3& base,
+    const glm::dvec3& pigment,
+    const Hit&        hit,
+    const Footprint&  footprint) {
+    const auto tool     = footprint.brush_.tool_;
+    const auto original = source ? glm::dvec3(source[hit.vertex_]) : glm::dvec3(1.);
+    const auto alpha    = footprint.brush_.strength_;
+    const auto pressure = footprint.sample_.pressure_;
+    const auto coverage = hit.peak_ * hit.freedom_;
+    glm::dvec3 goal     = original;
+    double     factor   = coverage;
+    if (tool == Tool::SMEAR || tool == Tool::SHARPEN || tool == Tool::BLUR) {
+        if (!source) {
+            return original;
+        }
+        const double strength = alpha * std::abs(alpha) * pressure;
+        factor *= strength;
+        if (tool == Tool::BLUR) {
+            glm::dvec3 sum(0.);
+            size_t     count = 0;
+            for (auto neighbor : mesh.Vertices(hit.vertex_)) {
+                sum += glm::dvec3(source[neighbor]);
+                ++count;
+            }
+            if (count) {
+                goal = sum / double(count);
+            }
+        } else {
+            auto direction = footprint.Reflect(hit, footprint.sample_.drag_);
+            if (tool == Tool::SHARPEN) {
+                direction = glm::dvec3(0.);
+                for (size_t j = 0; j < footprint.count_; ++j) {
+                    direction += (footprint.centers_[j] - hit.point_) * hit.weights_[j];
+                }
+            }
+            goal = Transport(mesh, source, hit, direction, std::abs(strength));
+        }
+    } else {
+        // Blend toward the stroke-start target so overlapping dabs cannot
+        // repeatedly multiply opacity and eventually saturate at full color.
+        const double flow = tool == Tool::BLEND_SOFT ? .4 : tool == Tool::PAINT_BLEND ? .3 : 1.;
+        factor *= flow * pressure * pressure;
+        goal = base + alpha * (pigment - base);
     }
-    return glm::vec3(glm::clamp(original + (goal - original) * factor, 0.0, 1.0));
+    return glm::vec3(glm::clamp(original + (goal - original) * factor, 0., 1.));
 }
 
 }
@@ -192,10 +239,11 @@ bool IsAttribute(Tool tool) noexcept {
  * @brief Writes to the established topology color channel or an explicit sculpt attribute.
  * @param target Private COW version.
  * @param source Immutable mesh supplying all original samples.
+ * @param start Stroke-start mesh, retained for pigment opacity.
  * @param footprint One weight per vertex after symmetry feathering.
  * @return True if the requested channel changed.
  */
-bool Paint(Surface::Mesh& target, const Surface::Mesh& source, const Footprint& footprint) {
+bool PaintImpl(auto& target, const auto& source, const auto& start, const Footprint& footprint) {
     if (footprint.brush_.tool_ == Tool::MASK) {
         return PaintMask(target, footprint);
     }
@@ -203,14 +251,26 @@ bool Paint(Surface::Mesh& target, const Surface::Mesh& source, const Footprint& 
         return PaintSets(target, footprint);
     }
 
-    const auto colors = source.GetVertexProperty<glm::vec3>("v:topo:color");
+    const auto colors = source.template GetVertexProperty<glm::vec3>("v:topo:color");
     if (!colors && source.HasVertexProperty("v:topo:color")) {
         return false;
     }
-    auto output  = target.EnsureVertexProperty<glm::vec3>("v:topo:color", glm::vec3(1.0f));
+    const auto initial = start.template GetVertexProperty<glm::vec3>("v:topo:color");
+    const auto tool    = footprint.brush_.tool_;
+    auto       pigment = glm::dvec3(footprint.brush_.color_);
+    if (tool == Tool::BLEND_SOFT || tool == Tool::BLEND_SQUARE || tool == Tool::BLEND_HARD ||
+        tool == Tool::PAINT_BLEND) {
+        const auto wet = colors ? WetColor(colors, footprint) : glm::dvec3(1.);
+        // The factory paint-blend preset uses inverse pressure for wetness.
+        const double dry = 1. - .6 * (1. - footprint.sample_.pressure_);
+        pigment          = tool == Tool::PAINT_BLEND ? glm::mix(wet, pigment, dry * dry) : wet;
+    }
+    auto output  = target.template EnsureVertexProperty<glm::vec3>("v:topo:color", glm::vec3(1.0f));
     bool changed = false;
     for (const auto& hit : footprint.hits_) {
-        const auto value = Color(source, colors, hit, footprint);
+        const auto base  = initial && start.IsValid(hit.vertex_) ? glm::dvec3(initial[hit.vertex_])
+                                                                 : glm::dvec3(1.);
+        const auto value = Color(source, colors, base, pigment, hit, footprint);
         if (!IsFinite(glm::dvec3(value))) {
             return false;
         }
@@ -222,4 +282,19 @@ bool Paint(Surface::Mesh& target, const Surface::Mesh& source, const Footprint& 
     return changed;
 }
 
+bool Paint(
+    Surface::Mesh&       target,
+    const Surface::Mesh& source,
+    const Surface::Mesh& start,
+    const Footprint&     footprint) {
+    return PaintImpl(target, source, start, footprint);
+}
+
+bool Paint(
+    SculptMesh&       target,
+    const SculptMesh& source,
+    const SculptMesh& start,
+    const Footprint&  footprint) {
+    return PaintImpl(target, source, start, footprint);
+}
 }

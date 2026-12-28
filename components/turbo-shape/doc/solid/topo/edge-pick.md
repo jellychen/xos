@@ -42,7 +42,7 @@ Projects a point onto one complete bounded edge.
 - **参数**　`target` Finite query in model coordinates.
 - **返回**　Closest hit or no value on a missing edge or failed projection.
 
-**测试调用**　[solid-patch-test.cc L3417](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3417)
+**测试调用**　[solid-patch-test.cc L3437](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3437)
 
 ```cpp
 ClosestEdgePoint(shaft, 99, {});
@@ -63,7 +63,7 @@ Selects the nearest physical edge, excluding chart seams of native full turns.
 - **参数**　`target` Finite query in model coordinates.
 - **返回**　Nearest hit in shell order or no value on a missing or unresolved boundary.
 
-**测试调用**　[solid-patch-test.cc L3417](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3417)
+**测试调用**　[solid-patch-test.cc L3437](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3437)
 
 ```cpp
 NearestEdge({}, {});

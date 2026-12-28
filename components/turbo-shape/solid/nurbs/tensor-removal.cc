@@ -15,6 +15,8 @@
 #include "solid/surface/surface.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <limits>
 #include <utility>
 
@@ -41,6 +43,25 @@ bool Supported(const Tensor* net, bool& polynomial) noexcept {
     return net && Detail::DegreeSpanCount(net->basis_[0]) &&
            Detail::DegreeSpanCount(net->basis_[1]) &&
            Detail::DegreeWeights(net->controls_, polynomial);
+}
+
+/**
+ * @brief Checks a nondecreasing sequence of existing rail knots in one linear pass.
+ * @param source Full knot vector of the original tensor.
+ * @param keep Protected coordinates, possibly repeated.
+ * @return True if every requested value occurs exactly in the source.
+ */
+bool ContainsRail(Knots source, Knots keep) noexcept {
+    auto it = source.begin();
+    for (const auto knot : keep) {
+        while (it != source.end() && *it < knot) {
+            ++it;
+        }
+        if (it == source.end() || *it != knot) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /**
@@ -351,8 +372,9 @@ public:
      * @param net Immutable input.
      * @param mode Selected direction or two for joint removal.
      * @param polynomial Whether to omit weight arithmetic.
+     * @param rails Sorted knot values retained throughout rank refresh and compaction.
      */
-    Sweep(const Tensor& net, unsigned mode, bool polynomial)
+    Sweep(const Tensor& net, unsigned mode, bool polynomial, std::array<Knots, 2> rails)
         : controls_(net.controls_), mode_(mode), polynomial_(polynomial) {
         std::array<std::size_t, 2> cells{1, 1};
         for (unsigned axis = 0; axis < 2; ++axis) {
@@ -366,6 +388,8 @@ public:
             }
             auto& ranks = ranks_[axis];
             ranks.resize(count_[axis]);
+            const auto keep          = rails[axis];
+            auto       protectedKnot = keep.begin();
             for (std::size_t i = degree_[axis] + 1; i < count_[axis];) {
                 const auto first = i++;
                 while (u[i] == u[first]) {
@@ -373,6 +397,17 @@ public:
                 }
                 ranks[i - 1].copies_ = unsigned(i - first);
                 ranks[i - 1].slot_   = cells[axis]++;
+
+                /*
+                 * The final copy owns the whole run. The blocked rank survives both
+                 * directional refreshes, even when a neighboring knot disappears.
+                 */
+                while (protectedKnot != keep.end() && *protectedKnot < u[first]) {
+                    ++protectedKnot;
+                }
+                if (protectedKnot != keep.end() && *protectedKnot == u[first]) {
+                    ranks[i - 1].error_ = kBlocked;
+                }
             }
         }
         pitch_ = cells[0];
@@ -580,16 +615,33 @@ Surface Surface::RemoveKnot(
  * @return Candidate tensor or an empty handle for invalid input or native failure.
  */
 Surface Surface::RemoveKnots(double tolerance, unsigned axis) const {
+    return RemoveKnotsConstrained(tolerance, {}, {}, axis);
+}
+
+/**
+ * @brief Marks constrained rail knots before the first minimum-residual sweep.
+ * @param tolerance Maximum native error.
+ * @param keepU Protected U coordinates.
+ * @param keepV Protected V coordinates.
+ * @param axis Sweep direction or two for both.
+ * @return Independently owned candidate, the unchanged source or an empty handle on failure.
+ */
+Surface Surface::RemoveKnotsConstrained(double tolerance, Knots keepU, Knots keepV, unsigned axis)
+    const {
     const auto* net = ControlNet();
     bool        polynomial;
     if (axis > 2 || !(tolerance >= 0. && std::isfinite(tolerance)) || !Supported(net, polynomial)) {
+        return {};
+    }
+    if (!ContainsRail(net->basis_[0].Knots(), keepU) ||
+        !ContainsRail(net->basis_[1].Knots(), keepV)) {
         return {};
     }
     if ((axis == 1 || net->basis_[0].Count() == net->basis_[0].Degree() + 1) &&
         (axis == 0 || net->basis_[1].Count() == net->basis_[1].Degree() + 1)) {
         return *this;
     }
-    return Sweep(*net, axis, polynomial)
+    return Sweep(*net, axis, polynomial, {keepU, keepV})
         .Run(*this, Detail::TensorBudget(*net, polynomial, tolerance));
 }
 

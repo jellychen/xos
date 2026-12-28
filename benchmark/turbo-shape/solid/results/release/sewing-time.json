@@ -1,0 +1,22 @@
+{
+  "native": {
+    "count": 3090,
+    "median_ns": 34167.0,
+    "p95_ns": 65000
+  },
+  "smlib": {
+    "count": 3090,
+    "median_ns": 170854.5,
+    "p95_ns": 280708
+  },
+  "gap_native": {
+    "count": 4800,
+    "median_ns": 23000.0,
+    "p95_ns": 28667
+  },
+  "gap_smlib": {
+    "count": 4800,
+    "median_ns": 124083.5,
+    "p95_ns": 157083
+  }
+}

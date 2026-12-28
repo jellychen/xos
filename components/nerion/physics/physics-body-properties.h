@@ -26,6 +26,11 @@ struct PhysicsBodyProperties {
     RigidBodyOptions options_;
 
     /**
+     * @brief Retain the authored shape and material when excluded from scene simulation.
+     */
+    bool enabled_{true};
+
+    /**
      * @brief Check whether two configurations describe the same body.
      */
     [[nodiscard]] bool operator==(const PhysicsBodyProperties&) const noexcept = default;

@@ -6,6 +6,10 @@
 
 [可独立编译的示例](../start.md)
 
+## 子模块
+
+- [hatch](./hatch/README.md)　`hatch`
+
 ## 源文件与函数
 
 | 文件 | 声明与实现 | 函数数 |
@@ -18,6 +22,11 @@
 | [frame](frame.md) | `PlaneNormal`、`PlanePoint`、`SamePlane`、`CirclePoints` | 5 |
 | [line-split](line-split.md) | `OpposedSplits` | 2 |
 | [offset-loop](offset-loop.md) | `Cross`、`Tangent`、`Crossing`、`TrimArcs` | 6 |
+| [outline-math](outline-math.md) | `Direction`、`Determinant`、`Sweep`、`Sample` | 4 |
+| [outline-reduction](outline-reduction.md) | `Flatten`、`Reduce`、`Join`、`Close` | 6 |
+| [outline-spline](outline-spline.md) | `Spline` | 0 |
+| [outline-union](outline-union.md) | `Duplicate` | 1 |
+| [outline](outline.md) | `Arc` | 9 |
 | [overlap](overlap.md) | `Piece` | 14 |
 | [profile-spans](profile-spans.md) | `AppendSpans`、`SplitSpan` | 2 |
 | [profile](profile.md) | `Visit` | 13 |

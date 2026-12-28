@@ -40,6 +40,7 @@ namespace Detail {
  * @param view Right-handed world-to-view matrix before projection.
  * @param instance One-based placement index, zero for ordinary objects.
  * @param forward Whether to prepare texture-backed forward storage.
+ * @param occlusionDistance Scene radius in world units for paths inheriting distance.
  */
 void BindObject(
     MeshMaterial&   material,
@@ -48,7 +49,8 @@ void BindObject(
     const Matrix&   model,
     const Matrix&   view,
     std::size_t     instance,
-    bool            forward);
+    bool            forward,
+    float           occlusionDistance = 10.f);
 
 }  // namespace Detail
 }  // namespace XOS::Nerion

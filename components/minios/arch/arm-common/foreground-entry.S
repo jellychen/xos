@@ -9,30 +9,14 @@ MiniOSEnterForeground:
     push {r4-r12, lr}
     ldr r2, =MiniOSArmSavedForegroundStack
     str sp, [r2]
-    cps #0x1f
-    mov sp, r1
-    mov lr, #0
-    cps #0x13
-
-    /* User mode, with FIQ masked and Thumb state selected by the ELF entry bit. */
-    mov r2, #0x50
-    tst r0, #1
-    orrne r2, r2, #0x20
-    msr spsr_cxsf, r2
-    bic lr, r0, #1
-    mov r0, #0
-    mov r1, #0
-    mov r2, #0
-    mov r3, #0
-    mov r4, #0
-    mov r5, #0
-    mov r6, #0
-    mov r7, #0
-    mov r8, #0
-    mov r9, #0
-    mov r10, #0
-    mov r11, #0
-    mov r12, #0
+.Lenter_frame:
+    ldr r1, [r0, #64]
+    msr spsr_cxsf, r1
+    ldr lr, [r0, #60]
+    add r1, r0, #52
+    ldmia r1, {sp, lr}^
+    nop
+    ldmia r0, {r0-r12}
     movs pc, lr
 
 /* Save banked user SP/LR as well as PC and the complete interrupted CPSR. */
@@ -173,14 +157,7 @@ MiniOSArmSecondary:
 .type MiniOSArmSlice, %function
 MiniOSArmSlice:
     push {r0, r4-r11, lr}
-    ldr r1, [r0, #64]
-    msr spsr_cxsf, r1
-    ldr lr, [r0, #60]
-    add r1, r0, #52
-    ldmia r1, {sp, lr}^
-    nop
-    ldmia r0, {r0-r12}
-    movs pc, lr
+    b .Lenter_frame
 
 .Lworker_irq:
     sub lr, lr, #4

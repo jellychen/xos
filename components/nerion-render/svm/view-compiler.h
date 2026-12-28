@@ -10,12 +10,15 @@
 #include "closure-branch.h"
 #include "nodes/inputs.h"
 #include "view-response.h"
+#include "signal-domain.h"
+#include "signal-use.h"
 
 #include <map>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace XOS::Nerion::Detail {
 
@@ -30,8 +33,25 @@ class ViewCompiler final {
 public:
 
     /**
-     * @brief Emit primary UV coordinates for an analytic height expression.
-     * @param index Dense UV Map node in the current graph.
+     * @brief Retain a single rendering mode for every weight, leaf and shared program.
+     * @param forward Use the realtime material evaluation rules.
+     */
+    explicit ViewCompiler(bool forward) noexcept : forward_(forward) {
+    }
+
+    /**
+     * @brief Select live UV expressions independently of texture-only consumers.
+     * @param graph Immutable graph sorted by dependencies.
+     * @param uses Reachability and mask ownership for this material variant.
+     * @return Execution requirements in dense producer order, empty for nonspatial graphs.
+     */
+    [[nodiscard]] std::span<const SignalDomain> PlanSignals(
+        const CompiledGraph&       graph,
+        std::span<const SignalUse> uses);
+
+    /**
+     * @brief Emit primary UVs and any requested Generated output in the same program.
+     * @param index Dense UV Map or Texture Coordinate node in the current graph.
      * @throws std::domain_error When virtual operand space is exhausted.
      */
     void PrimaryUv(std::size_t index);
@@ -40,12 +60,11 @@ public:
      * @brief Recognize ray-dependent sources and affine color mappings.
      * @param index Dense index of the current instruction.
      * @param inputs Frozen node and previously evaluated operands.
-     * @param forward True for the forward material where distance compensation is disabled.
      * @param graph Frozen attribute and layer names shared by both compiler passes.
      * @return True when evaluation must be deferred to the shading point.
      * @throws std::domain_error For unsupported ray-dependent expressions.
      */
-    bool Lower(std::size_t index, const Inputs& inputs, bool forward, const CompiledGraph& graph);
+    bool Lower(std::size_t index, const Inputs& inputs, const CompiledGraph& graph);
 
     /**
      * @brief Extract ray-dependent inputs and replace them by neutral multipliers.
@@ -70,6 +89,18 @@ public:
      * @throws std::domain_error For executable expressions beyond device limits.
      */
     void Publish(MeshStandardMaterial& surface);
+
+    /**
+     * @brief Expose one filtered image to numeric consumers of both output sockets.
+     * @param index Dense image node index.
+     * @param view Immutable image with the selected UV coordinates and sampler.
+     * @param coordinates Borrowed vector socket, null to sample the native image view.
+     * @throws std::domain_error For unavailable coordinates or an exhausted virtual address range.
+     */
+    void Image(
+        std::size_t                           index,
+        const std::shared_ptr<const Texture>& view,
+        const ShaderLink*                     coordinates = nullptr);
 
     /**
      * @brief Check if a source has a deferred value in either representation.
@@ -112,6 +143,62 @@ public:
         const std::shared_ptr<const Texture>& mask);
 
 private:
+
+    /**
+     * @brief Filter image-backed adjustments only for forward draws.
+     */
+    const bool forward_;
+
+    /**
+     * @brief Shared evaluation requirements in dependency order, empty for uniform graphs.
+     */
+    std::vector<SignalDomain> signals_;
+
+    /**
+     * @brief Find a native response slot without binding a UV-only consumer.
+     * @param type Material closure name.
+     * @param port Input name.
+     * @return Native response slot or COUNT for an unsupported destination.
+     */
+    [[nodiscard]] static ViewResponse::Slot SlotFor(
+        std::string_view type,
+        std::string_view port) noexcept;
+
+    /**
+     * @brief Resolve a deferred input or leave an independent UV consumer for sampling.
+     * @param type Material closure name.
+     * @param port Input name.
+     * @param source Connected producer.
+     * @return Native response slot or COUNT for a UV field.
+     * @throws std::domain_error For a ray-dependent link with no supported binding.
+     */
+    [[nodiscard]] ViewResponse::Slot
+    Destination(std::string_view type, std::string_view port, const ShaderLink& source) const;
+
+    /**
+     * @brief Check whether a UV field and a hit signal can be multiplied at the destination.
+     * @param inputs Original expression and its declared operation.
+     * @return True for an unclamped binary product with two connected operands.
+     */
+    [[nodiscard]] static bool SeparableProduct(const Inputs& inputs);
+
+    /**
+     * @brief Compile the daylight distribution for a varying surface direction.
+     * @param node Frozen sky parameters and optional vector connection.
+     * @param forward Select raster angles and signed linear RGB.
+     * @return Scene-linear RGB expressions sharing the same angular terms.
+     * @throws std::domain_error For a missing fit or an unavailable input expression.
+     */
+    [[nodiscard]] SvmChannels SkyTexture(const ShaderNode& node, bool forward);
+
+    /**
+     * @brief Compile a nonuniform photometric distribution over a live vector.
+     * @param profile Measured radiometric intensities in the local photometric frame.
+     * @param direction Vector from a material program, not necessarily normalized.
+     * @return Nonnegative intensity before the scalar strength multiplier.
+     * @throws std::domain_error For an unrepresentable grid or instruction stream.
+     */
+    [[nodiscard]] SvmValue Photometry(const IesProfile& profile, const SvmChannels& direction);
 
     /**
      * @brief Emit all named sockets with one shared source binding.
@@ -231,11 +318,30 @@ private:
     std::set<ShaderNodeId> masked_weights_;
 
     /**
+     * @brief Allocate one binding per immutable texture view.
+     * @param view Image retained by this compilation.
+     * @return Exact floating-point table index used by both sampling modes.
+     */
+    [[nodiscard]] float ImageIndex(const std::shared_ptr<const Texture>& view);
+
+    /**
+     * @brief Reserve one view for the projected depth, placement IDs and world normals.
+     * @return Compactible index, distinct from ordinary AO depth even in the same graph.
+     */
+    [[nodiscard]] unsigned RaycastIndex();
+
+    /**
+     * @brief Placeholder allocated only for raster graphs with material ray queries.
+     */
+    std::shared_ptr<const Texture> raycast_view_;
+
+    /**
      * @brief Intern one scalar texture and emit its dynamic read.
-     * @param mask Immutable scalar image in the graph's UV frame.
+     * @param mask Immutable image in the graph's UV frame.
+     * @param channel Component index in RGBA order.
      * @return Virtual operand shared across all expressions that read this field.
      */
-    [[nodiscard]] SvmValue Mask(const std::shared_ptr<const Texture>& mask);
+    [[nodiscard]] SvmValue Mask(const std::shared_ptr<const Texture>& mask, unsigned channel = 0);
 
     /**
      * @brief Materialize a compact source only when consumed by another operation.
@@ -268,6 +374,25 @@ private:
      * @throws std::domain_error For a program exceeding the virtual address limit.
      */
     [[nodiscard]] SvmValue ProjectNormal(const SvmChannels& axis);
+
+    /**
+     * @brief Translate color adjustments and piecewise curves into shared register expressions.
+     * @param index Dense output node index.
+     * @param inputs Active input bindings and previously resolved values.
+     * @return True when this operation was lowered.
+     * @throws std::domain_error For unsupported operands or instruction exhaustion.
+     */
+    [[nodiscard]] bool ColorAdjustment(std::size_t index, const Inputs& inputs);
+
+    /**
+     * @brief Translate coordinate mapping, vector rotation and normal projection into shared
+     * register expressions.
+     * @param index Dense output node index.
+     * @param inputs Active input bindings and previously resolved values.
+     * @return True when this operation was lowered.
+     * @throws std::domain_error For unsupported operands or instruction exhaustion.
+     */
+    [[nodiscard]] bool SpatialNodes(std::size_t index, const Inputs& inputs);
 
     /**
      * @brief Lower a numeric operator to shared component expressions.
@@ -314,6 +439,13 @@ private:
      * @throws std::domain_error If the mapping is nonlinear or texture-dependent.
      */
     void Remap(std::size_t index, const Inputs& inputs, ViewResponse::Term term);
+
+    /**
+     * @brief Transform rest position to normalized texture space at the hit.
+     * @return One affine expression per component, shared across material outputs.
+     * @throws std::domain_error When the virtual instruction range is exhausted.
+     */
+    [[nodiscard]] SvmChannels Generated();
 
     /**
      * @brief Sparse ray-dependent outputs in topological order, empty for conventional graphs.

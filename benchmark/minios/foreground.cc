@@ -115,14 +115,25 @@ constinit unsigned g_done;
     __builtin_unreachable();
 }
 #elif defined(MINIOS_PROBE_MIGRATE)
+constinit unsigned g_observedWorker;
+
 /**
- * @brief Only a timer can move this syscall-free loop back to the boot CPU.
+ * @brief Requires a complete timer-driven round trip even after a missed first slice.
+ * @param marker Stack value to preserve while running on both CPUs.
  */
 [[noreturn]] void Migrate(uintptr_t marker) noexcept {
     volatile uintptr_t saved = marker;
+    /*
+     * First observe the boot CPU. A secondary slice that ends before the
+     * first CPU read must not be the only chance to observe a worker.
+     */
+    while (XOS::MiniOS::User::ForegroundCpu()) {
+        asm volatile("" ::: "memory");
+    }
     while (!XOS::MiniOS::User::ForegroundCpu()) {
         asm volatile("" ::: "memory");
     }
+    __atomic_store_n(&g_observedWorker, 1u, __ATOMIC_RELEASE);
     while (XOS::MiniOS::User::ForegroundCpu()) {
         asm volatile("" ::: "memory");
     }
@@ -130,14 +141,19 @@ constinit unsigned g_done;
     __builtin_unreachable();
 }
 #elif defined(MINIOS_PROBE_REMOTE)
-[[noreturn]] void Fault(uintptr_t) noexcept {
-    const auto cpu = XOS::MiniOS::User::ForegroundCpu();
-    if (cpu > 0) {
-        Exit(*reinterpret_cast<const volatile uint8_t*>(MINIOS_PROBE_KERNEL));
-    }
-    for (;;) {
+/**
+ * @brief Reads a forbidden address after observing execution on a worker.
+ * @param unused Ignored thread argument.
+ */
+[[noreturn]] void Fault([[maybe_unused]] uintptr_t unused) noexcept {
+    /*
+     * A timer may return the first slice before it executes the CPU read.
+     * Recheck on subsequent slices instead of spinning on the first result.
+     */
+    while (!XOS::MiniOS::User::ForegroundCpu()) {
         asm volatile("" ::: "memory");
     }
+    Exit(*reinterpret_cast<const volatile uint8_t*>(MINIOS_PROBE_KERNEL));
 }
 #endif
 
@@ -333,8 +349,18 @@ extern "C" [[noreturn]] void _start() noexcept {
             Syscall::CREATE_THREAD,
             reinterpret_cast<uintptr_t>(&id),
             reinterpret_cast<uintptr_t>(Migrate),
-            0x71c5) ||
-        InvokeForeground(Syscall::JOIN_THREAD, id, reinterpret_cast<uintptr_t>(&value), 0) ||
+            0x71c5)) {
+        Exit(77);
+    }
+
+    /*
+     * An immediate join would leave only one runnable thread on the boot
+     * CPU. Keep both threads runnable until a secondary has been observed.
+     */
+    while (!__atomic_load_n(&g_observedWorker, __ATOMIC_ACQUIRE)) {
+        asm volatile("" ::: "memory");
+    }
+    if (InvokeForeground(Syscall::JOIN_THREAD, id, reinterpret_cast<uintptr_t>(&value), 0) ||
         value != 0x71c5) {
         Exit(77);
     }

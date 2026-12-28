@@ -97,6 +97,13 @@ public:
      */
     void SetMaterial(const std::shared_ptr<MeshMaterial>& material);
 
+    /** @brief Exchange temporary drawing bindings without modifying the authored material. */
+    void SwapMaterialBindings(
+        std::shared_ptr<MeshMaterial>& shared, std::vector<MeshMaterial>& groups) noexcept {
+        shared_material_.swap(shared);
+        materials_.swap(groups);
+    }
+
     /**
      * @brief Borrow the active single material for editing before the next submission.
      * @return Shared material when assigned, otherwise the mesh's local material.

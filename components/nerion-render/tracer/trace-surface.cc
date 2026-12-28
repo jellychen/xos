@@ -6,10 +6,14 @@
 #include "trace-surface.h"
 #include "trace-anisotropy.h"
 #include "trace-closure-scratch.h"
+#include "trace-occlusion.h"
 #include "../svm/closure-set.h"
 #include "../svm/geometry-fields.h"
+#include "../svm/ray-portal.h"
+#include "../svm/shared-signals.h"
 #include "../scene/image-sampler.h"
 #include "trace-ggx.h"
+#include "sheen-data.h"
 #include "../scene/cube-texture.h"
 #include "../scene/ibl/rotation.h"
 
@@ -20,9 +24,35 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <span>
 
 namespace XOS::Nerion::Detail {
 namespace {
+
+/**
+ * @brief Borrow the final registers of one leaf while resolving its surface properties.
+ * @details The hit owns the registers. An empty binding selects the independent interpreter.
+ */
+struct LeafSignals {
+    /**
+     * @brief Register selectors and their completed scalar values, always supplied together.
+     */
+    const SignalOutputs*            outputs_{};
+    const ShaderProgram::Registers* lanes_{};
+
+    /**
+     * @brief Resolve one program-backed input without recomputing its graph.
+     * @param response Bound terms preserving this leaf's color endpoints.
+     * @param slot Program channel whose final RGB selectors are live.
+     * @return Linear channel multiplier.
+     */
+    [[nodiscard]] glm::vec3 Read(const ViewResponse& response, ViewResponse::Slot slot)
+        const noexcept {
+        const auto  ids   = outputs_->channels_[slot];
+        const auto& lanes = *lanes_;
+        return response.ApplyProgram(slot, {lanes[ids.x], lanes[ids.y], lanes[ids.z]});
+    }
+};
 
 /**
  * @brief Interpolate a vertex attribute in the query primitive's original order.
@@ -473,19 +503,26 @@ static glm::vec2 WireWidths(
 
 /**
  * @brief Interpolate live mesh fields at an accepted hit or an explicit light sample.
- * @param scene Captured mesh attributes.
- * @param hit Primitive ordinal and barycentrics.
+ * @param endpoint Borrowed hit and visibility context for this point.
  * @param point Base hit frame before branch normal mapping.
  * @param footprint Compact ray differential at the hit.
  * @return Shading frame with mesh values in SVM socket order.
  */
-static ShadingPoint MeshPoint(
-    const TraceScene& scene,
-    const TraceHit&   hit,
-    ShadingPoint      point,
-    float             footprint) noexcept {
-    const float first = 1.f - hit.u_ - hit.v_;
-    point.parametric_ = {first, hit.u_};
+static ShadingPoint
+MeshPoint(const TraceOcclusion& endpoint, ShadingPoint point, float footprint) noexcept {
+    /*
+     * Receiver weights, leaf inputs and sampled emitters use the same
+     * geometry frame. No query is issued unless a program requests it.
+     */
+    const auto& scene        = endpoint.scene_;
+    const auto& hit          = endpoint.hit_;
+    point.occlusion_context_ = &endpoint;
+    point.occlusion_         = &TraceOcclusion::Evaluate;
+    point.raycast_           = &TraceOcclusion::Raycast;
+    point.bevel_             = &TraceOcclusion::Bevel;
+    const float first        = 1.f - hit.u_ - hit.v_;
+    point.path_sampling_     = true;
+    point.parametric_        = {first, hit.u_};
     if (scene.geometry_fields_ & kWireframeField) {
         point.wire_width_ = WireWidths(scene, hit, point, footprint);
     }
@@ -536,29 +573,36 @@ static ShadingPoint MeshPoint(
 
 /**
  * @brief Evaluate textured radiance in the direction of a sampled receiver.
- * @param scene Captured scene and per-vertex attributes.
- * @param hit Point selected by mesh-light sampling.
+ * @param endpoint Position and geometry selected by mesh-light sampling.
  * @param view Unit direction from the emitter to the receiver.
- * @param path Receiver path state before adding the sampled light connection.
+ * @param path Emitter endpoint path state shared with the closure weight.
  * @param material Individual leaf whose normal and radiance are evaluated.
  * @param camera Sampled light position in camera coordinates.
- * @param position World-space point selected on the emitter.
+ * @param masks Samples from this light endpoint, empty for a standalone material.
+ * @param views Borrowed texture table for emitter programs with computed coordinates.
+ * @param signals Optional outputs of the sampled emitter's own shared path program.
  * @return Scene-linear radiance before visibility and coverage.
  */
 static glm::vec3 LeafEmission(
-    const TraceScene&     scene,
-    const TraceHit&       hit,
-    glm::vec3             view,
-    const LightPathState& path,
-    const MeshMaterial&   material,
-    glm::vec3             camera,
-    glm::vec3             position) noexcept {
+    const TraceOcclusion&      endpoint,
+    glm::vec3                  view,
+    const LightPathState&      path,
+    const MeshMaterial&        material,
+    glm::vec3                  camera,
+    std::span<const glm::vec4> masks   = {},
+    ShaderProgram::ImageViews  views   = {},
+    LeafSignals                signals = {}) noexcept {
+    const auto& scene    = endpoint.scene_;
+    const auto& hit      = endpoint.hit_;
     const auto  radiance = EmissionMap(scene, hit, material);
     const auto& face     = scene.faces_[hit.triangle_];
     const auto* standard = material.Standard();
     if (!standard || !standard->view_response_ ||
         !standard->view_response_->Active(ViewResponse::EMISSION)) {
         return radiance;
+    }
+    if (signals.outputs_ && standard->view_response_->programs_[ViewResponse::EMISSION]) {
+        return radiance * signals.Read(*standard->view_response_, ViewResponse::EMISSION);
     }
     /*
      * Match the oriented frame used when a BSDF-sampled ray lands on this light.
@@ -572,7 +616,8 @@ static glm::vec3 LeafEmission(
     if (glm::dot(normal, view) <= 0 || glm::dot(normal, geometric) <= 0) {
         normal = geometric;
     }
-    const auto point = MeshPoint(scene, hit, {position, normal, geometric, view}, path.footprint_);
+    const auto point =
+        MeshPoint(endpoint, {endpoint.position_, normal, geometric, view}, path.footprint_);
     if (standard->normal_map_ || standard->bump_map_) {
         normal = EvaluateNormalMap(scene, hit, *standard, normal, front);
     }
@@ -585,41 +630,68 @@ static glm::vec3 LeafEmission(
                           view,
                           front,
                           hit.distance_,
-                          path.Emitter(),
+                          path,
                           camera,
-                          point);
+                          point,
+                          masks,
+                          views);
+}
+
+/**
+ * @brief Estimate masking variance for a perturbed diffuse normal at this vertex.
+ * @param surface Scattering frame with the original smooth and final lobe normals.
+ */
+static void PrepareBumpVisibility(TraceSurface& surface) noexcept {
+    const float cosine = glm::dot(surface.smooth_normal_, surface.normal_);
+    if (cosine < 1.f) {
+        surface.bump_alpha_squared_ =
+            std::clamp((1.f / std::max(cosine * cosine, 1.e-20f) - 1.f) * 0.125f, 0.f, 1.f);
+    }
 }
 
 /**
  * @brief Map scene material parameters to the shared scattering input.
- * @param scene Prepared scene data.
+ * @param endpoint Accepted intersection and visibility context.
  * @param ray Incoming query direction and origin.
- * @param hit Accepted triangle intersection.
  * @param path Incident ray flags and all counters. The camera flag determines whether to account
  * for clipping at the camera near plane.
  * @param material Resolved standalone material with its own texture bindings.
- * @param sharedCamera Camera coordinates already computed for all leaves at a layered hit.
+ * @param sharedCamera Camera coordinates for a layered hit, or null to compute them on demand.
+ * @param masks Filtered RGBA views for this surface, empty for a standalone material.
+ * @param views Borrowed texture table for the leaf's explicit UV lookups.
+ * @param signals Shared program results for this leaf, empty on the independent path.
  * @return World-space surface with linear material values.
  */
 static TraceSurface ReadLeaf(
-    const TraceScene&     scene,
-    const TraceRay&       ray,
-    const TraceHit&       hit,
-    const LightPathState& path,
-    const MeshMaterial&   material,
-    const glm::vec3*      sharedCamera = nullptr) noexcept {
+    const TraceOcclusion&      endpoint,
+    const TraceRay&            ray,
+    const LightPathState&      path,
+    const MeshMaterial&        material,
+    const glm::vec3*           sharedCamera = nullptr,
+    std::span<const glm::vec4> masks        = {},
+    ShaderProgram::ImageViews  views        = {},
+    LeafSignals                signals      = {}) noexcept {
+    const auto&  scene    = endpoint.scene_;
+    const auto&  hit      = endpoint.hit_;
     const auto&  face     = scene.faces_[hit.triangle_];
     const auto&  draw     = scene.draws_[face.draw_];
     const auto   incoming = glm::vec3{ray.direction_};
     const auto   tint     = draw.ApplyInstanceTint(material.color_);
     TraceSurface surface;
-    surface.position_  = glm::vec3{ray.origin_} + hit.distance_ * incoming;
+    surface.position_  = endpoint.position_;
     surface.front_     = glm::dot(incoming, face.normal_) < 0;
     surface.geometric_ = surface.front_ ? face.normal_ : -face.normal_;
     const auto smooth  = NormalizeOr(
         Interpolate(scene, hit, [](const CapturedVertex& value) { return value.normal_; }),
         face.normal_);
-    const auto* standard   = material.Standard();
+    const auto* standard = material.Standard();
+    if (standard && standard->microfacet_ == MicrofacetModel::HOLDOUT) {
+        surface.unlit_   = true;
+        surface.holdout_ = 1;
+        surface.color_   = {};
+        surface.normal_  = surface.geometric_;
+        return surface;
+    }
     const auto* response   = standard ? standard->view_response_.get() : nullptr;
     const auto* phong      = material.Phong();
     const auto* diffuse    = material.Diffuse();
@@ -651,20 +723,14 @@ static TraceSurface ReadLeaf(
     if (standard && standard->normal_map_ &&
         (standard->normal_map_space_ == NormalMapSpace::TANGENT_STRENGTH ||
          standard->normal_map_space_ == NormalMapSpace::HEIGHT_GRADIENT)) {
-        const float cosine = glm::dot(surface.smooth_normal_, surface.normal_);
-        if (cosine < 1.f) {
-            surface.bump_alpha_squared_ =
-                std::clamp((1.f / std::max(cosine * cosine, 1.e-20f) - 1.f) * 0.125f, 0.f, 1.f);
-        }
+        PrepareBumpVisibility(surface);
     }
     const auto vertex =
         draw.color_binding_
             ? glm::vec4{1.f}
             : Interpolate(scene, hit, [](const CapturedVertex& value) { return value.color_; });
-    surface.color_ = glm::max(
-        glm::vec3{tint.r_, tint.g_, tint.b_} *
-            glm::vec3{vertex * SampleMap(scene, hit, material.map_)},
-        glm::vec3{0});
+    surface.color_ = glm::vec3{tint.r_, tint.g_, tint.b_} *
+                     glm::vec3{vertex * SampleMap(scene, hit, material.map_)};
     /*
      * Evaluate ray-dependent terms at the current path vertex, including secondary rays.
      * The incoming ray points into the hit so its negation points toward the viewer.
@@ -672,51 +738,74 @@ static TraceSurface ReadLeaf(
     float        segment = hit.distance_;
     glm::vec3    camera{};
     ShadingPoint point;
+    const auto   gain = [&](ViewResponse::Slot slot) {
+        if (signals.outputs_ && response->programs_[slot]) {
+            return signals.Read(*response, slot);
+        }
+        return response->Evaluate(
+            slot,
+            surface.normal_,
+            -incoming,
+            surface.front_,
+            segment,
+            path,
+            camera,
+            point,
+            masks,
+            views);
+    };
     if (response) {
-        /*
-         * Geometry describes the original hit even for a leaf whose
-         * reflectance or incidence input uses a perturbed normal.
-         */
-        const glm::vec3 oriented = surface.front_ ? smooth : -smooth;
-        const bool      valid =
-            !flat && glm::dot(oriented, surface.geometric_) > 0 && glm::dot(oriented, incoming) < 0;
-        point = MeshPoint(
-            scene,
-            hit,
-            {surface.position_,
-             valid ? oriented : surface.geometric_,
-             surface.geometric_,
-             -incoming},
-            path.footprint_);
+        if (!signals.outputs_ || response->normal_program_) {
+            /*
+             * Geometry describes the original hit even for a leaf whose
+             * reflectance or incidence input uses a perturbed normal.
+             */
+            const glm::vec3 oriented = surface.front_ ? smooth : -smooth;
+            const bool      valid    = !flat && glm::dot(oriented, surface.geometric_) > 0 &&
+                               glm::dot(oriented, incoming) < 0;
+            point = MeshPoint(
+                endpoint,
+                {surface.position_,
+                 valid ? oriented : surface.geometric_,
+                 surface.geometric_,
+                 -incoming},
+                path.footprint_);
+        }
         camera = sharedCamera ? *sharedCamera : CameraPosition(scene, surface.position_);
         /*
          * The query starts at the lens. Shading starts on the near plane.
          * Alpha rejection can advance the query minimum without moving that plane.
          */
-        if (path.flags_ & LightPathState::kCamera) {
+        if ((path.flags_ & LightPathState::kCamera) && !path.portal_) {
             segment = std::max(
                 0.f,
                 segment - (scene.orthographic_ ? scene.near_
                                                : scene.near_ / glm::dot(scene.forward_, incoming)));
         }
-        surface.color_ *= response->Evaluate(
-            ViewResponse::BASE,
-            surface.normal_,
-            -incoming,
-            surface.front_,
-            segment,
-            path,
-            camera,
-            point);
-        surface.emission_ *= response->Evaluate(
-            ViewResponse::EMISSION,
-            surface.normal_,
-            -incoming,
-            surface.front_,
-            segment,
-            path,
-            camera,
-            point);
+        surface.color_ *= gain(ViewResponse::BASE);
+        surface.emission_ *= gain(ViewResponse::EMISSION);
+    }
+    /*
+     * Clamp the final product only. A signed texture and a signed
+     * path multiplier can produce positive HDR reflectance together.
+     */
+    surface.color_ = glm::max(surface.color_, glm::vec3{0});
+    if (standard && standard->ray_portal_) {
+        /*
+         * Portal vectors occupy the two signed program outputs normally
+         * used for scalar BSDF parameters. Skip BRDF and extinction clamps.
+         */
+        const auto& portal  = *standard->ray_portal_;
+        surface.microfacet_ = MicrofacetModel::RAY_PORTAL;
+        surface.specular_   = portal.position_.value_or(surface.position_);
+        surface.absorption_ = portal.direction_;
+        if (response) {
+            if (portal.position_) {
+                surface.specular_ *= gain(ViewResponse::ROUGHNESS);
+            }
+            surface.absorption_ *= gain(ViewResponse::METALNESS);
+        }
+        return surface;
     }
     surface.unlit_          = !material.Lit();
     surface.diffuse_only_   = diffuse != nullptr;
@@ -760,11 +849,43 @@ static TraceSurface ReadLeaf(
                 0.07f,
                 1.0f);
         }
-        surface.diffuse_roughness_ = glm::clamp(
-            standard->diffuse_roughness_ *
-                SampleMap(scene, hit, standard->diffuse_roughness_map_).r,
-            0.0f,
-            1.0f);
+        /*
+         * Finish every color and parameter program against the original
+         * incidence. Only the scattering frame may use the linked Normal,
+         * including the tangent projection and directional energy tables.
+         */
+        auto  mr          = SampleMap(scene, hit, standard->metallic_roughness_map_);
+        float diffuseGain = 1.f;
+        if (response) {
+            const auto widths = gain(ViewResponse::ROUGHNESS);
+            mr.g *= widths.x;
+            if (response->paired_roughness_) {
+                diffuseGain = widths.y;
+            }
+            mr.b *= gain(ViewResponse::METALNESS).x;
+            if (const auto& program = response->normal_program_) {
+                const auto normal = program->Evaluate(
+                    segment,
+                    std::abs(glm::dot(surface.normal_, -incoming)),
+                    surface.front_,
+                    path,
+                    masks,
+                    camera,
+                    point,
+                    views);
+
+                /*
+                 * Signed world-space vectors bypass color clamps. Preserve
+                 * the original normal for degenerate or back-facing results.
+                 */
+                if (glm::dot(normal, surface.geometric_) > 0.f &&
+                    glm::dot(normal, incoming) < 0.f) {
+                    surface.smooth_normal_ = surface.normal_;
+                    surface.normal_        = NormalizeOr(normal, surface.normal_);
+                    PrepareBumpVisibility(surface);
+                }
+            }
+        }
         if (const float stretch = TraceAnisotropy(*standard); stretch != 0.f) {
             const auto& ids = face.vertices_;
             glm::vec3   direction{};
@@ -805,30 +926,48 @@ static TraceSurface ReadLeaf(
                 standard->iridescence_thickness_max_,
                 SampleMap(scene, hit, standard->iridescence_thickness_map_).g);
         }
-        auto mr = SampleMap(scene, hit, standard->metallic_roughness_map_);
-        if (response) {
-            mr.g *= response
-                        ->Evaluate(
-                            ViewResponse::ROUGHNESS,
-                            surface.normal_,
-                            -incoming,
-                            surface.front_,
-                            segment,
-                            path,
-                            camera,
-                            point)
-                        .x;
-            mr.b *= response
-                        ->Evaluate(
-                            ViewResponse::METALNESS,
-                            surface.normal_,
-                            -incoming,
-                            surface.front_,
-                            segment,
-                            path,
-                            camera,
-                            point)
-                        .x;
+        /*
+         * The standalone Diffuse closure owns the green roughness socket.
+         * Principled's diffuse and microfacet widths remain independent.
+         * Apply limits only after combining the texture and live factors.
+         */
+        const float width = standard->microfacet_ == MicrofacetModel::DIFFUSE ? mr.g : diffuseGain;
+        surface.diffuse_roughness_ = glm::clamp(
+            standard->diffuse_roughness_ * width *
+                SampleMap(scene, hit, standard->diffuse_roughness_map_).r,
+            0.f,
+            1.f);
+        if (IsSheen(standard->microfacet_)) {
+            /*
+             * The authored roughness, map and program form a single socket.
+             * Clamp once, after all three contributions have been evaluated.
+             */
+            surface.microfacet_ = standard->microfacet_;
+            const auto spread   = std::min(standard->roughness_ * mr.g, 1.f);
+            if (surface.microfacet_ == MicrofacetModel::ASHIKHMIN) {
+                const float sigma   = std::max(spread, 0.01f);
+                surface.specular_.x = 1.f / (sigma * sigma);
+                return surface;
+            }
+
+            /*
+             * Bilinear filtering in view cosine and fiber roughness yields
+             * the inverse cosine transform and its total directional energy.
+             * Clamp the lower cell at 30 so both upper taps remain valid.
+             */
+            const float x      = 31.f * std::clamp(glm::dot(surface.normal_, -incoming), 0.f, 1.f);
+            const float y      = 31.f * std::max(spread, 0.001f);
+            const auto  column = std::min(static_cast<unsigned>(x), 30u);
+            const auto  row    = std::min(static_cast<unsigned>(y), 30u);
+            const auto* tap    = kSheenData.data() + row * 32 + column;
+            const auto  fit    = glm::mix(
+                glm::mix(tap[0], tap[1], x - column),
+                glm::mix(tap[32], tap[33], x - column),
+                y - row);
+            const bool active = fit.x >= 1.e-5f && fit.z >= 1.e-5f;
+            surface.specular_ = active ? glm::vec3{fit} : glm::vec3{};
+            surface.color_ *= surface.specular_.z;
+            return surface;
         }
         if (IsToon(standard->microfacet_)) {
             /*
@@ -845,7 +984,9 @@ static TraceSurface ReadLeaf(
             return surface;
         }
         surface.roughness_ = std::clamp(
-            standard->roughness_ * mr.g, IsRefraction(standard->microfacet_) ? 0.f : 0.015f, 1.0f);
+            standard->roughness_ * mr.g,
+            IsOpticalBoundary(standard->microfacet_) ? 0.f : 0.015f,
+            1.0f);
         surface.metalness_ = std::clamp(standard->metalness_ * mr.b, 0.0f, 1.0f);
 
         /*
@@ -855,8 +996,9 @@ static TraceSurface ReadLeaf(
         surface.microfacet_   = standard->microfacet_;
         surface.diffuse_only_ = surface.microfacet_ == MicrofacetModel::DIFFUSE ||
                                 surface.microfacet_ == MicrofacetModel::TRANSLUCENT;
-        surface.ior_ = IsRefraction(surface.microfacet_) ? std::max(1.e-5f, standard->ior_ * mr.b)
-                                                         : std::clamp(standard->ior_, 1.f, 3.f);
+        surface.ior_          = IsOpticalBoundary(surface.microfacet_)
+                                    ? std::max(1.e-5f, standard->ior_ * mr.b)
+                                    : std::clamp(standard->ior_, 1.f, 3.f);
         const float amplitude = (surface.ior_ - 1) / (surface.ior_ + 1);
         const float intensity = standard->specular_intensity_ *
                                 SampleMap(scene, hit, standard->specular_intensity_map_).a;
@@ -864,13 +1006,7 @@ static TraceSurface ReadLeaf(
         const auto tintColor    = glm::vec3{authoredTint.r_, authoredTint.g_, authoredTint.b_} *
                                glm::vec3{SampleMap(scene, hit, standard->specular_color_map_)};
         surface.specular_ = glm::clamp(amplitude * amplitude * intensity * tintColor, 0.f, 1.f);
-        PrepareTraceGgx(
-            surface,
-            -glm::dot(surface.normal_, incoming),
-            tintColor,
-            intensity,
-            standard->multiple_scattering_);
-        surface.coat_ = std::clamp(
+        surface.coat_     = std::clamp(
             standard->clearcoat_ * SampleMap(scene, hit, standard->clearcoat_map_).r, 0.0f, 1.0f);
         surface.coat_normal_ = flat ? surface.geometric_ : (surface.front_ ? smooth : -smooth);
         if (surface.coat_ > 0 && standard->clearcoat_normal_map_) {
@@ -902,6 +1038,14 @@ static TraceSurface ReadLeaf(
                 0.0f,
                 1.0f);
         if (surface.transmission_ > 0) {
+            /*
+             * Principled reserves metal first, then glass. Reflection is
+             * evaluated with the remaining probability. Express metal as
+             * a fraction of that remainder to avoid attenuating it twice.
+             */
+            if (surface.microfacet_ == MicrofacetModel::PRINCIPLED && surface.metalness_ > 0.f) {
+                surface.metalness_ /= std::max(surface.metalness_, 1.f - surface.transmission_);
+            }
             surface.thin_walled_ =
                 !(standard->thickness_ * SampleMap(scene, hit, standard->thickness_map_).g > 0);
             if (!surface.thin_walled_ && standard->attenuation_distance_ > 0 &&
@@ -912,7 +1056,20 @@ static TraceSurface ReadLeaf(
                         glm::vec3{attenuation.r_, attenuation.g_, attenuation.b_}, 1e-6f, 1.0f)) /
                     standard->attenuation_distance_;
             }
+            if (!surface.thin_walled_) {
+                surface.absorption_ += standard->volume_absorption_;
+            }
         }
+        /*
+         * Both GGX energy tables need the final lobe weights. The glass
+         * table also needs the oriented boundary and its unadjusted IOR.
+         */
+        PrepareTraceGgx(
+            surface,
+            -glm::dot(surface.normal_, incoming),
+            tintColor,
+            intensity,
+            standard->multiple_scattering_);
     } else if (phong) {
         assignLightMap(*phong);
         surface.roughness_ =
@@ -927,12 +1084,12 @@ static TraceSurface ReadLeaf(
 }
 
 /**
- * @brief Evaluate all mix masks once and obtain the unperturbed angle for the weight programs.
+ * @brief Sample static views once and obtain the unperturbed angle for the weight programs.
  * @param scene Original draw geometry and texture transforms.
  * @param hit Current intersection.
  * @param view Unit direction toward the preceding vertex.
  * @param set Frozen set of scattering leaves.
- * @param scratch Worker-local mask storage, overwritten for this vertex.
+ * @param scratch Worker-local RGBA storage, overwritten for this vertex.
  * @return Oriented normal and front-facing indicator, independent of leaf normal maps.
  * @throws std::bad_alloc When more UV mask storage is required.
  */
@@ -942,9 +1099,16 @@ static std::pair<glm::vec3, bool> ClosureFrame(
     glm::vec3            view,
     const ClosureSet&    set,
     TraceClosureScratch& scratch) {
+    /*
+     * The prefix contains every implicit UV read. Leave views referenced
+     * only by computed coordinates untouched until the program evaluates
+     * their UVs. A set with no explicit prefix length uses all views.
+     */
+    const auto count = std::min(set.static_mask_count_, set.masks_.size());
     scratch.masks_.clear();
-    for (const auto& mask : set.masks_) {
-        scratch.masks_.push_back(SampleMap(scene, hit, mask).r);
+    scratch.masks_.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        scratch.masks_.push_back(SampleMap(scene, hit, set.masks_[i]));
     }
     const auto normal = scene.faces_[hit.triangle_].normal_;
     const bool front  = glm::dot(view, normal) > 0;
@@ -954,6 +1118,60 @@ static std::pair<glm::vec3, bool> ClosureFrame(
     const auto cosine = glm::dot(view, facing);
     return {
         cosine > 0 && glm::dot(normal, smooth) > 0 ? facing : (front ? normal : -normal), front};
+}
+
+/**
+ * @brief Evaluate one transport schedule and visit active lobes in authored order.
+ * @tparam Visit Callable consuming a leaf, its weight and its borrowed channel results.
+ * @param set Published, placement-bound closure list.
+ * @param distance Actual segment length corrected for near-plane clipping.
+ * @param cosine Incident cosine before any per-leaf perturbation.
+ * @param front Whether the hit faces the incoming ray.
+ * @param path Current path event, including light connections.
+ * @param masks Pre-sampled implicit-coordinate views at this point.
+ * @param camera Hit in the camera basis.
+ * @param point Geometric frame and interpolated attributes.
+ * @param visit Consumer called synchronously for every positive weight.
+ * @throws std::bad_alloc When scheduling or growing active lobe storage fails.
+ */
+template <typename Visit>
+static void VisitTraceLeaves(
+    const ClosureSet&          set,
+    float                      distance,
+    float                      cosine,
+    bool                       front,
+    const LightPathState&      path,
+    std::span<const glm::vec4> masks,
+    glm::vec3                  camera,
+    const ShadingPoint&        point,
+    Visit&&                    visit) {
+    /*
+     * Never retain results across paths. A direct light connection has a
+     * different frame, segment length and Light Path history from its receiver.
+     */
+    ShaderProgram::Registers lanes;
+    const auto*              plan = set.PathSignals();
+    if (plan) {
+        ShaderProgram::Execute(
+            plan->code_, lanes, distance, cosine, front, path, masks, camera, point, set.masks_);
+    }
+    for (std::size_t i = 0; i < set.leaves_.size(); ++i) {
+        const auto& leaf   = set.leaves_[i];
+        const auto* output = plan ? &plan->outputs_[i] : nullptr;
+        float       weight = leaf.weight_;
+        if (output) {
+            if (output->weight_ >= 0) {
+                weight = lanes[output->weight_];
+            }
+        } else if (leaf.program_) {
+            weight = leaf.program_
+                         ->Evaluate(distance, cosine, front, path, masks, camera, point, set.masks_)
+                         .x;
+        }
+        if (weight > 0) {
+            visit(leaf, weight, LeafSignals{output, &lanes});
+        }
+    }
 }
 
 /**
@@ -984,34 +1202,39 @@ glm::vec3 EvaluateTraceEmission(
     const auto& p        = scene.primitives_[hit.triangle_].positions_;
     const auto  position = glm::vec3{p[0]} * (1.f - hit.u_ - hit.v_) + glm::vec3{p[1]} * hit.u_ +
                           glm::vec3{p[2]} * hit.v_;
-    const auto camera = CameraPosition(scene, position);
+    const auto           camera   = CameraPosition(scene, position);
+    const auto           endpoint = path.Emitter();
+    const TraceOcclusion light{scene, hit, scratch, position};
     if (!standard->closures_) {
-        return LeafEmission(scene, hit, view, path, material, camera, position);
+        return LeafEmission(light, view, endpoint, material, camera);
     }
     const auto& set            = *standard->closures_;
     const auto [normal, front] = ClosureFrame(scene, hit, view, set, scratch);
+    const auto  masks          = std::span<const glm::vec4>{scratch.masks_};
     const float cosine         = glm::dot(normal, view);
     const auto  geometric      = scene.faces_[hit.triangle_].normal_;
-    const auto  point          = MeshPoint(
-        scene, hit, {position, normal, front ? geometric : -geometric, view}, path.footprint_);
+    const auto  point =
+        MeshPoint(light, {position, normal, front ? geometric : -geometric, view}, path.footprint_);
+
+    /*
+     * Resolve both the weight and emitted color with the same path event.
+     * Explicit lookups can depend on the endpoint even for a shared view.
+     */
     glm::vec3 total{};
-    for (const auto& leaf : set.leaves_) {
-        const float weight = leaf.program_ ? leaf.program_
-                                                 ->Evaluate(
-                                                     hit.distance_,
-                                                     cosine,
-                                                     front,
-                                                     path.Emitter(),
-                                                     scratch.masks_,
-                                                     camera,
-                                                     point)
-                                                 .x
-                                           : leaf.weight_;
-        if (weight > 0) {
-            total +=
-                weight * LeafEmission(scene, hit, view, path, leaf.material_, camera, position);
-        }
-    }
+    VisitTraceLeaves(
+        set,
+        hit.distance_,
+        cosine,
+        front,
+        endpoint,
+        masks,
+        camera,
+        point,
+        [&](const SurfaceClosure& leaf, float weight, LeafSignals signals) {
+            total += weight *
+                     LeafEmission(
+                         light, view, endpoint, leaf.material_, camera, masks, set.masks_, signals);
+        });
     return total;
 }
 
@@ -1032,10 +1255,19 @@ TraceSurface EvaluateTraceSurface(
     const LightPathState& path,
     TraceClosureScratch&  scratch) {
     scratch.lobes_.clear();
+    scratch.portal_only_ = false;
     const auto& material = scene.draws_[scene.faces_[hit.triangle_].draw_].Material();
     const auto* standard = material.Standard();
+
+    /*
+     * Bind one endpoint per accepted hit. All programs and leaf closures
+     * borrow it until this evaluation returns, even with retained geometry.
+     */
+    const auto           view = -glm::vec3{ray.direction_};
+    const TraceOcclusion receiver{
+        scene, hit, scratch, glm::vec3{ray.origin_} - hit.distance_ * view};
     if (!standard || !standard->closures_) {
-        return ReadLeaf(scene, ray, hit, path, material);
+        return ReadLeaf(receiver, ray, path, material);
     }
 
     /*
@@ -1043,11 +1275,11 @@ TraceSurface EvaluateTraceSurface(
      * leaf subsequently applies its own normal map and material program.
      */
     const auto& set            = *standard->closures_;
-    const auto  view           = -glm::vec3{ray.direction_};
     const auto [normal, front] = ClosureFrame(scene, hit, view, set, scratch);
+    const auto  masks          = std::span<const glm::vec4>{scratch.masks_};
     const float cosine         = glm::dot(normal, view);
     const auto  distance =
-        path.flags_ & LightPathState::kCamera
+        (path.flags_ & LightPathState::kCamera) && !path.portal_
              ? std::max(
                   0.f,
                   hit.distance_ - (scene.orthographic_
@@ -1057,44 +1289,59 @@ TraceSurface EvaluateTraceSurface(
     TraceSurface summary;
     summary.color_     = {};
     summary.front_     = front;
-    summary.position_  = glm::vec3{ray.origin_} - hit.distance_ * view;
+    summary.position_  = receiver.position_;
     const auto camera  = CameraPosition(scene, summary.position_);
     summary.geometric_ = scene.faces_[hit.triangle_].normal_ * (front ? 1.f : -1.f);
-    const auto point   = MeshPoint(
-        scene, hit, {summary.position_, normal, summary.geometric_, view}, path.footprint_);
-    float total = 0;
-    for (const auto& leaf : set.leaves_) {
-        const auto weight =
-            leaf.program_
-                ? leaf.program_
-                      ->Evaluate(distance, cosine, front, path, scratch.masks_, camera, point)
-                      .x
-                : leaf.weight_;
-        if (!(weight > 0)) {
-            continue;
-        }
-        const auto value = ReadLeaf(scene, ray, hit, path, leaf.material_, &camera);
-        summary.emission_ += value.emission_ * weight;
-        summary.color_ += value.color_ * weight;
-        summary.normal_ += value.normal_ * weight;
+    const auto point =
+        MeshPoint(receiver, {summary.position_, normal, summary.geometric_, view}, path.footprint_);
+    float total        = 0;
+    bool  conventional = false;
+    VisitTraceLeaves(
+        set,
+        distance,
+        cosine,
+        front,
+        path,
+        masks,
+        camera,
+        point,
+        [&](const SurfaceClosure& leaf, float weight, LeafSignals signals) {
+            const auto value =
+                ReadLeaf(receiver, ray, path, leaf.material_, &camera, masks, set.masks_, signals);
+            if (value.holdout_ > 0) {
+                summary.holdout_ += weight;
+                return;
+            }
+            summary.emission_ += value.emission_ * weight;
+            /*
+             * A redirected path takes its denoising guides from the first
+             * visible surface, without a normal or albedo from the portal.
+             */
+            if (value.microfacet_ != MicrofacetModel::RAY_PORTAL) {
+                conventional = true;
+                summary.color_ += value.color_ * weight;
+                summary.normal_ += value.normal_ * weight;
+            }
 
-        /*
-         * The mean spectral weight selects a proposal only. Keep a
-         * Principled dielectric eligible even with a black substrate.
-         * A black diffuse emitter has no scattering path to sample.
-         */
-        const auto  rgb     = value.color_;
-        const float average = (rgb.r + rgb.g + rgb.b) / 3.f;
-        const auto  importance =
-            value.microfacet_ == MicrofacetModel::PRINCIPLED ? std::max(average, 0.05f) : average;
-        const float mass = weight * importance;
-        if (mass > 0) {
-            scratch.lobes_.push_back({value, weight, mass});
-            total += mass;
-        }
-    }
-    summary.normal_ = NormalizeOr(summary.normal_, summary.geometric_);
-    summary.unlit_  = !(total > 0);
+            /*
+             * The mean spectral weight selects a proposal only. Keep a
+             * Principled dielectric eligible even with a black substrate.
+             * A black diffuse emitter has no scattering path to sample.
+             */
+            const auto  rgb        = value.color_;
+            const float average    = (rgb.r + rgb.g + rgb.b) / 3.f;
+            const auto  importance = value.microfacet_ == MicrofacetModel::PRINCIPLED
+                                         ? std::max(average, 0.05f)
+                                         : average;
+            const float mass       = weight * importance;
+            if (mass > 0 && (value.microfacet_ != MicrofacetModel::RAY_PORTAL || mass >= 1.e-5f)) {
+                scratch.lobes_.push_back({value, weight, mass});
+                total += mass;
+            }
+        });
+    scratch.portal_only_ = !conventional && total > 0.f;
+    summary.normal_      = NormalizeOr(summary.normal_, summary.geometric_);
+    summary.unlit_       = !(total > 0);
     for (auto& lobe : scratch.lobes_) {
         lobe.probability_ /= total;
     }

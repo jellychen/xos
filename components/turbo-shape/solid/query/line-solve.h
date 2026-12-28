@@ -8,6 +8,7 @@
 #define TS_SOLID_QUERY_LINE_SOLVE_H
 
 #include "line-hit.h"
+#include "roll-chart.h"
 
 #include "solid/surface/tensor-evaluator.h"
 
@@ -28,6 +29,19 @@ struct LineSolve {
      */
     glm::dvec3 low_, high_;
     double     tolerance_;
+
+    /**
+     * @brief Optional cylindrical position map for a compatible fillet tensor.
+     */
+    const RollChart* chart_ = nullptr;
+
+    /**
+     * @brief Evaluates the support using analytic positions when available.
+     * @param uv Native surface coordinates.
+     * @param second Include second derivatives in the tensor evaluation.
+     * @return Position and tensor derivatives, or no value outside the patch.
+     */
+    [[nodiscard]] std::optional<SurfaceJet> Evaluate(glm::dvec2 uv, bool second) const noexcept;
 
     /**
      * @brief Computes the projected guess and any center restarts for this rectangle.

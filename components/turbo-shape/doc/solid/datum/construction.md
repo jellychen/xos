@@ -98,7 +98,7 @@ Constructs the oriented plane of a triangle.
 - **参数**　`c` Point on the positive Y side.
 - **返回**　Orthonormal frame or no value on degenerate inputs.
 
-**测试调用**　[solid-patch-test.cc L2869](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2869)
+**测试调用**　[solid-patch-test.cc L2889](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2889)
 
 ```cpp
 PlaneThroughPoints(a, b, c);
@@ -119,7 +119,7 @@ Spans intersecting lines or distinct parallel lines.
 - **参数**　`b` Other coplanar line.
 - **返回**　Orthonormal frame or no value on degenerate inputs.
 
-**测试调用**　[solid-patch-test.cc L2878](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2878)
+**测试调用**　[solid-patch-test.cc L2898](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2898)
 
 ```cpp
 PlaneThroughLines({a, {1., 0., 0.}}, {c, {0., 1., 0.}});
@@ -233,7 +233,7 @@ Orients a path datum with the dominant bend and the nearest incident wall.
 - **参数**　`directions` Ordered unit tangents along the path.
 - **返回**　Orthonormal frame or no value on degenerate inputs.
 
-**测试调用**　[solid-patch-test.cc L2897](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2897)
+**测试调用**　[solid-patch-test.cc L2917](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2917)
 
 ```cpp
 PlaneAlongPath(a, path[0], {}, path);

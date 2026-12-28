@@ -91,14 +91,23 @@ TraceTileRenderer MakeD3D12PathTracer(
     if (stop.stop_requested()) {
         return {};
     }
-    return [job = std::move(job)](
-               std::size_t      pixel,
-               PixelSize        extent,
-               unsigned         first,
-               unsigned         end,
-               std::span<Color> sums,
-               TraceGpuWork&    work,
-               TraceStopToken token) { job->Render(pixel, extent, first, end, sums, work, token); };
+    return {
+        .dispatch_ =
+            [job](
+                std::size_t      pixel,
+                PixelSize        extent,
+                unsigned         first,
+                unsigned         end,
+                std::span<Color> sums,
+                TraceGpuWork&    work,
+                TraceStopToken   token) {
+                job->Render(pixel, extent, first, end, sums, work, token);
+            },
+        .update_ =
+            [job](const TraceSceneUpdate& changes) {
+                job->Update(changes);
+                return true;
+            }};
 }
 
 }

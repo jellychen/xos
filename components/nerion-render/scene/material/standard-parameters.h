@@ -10,11 +10,16 @@
 #include "microfacet-model.h"
 #include "../../svm/view-response.h"
 
+#include <glm/vec3.hpp>
+
 #include <limits>
+#include <memory>
 
 namespace XOS::Nerion::Detail {
 struct ClosureSet;
 struct Conductor;
+struct RayPortal;
+struct VolumeDistribution;
 }
 
 namespace XOS::Nerion {
@@ -67,6 +72,11 @@ struct MeshStandardParameters : MeshLitParameters {
     std::shared_ptr<const Detail::Conductor> conductor_;
 
     /**
+     * @brief Optional world-space destination of a Ray Portal BSDF.
+     */
+    std::shared_ptr<const Detail::RayPortal> ray_portal_;
+
+    /**
      * @brief Recover the directional energy lost by the first GGX scattering event.
      */
     bool multiple_scattering_{true};
@@ -84,17 +94,27 @@ struct MeshStandardParameters : MeshLitParameters {
     /**
      * @brief Encode the graph response for the real-time material record.
      * @return Zero for imported materials, four for Lambert, eight for translucent, nine for
-     * refraction, otherwise the lobe number with bit two set for single scattering.
+     * refraction, thirteen for holdout, otherwise the lobe code with bit two for single scattering.
      */
     [[nodiscard]] unsigned ForwardScattering() const noexcept {
         /*
-         * The viewport integrates refraction using a GGX approximation for both distributions.
+         * The viewport uses diffuse shading for cloth and angular cones, and GGX for refraction.
          */
+        if (IsSheen(microfacet_) || IsToon(microfacet_)) {
+            return static_cast<unsigned>(MicrofacetModel::DIFFUSE);
+        }
+        /*
+         * Both single-scatter glass distributions use the same real-time fit.
+         */
+        if (IsGlass(microfacet_)) {
+            return microfacet_ == MicrofacetModel::GLASS && multiple_scattering_ ? 3u : 7u;
+        }
         if (IsRefraction(microfacet_)) {
             return static_cast<unsigned>(MicrofacetModel::REFRACTION_GGX);
         }
         if (microfacet_ == MicrofacetModel::STANDARD || microfacet_ == MicrofacetModel::DIFFUSE ||
-            microfacet_ == MicrofacetModel::TRANSLUCENT) {
+            microfacet_ == MicrofacetModel::TRANSLUCENT ||
+            microfacet_ == MicrofacetModel::HOLDOUT || microfacet_ == MicrofacetModel::RAY_PORTAL) {
             return static_cast<unsigned>(microfacet_);
         }
         /*
@@ -253,6 +273,67 @@ struct MeshStandardParameters : MeshLitParameters {
      * blue exit rays around the material IOR. Values above one exaggerate the effect.
      */
     float dispersion_{};
+
+    /**
+     * @brief Uniform linear RGB absorption per world unit from the graph's volume terminal.
+     */
+    glm::vec3 volume_absorption_{};
+
+    /**
+     * @brief Uniform linear RGB out-scattering coefficients per world unit.
+     */
+    glm::vec3 volume_scattering_{};
+
+    /**
+     * @brief Linear radiance emitted per world unit inside a homogeneous volume.
+     */
+    glm::vec3 volume_emission_{};
+
+    /**
+     * @brief Henyey-Greenstein mean cosine, kept away from the two singularities.
+     */
+    float volume_anisotropy_{};
+
+    /**
+     * @brief Immutable angular lobes for distributions beyond one Henyey-Greenstein term.
+     */
+    std::shared_ptr<const Detail::VolumeDistribution> volume_distribution_;
+
+    /**
+     * @brief Real-time phase after applying the material graph's closure weights.
+     */
+    float forward_volume_anisotropy_{};
+
+    /**
+     * @brief Keep the scattering program stable when an edit crosses zero density.
+     */
+    bool has_volume_scatter_{};
+
+    /**
+     * @brief Mark an invisible medium boundary with no surface scattering event.
+     */
+    bool volume_only_{};
+
+    /**
+     * @brief Retain a connected volume across edits through zero density.
+     */
+    bool has_volume_{};
+
+    /**
+     * @brief Whether a forward placement already integrated the medium into attenuation_color_.
+     */
+    bool volume_filter_{};
+
+    /**
+     * @brief Pack one integrated graph tint or a distance-scaled physical attenuation.
+     * @return Negative one for a graph filter, zero for no absorption or inverse distance.
+     */
+    [[nodiscard]] float ForwardAttenuation() const noexcept {
+        if (volume_filter_) {
+            return -1.f;
+        }
+        return attenuation_distance_ > 0.f ? 1.f / attenuation_distance_ : 0.f;
+    }
 
     /**
      * @brief Volume thickness in mesh-local units. Use zero for a thin surface.

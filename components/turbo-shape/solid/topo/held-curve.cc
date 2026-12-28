@@ -31,6 +31,13 @@ std::optional<HeldCurve> Body::EdgeCurve(std::size_t edge) const noexcept {
     HeldCurve result;
     if (const auto& g = shell.geometry_; g && g->curves_[edge]) {
         result.spline_ = std::shared_ptr<const Curve>(g, &*g->curves_[edge]);
+    } else if (shell.seams_) {
+        result.line_ = shell.seams_->Line(shell, shell.edges_[edge]);
+        if (const auto* span = shell.seams_->Span(shell.edges_[edge])) {
+            const auto direction = result.line_[1] - result.line_[0];
+            result.line_         = {span->Point(direction, 0.), span->Point(direction, 1.)};
+            result.span_         = std::shared_ptr<const Detail::SeamLine>(shell.seams_, span);
+        }
     } else {
         const auto ends = *EdgeVertices(edge);
         result.line_    = {shell.vertices_[ends.x], shell.vertices_[ends.y]};
@@ -76,6 +83,9 @@ std::optional<glm::dvec3> HeldCurve::Point(double t) const noexcept {
     }
     if (spline_) {
         return spline_->Point(t);
+    }
+    if (span_) {
+        return span_->Point(line_[1] - line_[0], t);
     }
     return (1. - t) * line_[0] + t * line_[1];
 }

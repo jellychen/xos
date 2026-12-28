@@ -344,7 +344,7 @@ std::optional<bool> Compare(std::span<const Body> parts, Point origin, Point nor
     for (const auto& source : parts) {
         const auto center = source.Centroid();
         const auto image  = Image(center, origin, normal);
-        const auto round  = Detail::ReadRoundProfile(source);
+        const auto round  = Detail::ReadCompleteRoundProfile(source);
         const auto bound  = source.Bounds();
         if (!bound || !std::isfinite(glm::length(image))) {
             return std::nullopt;
@@ -374,7 +374,7 @@ std::optional<bool> Compare(std::span<const Body> parts, Point origin, Point nor
                     1e-10 * std::max(source.Volume(), other.Volume())) {
                 continue;
             }
-            const auto target = Detail::ReadRoundProfile(other);
+            const auto target = Detail::ReadCompleteRoundProfile(other);
             if (round && target) {
                 found = RoundMatch(*round, *target, origin, normal, epsilon);
             } else if (source.Shell().geometry_ || other.Shell().geometry_) {

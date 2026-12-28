@@ -13,7 +13,7 @@
 namespace XOS::ASM::Detail {
 
 /**
- * @brief Finds slots that must be zeroed before their first possible use.
+ * @brief Finds argument spills and zero stores needed before the first possible read.
  * @param out Empty layout buffer receiving the initialization mask and local storage flag.
  * @param program Final instruction stream shared by both emission passes.
  * @param level Only balanced and aggressive policies reduce the initialization mask.
@@ -34,31 +34,31 @@ AnalyzeFrame(Buffer& out, std::span<const Instruction> program, Optimization lev
     }
 
     /*
-     * Incoming arguments are always initialized. Discard definite writes at joins so
-     * a store on only one predecessor never suppresses a required zero on another.
+     * Track every frame home, including the four argument slots. A definition
+     * on one predecessor cannot suppress an incoming value on another, so
+     * discard definite writes at each possible branch target.
      */
-    Word defined = 15;
+    Word defined = 0;
     out.used_    = 0;
     out.locals_  = false;
     for (const auto& ins : program) {
         if (ins.opcode_ == Opcode::LABEL) {
-            defined = 15;
+            defined = 0;
         }
         if (ins.opcode_ == Opcode::LOCAL) {
             out.locals_ = true;
         }
-        if (ins.opcode_ >= Opcode::V_COPY) {
-            /*
-             * Vector groups may overlap and helpers stage complete vectors.
-             */
-            out.used_ = ~Word{0};
-        }
 
         /*
-         * Even ignored scalar fields may be read by the helper's operand snapshot.
-         * Keep these slots initialized on debug builds and paired 32-bit targets.
+         * Control transfers, moves and vector operations read only their
+         * declared inputs. Scalar helpers may snapshot both operand fields
+         * even when only one is consumed by the underlying arithmetic.
          */
-        out.used_ |= (Reads(ins) | Bit(ins.left_) | Bit(ins.right_)) & ~defined;
+        Word inputs = Reads(ins);
+        if (ins.opcode_ > Opcode::MOVE && ins.opcode_ < Opcode::V_COPY) {
+            inputs |= Bit(ins.left_) | Bit(ins.right_);
+        }
+        out.used_ |= inputs & ~defined;
         defined |= Writes(ins);
     }
 }

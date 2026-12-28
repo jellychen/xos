@@ -61,10 +61,10 @@ Publishes a completed edit and discards obsolete redo entries.
 - **参数**　`body` Candidate snapshot. Empty and unchanged snapshots do not change history.
 - **返回**　True if a new revision was added.
 
-**测试调用**　[solid-ball-compare.cc L352](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L352)
+**测试调用**　[solid-corner-test.cc L224](../../../../../benchmark/turbo-shape/solid-corner-test.cc#L224)
 
 ```cpp
-decltype(auto) result = history.Commit(a);
+decltype(auto) result = undo.Commit(box);
 ```
 
 <a id="h46"></a>
@@ -123,10 +123,10 @@ decltype(auto) result = stack.CurrentSplit();
 Returns the active snapshot with independent ownership.
 - **返回**　Shared immutable body or an empty handle before the first commit.
 
-**测试调用**　[solid-wire-test.cc L127](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L127)
+**测试调用**　[solid-corner-test.cc L225](../../../../../benchmark/turbo-shape/solid-corner-test.cc#L225)
 
 ```cpp
-decltype(auto) result = stack.Current();
+decltype(auto) result = undo.Current();
 ```
 
 <a id="h71"></a>
@@ -142,10 +142,10 @@ decltype(auto) result = stack.Current();
 Steps back by one committed edit.
 - **返回**　False at the start of the retained timeline.
 
-**测试调用**　[solid-wire-test.cc L138](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L138)
+**测试调用**　[solid-corner-test.cc L224](../../../../../benchmark/turbo-shape/solid-corner-test.cc#L224)
 
 ```cpp
-decltype(auto) result = stack.Undo();
+decltype(auto) result = undo.Undo();
 ```
 
 <a id="h77"></a>
@@ -161,10 +161,10 @@ decltype(auto) result = stack.Undo();
 Restores the next revision in the current branch.
 - **返回**　False when no redo revision remains.
 
-**测试调用**　[solid-wire-test.cc L139](../../../../../benchmark/turbo-shape/solid-wire-test.cc#L139)
+**测试调用**　[solid-corner-test.cc L231](../../../../../benchmark/turbo-shape/solid-corner-test.cc#L231)
 
 ```cpp
-decltype(auto) result = stack.Redo();
+decltype(auto) result = undo.Redo();
 ```
 
 <a id="h82"></a>

@@ -5,6 +5,8 @@
 
 #include "raycaster.h"
 
+#include "raycast-index.h"
+#include "../../../../common/threading/parallel.h"
 #include "../../adapter/draw-pose.h"
 #include "../../core/parallel-work.h"
 #include "../../renderable/batched-mesh.h"
@@ -14,6 +16,7 @@
 #include "../../renderable/points.h"
 #include "../../renderable/sprite.h"
 #include "../../renderable/sprite-transform.h"
+#include "../../renderable/control-state.h"
 #include "../camera/projection.h"
 #include "../joint-palette-cache.h"
 #include "../lod.h"
@@ -181,22 +184,21 @@ public:
     /**
      * @brief Freeze the public ray configuration before reading the scene tree.
      * @param caster Source ray and query settings.
-     * @param cameraPose Optional copied camera pose used for sprites and LOD.
-     * @param cameraZoom Camera zoom for automatic detail selection.
-     * @param orthographic Whether the supplied camera has a parallel projection.
+     * @param camera Optional projection copied for sprites, LOD and screen-sized handles.
      */
-    Query(
-        const Raycaster&                 caster,
-        const std::optional<CameraPose>& cameraPose,
-        float                            cameraZoom,
-        bool                             orthographic)
+    Query(const Raycaster& caster, const std::optional<Detail::CameraViewport>& camera)
         : caster_(caster),
           origin_(ToDouble(caster.Origin())),
           direction_(glm::normalize(ToDouble(caster.Direction()))),
-          camera_eye_(cameraPose ? ToDouble(cameraPose->eye_) : origin_),
-          camera_zoom_(cameraZoom),
-          orthographic_(orthographic) {
-        if (cameraPose) {
+          camera_(camera ? &*camera : nullptr),
+          camera_eye_(camera ? ToDouble(camera->pose_.eye_) : origin_),
+          camera_zoom_(camera ? camera->zoom_ : 1),
+          orthographic_(camera && camera->orthographic_) {
+        if (camera) {
+            /*
+             * One snapshot supplies both the billboard basis and the picked control.
+             */
+            const auto* cameraPose = &camera->pose_;
             const auto forward = glm::normalize(ToDouble(cameraPose->forward_));
             const auto right   = glm::normalize(glm::cross(forward, ToDouble(cameraPose->up_)));
             const auto up      = glm::cross(right, forward);
@@ -238,7 +240,8 @@ public:
         if (caster_.layers_.Test(node.layers_) &&
             (dynamic_cast<const Mesh*>(&node) || dynamic_cast<const Line*>(&node) ||
              dynamic_cast<const Line2*>(&node) || dynamic_cast<const Points*>(&node) ||
-             (view_ && dynamic_cast<const Sprite*>(&node)))) {
+             (view_ && dynamic_cast<const Sprite*>(&node)) ||
+             (camera_ && camera_->size_.x_ > 0 && dynamic_cast<const EditorControl*>(&node)))) {
             candidates_.push_back({&node, owner, world});
         } else if (const auto* batch = dynamic_cast<const BatchedMesh*>(&node);
                    batch && caster_.layers_.Test(node.layers_)) {
@@ -287,6 +290,27 @@ public:
             return a.distance_ < b.distance_;
         });
         return hits;
+    }
+
+    /**
+     * @brief Preserve the first authored hit at equal distance without sorting all hits.
+     * @param index Window-owned triangle cache borrowed until all workers have joined.
+     * @return Nearest hit across candidate drawables, or no value on a miss.
+     */
+    [[nodiscard]] std::optional<RayIntersection> First(RaycastIndex& index) {
+        index_ = &index;
+        std::vector<RayIntersection> hits;
+        std::optional<RayIntersection> best;
+        for (const auto& candidate : candidates_) {
+            hits.clear();
+            Intersect(candidate, hits);
+            for (auto& hit : hits) {
+                if (!best || hit.distance_ < best->distance_) {
+                    best = std::move(hit);
+                }
+            }
+        }
+        return best;
     }
 
 private:
@@ -451,6 +475,16 @@ private:
                 if (!(std::abs(det) > tolerance)) {
                     return;
                 }
+                /*
+                 * Each worker owns its output. Equal distances keep the first face,
+                 * including hits exactly on a shared edge.
+                 */
+                if (index_ && !output.empty()) {
+                    if (output.back().distance_ <= distance) {
+                        return;
+                    }
+                    output.pop_back();
+                }
                 const auto w  = 1 - u - v;
                 const auto uv = [&](Vec2 x, Vec2 y, Vec2 z) {
                     return Vec2{
@@ -484,6 +518,43 @@ private:
                 }
                 output.push_back(std::move(result));
             };
+            /*
+             * A skin or active morph can leave the static range bounds. Preserve
+             * the full reference path for those cases and unaligned draw ranges.
+             */
+            if (index_ && deformed.empty() && first % 3 == 0 && triangles >= 4096) {
+                const auto blocks = index_->Blocks(
+                    mesh.GetGeometry(), first / 3, triangles, [&](const GeometryBounds& box) {
+                        return HitsBox(box, rayOrigin, rayDirection, caster_.near_, caster_.far_);
+                    });
+                constexpr std::size_t kBatch = 32;
+                const auto visit = [&](std::size_t begin, std::size_t end, auto& output) {
+                    for (auto i = begin; i < end; ++i) {
+                        const auto start = blocks[i] * RaycastIndex::block_size_;
+                        const auto stop =
+                            std::min(start + RaycastIndex::block_size_, first / 3 + triangles);
+                        for (auto t = std::max(start, first / 3); t < stop; ++t) {
+                            record(t - first / 3, output);
+                        }
+                    }
+                };
+                if (blocks.size() <= kBatch) {
+                    visit(0, blocks.size(), hits);
+                } else {
+                    /*
+                     * Spatially interleaved triangles may leave many ranges alive.
+                     * Merge by block order, never by worker completion order.
+                     */
+                    std::vector<std::vector<RayIntersection>> chunks(
+                        (blocks.size() + kBatch - 1) / kBatch);
+                    Common::Threading::ParallelFor(
+                        std::size_t{0}, chunks.size(), [&](std::size_t i) {
+                            visit(i * kBatch, std::min(blocks.size(), (i + 1) * kBatch), chunks[i]);
+                        });
+                    Merge(hits, chunks);
+                }
+                return;
+            }
             // Large meshes can partition their triangles, unless this is already an instance job.
             CollectRanges(0, triangles, 4096, ParallelWithinCandidate() && !instance, hits, record);
         };
@@ -655,6 +726,17 @@ private:
             }
         } else if (const auto* sprite = dynamic_cast<const Sprite*>(&node)) {
             IntersectSprite(candidate, *sprite, hits);
+        } else if (const auto* control = dynamic_cast<const EditorControl*>(&node);
+                   control && camera_) {
+            /*
+             * Return a single semantic handle rather than a triangle from its
+             * display mesh. The owning link and distance rules match other hits.
+             */
+            auto hit = Detail::ControlState::Intersect(*control, *camera_, caster_.GetRay());
+            if (hit && Accept(hit->distance_)) {
+                hit->object_owner_ = candidate.owner_;
+                hits.push_back(std::move(*hit));
+            }
         } else if (const auto* line = dynamic_cast<const Line*>(&node)) {
             const auto& geometry = *line->GetGeometry();
             const auto  vertices = geometry.Vertices();
@@ -717,13 +799,18 @@ private:
      * @brief Configuration retained for the duration of the synchronous query.
      */
     const Raycaster& caster_;
+    /**
+     * @brief Non-null only for nearest-hit queries. Unfiltered queries keep all faces.
+     */
+    RaycastIndex* index_{};
     glm::dvec3       origin_;
     glm::dvec3       direction_;
 
     /**
      * @brief Camera-relative LOD inputs, falling back to the manual ray origin and unit zoom.
      */
-    glm::dvec3 camera_eye_;
+    const Detail::CameraViewport* camera_;
+    glm::dvec3                    camera_eye_;
     float      camera_zoom_;
     bool       orthographic_;
 
@@ -779,9 +866,7 @@ Raycaster::Raycaster(Vec3 origin, Vec3 direction, double nearDistance, double fa
  */
 void Raycaster::Set(Vec3 origin, Vec3 direction) {
     ray_.Set(origin, direction);
-    camera_pose_.reset();
-    camera_orthographic_ = false;
-    camera_zoom_         = 1;
+    camera_.reset();
 }
 
 /**
@@ -795,11 +880,12 @@ void Raycaster::SetFromCamera(Vec2 coordinates, const Camera& camera, float aspe
         !std::isfinite(coordinates.y_)) {
         throw std::invalid_argument("Ray camera coordinates and aspect must be finite");
     }
-    const auto pose    = camera.Pose();
+    const Detail::CameraViewport view{camera, aspect};
+    const auto& pose    = view.pose_;
     const auto forward = glm::normalize(ToDouble(pose.forward_));
     const auto right   = glm::normalize(glm::cross(forward, ToDouble(pose.up_)));
     const auto up      = glm::cross(right, forward);
-    const auto bounds  = camera.Bounds(aspect);
+    const auto& bounds = view.bounds_;
     const auto x      = std::lerp(double(bounds[0]), double(bounds[1]), 0.5 * (1 + coordinates.x_));
     const auto y      = std::lerp(double(bounds[2]), double(bounds[3]), 0.5 * (1 + coordinates.y_));
     const auto offset = x * right + y * up;
@@ -809,9 +895,7 @@ void Raycaster::SetFromCamera(Vec2 coordinates, const Camera& camera, float aspe
     } else {
         Set(pose.eye_, ToPublic(offset + double(camera.NearPlane()) * forward));
     }
-    camera_pose_         = pose;
-    camera_zoom_         = camera.Zoom();
-    camera_orthographic_ = camera.IsOrthographic();
+    camera_ = view;
 }
 
 /**
@@ -819,9 +903,42 @@ void Raycaster::SetFromCamera(Vec2 coordinates, const Camera& camera, float aspe
  * @param camera Camera supplying its current world pose and projection.
  */
 void Raycaster::SetCamera(const Camera& camera) {
-    camera_pose_         = camera.Pose();
-    camera_zoom_         = camera.Zoom();
-    camera_orthographic_ = camera.IsOrthographic();
+    camera_.emplace(camera, 1.0f);
+}
+
+/**
+ * @brief Construct a ray while retaining logical dimensions for pixel-sized primitives.
+ * @param coordinates Normalized camera position with positive Y up.
+ * @param camera Camera defining the world ray.
+ * @param viewport Positive logical dimensions.
+ * @throws std::invalid_argument If a dimension or camera coordinate is invalid.
+ */
+void Raycaster::SetFromCamera(Vec2 coordinates, const Camera& camera, PixelSize viewport) {
+    /*
+     * An aspect alone cannot distinguish a thumbnail from a full-resolution view.
+     */
+    if (viewport.width_ <= 0 || viewport.height_ <= 0) {
+        throw std::invalid_argument("Ray viewport must have positive dimensions");
+    }
+    SetFromCamera(coordinates, camera, float(viewport.width_) / viewport.height_);
+    camera_->size_ = {float(viewport.width_), float(viewport.height_)};
+}
+
+/**
+ * @brief Resolve projection metadata without changing the supplied ray.
+ * @param camera Camera displaying the control.
+ * @param viewport Positive logical dimensions.
+ * @throws std::invalid_argument If either dimension is nonpositive.
+ */
+void Raycaster::SetCamera(const Camera& camera, PixelSize viewport) {
+    /*
+     * A minimized view has no well-defined pixel-to-ray mapping.
+     */
+    if (viewport.width_ <= 0 || viewport.height_ <= 0) {
+        throw std::invalid_argument("Ray viewport must have positive dimensions");
+    }
+    camera_.emplace(camera, float(viewport.width_) / viewport.height_,
+                    Vec2{float(viewport.width_), float(viewport.height_)});
 }
 
 /**
@@ -832,9 +949,23 @@ void Raycaster::SetCamera(const Camera& camera) {
  */
 std::vector<RayIntersection> Raycaster::IntersectObject(const Object3D& object, bool recursive)
     const {
-    Query query{*this, camera_pose_, camera_zoom_, camera_orthographic_};
+    Query query{*this, camera_};
     AddRoot(query, object, {}, recursive);
     return query.Finish();
+}
+
+/**
+ * @brief Query one subtree using its actual ancestor transforms and current layer mask.
+ * @param object Borrowed subtree root, including all visible descendants.
+ * @param index Local acceleration storage shared across queries.
+ * @return First hit in stable distance order, if any.
+ */
+std::optional<RayIntersection> Raycaster::IntersectFirst(
+    const Object3D& object,
+    RaycastIndex&   index) const {
+    Query query{*this, camera_};
+    AddRoot(query, object, {}, true);
+    return query.First(index);
 }
 
 /**
@@ -846,7 +977,7 @@ std::vector<RayIntersection> Raycaster::IntersectObject(const Object3D& object, 
 std::vector<RayIntersection> Raycaster::IntersectObject(
     const std::shared_ptr<const Object3D>& object,
     bool                                   recursive) const {
-    Query query{*this, camera_pose_, camera_zoom_, camera_orthographic_};
+    Query query{*this, camera_};
     if (object) {
         AddRoot(query, *object, object, recursive);
     }
@@ -862,7 +993,7 @@ std::vector<RayIntersection> Raycaster::IntersectObject(
 std::vector<RayIntersection> Raycaster::IntersectObjects(
     std::span<const std::shared_ptr<Object3D>> objects,
     bool                                       recursive) const {
-    Query query{*this, camera_pose_, camera_zoom_, camera_orthographic_};
+    Query query{*this, camera_};
     for (const auto& object : objects) {
         if (object) {
             AddRoot(query, *object, object, recursive);

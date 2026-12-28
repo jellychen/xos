@@ -27,7 +27,7 @@ def check_groups(config, template):
     groups = re.findall(r"^\[(\w+)\] on$", report, re.MULTILINE)
     fields = re.findall(r"^\s*(\w+)\s*=\s*(true|false),", template, re.MULTILINE)
     options = [(key, value) for key, value in fields if key != "enabled"]
-    if len(groups) != 9 or len(options) != 60:
+    if len(groups) != 9 or len(options) != 80:
         raise AssertionError(report)
 
     compact = ("ARCH=armv6", "MEMORY=192K")
@@ -35,7 +35,7 @@ def check_groups(config, template):
         report = make(*compact, *override, "list-module-groups", capture=True)
         active = set(make(*compact, *override, "list-modules", capture=True).split())
         listed = set(re.findall(r"^  (\w+)\s+on$", report, re.MULTILINE))
-        expected = set(default.split()) - (set() if override else {"pty", "desktop"})
+        expected = set(default.split()) - (set() if override else {"pty", "desktop", "foreground_tools"})
         if active != expected or listed != active:
             raise AssertionError(report)
     print("ARMv6 adaptive module report and board override PASS")
@@ -46,7 +46,9 @@ def check_groups(config, template):
         raise AssertionError("flat and grouped configurations differ")
 
     new = {"pty", "local_sockets", "mqueue", "symlinks", "named_memory", "named_semaphore", "stdio", "fnmatch", "glob",
-           "fat12", "fat16", "nfs", "nfs_write", "usb_storage", "driver_modules", "cp", "rm", "rmdir", "head", "tail", "tee", "printf"}
+           "fat12", "fat16", "nfs", "nfs_write", "usb_storage", "driver_modules", "cp", "rm", "rmdir", "head", "tail", "tee", "printf",
+           "locale", "langinfo", "multibyte", "utf8", "wide", "wide_io", "memstream", "c_threads", "assertions",
+           "scanf", "float_input", "arithmetic", "inttypes", "libgen", "endian", "identity", "basename", "dirname", "uname", "foreground_tools"}
     legacy = ", ".join(f"{key} = {value}" for key, value in options if key not in new)
     for old in ("MINIOS_MODULES = {" + legacy + "}",
                 re.sub(r"\b(?:" + "|".join(sorted(new)) + r")\s*=\s*(?:true|false),", "", template)):
@@ -70,7 +72,7 @@ def check_groups(config, template):
         if group in ("networking", "devices", "remote") and any(
                 key.startswith(("webdav","nfs")) for key in active):
             raise AssertionError(active)
-        if group == "runtime" and "tail" in active:
+        if group == "runtime" and {"tail", "basename", "dirname", "uname"} & active:
             raise AssertionError(active)
         if group == "formats" and "usb_storage" in active:
             raise AssertionError(active)
@@ -94,12 +96,42 @@ def check_groups(config, template):
     print("Module gates, dependencies, legacy configuration and invalid inputs: PASS", flush=True)
 
 
+def check_foreground_commands(root, template, config, unpack):
+    """Compare the actual foreground image with its options across in-place rebuilds."""
+    commands = {"sh", "echo", "cat", "wc", "ls", "env", "pwd", "mkdir", "mv", "cp", "rm",
+                "rmdir", "head", "tail", "tee", "printf", "basename", "dirname", "uname"}
+    for arch in make("list-archs", capture=True).split():
+        if arch == "arm64":
+            continue
+        settings = (f"ARCH={arch}", f"BUILD={root}", f"MODULE_CONFIG={config}")
+        for disabled, expected in (
+                ({"identity", "shell"}, commands - {"sh", "uname"}),
+                ({"libgen", "stdio"}, commands - {"basename", "dirname", "printf", "tail"}),
+                ({"utilities"}, {"sh"}),
+                ({"foreground_tools"}, set()),
+                (set(), commands)):
+            source = template
+            for option in disabled:
+                source = re.sub(rf"(\b{option}\s*=\s*)true", r"\1false", source)
+            config.write_text(source)
+            make(*settings, "all")
+            listed = set(make(*settings, "list-programs", capture=True).split())
+            shipped = {row[0] for row in unpack(root / arch / "system.img", 512 << 10)}
+            if shipped != expected | {"hello"} or shipped != listed:
+                raise AssertionError((arch, disabled, listed, shipped))
+            names = subprocess.check_output(["llvm-nm", "-C", root / arch / "minios.elf"], text=True)
+            if ("identity" not in disabled) != ("::kSystemIdentity" in names):
+                raise AssertionError((arch, disabled, "kernel identity"))
+        print(arch, "foreground command dependencies and restoration PASS", flush=True)
+
+
 def check(root):
     """Exercise parent switches, independent drivers, a minimal image and restoration."""
     config = root / "modules.lua"
     template = (MINIOS / "xmake.config.lua").read_text()
     check_groups(config, template)
     symbols = {
+        "identity": "kSystemIdentity",
         "network": "kVirtioNet",
         "desktop": "DispatchGraphics",
         "pty": "OpenPtyDevice",
@@ -115,7 +147,9 @@ def check(root):
     }
     settings = ("ARCH=arm64", f"BUILD={root}", f"MODULE_CONFIG={config}")
     unpack = runpy.run_path(str(MINIOS / "tools/pack-system.py"))["unpack_base"]
-    for disabled in ("pty mqueue network tmpfs epoll ext4 exfat fat12 fat16 fat32 named_memory stdio",
+    for disabled in ("c_threads", "assertions", "memstream", "wide_io", "locale", "multibyte", "wide langinfo utf8",
+                     "identity libgen endian", "scanf arithmetic inttypes", "float_input", "uname basename dirname",
+                     "pty mqueue network tmpfs epoll ext4 exfat fat12 fat16 fat32 named_memory stdio",
                      "local_sockets symlinks printf snapshot minivol entropy io_uring kqueue ext2 profile select named_semaphore fnmatch",
                      "filesystem utilities splice desktop file_locks glob", "@formats @io @networking", "*", ""):
         source = template
@@ -128,7 +162,12 @@ def check(root):
                 source = re.sub(rf"(\b{key}\s*=\s*)true", r"\1false", source)
         config.write_text(source)
         enabled = set(make(*settings, "list-modules", capture=True).split())
-        if ("stdio" not in enabled and {"printf", "tail"} & enabled or
+        if ("libgen" not in enabled and {"basename", "dirname"} & enabled or
+                "locale" not in enabled and {"langinfo", "utf8"} & enabled or
+                "multibyte" not in enabled and "utf8" in enabled or
+                "identity" not in enabled and "uname" in enabled or
+                "stdio" not in enabled and {"printf", "tail", "scanf", "wide_io", "memstream"} & enabled or
+                "scanf" not in enabled and "float_input" in enabled or
                 "network" not in enabled and "host" in enabled or
                 "filesystem" not in enabled and enabled.intersection(
                     {"snapshot", "minivol", "ext2", "ext4", "fat32", "exfat"}) or
@@ -157,13 +196,19 @@ def check(root):
             raise AssertionError((disabled, "shared socket entry points"))
         if ("network" in enabled) != bool(re.search(r" T minios_sendfileto$", exports, re.M)):
             raise AssertionError((disabled, "minios_sendfileto"))
-        for key, obj in (("mqueue", "mqueue.o"), ("stdio", "stream.o"), ("stdio", "format.o"),
+        for key, obj in (("c_threads", "threads.o"), ("c_threads", "thread-storage.o"),
+                         ("assertions", "assertions.o"), ("memstream", "memstream.o"), ("wide_io", "wide-io.o"),
+                         ("locale", "locale.o"), ("locale", "locale-byte.o"), ("langinfo", "langinfo.o"),
+                         ("wide", "wide.o"), ("wide", "wctype.o"), ("multibyte", "multibyte.o"),
+                         ("inttypes", "inttypes.o"), ("arithmetic", "arithmetic.o"), ("scanf", "scanf.o"),
+                         ("libgen", "libgen.o"), ("identity", "identity.o"), ("endian", "endian.o"),
+                         ("float_input", "scan-float.o"), ("mqueue", "mqueue.o"), ("stdio", "stream.o"), ("stdio", "format.o"),
                          ("stdio", "format-output.o"), ("stdio", "format-float.o"), ("glob", "glob.o"), ("fnmatch", "fnmatch.o")):
             if (key in enabled) != (obj in members):
                 raise AssertionError((disabled, key, members))
         programs = make(*settings, "list-programs", capture=True).split()
         packaged = {row[0] for row in unpack(root / "arm64/system.img", 2 << 20)}
-        for key in ("printf", "tail", "head", "tee", "rm", "rmdir", "cp", "nfs", "wc", "mkdir", "sh"):
+        for key in ("basename", "dirname", "uname", "printf", "tail", "head", "tee", "rm", "rmdir", "cp", "nfs", "wc", "mkdir", "sh"):
             if (key in packaged) != (key in programs):
                 raise AssertionError((disabled, key, packaged))
             if key == "sh":
@@ -171,6 +216,8 @@ def check(root):
             if (key in enabled) != (key in programs):
                 raise AssertionError((disabled, key, programs))
         print(f"Disabled [{disabled}] PASS", flush=True)
+
+    check_foreground_commands(root, template, config, unpack)
 
     for arch in ("x86", "x64"):
         for active in (True, False):

@@ -165,7 +165,8 @@ DatePicker::DatePicker(SelectionMode mode)
         YGNodeStyleSetWidthPercent(node, 100);
         YGNodeStyleSetHeightPercent(node, 100);
     });
-    calendar_->SetBorder(1, SkColorSetRGB(203, 213, 225));
+    calendar_->SetPhysicalBorder(1, SkColorSetRGB(203, 213, 225));
+    calendar_->SetCornerRadius(10);
     const float minWidth = IsRange() ? 216 : 124;
     EditLayout([minWidth](YGNodeRef node) {
         YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);

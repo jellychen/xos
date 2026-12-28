@@ -1,0 +1,10 @@
+symbol,ordinal,signature,inputs,stage,columns,gradient_columns
+warp.mesh_eval_face_normal,0,"(id, face)","id=uint64, face=int32",both,17 18 19,
+warp.mesh_eval_position,0,"(id, face, bary_u, bary_v)","id=uint64, face=int32, bary_u=float32, bary_v=float32",both,29 30 31,35 36
+warp.mesh_eval_velocity,0,"(id, face, bary_u, bary_v)","id=uint64, face=int32, bary_u=float32, bary_v=float32",both,32 33 34,37 38
+warp.mesh_get,0,(id),id=uint64,both,26 27 28,
+warp.mesh_get_index,0,"(id, index)","id=uint64, index=int32",both,16,
+warp.mesh_get_point,0,"(id, index)","id=uint64, index=int32",both,20 21 22,
+warp.mesh_get_velocity,0,"(id, index)","id=uint64, index=int32",both,23 24 25,
+warp.mesh_query_ray,0,"(id, start, dir, max_t, t, bary_u, bary_v, sign, normal, face, root=-1)","id=uint64, start=vec3f, dir=vec3f, max_t=float32, t=float32, bary_u=float32, bary_v=float32, sign=float32, normal=vec3f, face=int32, root=int32",device-output,0 1 2 3 4 5 6 7 8,9 10 11 12 13 14 15
+warp.mesh_query_ray,1,"(id, start, dir, max_t, root=-1)","id=uint64, start=vec3f, dir=vec3f, max_t=float32, root=int32",host-result,0 1 2 3 4 5 6 7 8,9 10 11 12 13 14 15

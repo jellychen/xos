@@ -8,6 +8,7 @@
 
 #include "../../core/vec2.h"
 #include "../../core/vec3.h"
+#include "../../renderable/control-handle.h"
 
 #include <cstddef>
 #include <memory>
@@ -80,6 +81,11 @@ struct RayIntersection {
      * @brief Shortest world distance from the ray to the line or point picked.
      */
     std::optional<double> distance_to_ray_;
+
+    /**
+     * @brief Manipulator operation at this hit. NONE for ordinary scene primitives.
+     */
+    ControlHandle control_handle_{};
 };
 
 }  // namespace XOS::Nerion

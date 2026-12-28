@@ -15,6 +15,7 @@ namespace XOS::TS::Solid {
 /**
  * @brief Offsets supports and intersects their neighbors without changing planar incidence.
  * @details On native round solids either half of a wall selects its full circumference.
+ * On rectangular stock with one quarter roll, only one axial cap can move at a time.
  * @param body Immutable input solid.
  * @param faces Unique face indices in this snapshot.
  * @param distance Signed outward distance in model units.

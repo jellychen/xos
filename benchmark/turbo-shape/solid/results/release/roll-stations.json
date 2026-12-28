@@ -1,0 +1,15 @@
+{
+  "additional": "6e906f8551fe122af5f2fe1546978b4915c0dc45514e2ac1a6a39f2ed2dcb5fb",
+  "clipped": 20316,
+  "expected_sha256": "76a0c432f75c3d1b479a7dcfcfe37f65450c57bc41afb7acbd36bda8e969e70c",
+  "from_high": 4005,
+  "from_low": 3995,
+  "inputs_sha256": "84c2e7b4bedc9ec6685132d67254bbac7322933492a768db2cfb55e13be99246",
+  "original": "6a6b5fd491a1180ce316f0aa71de6faa421e85b2c13b6eb50cf0c5f55a6d4998",
+  "reference": "3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "sanitized": "76a0c432f75c3d1b479a7dcfcfe37f65450c57bc41afb7acbd36bda8e969e70c",
+  "serial": "76a0c432f75c3d1b479a7dcfcfe37f65450c57bc41afb7acbd36bda8e969e70c",
+  "starts": 8000,
+  "tbb": "76a0c432f75c3d1b479a7dcfcfe37f65450c57bc41afb7acbd36bda8e969e70c",
+  "trials": 223029
+}

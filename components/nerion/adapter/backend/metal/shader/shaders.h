@@ -36,6 +36,7 @@
 #include "gaussian.h"
 #include "wide-line.h"
 #include "postprocess/bokeh.h"
+#include "postprocess/coordinate.h"
 #include "postprocess/occlusion.h"
 #include "postprocess/lut.h"
 #include "postprocess/smaa-weights.h"
@@ -56,6 +57,18 @@ namespace XOS::Nerion::Detail {
  * @brief Functions shared by the Metal mesh, instanced canvas, and composition pipelines.
  */
 inline constexpr auto metalShaderFunctions = R"msl(
+// Indexed uniform-color edges have no interpolated data. The depth and blend
+// states remain identical to the general unlit mesh pipeline.
+vertex float4 SolidLineVertex(uint index [[vertex_id]], device const Vertex* vertices [[buffer(0)]],
+                              constant float4x4& transform [[buffer(1)]]) {
+    return transform * float4(float3(vertices[index].position), 1.0);
+}
+
+fragment float4 SolidLineFragment(constant float4* material [[buffer(0)]],
+                                  constant NxrSceneRaster& raster [[buffer(4)]]) {
+    return NxrUnlitFogged(material[0], raster.fog, 1.0);
+}
+
 inline Varying NxrRigidMesh(uint index, device const Vertex* vertices,
                            constant float4x4& transform, device const packed_float2* secondary,
                            device const packed_float4* colors, constant float4* baseUv, float4 tint) {
@@ -349,6 +362,7 @@ inline std::string MetalShaderSource() {
         .append(metalColorEffects)
         .append(metalHalftone)
         .append(metalBokehFragment)
+        .append(metalCoordinateFragment)
         .append(MetalOcclusionSource())
         .append(MetalOcclusionSource(true))
         .append(metalTransition)

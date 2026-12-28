@@ -37,6 +37,22 @@ namespace XOS::TS::Solid::Detail {
     double          epsilon,
     std::size_t&    work);
 
+/**
+ * @brief Uses a common projected tangent cone only for a certified, complete seam.
+ * @param shell Closed oriented topology and checked spatial edge maps.
+ * @param first First tensor or planar face.
+ * @param second Its neighbor across one full isoparametric boundary.
+ * @param epsilon Model-space resolution.
+ * @param work Remaining comparison budget.
+ * @return True when only the bound seam can be shared.
+ */
+[[nodiscard]] bool SeparateSeam(
+    const Boundary& shell,
+    unsigned        first,
+    unsigned        second,
+    double          epsilon,
+    std::size_t&    work);
+
 }
 
 #endif

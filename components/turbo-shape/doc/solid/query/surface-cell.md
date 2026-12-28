@@ -41,7 +41,7 @@ First generation patch bounds and endpoints of a chain of leaf runs.
 
 ### `XOS::TS::Solid::Detail::SurfaceCell::Cached`
 
-实现细节 · [surface-cell.h L31](../../../solid/query/surface-cell.h#L31) · [surface.cc L69](../../../solid/surface/surface.cc#L69)
+实现细节 · [surface-cell.h L31](../../../solid/query/surface-cell.h#L31) · [surface.cc L102](../../../solid/surface/surface.cc#L102)
 
 ```cpp
 [[nodiscard]] static std::span<const SurfaceCell> Cached(const Surface& surface);
@@ -51,7 +51,7 @@ Shares the immutable leaf sequence between queries on the same geometry.
 - **参数**　`surface` Owner of the cache.
 - **返回**　A borrowed view, empty on failure.
 
-**内核调用**　[surface-line.cc L190](../../../solid/query/surface-line.cc#L190)
+**内核调用**　[surface-line.cc L196](../../../solid/query/surface-line.cc#L196)
 
 ```cpp
 decltype(auto) result = Cell::Cached(surface_);
@@ -72,7 +72,7 @@ Checks the distance predicate for a clipped line endpoint.
 - **参数**　`distance` Absolute pseudo box expansion.
 - **返回**　True when none of the expanded planes exclude the point.
 
-**内核调用**　[surface-line.cc L491](../../../solid/query/surface-line.cc#L491)
+**内核调用**　[surface-line.cc L497](../../../solid/query/surface-line.cc#L497)
 
 ```cpp
 decltype(auto) result = cell.Contains(origin_ + range.x * length_ * unit_, tolerance_);

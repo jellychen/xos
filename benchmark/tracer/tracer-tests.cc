@@ -1938,6 +1938,12 @@ void CheckMappedSurface(TraceBackend backend) {
         },
             TextureColorSpace::LINEAR,
             sampler);
+
+        /*
+         * The normal map takes priority over the height map on every adapter, including
+         * those that cannot evaluate a standalone height field.
+         */
+        material.bump_map_     = color;
         material.specular_map_ = color;
         material.specular_     = {0.25f, 0.15f, 0.3f, 1};
         material.alpha_test_   = 0.36f;
@@ -1973,11 +1979,210 @@ void CheckMappedSurface(TraceBackend backend) {
 }
 
 /**
+ * @brief Compare the extended GPU surface lobes against CPU transport and coverage.
+ * @param backend Explicit device backend, including adapters without these features.
+ */
+void CheckExtendedSurfaces(TraceBackend backend) {
+    /*
+     * Include a uniform sky for the sampled lobe and an oblique sun for direct evaluation.
+     * The backing plane gives transmitted rays a finite, nonzero absorption distance.
+     */
+    const OrthographicCamera camera{-0.95f, 0.95f, 0.95f, -0.95f};
+    const auto               plane = Geometry::Plane(2, 2);
+    Scene                    scene;
+    scene.environment_ = Environment::FromEquirectangular({1, 1}, std::array{0.2f, 0.3f, 0.4f});
+    scene.CreateChild<DirectionalLight>(Color{1, 1, 1, 1}, 3)->position_.Set(0.42f, 0.23f, 1);
+    scene.CreateChild<Mesh>(Geometry::Plane(6, 6), MeshBasicMaterial{})->position_.Set(0, 0, -0.6f);
+    const auto mesh  = scene.CreateChild<Mesh>(plane, MeshStandardMaterial{});
+    const auto check = [&](const MeshStandardMaterial& material, std::string_view message) {
+        mesh->SetMaterial(material);
+        TraceOptions options{
+            .size_                    = {19, 13},
+            .samples_per_pixel_       = 32,
+            .max_bounces_             = 1,
+            .backend_                 = backend,
+            .require_gpu_integration_ = true
+        };
+
+        const auto gpu                   = RenderFixture(scene, camera, options);
+        options.backend_                 = TraceBackend::CPU;
+        options.require_gpu_integration_ = false;
+        const auto cpu                   = RenderFixture(scene, camera, options);
+        Require(
+            gpu.gpu_integration_ && gpu.backend_ == backend &&
+                gpu.linear_pixels_.size() == cpu.linear_pixels_.size(),
+            "Extended surface did not finish on the selected GPU");
+
+        /*
+         * Compare linear channels before display encoding. The plane covers the entire frame.
+         */
+        double error{}, energy{};
+        for (std::size_t i = 0; i < cpu.linear_pixels_.size(); ++i) {
+            const auto a = cpu.linear_pixels_[i];
+            const auto b = gpu.linear_pixels_[i];
+            Require(a.a_ == 1 && b.a_ == 1, "Extended surface lost camera coverage");
+            energy += a.r_ + a.g_ + a.b_;
+            error += std::abs(a.r_ - b.r_) + std::abs(a.g_ - b.g_) + std::abs(a.b_ - b.b_);
+        }
+        Require(energy > 1 && error < 0.003 * cpu.linear_pixels_.size(), message);
+    };
+
+    /*
+     * Rotate the brushed axis away from the fallback tangent, then provide authored tangents.
+     */
+    MeshStandardMaterial brushed;
+    brushed.color_               = {0.65f, 0.32f, 0.15f, 1};
+    brushed.metalness_           = 1;
+    brushed.roughness_           = 0.47f;
+    brushed.anisotropy_          = 0.74f;
+    brushed.anisotropy_rotation_ = 0.46f;
+    check(brushed, "Rotated anisotropic GGX differs from CPU");
+    plane->ComputeTangents();
+    check(brushed, "Authored anisotropic tangents differ from CPU");
+
+    /*
+     * A rotated, non-square height map distinguishes pre-transform texel steps from offsets
+     * in filtered texture space. Distinct green and blue bytes expose incorrect channel reads.
+     */
+    MeshStandardMaterial clay;
+    clay.color_             = {0.62f, 0.22f, 0.08f, 1};
+    clay.roughness_         = 0.58f;
+    clay.diffuse_roughness_ = 0.72f;
+    check(clay, "Rough diffuse energy differs from CPU");
+    Image height;
+    height.size_   = {3, 2};
+    height.pixels_ = {24,  0, 128, 255, 210, 0, 128, 255, 76,  0, 128, 255,
+                      180, 0, 128, 255, 54,  0, 128, 255, 255, 0, 128, 255};
+    TextureSampling sampler;
+    sampler.wrap_u_ = sampler.wrap_v_ = TextureSampling::Wrap::REPEAT;
+    TextureCoordinates uv;
+    uv.offset_     = {-0.21f, 0.08f};
+    uv.scale_      = {1.7f, 2.4f};
+    uv.rotation_   = 0.37f;
+    clay.bump_map_ = Texture::WithCoordinates(
+        std::make_shared<Texture>(std::move(height), TextureColorSpace::LINEAR, sampler), uv);
+    clay.bump_scale_        = 0.83f;
+    clay.diffuse_roughness_ = 0;
+    check(clay, "Height gradient or UV transform differs from CPU");
+
+    /*
+     * Without authored tangents, use the UV derivatives when available. A mesh without UVs
+     * must retain its smooth normal even if a grain texture is bound to the material.
+     */
+    const auto unwrapped = Geometry::Plane(2, 2);
+    mesh->SetGeometry(unwrapped);
+    clay.diffuse_roughness_ = 0.72f;
+    check(clay, "Rough clay with reconstructed tangents differs from CPU");
+    for (auto& vertex : unwrapped->EditVertices()) {
+        vertex.uv_ = {};
+    }
+    unwrapped->MarkNeedsUpdate();
+    check(clay, "Degenerate UVs produced a spurious bump normal");
+    mesh->SetGeometry(plane);
+    clay.clearcoat_           = 0.62f;
+    clay.clearcoat_roughness_ = 0.32f;
+    check(clay, "Height-mapped substrate perturbed the clearcoat normal");
+
+    /*
+     * Keep optical absorption independent of the outer coat's strength and roughness.
+     */
+    MeshStandardMaterial resin;
+    resin.color_                = {0.92f, 0.83f, 0.65f, 1};
+    resin.roughness_            = 0.31f;
+    resin.clearcoat_            = 0.83f;
+    resin.clearcoat_roughness_  = 0.38f;
+    resin.transmission_         = 0.54f;
+    resin.thickness_            = 1;
+    resin.attenuation_color_    = {0.12f, 0.48f, 0.86f, 1};
+    resin.attenuation_distance_ = 0.6f;
+    check(resin, "Clearcoat with absorbing transmission differs from CPU");
+
+    /*
+     * Read the same packed image through two different UV channels. The oblique secondary
+     * UVs and independent transforms make an incorrect descriptor or channel visible.
+     * Ambient irradiance isolates the contribution of the occlusion mask.
+     */
+    scene.CreateChild<AmbientLight>(Color{1, 0.8f, 0.6f, 1}, 1.5f);
+    plane->SetUVs(
+        std::array{
+            Vec2{1,    0},
+            Vec2{0, 0.2f},
+            Vec2{0,    1},
+            Vec2{1, 0.8f}
+    },
+        1);
+    Image masks;
+    masks.size_   = {3, 2};
+    masks.pixels_ = {33,  201, 144, 255, 239, 125, 201, 255, 69,  184, 248, 255,
+                     177, 138, 226, 255, 93,  239, 82,  255, 218, 165, 120, 255};
+    const auto packed =
+        std::make_shared<Texture>(std::move(masks), TextureColorSpace::LINEAR, sampler);
+    const auto primary             = Texture::WithCoordinates(packed, uv);
+    uv.channel_                    = 1;
+    uv.rotation_                   = -0.29f;
+    const auto           secondary = Texture::WithCoordinates(packed, uv);
+    MeshStandardMaterial masked;
+    masked.color_                  = {0.75f, 0.49f, 0.2f, 1};
+    masked.metalness_              = 0.64f;
+    masked.roughness_              = 0.73f;
+    masked.metallic_roughness_map_ = primary;
+    masked.ao_map_                 = secondary;
+    masked.ao_map_intensity_       = 0.57f;
+    check(masked, "Metalness, roughness or ambient occlusion masks differ from CPU");
+
+    brushed.anisotropy_map_ = secondary;
+    check(brushed, "Mapped anisotropic angle or strength differs from CPU");
+    clay.diffuse_roughness_map_   = secondary;
+    clay.clearcoat_map_           = primary;
+    clay.clearcoat_roughness_map_ = secondary;
+    clay.clearcoat_roughness_     = 0.56f;
+    check(clay, "Mapped rough diffuse or coating differs from CPU");
+
+    /*
+     * The green thickness channel alternates between a thin sheet and an absorbing
+     * volume. Nearest filtering keeps both cases distinct across the frame.
+     */
+    Image thickness;
+    thickness.size_        = {2, 1};
+    thickness.pixels_      = {255, 0, 255, 255, 0, 255, 0, 255};
+    sampler.magnification_ = TextureSampling::Filter::NEAREST;
+    resin.thickness_map_ =
+        std::make_shared<Texture>(std::move(thickness), TextureColorSpace::LINEAR, sampler);
+    resin.transmission_map_ = secondary;
+    check(resin, "Mapped transmission or thin-sheet selection differs from CPU");
+
+    /*
+     * All eight masks coexist with a bump map and a color map. Validate the shared
+     * tangent stream and ensure the coating and absorption keep independent values.
+     */
+    masked.map_                     = secondary;
+    masked.bump_map_                = clay.bump_map_;
+    masked.bump_scale_              = 0.35f;
+    masked.anisotropy_              = brushed.anisotropy_;
+    masked.anisotropy_rotation_     = brushed.anisotropy_rotation_;
+    masked.anisotropy_map_          = brushed.anisotropy_map_;
+    masked.diffuse_roughness_       = clay.diffuse_roughness_;
+    masked.diffuse_roughness_map_   = clay.diffuse_roughness_map_;
+    masked.clearcoat_               = clay.clearcoat_;
+    masked.clearcoat_map_           = clay.clearcoat_map_;
+    masked.clearcoat_roughness_     = clay.clearcoat_roughness_;
+    masked.clearcoat_roughness_map_ = clay.clearcoat_roughness_map_;
+    masked.transmission_            = resin.transmission_;
+    masked.transmission_map_        = resin.transmission_map_;
+    masked.thickness_               = resin.thickness_;
+    masked.thickness_map_           = resin.thickness_map_;
+    masked.attenuation_color_       = resin.attenuation_color_;
+    masked.attenuation_distance_    = resin.attenuation_distance_;
+    check(masked, "Combined surface maps differ from CPU");
+}
+
+/**
  * @brief Compare shader-integrated paths to the CPU on common untextured materials.
  * @param backend GPU path backend to compare.
  */
 void CheckDeviceIntegration(TraceBackend backend) {
     CheckMappedSurface(backend);
+    CheckExtendedSurfaces(backend);
     CheckMeshEmitter(backend);
     CheckZeroDistanceCrossing(backend);
     CheckStratifiedCoverage(backend);
@@ -2182,11 +2387,10 @@ void CheckDeviceIntegration(TraceBackend backend) {
         "GPU clearcoat omitted or changed the rotated environment response");
 
     /*
-     * A transmitting medium uses the absorption lanes. Do not alias those lanes with
-     * a coat or restart the rejected job on another device.
+     * No device currently integrates thin-film interference. A rejected job must retain
+     * the selected adapter even when the caller enables the legacy host fallback flag.
      */
-    standard.metalness_    = 0;
-    standard.transmission_ = 0.5f;
+    standard.iridescence_ = 0.75f;
     scene.CreateChild<Mesh>(Geometry::Plane(0.1f, 0.1f), standard);
     const auto rejected =
         RenderFixture(scene, camera, options, TraceError::INTEGRATION_UNAVAILABLE);

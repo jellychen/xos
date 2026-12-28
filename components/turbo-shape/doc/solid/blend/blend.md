@@ -32,7 +32,7 @@ Dimensions of one pick. Distances use model units and angles use radians.
 
 ## 函数索引
 
-- [`BlendEdges`](#h68) · [`Chamfer` 1](#h77) · [`Chamfer` 2](#h86) · [`Fillet` 1](#h95) · [`Fillet` 2](#h104) · [`FilletEach`](#h114)
+- [`BlendEdges`](#h68) · [`Chamfer` 1](#h77) · [`Chamfer` 2](#h86) · [`Fillet` 1](#h95) · [`Fillet` 2](#h104) · [`FilletEach`](#h115)
 - [`Uniform`](#cc73)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
@@ -52,7 +52,7 @@ Builds all rounds and bevels on one candidate without modifying the source.
 - **参数**　`edits` Unique edges of this snapshot with individual dimensions.
 - **返回**　An independent closed solid or an invalid handle on failure.
 
-**测试调用**　[solid-patch-test.cc L4136](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4136)
+**测试调用**　[solid-patch-test.cc L4162](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4162)
 
 ```cpp
 BlendEdges(cube, std::array{EdgeBlend{0, BlendKind::ANGLE, 1., kPi / 2.}});
@@ -74,10 +74,10 @@ Bevels selected edges at an equal setback on both sides.
 - **参数**　`distance` Positive distance in model units.
 - **返回**　An independent closed solid or an invalid handle on failure.
 
-**测试调用**　[solid-patch-test.cc L4049](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4049)
+**测试调用**　[solid-mesh-fit-compare.cc L278](../../../../../benchmark/turbo-shape/solid-mesh-fit-compare.cc#L278)
 
 ```cpp
-Chamfer(cube, 0, 1.);
+Chamfer(body, i, .2);
 ```
 
 <a id="h86"></a>
@@ -96,7 +96,7 @@ Bevels selected edges at an equal setback on both sides.
 - **参数**　`distance` Positive distance in model units.
 - **返回**　An independent closed solid or an invalid handle on failure.
 
-**测试调用**　[solid-patch-test.cc L4046](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4046)
+**测试调用**　[solid-patch-test.cc L4066](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4066)
 
 ```cpp
 Chamfer(cube, all, 1.);
@@ -118,10 +118,10 @@ Rounds selected edges at a fixed rolling radius.
 - **参数**　`radius` Positive radius in model units.
 - **返回**　An independent closed solid or an invalid handle on failure.
 
-**测试调用**　[solid-patch-test.cc L4071](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4071)
+**测试调用**　[solid-mesh-fit-compare.cc L279](../../../../../benchmark/turbo-shape/solid-mesh-fit-compare.cc#L279)
 
 ```cpp
-Fillet(prism, 6, 1.);
+Fillet(body, i, .2);
 ```
 
 <a id="h104"></a>
@@ -140,29 +140,30 @@ Rounds selected edges at a fixed rolling radius.
 - **参数**　`radius` Positive radius in model units.
 - **返回**　An independent closed solid or an invalid handle on failure.
 
-**测试调用**　[solid-patch-test.cc L4041](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4041)
+**测试调用**　[solid-patch-test.cc L4061](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4061)
 
 ```cpp
 Fillet(cube, all, 1.);
 ```
 
-<a id="h114"></a>
+<a id="h115"></a>
 
 ### `XOS::TS::Solid::FilletEach`
 
-头文件接口 · [blend.cc L155](../../../solid/blend/blend.cc#L155) · [blend.h L114](../../../solid/blend/blend.h#L114)
+头文件接口 · [blend.cc L155](../../../solid/blend/blend.cc#L155) · [blend.h L115](../../../solid/blend/blend.h#L115)
 
 ```cpp
 Body FilletEach(const Body& body, std::span<const std::size_t> edges, std::span<const double> radii);
 ```
 
-Rounds independent picks at individual radii in one edit.
+Rounds selected edges at individual radii in one edit.
+Unequal neighbours require an orthogonal convex corner and two free far ends.
 - **参数**　`body` Borrowed immutable solid.
 - **参数**　`edges` Distinct edge indices.
 - **参数**　`radii` One positive radius per pick in model units.
 - **返回**　An independent closed solid or an invalid handle on failure.
 
-**测试调用**　[solid-patch-test.cc L4134](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4134)
+**测试调用**　[solid-patch-test.cc L4160](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4160)
 
 ```cpp
 FilletEach(cube, pair, std::array{1.});

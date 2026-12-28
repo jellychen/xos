@@ -24,13 +24,15 @@ class Renderer final {
 public:
 
     /**
-     * @brief Create an empty cache for one native GPU scene.
+     * @brief Create an empty slot for a CPU tree or a native GPU worker.
      * @details Copies share this slot. Overlapping submissions use separate buffers.
+     *          Only unchanged world-space triangles can reuse traversal data. Every frame
+     *          runs the integrator with its current camera, materials and lights.
      */
     Renderer();
 
     /**
-     * @brief Release retained GPU resources and start a new independent cache.
+     * @brief Release retained tracing resources and start a new independent cache.
      * @details Other renderer copies keep ownership of their existing slot.
      */
     void ClearCache();
@@ -101,7 +103,7 @@ public:
 private:
 
     /**
-     * @brief Device buffers retained until replacement or the last renderer is released.
+     * @brief Traversal data retained until replacement or the last renderer is released.
      */
     std::shared_ptr<Detail::TraceFrameCache> cache_;
 };

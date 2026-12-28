@@ -14,7 +14,6 @@ namespace {
 // Logical pixels. Keep workbench geometry identical across renderers and DPI scales.
 constexpr char kControlRadius[] = "8";
 constexpr char kControlHeight[] = "24";
-constexpr char kIconSize[] = "14";
 constexpr char kIconGap[] = "6";
 constexpr char kControlInset[] = "8";
 constexpr char kDesktopMotion[] = "desktop";
@@ -89,38 +88,41 @@ void UpdateDesktopColors(Theme& theme, WindowAppearance appearance, DesktopTheme
     const auto set  = [&](std::string name, const char* light, const char* dim) {
         theme.SetResource(std::move(name), dark ? dim : light);
     };
-    set("color/shell", "#F1F2F4", "#27282C");
-    set("color/panel", "#FFFFFF", "#303136");
-    set("color/stage", "#FAFAFC", "#202124");
-    set("color/ink", "#202229", "#F2F2F6");
-    set("color/muted", "#595D69", "#C1C3CC");
-    set("color/line", "#D9DBE2", "#494B54");
+    set("color/shell", "#F1F2F4", "#181818");
+    set("color/panel", "#FFFFFF", "#222222");
+    set("color/stage", "#FAFAFC", "#141414");
+    set("color/ink", "#202229", "#F3F3F3");
+    set("color/muted", "#595D69", "#B9B9B9");
+    set("color/line", "#D9DBE2", "#444444");
     if (appearance.increased_contrast_) {
         set("color/line", "#777B87", "#A5A8B2");
     }
-    set("color/hover", "#F0F2F6", "#3B3D44");
-    set("color/pressed", "#E3E6EC", "#484A55");
-    set("color/disabled", "#E8EAF0", "#42444B");
-    set("color/disabled-ink", "#616673", "#B5B7C2");
-    set("color/track", "#DCE0E8", "#4B4D58");
-    set("color/thumb", "#727986", "#AEB2C2");
-    set("color/scroll-thumb", "#9B677483", "#9BAEB2C2");
-    set("color/highlight", "#DFE9FA", "#38445A");
+    set("color/hover", "#F0F2F6", "#313131");
+    set("color/pressed", "#E3E6EC", "#404040");
+    set("color/disabled", "#E8EAF0", "#353535");
+    set("color/disabled-ink", "#616673", "#AAAAAA");
+    set("color/track", "#DCE0E8", "#484848");
+    set("color/thumb", "#727986", "#B1B1B1");
+    set("color/scroll-thumb", "#9B677483", "#9BB1B1B1");
+    set("color/highlight", "#DFE9FA", "#253859");
     set("color/error", "#A9273D", "#FFA5AF");
     set("color/success", "#27624E", "#96DBBD");
-    set("color/code", "#F8F9FB", "#212227");
+    set("color/code", "#F8F9FB", "#1A1A1A");
     set("color/code-string", "#795011", "#EBCB84");
     set("color/code-number", "#7943AF", "#C1A4F3");
     set("color/code-keyword", "#9E3166", "#F098BC");
     set("color/code-symbol", "#154F92", "#A8CCFF");
+    set("color/link", "#2059B4", "#91BCFF");
     set("color/markdown-link", "#245E86", "#92C9F2");
+    set("color/chart-series", "#326AB5|#11796C|#B45A22|#BC4459|#7255B5|#406778|#876424",
+                              "#77B4FF|#57D1BD|#FFAC68|#FF8095|#B49AF7|#8FC0CD|#E8C568");
     set("color/markdown-code-ink", "#6B471B", "#EAC388");
     set("color/markdown-code-fill", "#F2EFEB", "#37322C");
     theme.SetResource("color/field", "@color/panel");
     if (appearance.increased_contrast_) {
         set("color/menu-hover", "#9CC9FF", "#375D91");
     } else {
-        set("color/menu-hover", "#C0DCFF", "#385B87");
+        set("color/menu-hover", "#E7EFFF", "#323D54");
     }
     theme.SetResource("color/popup", "@color/panel");
     theme.SetResource("color/field-line", "@color/line");
@@ -128,51 +130,51 @@ void UpdateDesktopColors(Theme& theme, WindowAppearance appearance, DesktopTheme
     theme.SetResource("color/action", "@color/accent");
     theme.SetResource("color/focus", "@color/accent");
     if (preset == DesktopThemePreset::WORKBENCH) {
-        set("color/shell", "#F8F8FA", "#29292D");
-        set("color/sidebar", "#EDEEF2", "#232327");
-        set("color/stage", "#F5F5F7", "#1C1C1E");
-        set("color/panel", "#FFFFFF", "#262626");
-        set("color/field", "#FBFCFE", "#2E2F34");
-        set("color/popup", "#FFFFFF", "#2D2D2D");
+        set("color/shell", "#F8F8FA", "#222222");
+        set("color/sidebar", "#EDEEF2", "#191919");
+        set("color/stage", "#F5F5F7", "#141414");
+        set("color/panel", "#FFFFFF", "#202020");
+        set("color/field", "#FBFCFE", "#292929");
+        set("color/popup", "#FFFFFF", "#222222");
         set("color/ink", "#1D1D1F", "#F3F3F3");
         set("color/muted", "#686872", "#B9B9B9");
-        set("color/hover", "#E8EBF1", "#37373C");
-        set("color/pressed", "#E3E8F1", "#393A42");
-        set("color/disabled", "#EEEFF0", "#2D2D2D");
+        set("color/hover", "#E8EBF1", "#303030");
+        set("color/pressed", "#E3E8F1", "#393939");
+        set("color/disabled", "#EEEFF0", "#282828");
         set("color/disabled-ink", "#686D6F", "#A0A0A0");
-        set("color/track", "#E3E6EC", "#484950");
+        set("color/track", "#E3E6EC", "#444444");
         set("color/thumb", "#737B7E", "#A2A2A2");
         set("color/scroll-thumb", "#66737B7E", "#66A2A2A2");
         set("color/scroll-hover", "#737B7E", "#A2A2A2");
         set("color/scroll-drag", "#0869D9", "#D1D1D1");
-        set("color/switch-off", "#BABEC7", "#55565D");
+        set("color/switch-off", "#BABEC7", "#616161");
         set("color/switch-on", "#106BDD", "#258AFF");
-        set("color/highlight", "#D9E9FF", "#363637");
-        set("color/code", "#F8F8F8", "#1D1D1D");
+        set("color/highlight", "#D9E9FF", "#26395B");
+        set("color/code", "#F8F8F8", "#181818");
         set("color/code-number", "#945C22", "#E0B27C");
         set("color/code-keyword", "#A93840", "#F18E94");
         appearance.accent_ = dark ? 0xFF8BC0FF : 0xFF0869D9;
         theme.SetResource("color/accent", HexColor(appearance.accent_));
         // Keep the editing accent independent of the quieter perimeter colours.
         set("color/focus", "#0869D9", "#64ACFF");
-        set("color/hover-edge", "#A9ABB5", "#73737D");
-        set("color/panel-hover-edge", "#CDD0D8", "#48484F");
+        set("color/hover-edge", "#A9ABB5", "#767676");
+        set("color/panel-hover-edge", "#CDD0D8", "#505050");
         if (appearance.increased_contrast_) {
             set("color/focus-edge", "#004EA8", "#94CCFF");
             set("color/action-focus-edge", "#102849", "#FFFFFF");
         } else {
-            set("color/focus-edge", "#7092C3", "#88A7D4");
-            set("color/action-focus-edge", "#174D92", "#94BAEE");
+            set("color/focus-edge", "#3169CA", "#8DB7FF");
+            set("color/action-focus-edge", "#113D8A", "#ABCDEE");
         }
-        set("color/button", "#FFFFFF", "#404148");
-        set("color/field-hover", "#F6F8FC", "#38383D");
-        set("color/button-hover", "#F4F7FC", "#4A4B54");
-        set("color/action", "#0964D8", "#1266D5");
-        set("color/action-hover", "#096ADA", "#116CD9");
-        set("color/action-pressed", "#0B52B8", "#1055BB");
+        set("color/button", "#FFFFFF", "#353535");
+        set("color/field-hover", "#F6F8FC", "#303030");
+        set("color/button-hover", "#F4F7FC", "#414141");
+        set("color/action", "#245FE0", "#2865E6");
+        set("color/action-hover", "#2B6AEC", "#306BEA");
+        set("color/action-pressed", "#194CB6", "#1A4FC1");
         if (!appearance.increased_contrast_) {
             set("color/line", "#DFDFE5", "#3A3A3A");
-            set("color/field-line", "#CFD2DC", "#53545D");
+            set("color/field-line", "#CFD2DC", "#505050");
         } else {
             set("color/line", "#777B7D", "#AAAAAA");
         }
@@ -232,7 +234,19 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
             {"text-color", "@color/ink"},
             { "font-size",     textSize}
     },
-        {"Label", "TextView", "RichText"});
+        {"RichText"});
+    style("DesktopSegments",
+          {{"background", "@color/hover"}, {"text-color", "@color/muted"},
+           {"selected-color", "@color/action"}, {"selected-text-color", "@color/action-text"}},
+          {"SegmentedControl"});
+    style("DesktopCommandBar",
+          {{"text-color","@color/ink"},{"button-color","@color/panel"},
+           {"line-color","@color/field-line"},{"selected-color","@color/highlight"},
+           {"accent-color","@color/focus"}}, {"ToolBar","MenuBar"});
+    style("DesktopBreadcrumb", {{"text-color", "@color/muted"}, {"current-color", "@color/ink"}},
+          {"Breadcrumb"});
+    style("DesktopToast", {{"surface-color", "@color/panel"}}, {"Toast"});
+    style("DesktopLabel", {{"link-color", "@color/link"}}, {"Label", "TextView"}, "DesktopText");
     style(
         "DesktopButton",
         {
@@ -244,7 +258,7 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
             {      "pressed-color",                           "@color/pressed"},
             { "hover-border-color",                             "@color/thumb"},
             {   "focus-ring-color",                             "@color/focus"},
-            {   "focus-ring-width",                      workbench ? "0" : "2"},
+            {   "focus-ring-width",                      workbench ? "1" : "2"},
             {     "disabled-color",                          "@color/disabled"},
             {"disabled-text-color",                      "@color/disabled-ink"},
     },
@@ -255,7 +269,6 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
             {"shadow", "0 0.5 0.75 #12000000"},
             {"button-color", "@color/button"},
             {"loading-opacity", "0.7"},
-            {"icon-size", kIconSize},
             {"icon-gap", kIconGap},
             {"hover-border-color", "@color/hover-edge"},
             {"pressed-border-color", "@color/focus-edge"},
@@ -504,12 +517,24 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
             {"scrollbar-thumb-color", "@color/scroll-thumb"},
             {"scrollbar-track-color",         "transparent"},
     },
-        {"ScrollView", "ListView", "RecyclerView"},
+        {"ScrollView"},
         {},
         {
             {"scrollbar-thumb-hover-color", "@color/scroll-hover"},
             {"scrollbar-thumb-drag-color", "@color/scroll-drag"},
         });
+    style("DesktopTable",
+          {{"background", "@color/panel"}, {"text-color", "@color/ink"},
+           {"header-background", "@color/field"}, {"header-text-color", "@color/muted"},
+           {"row-hover-color", "@color/hover"}, {"row-selection-color", "@color/highlight"},
+           {"grid-color", "@color/line"}, {"accent-color", "@color/focus"},
+           {"scrollbar-thumb-color", "@color/scroll-thumb"}},
+          {"TableView", "TreeTableView"});
+    style("DesktopList", {{"row-text-color", "@color/ink"}, {"row-hover-color", "@color/hover"},
+                          {"row-selection-color", "@color/highlight"}},
+          {"ListView", "RecyclerView"}, "DesktopScroller");
+    style("DesktopGrid", {{"item-background", "@color/field"}, {"item-border-color", "@color/field-line"},
+                          {"accent-color", "@color/focus"}}, {"GridView"}, "DesktopList");
     style(
         "DesktopDivider",
         {
@@ -550,6 +575,7 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
             {   "chart-text-color",   "@color/ink"},
             {   "chart-grid-color",  "@color/line"},
             {"chart-tooltip-color", "@color/popup"},
+            {"chart-palette", "@color/chart-series"},
     },
         {"Charts", "charts"});
     style(

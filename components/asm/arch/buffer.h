@@ -6,7 +6,8 @@
 #ifndef XOS_ASM_ARCH_BUFFER_H
 #define XOS_ASM_ARCH_BUFFER_H
 
-#include "../instruction.h"
+#include "../operation.h"
+#include "../opt/effects.h"
 
 #include <bit>
 #include <cstring>
@@ -38,6 +39,34 @@ struct Buffer {
     bool valid_ = true;
 
     /**
+     * @brief Static operation-table calls in this emission pass, excluding user calls.
+     */
+    unsigned helper_calls_ = 0;
+
+    /**
+     * @brief Logical slot still held in the first packed result register, or 64 when empty.
+     */
+    unsigned vector_slot_ = 64;
+
+    /**
+     * @brief Checks whether the frame needs any zero stores after spilling arguments.
+     * @return True when local memory or a nonargument register needs initialization.
+     */
+    [[nodiscard]] bool NeedsZero() const noexcept {
+        return locals_ || (used_ >> 4) != 0;
+    }
+
+    /**
+     * @brief Records one fallback call site and resolves its address before publication.
+     * @param op Validated operation without an inline encoding.
+     * @return Stable operation address for the lifetime of the generated function.
+     */
+    [[nodiscard]] Word HelperAddress(Opcode op) noexcept {
+        ++helper_calls_;
+        return reinterpret_cast<Word>(Resolve(op));
+    }
+
+    /**
      * @brief Records addressable slots once at compile time.
      * @param program Validated instruction stream.
      */
@@ -46,20 +75,10 @@ struct Buffer {
         locals_ = false;
         for (const auto& ins : program) {
             /*
-             * Carry, vector groups and indirect calls can read implicit registers.
+             * Address only the actual source and destination groups. Helpers
+             * may snapshot both scalar fields even when one operand is unused.
              */
-            used_ |=
-                (Word{1} << ins.left_) | (Word{1} << ins.right_) | (Word{1} << ins.destination_);
-            if (ins.opcode_ == Opcode::CALL || ins.opcode_ == Opcode::TAIL_CALL) {
-                used_ |= Word{15} << ins.left_;
-            }
-            if (ins.opcode_ == Opcode::ADC || ins.opcode_ == Opcode::SBB ||
-                ins.opcode_ == Opcode::ADC32 || ins.opcode_ == Opcode::SBB32) {
-                used_ |= Word{1} << 63;
-            }
-            if (ins.opcode_ >= Opcode::V_COPY) {
-                used_ = ~Word{0};
-            }
+            used_ |= Reads(ins) | Writes(ins) | Bit(ins.left_) | Bit(ins.right_);
             if (ins.opcode_ == Opcode::LOCAL) {
                 locals_ = true;
             }

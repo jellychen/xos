@@ -10,7 +10,7 @@
 
 ## 函数索引
 
-- [`SheetPoint`](#h23) · [`SheetBoundary`](#h38)
+- [`SheetPoint`](#h23) · [`SheetBoundary`](#h39)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -29,17 +29,17 @@ Local model coordinates along the orthonormal plane axes.
 - **参数**　`point` World point.
 - **返回**　Signed distances from the chart origin.
 
-**内核调用**　[planar-sheet.cc L90](../../../solid/construct/planar-sheet.cc#L90)
+**内核调用**　[plane-drop.cc L53](../../../solid/construct/plane-drop.cc#L53)
 
 ```cpp
-Detail::SheetPoint(loops.chart_, p);
+SheetPoint(chart, (*jet)[0]);
 ```
 
-<a id="h38"></a>
+<a id="h39"></a>
 
 ### `XOS::TS::Solid::Detail::SheetBoundary`
 
-实现细节 · [sheet-boundary.cc L32](../../../solid/construct/sheet-boundary.cc#L32) · [sheet-boundary.h L38](../../../solid/construct/sheet-boundary.h#L38)
+实现细节 · [sheet-boundary.cc L33](../../../solid/construct/sheet-boundary.cc#L33) · [sheet-boundary.h L39](../../../solid/construct/sheet-boundary.h#L39)
 
 ```cpp
 bool SheetBoundary(std::span<const Curve> edges,
@@ -47,7 +47,8 @@ bool SheetBoundary(std::span<const Curve> edges,
     std::span<const PlaneLoops::Cycle> cycles,
     double limit,
     std::vector<std::vector<glm::dvec2>>& rings,
-    double& error);
+    double& error,
+    std::span<const unsigned char> open = {});
 ```
 
 Builds a certified set of planar boundary polylines.
@@ -57,9 +58,10 @@ Builds a certified set of planar boundary polylines.
 - **参数**　`limit` Maximum chord height in model space.
 - **参数**　`rings` Destination samples.
 - **参数**　`error` Largest accepted chord error.
+- **参数**　`open` One flag per chain, omitted for a set of closed rings.
 - **返回**　True if the chord projections are monotone and the budget was met.
 
-**内核调用**　[sheet-boundary.cc L160](../../../solid/construct/sheet-boundary.cc#L160)
+**内核调用**　[sheet-boundary.cc L180](../../../solid/construct/sheet-boundary.cc#L180)
 
 ```cpp
 Detail::SheetBoundary(edges_, chart_, cycles, limit, rings, error);

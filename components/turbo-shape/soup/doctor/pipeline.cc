@@ -5,10 +5,11 @@
 
 #include "pipeline.h"
 
+#include "closure-plan.h"
+#include "degeneracy.h"
 #include "doctor.h"
 #include "envelope.h"
 #include "repair.h"
-#include "closure-plan.h"
 #include "triangle-repair.h"
 
 #include <algorithm>
@@ -52,6 +53,21 @@ RepairError Prepare(
     std::optional<Detail::PolygonMap>& working,
     RepairDetails&                     details,
     Detail::ClosurePlan*               guidance) {
+    /*
+     * A disabled stage must reject defects even if conversion or a later
+     * topology operation would otherwise make them disappear.
+     */
+    if (!policy.repair_degeneracies_) {
+        const auto check = Clock::now();
+        Report     scan;
+        const bool complete =
+            FindDegeneracies(soup, scan.degenerate_edges_, scan.degenerate_faces_, options);
+        Finish(details.degeneracies_, check, false, StageStatus::DISABLED);
+        if (!complete || scan.HasDegeneracies()) {
+            return complete ? RepairError::DEGENERATE : RepairError::INVALID_INPUT;
+        }
+    }
+
     const bool         triangular = policy.strategy_ == RepairStrategy::TRIANGLES;
     Detail::PolygonMap ancestry;
     Detail::Ring       owners;
@@ -73,7 +89,8 @@ RepairError Prepare(
 
     const auto start = Clock::now();
     Report     input;
-    bool       built = working->Build(triangular ? triangles : soup, input, options);
+    bool       built = triangular ? working->Build(triangles, input, options)
+                                  : working->Build(soup, input, options, details.supported_slivers_);
     if (triangular && policy.repair_self_intersections_ && input.details_.split_vertices_ &&
         !input.duplicate_faces_.empty() && details.triangulated_faces_) {
         const auto adjusted = Detail::RepairSharedEars(soup, options, ancestry, triangles);
@@ -100,29 +117,47 @@ RepairError Prepare(
 
     details.flipped_faces_  = input.details_.flipped_faces_;
     details.split_vertices_ = input.details_.split_vertices_;
-    details.removed_faces_  = input.details_.removed_faces_;
-    const auto removed      = details.removed_faces_;
+    const auto skipped     = triangular && built ? soup.FacesCount() - map.source_faces_.size() : 0;
+    details.removed_faces_ = input.details_.removed_faces_ + skipped;
+    const auto removed     = details.removed_faces_;
 
     const bool oriented =
         built && (!triangular || !details.flipped_faces_ || Detail::RestoreDiagonals(soup, map));
-    const bool normalized = oriented && Detail::Normalize(map, options, details);
+    /*
+     * Local cleanup runs on the oriented working rings, before an opening
+     * can be mistaken for a hole. Keep incidence and cleanup times disjoint.
+     */
+    Finish(details.manifold_, start, policy.repair_manifold_, StageStatus::UNCHANGED);
+    const auto cleanup = Clock::now();
+    const auto flips   = details.flipped_diagonals_;
+    const bool normalized =
+        oriented && (!policy.repair_degeneracies_ || Detail::Normalize(map, options, details));
+    if (oriented && policy.repair_degeneracies_) {
+        const bool edited = input.HasDegeneracies() || details.collapsed_edges_ ||
+                            details.removed_faces_ != removed || skipped ||
+                            !details.supported_slivers_.empty() ||
+                            details.flipped_diagonals_ != flips;
+        const auto outcome = edited ? StageStatus::APPLIED : StageStatus::UNCHANGED;
+        Finish(details.degeneracies_, cleanup, true, normalized ? outcome : StageStatus::FAILED);
+    }
     if (normalized && triangular && policy.keep_largest_component_ && policy.repair_manifold_) {
         Detail::KeepLargest(map, details);
     }
-    const bool changed = details.discarded_components_ || details.split_vertices_ ||
-                         details.removed_faces_ || details.flipped_faces_ ||
-                         details.collapsed_edges_ || !input.isolated_vertices_.empty() ||
-                         !input.degenerate_faces_.empty() || !input.non_manifold_edges_.empty();
+    const bool changed = !map.paired_charts_.empty() || details.discarded_components_ ||
+                         details.split_vertices_ || details.removed_faces_ ||
+                         details.flipped_faces_ || details.collapsed_edges_ ||
+                         !input.isolated_vertices_.empty() || !input.degenerate_faces_.empty() ||
+                         !input.non_manifold_edges_.empty();
 
     if (!normalized || (changed && !policy.repair_manifold_)) {
-        Finish(details.manifold_, start, policy.repair_manifold_, StageStatus::FAILED);
+        if (policy.repair_manifold_) {
+            details.manifold_.status_ = StageStatus::FAILED;
+        }
         return input.valid_ ? RepairError::TOPOLOGY : RepairError::INVALID_INPUT;
     }
-    Finish(
-        details.manifold_,
-        start,
-        policy.repair_manifold_,
-        changed ? StageStatus::APPLIED : StageStatus::UNCHANGED);
+    if (changed) {
+        details.manifold_.status_ = StageStatus::APPLIED;
+    }
 
     /*
      * A closed paired incidence index survives orientation changes and vertex-only
@@ -134,10 +169,14 @@ RepairError Prepare(
     const bool sealed =
         needsBoundary ? Detail::Seal(map, options, policy.repair_watertight_, details, guidance)
                       : !guidance;
+    /*
+     * Component selection must not change the diagonals of a warped lid.
+     * Use the ordinary checked polygon split for every initial closure.
+     * The advancing front is reserved for excised triangle patches.
+     */
     const bool filled =
-        sealed &&
-        (!triangular || (details.cap_sizes_.empty() && !details.conformed_edges_) ||
-         (policy.keep_largest_component_ ? Detail::FillPatches(map) : Detail::SplitFragments(map)));
+        sealed && (!triangular || (details.cap_sizes_.empty() && !details.conformed_edges_) ||
+                   Detail::SplitFragments(map));
     if (!filled) {
         Finish(details.watertight_, boundaryStart, policy.repair_watertight_, StageStatus::FAILED);
         return RepairError::BOUNDARY;
@@ -495,7 +534,7 @@ bool Detail::RunPipeline(
     } else {
         Soup restored;
         for (int attempt = 0; attempt < 2; ++attempt) {
-            const auto&                       source = attempt ? restored : soup;
+            const auto&                       source = restored.FacesCount() ? restored : soup;
             std::optional<Detail::PolygonMap> map{std::in_place};
             Detail::Geometry                  geometry;
             error = Prepare(source, options, policy, map, details, guidance);
@@ -531,18 +570,43 @@ bool Detail::RunPipeline(
                     true,
                     error == RepairError::NONE ? outcome : StageStatus::FAILED);
             }
-            if (attempt || error == RepairError::NONE || error == RepairError::PRESERVATION ||
-                error == RepairError::INVALID_INPUT || error == RepairError::AMBIGUOUS_MATERIAL ||
-                !policy.repair_self_intersections_ || !policy.repair_manifold_) {
+            if (attempt || error == RepairError::NONE || error == RepairError::DEGENERATE ||
+                error == RepairError::PRESERVATION || error == RepairError::AMBIGUOUS_MATERIAL ||
+                !policy.repair_manifold_ ||
+                (error == RepairError::INVALID_INPUT && !policy.repair_degeneracies_)) {
                 break;
             }
 
             /*
-             * Retry exactly once on an independent copy. The final locks and
-             * geometric envelope must still compare against the caller's input.
+             * Release the failed candidate before indexing the unmodified
+             * source. A single retry may combine independent repairs. Both
+             * still use the caller's original numbering and fidelity limits.
              */
+            geometry = {};
+            map.reset();
             RepairDetails retry;
-            if (!Detail::RestoreContours(soup, restored, retry.restored_contours_)) {
+            if (error != RepairError::INVALID_INPUT && policy.repair_self_intersections_) {
+                static_cast<void>(
+                    Detail::RestoreContours(soup, restored, retry.restored_contours_));
+            }
+            if (policy.repair_degeneracies_) {
+                PolygonMap sourceMap;
+                Report     scan;
+                const bool built = sourceMap.Build(soup, scan, options);
+                if (!MeasureDegeneracies(
+                        soup,
+                        built ? &sourceMap : nullptr,
+                        options,
+                        scan,
+                        &retry.supported_slivers_)) {
+                    break;
+                }
+                const auto snapped = SnapSamples(soup, scan, options, restored);
+                if (policy.strategy_ == RepairStrategy::POLYGONS) {
+                    retry.collapsed_edges_ = snapped;
+                }
+            }
+            if (retry.supported_slivers_.empty() && !restored.FacesCount()) {
                 break;
             }
             retry.input_faces_ = retry.output_faces_ = soup.FacesCount();

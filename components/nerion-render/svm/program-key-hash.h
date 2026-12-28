@@ -33,6 +33,9 @@ public:
                 const auto value = program ? program->LayoutHash() : 0u;
                 hash ^= value + 0x9e3779b9u + (hash << 6) + (hash >> 2);
             }
+            if (const auto& normal = key.response_->normal_program_) {
+                hash ^= normal->LayoutHash() + 0x9e3779b9u + (hash << 6) + (hash >> 2);
+            }
         }
         return hash;
     }

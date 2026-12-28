@@ -170,6 +170,7 @@ public:
      * @brief Move the window in the desktop coordinates exposed by GetScreens().
      */
     bool SetDesktopPosition(int x, int y) override;
+    [[nodiscard]] std::optional<SkRect> GetDesktopClientBounds() const override;
     bool PlaceNative(WindowAnchor anchor) override;
 
 private:

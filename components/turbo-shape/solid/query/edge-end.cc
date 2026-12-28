@@ -88,7 +88,8 @@ std::optional<EdgeEnd> BodyQuery::PickEdgeEnd(
         const auto e     = recordOrder.empty() ? i : recordOrder[i];
         const auto faces = *body.EdgeFaces(e);
         // Split half turns represent the two sides of one periodic wall.
-        if (faces.x == faces.y || (index_->round_ && std::min(faces.x, faces.y) >= 2)) {
+        if (faces.x == faces.y ||
+            (index_->round_ && !index_->PeriodicRound() && std::min(faces.x, faces.y) >= 2)) {
             continue;
         }
         const auto distance = EdgeDistance(e, point);

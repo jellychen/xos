@@ -2,10 +2,10 @@
 
 # sculpter/spatial-order
 
-[上一级](README.md) · [文档首页](../README.md) · [spatial-order.cc](../../sculpter/spatial-order.cc) · [spatial-order.h](../../sculpter/spatial-order.h)
+[上一级](README.md) · [文档首页](../README.md) · [spatial-order.cc](../../sculpter/spatial/spatial-order.cc) · [spatial-order.h](../../sculpter/spatial/spatial-order.h)
 
 ```cpp
-#include <sculpter/spatial-order.h>
+#include <sculpter/spatial/spatial-order.h>
 ```
 
 ## `XOS::TS::Sculpter::Detail::Entry`
@@ -29,7 +29,7 @@ Associates an original vertex with its quantized spatial key.
 
 ### `XOS::TS::Sculpter::Detail::SpatialOrder`
 
-实现细节 · [spatial-order.cc L51](../../sculpter/spatial-order.cc#L51) · [spatial-order.h L21](../../sculpter/spatial-order.h#L21)
+实现细节 · [spatial-order.cc L51](../../sculpter/spatial/spatial-order.cc#L51) · [spatial-order.h L21](../../sculpter/spatial/spatial-order.h#L21)
 
 ```cpp
 std::shared_ptr<const std::vector<Surface::Vertex>> SpatialOrder(const Surface::Mesh& mesh);
@@ -39,7 +39,7 @@ Orders live vertices in Morton order, breaking ties by their original slot.
 - **参数**　`mesh` Validated source topology.
 - **返回**　Immutable permutation shared by all geometry-only history steps.
 
-**内核调用**　[vertex-tree.cc L32](../../sculpter/vertex-tree.cc#L32)
+**内核调用**　[vertex-tree.cc L32](../../sculpter/spatial/vertex-tree.cc#L32)
 
 ```cpp
 SpatialOrder(mesh);
@@ -49,7 +49,7 @@ SpatialOrder(mesh);
 
 ### `XOS::TS::Sculpter::Detail::Spread`
 
-文件内部 · [spatial-order.cc L37](../../sculpter/spatial-order.cc#L37)
+文件内部 · [spatial-order.cc L37](../../sculpter/spatial/spatial-order.cc#L37)
 
 ```cpp
 uint32_t Spread(uint32_t value) noexcept;
@@ -59,7 +59,7 @@ Inserts two zero bits between adjacent bits of one coordinate.
 - **参数**　`value` Integer between zero and 1023.
 - **返回**　Ten bits in every third position of a 32-bit word.
 
-**内核调用**　[spatial-order.cc L77](../../sculpter/spatial-order.cc#L77)
+**内核调用**　[spatial-order.cc L77](../../sculpter/spatial/spatial-order.cc#L77)
 
 ```cpp
 Spread(static_cast<uint32_t>(q.x));

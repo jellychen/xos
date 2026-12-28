@@ -8,15 +8,15 @@
 
 ## 函数索引
 
-- [`Refine`](#cc23)
+- [`Refine`](#cc24)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc23"></a>
+<a id="cc24"></a>
 
 ### `XOS::TS::Solid::Refine`
 
-文件内部 · [refinement.cc L23](../../../solid/surface/refinement.cc#L23)
+文件内部 · [refinement.cc L24](../../../solid/surface/refinement.cc#L24)
 
 ```cpp
 Surface Refine(const Tensor& source, unsigned axis, const Detail::Refinement& edit, Basis&& basis);
@@ -29,7 +29,7 @@ Applies one knot edit across the net, preserving the other parameter direction.
 - **参数**　`basis` Target parameter direction.
 - **返回**　A new independent surface, empty if the edited controls are invalid.
 
-**内核调用**　[refinement.cc L67](../../../solid/surface/refinement.cc#L67)
+**内核调用**　[refinement.cc L68](../../../solid/surface/refinement.cc#L68)
 
 ```cpp
 Refine(*net, axis, edit, std::move(*basis));

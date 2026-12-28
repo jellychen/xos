@@ -1,0 +1,6 @@
+program,symbol,ordinal,signature,inputs
+boxes,warp.bvh_query_next,4,"(query, index, max_dist=inf)","query=warp._src.types.BvhQuery, index=int32, max_dist=float32"
+mesh,warp.mesh_query_next,2,"(query, index)","query=warp._src.types.MeshQuery, index=int32"
+compat,warp.mesh_query_aabb_next,2,"(query, index)","query=warp._src.types.MeshQuery, index=int32"
+box_mesh,warp.mesh_query_next,0,"(query, index)","query=warp._src.types.MeshQueryAABB, index=int32"
+sphere_mesh,warp.mesh_query_aabb_next,1,"(query, index)","query=warp._src.types._MeshQuerySphere, index=int32"

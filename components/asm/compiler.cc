@@ -6,6 +6,7 @@
 #include "compiler.h"
 
 #include "operation.h"
+#include "opt/checkpoint.h"
 #include "opt/effects.h"
 #include "opt/frame.h"
 #include "opt/storage.h"
@@ -128,6 +129,7 @@ Status Detail::ValidateProgram(
         if (!Detail::IsBranch(program[i].opcode_)) {
             continue;
         }
+
         /*
          * The instruction index is the secondary key. Search from zero to find the label.
          */
@@ -166,8 +168,8 @@ Code CompileFunction(std::span<const Instruction> program, Optimization level) n
      */
     std::uint8_t   temporary[512];
     Detail::Buffer leaf{temporary, sizeof(temporary)};
-    if (Detail::Leaf(leaf, program, level >= Optimization::BALANCED) &&
-        leaf.size_ <= sizeof(temporary)) {
+    const bool     emitted = Detail::Leaf(leaf, program, targets.get());
+    if (emitted && leaf.size_ <= sizeof(temporary)) {
         return Platform::Allocate({temporary, leaf.size_});
     }
 #endif
@@ -241,6 +243,7 @@ Status Evaluate(
     if (arguments.size() > 4) {
         return Status::INVALID_ARGUMENT;
     }
+
     /*
      * The last 32 words implement the same zeroed local region as the native frame.
      */
@@ -258,13 +261,28 @@ Status Evaluate(
          */
         const auto& ins  = program[pc];
         const auto  left = ins.left_;
+#if defined(XOS_ASM_VERIFY_PASSES)
+        /*
+         * Coverage counts actual visits, including back edges. Only a
+         * test-installed probe may impose a budget on interpreter execution.
+         */
+        if (auto* probe = Detail::probe) {
+            if (!probe->remaining_) {
+                return Status::INVALID_ARGUMENT;
+            }
+            --probe->remaining_;
+            if (probe->counts_) {
+                ++probe->counts_[static_cast<unsigned>(ins.opcode_)];
+            }
+        }
+#endif
         switch (ins.opcode_) {
         case Opcode::RETURN: result = frame[left]; return Status::READY;
         case Opcode::TAIL_CALL:
             result = reinterpret_cast<NativeFunction*>(frame[ins.right_])(
                 frame[left], frame[left + 1], frame[left + 2], frame[left + 3]);
             return Status::READY;
-        case Opcode::JUMP:      pc = targets[pc]; continue;
+        case Opcode::JUMP: pc = targets[pc]; continue;
         case Opcode::JUMP_ZERO:
         case Opcode::JUMP_NONZERO:
             if ((frame[left] == 0) == (ins.opcode_ == Opcode::JUMP_ZERO)) {
@@ -274,7 +292,7 @@ Status Evaluate(
             break;
         case Opcode::LABEL:
         case Opcode::NOP:   break;
-        default: Detail::Resolve(ins.opcode_)(frame, Detail::Pack(ins), ins.value_); break;
+        default:            Detail::Resolve(ins.opcode_)(frame, Detail::Pack(ins), ins.value_); break;
         }
         ++pc;
     }

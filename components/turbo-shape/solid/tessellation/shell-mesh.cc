@@ -55,6 +55,18 @@ RenderMesh PackShell(const BodyData& data, double tolerance, const glm::dvec3& o
         local.push_back(rounded);
     }
 
+    if (shell.seams_ && !shell.seams_->Corners().empty()) {
+        const auto corners = shell.seams_->Corners();
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto v   = shell.uses_[i].vertex_;
+            const auto gap = glm::distance(corners[i], origin + local[v]);
+            if (!(gap <= tolerance)) {
+                return reject();
+            }
+            mesh.deviation_ = std::max(mesh.deviation_, gap);
+        }
+    }
+
     /*
      * Rounding can close a gap even if each individual position meets its error budget.
      */

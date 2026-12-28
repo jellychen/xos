@@ -1,0 +1,17 @@
+{
+  "parallel": {
+    "accepted": 100000,
+    "median_ns": 500.0,
+    "p95_ns": 2250
+  },
+  "serial": {
+    "accepted": 100000,
+    "median_ns": 625.0,
+    "p95_ns": 2958
+  },
+  "smlib": {
+    "accepted": 100000,
+    "median_ns": 1583.0,
+    "p95_ns": 5667
+  }
+}

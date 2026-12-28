@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.35">
+    <path d="M15 2 27 8.7V21.6L15 28.2 3 21.6V8.7Z" stroke-opacity=".82" fill="currentColor" fill-opacity=".035"/>
+    <polygon points="3,8.7 15,15.3 15,28.2 3,21.6" fill="currentColor" fill-opacity="0.93" stroke="currentColor"/>
+    <path d="M3 8.7 15 15.3 27 8.7M15 15.3V28.2" stroke-opacity="0.9"/>
+</svg>

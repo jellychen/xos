@@ -8,6 +8,7 @@
 
 #include "backend/clipboard.h"
 #include "backend/file-drop-event.h"
+#include "backend/window.h"
 
 #include <wayland-client.h>
 
@@ -35,6 +36,32 @@ public:
      * @brief Release all Wayland proxies and in-flight data descriptors.
      */
     ~WaylandClipboard();
+
+    /**
+     * @brief Bind the optional manager for carrying a native window.
+     * @param registry Display registry.
+     * @param id Advertised global name.
+     */
+    void BindDragManager(wl_registry* registry, std::uint32_t id);
+
+    /**
+     * @brief Check for both drag completion events and window attachment.
+     * @return True when the current seat can move a native window during a drag.
+     */
+    [[nodiscard]] bool CanCarryWindow() const noexcept;
+
+    /**
+     * @brief Start a local drag without changing the clipboard selection.
+     * @param origin Pressed surface.
+     * @param serial Primary press serial.
+     * @param toplevel Optional window that should move with the pointer.
+     * @param grip Pointer offset in that window.
+     * @param handler Receiver for target previews and completion.
+     * @return True if the compositor took over the pointer.
+     */
+    [[nodiscard]] bool BeginDrag(
+        wl_surface* origin, std::uint32_t serial, wl_proxy* toplevel, SkPoint grip,
+        Window::SurfaceDragHandler handler);
 
     /**
      * @brief Bind the clipboard protocol when advertised by the compositor.
@@ -219,6 +246,22 @@ private:
      * @brief Owned data device for the active seat.
      */
     wl_data_device* device_ = nullptr;
+
+    /**
+     * @brief Local drag state is separate from the text selection and foreign file offers.
+     * @details The display owns the manager. A drag role must retire before its source.
+     */
+    wl_proxy*                  drag_manager_ = nullptr;
+    std::uint32_t              drag_manager_id_ = 0;
+    wl_proxy*                  drag_role_ = nullptr;
+    wl_data_source*            local_source_ = nullptr;
+    Window::SurfaceDragHandler local_handler_;
+
+    /**
+     * @brief End a compositor-owned transfer once, even if cancellation follows release.
+     * @param phase Physical release or cancellation.
+     */
+    void FinishDrag(Window::SurfaceDragPhase phase);
 
     /**
      * @brief Offer representing the current native clipboard selection.

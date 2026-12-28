@@ -78,6 +78,7 @@ void Array(Text& out, std::size_t width, std::size_t height, const auto& emit) {
  * @param u First direction.
  * @param v Optional second direction, absent for a curve.
  * @param controls Homogeneous coordinates in row-major order.
+ * @param parameter Selects two-dimensional control points for a PCURVE.
  * @return Whether the shape is expressible with the supported records.
  */
 bool StepSpline(
@@ -85,8 +86,9 @@ bool StepSpline(
     std::size_t&                next,
     const Basis&                u,
     const Basis*                v,
-    std::span<const glm::dvec4> controls) {
-    if (controls.empty() || next > Detail::kMaxRecords ||
+    std::span<const glm::dvec4> controls,
+    bool                        parameter) {
+    if ((parameter && v) || controls.empty() || next > Detail::kMaxRecords ||
         controls.size() > Detail::kMaxRecords - next) {
         return false;
     }
@@ -100,7 +102,7 @@ bool StepSpline(
         out.Add("#");
         out.Index(next++);
         out.Add("=CARTESIAN_POINT('',(");
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < (parameter ? 2 : 3); ++i) {
             if (i) {
                 out.Add(",");
             }
@@ -197,6 +199,40 @@ bool StepAxial(Text& out, std::size_t& next, const AxialForm& form) {
 }
 }
 
+bool StepEntities(
+    Text&                  out,
+    std::size_t&           next,
+    const Geometry&        data,
+    std::vector<unsigned>* members) {
+    for (const auto& curve : data.curves_) {
+        if (!StepSpline(out, next, curve.Space(), nullptr, curve.Controls())) {
+            return false;
+        }
+        if (members) {
+            members->push_back(static_cast<unsigned>(next - 1));
+        }
+    }
+    for (const auto& surface : data.surfaces_) {
+        if (const auto* axial = std::get_if<AxialForm>(surface.Form())) {
+            if (!StepAxial(out, next, *axial)) {
+                return false;
+            }
+            if (members) {
+                members->push_back(static_cast<unsigned>(next - 1));
+            }
+            continue;
+        }
+        const auto* net = std::get_if<Tensor>(surface.Form());
+        if (!net || !StepSpline(out, next, net->basis_[0], &net->basis_[1], net->controls_)) {
+            return false;
+        }
+        if (members) {
+            members->push_back(static_cast<unsigned>(next - 1));
+        }
+    }
+    return out.Valid();
+}
+
 /**
  * @brief Writes geometric entities without claiming a solid or an assembly.
  * @param data Exact curves and tensor patches.
@@ -210,22 +246,8 @@ bool WriteStep(const Geometry& data, std::string& output) {
         "FILE_NAME('','',(''),(''),'Turbo Shape','Turbo Shape','');\n"
         "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n");
     std::size_t next = 1;
-    for (const auto& curve : data.curves_) {
-        if (!StepSpline(out, next, curve.Space(), nullptr, curve.Controls())) {
-            return false;
-        }
-    }
-    for (const auto& surface : data.surfaces_) {
-        if (const auto* axial = std::get_if<AxialForm>(surface.Form())) {
-            if (!StepAxial(out, next, *axial)) {
-                return false;
-            }
-            continue;
-        }
-        const auto* net = std::get_if<Tensor>(surface.Form());
-        if (!net || !StepSpline(out, next, net->basis_[0], &net->basis_[1], net->controls_)) {
-            return false;
-        }
+    if (!StepEntities(out, next, data, nullptr)) {
+        return false;
     }
     out.Add("ENDSEC;\nEND-ISO-10303-21;\n");
     return out.Finish(output);

@@ -26,7 +26,6 @@ Searches a pair of bounded spline spans with shared subdivision and refinement l
 | --- | --- | --- |
 | `CurveCrossing` | `glm::dvec2 parameters_` | Native parameters on the first and second curve. |
 | `CurveCrossing` | `glm::dvec3 on_a_, on_b_` | Spatial positions on each input at the crossing. |
-| `Solid` | `using Pair = glm::dvec2` |  |
 | `Piece` | `std::array<glm::dvec4, 17> net_{}` | Homogeneous poles after translation and optional projection. |
 | `Piece` | `unsigned degree_{}` | Actual degree and native interval. |
 | `Piece` | `Pair range_{}` |  |
@@ -70,7 +69,7 @@ Intersects positive-weight splines in space or in orthographic projection.
 - **参数**　`tolerance` Positive distance threshold in model units.
 - **返回**　Ordered crossings or no value on invalid data or exhausted subdivision work.
 
-**测试调用**　[solid-patch-test.cc L2623](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2623)
+**测试调用**　[solid-patch-test.cc L2643](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2643)
 
 ```cpp
 Crossings(line, above);

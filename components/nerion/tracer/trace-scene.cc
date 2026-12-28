@@ -215,11 +215,11 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
         !std::isfinite(right - left) || !std::isfinite(top - bottom)) {
         throw std::invalid_argument("Invalid path tracing camera pose or projection");
     }
-    captured.near_         = camera.NearPlane();
-    captured.far_          = camera.FarPlane();
-    captured.orthographic_ = camera.IsOrthographic();
+    captured.near_          = camera.NearPlane();
+    captured.far_           = camera.FarPlane();
+    captured.orthographic_  = camera.IsOrthographic();
     captured.filter_glossy_ = options.filter_glossy_;
-    const auto planes      = scene.ClippingPlanes();
+    const auto planes       = scene.ClippingPlanes();
     captured.planes_.assign(planes.begin(), planes.end());
     captured.local_clipping_ = scene.local_clipping_enabled_;
     captured.background_     = scene.background_.value_or(Color{0, 0, 0, 0});
@@ -319,6 +319,20 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
 }
 
 /**
+ * @brief Resolve GGX energy without invalidating cached geometry on material edits.
+ * @param scene Current scene capture with immutable material records.
+ */
+void PrepareTraceTables(TraceScene& scene) {
+    for (const auto& draw : scene.draws_) {
+        const auto* standard = draw.Material().Standard();
+        if (standard && standard->metalness_ > 0) {
+            scene.ggx_ = &GgxEnergy();
+            break;
+        }
+    }
+}
+
+/**
  * @brief Expand immutable draw packets without consulting live scene state.
  * @param scene Job-owned capture and output streams.
  * @param stop Cancellation token.
@@ -327,12 +341,21 @@ void PrepareTraceGeometry(TraceScene& scene, TraceStopToken stop) {
     if (scene.draws_.size() >= TraceHit::miss_) {
         throw std::length_error("Trace scene exceeds the draw index range");
     }
+    PrepareTraceTables(scene);
+    std::size_t vertexCount   = 0;
+    std::size_t triangleCount = 0;
+    for (const auto& draw : scene.draws_) {
+        if (draw.geometry_->Topology() == PrimitiveTopology::TRIANGLES && !draw.Wireframe() &&
+            draw.Material().color_write_) {
+            vertexCount += draw.geometry_->Vertices().size();
+            triangleCount += draw.NativeRange().count_ / 3;
+        }
+    }
+    scene.vertices_.reserve(vertexCount);
+    scene.faces_.reserve(triangleCount);
+    scene.primitives_.reserve(triangleCount);
     std::vector<glm::vec4> positions;
     for (std::uint32_t draw = 0; draw < scene.draws_.size() && !stop.stop_requested(); ++draw) {
-        const auto* standard = scene.draws_[draw].Material().Standard();
-        if (!scene.ggx_ && standard && standard->metalness_ > 0) {
-            scene.ggx_ = &GgxEnergy();
-        }
         AppendTraceTriangles(scene, draw, positions, stop);
     }
 }

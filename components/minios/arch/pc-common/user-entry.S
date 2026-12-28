@@ -15,60 +15,19 @@ MiniOSEnterForeground:
     mov %cr0, %rax
     or $8, %rax
     mov %rax, %cr0
-    /* Provide the entry function's synthetic return-address slot. */
-    sub $8, %rsi
-    pushq $0x23
-    push %rsi
-    pushq $0x202
-    pushq $0x2b
-    push %rdi
-    xor %eax, %eax
-    xor %ebx, %ebx
-    xor %ecx, %ecx
-    xor %edx, %edx
-    xor %edi, %edi
-    xor %esi, %esi
-    xor %ebp, %ebp
-    xor %r8d, %r8d
-    xor %r9d, %r9d
-    xor %r10d, %r10d
-    xor %r11d, %r11d
-    xor %r12d, %r12d
-    xor %r13d, %r13d
-    xor %r14d, %r14d
-    xor %r15d, %r15d
-    iretq
+    mov %rdi, %r12
+    jmp .Lresume
 #else
     push %ebp
     push %ebx
     push %esi
     push %edi
     mov %esp, .Lkernel_stack
-    mov 20(%esp), %ecx
-    mov 24(%esp), %edx
+    mov 20(%esp), %ebp
     mov %cr0, %eax
     or $8, %eax
     mov %eax, %cr0
-    /* Match Initialize() on i386. Keep argc, argv and envp in the cleared stack page. */
-    sub $20, %edx
-    pushl $0x23
-    push %edx
-    pushl $0x202
-    pushl $0x2b
-    push %ecx
-    mov $0x23, %ax
-    mov %ax, %ds
-    mov %ax, %es
-    xor %eax, %eax
-    mov %ax, %fs
-    mov %ax, %gs
-    xor %ebx, %ebx
-    xor %ecx, %ecx
-    xor %edx, %edx
-    xor %edi, %edi
-    xor %esi, %esi
-    xor %ebp, %ebp
-    iret
+    jmp .Lresume
 #endif
 
 .global MiniOSLeaveForeground

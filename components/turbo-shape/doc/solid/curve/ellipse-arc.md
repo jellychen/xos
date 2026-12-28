@@ -18,10 +18,11 @@ Stores an ellipse arc in a sketch, keeping its original travel direction.
 | --- | --- | --- |
 | `EllipseArc` | `glm::dvec2 center_, major_` | Center and directed major semiaxis vector. |
 | `EllipseArc` | `double ratio_, start_, end_` | Positive minor-to-major ratio and signed endpoint angles in radians. |
+| `` | `using N = Detail::EllipseNumber` |  |
 
 ## 函数索引
 
-- [`ConicEllipseArc`](#h39) · [`EllipseInterval`](#h49) · [`FinitePair`](#cc21)
+- [`ConicEllipseArc`](#h39) · [`EllipseInterval`](#h49) · [`HalfAngle`](#cc31) · [`LocalAxis`](#cc75) · [`FinitePair`](#cc106)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -29,7 +30,7 @@ Stores an ellipse arc in a sketch, keeping its original travel direction.
 
 ### `XOS::TS::Solid::ConicEllipseArc`
 
-头文件接口 · [ellipse-arc.cc L35](../../../solid/curve/ellipse-arc.cc#L35) · [ellipse-arc.h L39](../../../solid/curve/ellipse-arc.h#L39)
+头文件接口 · [ellipse-arc.cc L120](../../../solid/curve/ellipse-arc.cc#L120) · [ellipse-arc.h L39](../../../solid/curve/ellipse-arc.h#L39)
 
 ```cpp
 std::optional<EllipseArc> ConicEllipseArc(glm::dvec2 a,
@@ -45,17 +46,17 @@ Recognizes an elliptic rational quadratic with unit endpoint weights.
 - **参数**　`weight` Positive middle weight strictly below one.
 - **返回**　Oriented ellipse arc or no result for a singular or nonelliptic control net.
 
-**按签名构造的调用片段**
+**内核调用**　[dxf-path.cc L168](../../../solid/io/dxf-path.cc#L168)
 
 ```cpp
-decltype(auto) result = XOS::TS::Solid::ConicEllipseArc(a, apex, b, weight);
+ConicEllipseArc(q->start_, q->apex_, q->end_, q->weight_);
 ```
 
 <a id="h49"></a>
 
 ### `XOS::TS::Solid::EllipseInterval`
 
-头文件接口 · [ellipse-arc.cc L76](../../../solid/curve/ellipse-arc.cc#L76) · [ellipse-arc.h L49](../../../solid/curve/ellipse-arc.h#L49)
+头文件接口 · [ellipse-arc.cc L166](../../../solid/curve/ellipse-arc.cc#L166) · [ellipse-arc.h L49](../../../solid/curve/ellipse-arc.h#L49)
 
 ```cpp
 std::optional<glm::dvec2> EllipseInterval(const Curve& native,
@@ -77,11 +78,63 @@ Converts a native spline trim to increasing angle bounds of its ellipse label.
 decltype(auto) result = XOS::TS::Solid::EllipseInterval(native, interval, frame, radii);
 ```
 
-<a id="cc21"></a>
+<a id="cc31"></a>
+
+### `XOS::TS::Solid::HalfAngle`
+
+文件内部 · [ellipse-arc.cc L31](../../../solid/curve/ellipse-arc.cc#L31)
+
+```cpp
+double HalfAngle(double w) noexcept;
+```
+
+Evaluates the positive weight's half angle using the Sun msun rational approximation.
+- **参数**　`w` Elliptic weight strictly between zero and one.
+- **返回**　Half angle in radians.
+
+**内核调用**　[ellipse-arc.cc L132](../../../solid/curve/ellipse-arc.cc#L132)
+
+```cpp
+HalfAngle(weight);
+```
+
+<a id="cc75"></a>
+
+### `XOS::TS::Solid::LocalAxis`
+
+文件内部 · [ellipse-arc.cc L75](../../../solid/curve/ellipse-arc.cc#L75)
+
+```cpp
+bool LocalAxis(double a,
+    double apex,
+    double b,
+    double factor,
+    double& center,
+    double& left,
+    double& right) noexcept;
+```
+
+Checks local displacements against bounded world-space reconstructions.
+- **参数**　`a` Start coordinate.
+- **参数**　`apex` Middle control coordinate.
+- **参数**　`b` End coordinate.
+- **参数**　`factor` Squared weight divided by its complement.
+- **参数**　`center` Result center displacement relative to the middle control.
+- **参数**　`left` Result first axis numerator.
+- **参数**　`right` Result second axis numerator.
+- **返回**　False if the working precision cannot prove the local offsets.
+
+**内核调用**　[ellipse-arc.cc L127](../../../solid/curve/ellipse-arc.cc#L127)
+
+```cpp
+LocalAxis(a[i], apex[i], b[i], factor, offset[i], left[i], right[i]);
+```
+
+<a id="cc106"></a>
 
 ### `XOS::TS::Solid::FinitePair`
 
-文件内部 · [ellipse-arc.cc L21](../../../solid/curve/ellipse-arc.cc#L21)
+文件内部 · [ellipse-arc.cc L106](../../../solid/curve/ellipse-arc.cc#L106)
 
 ```cpp
 bool FinitePair(glm::dvec2 v) noexcept;
@@ -91,7 +144,7 @@ Tests a planar displacement after ellipse extraction.
 - **参数**　`v` Candidate coordinate.
 - **返回**　True for finite components.
 
-**内核调用**　[ellipse-arc.cc L95](../../../solid/curve/ellipse-arc.cc#L95)
+**内核调用**　[ellipse-arc.cc L185](../../../solid/curve/ellipse-arc.cc#L185)
 
 ```cpp
 FinitePair(q);

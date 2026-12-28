@@ -1,0 +1,48 @@
+{
+  "checked": 100,
+  "input_sha256": "ae8321fe72b934656124f418d1c689f38a2216402b7b6467406c6f8e097dc163",
+  "local_sha256": "acdb3f1ca90028a087d88a257a65d0cb73c350779a526d6b9f13fce6878f3386",
+  "maxima": {
+    "bound": {
+      "case": 784,
+      "value": 0.0001031830213216105
+    },
+    "edge": {
+      "case": 179,
+      "value": 2.2672008212602384e-12
+    },
+    "lift": {
+      "case": 223,
+      "value": 1.3014941472221147e-11
+    },
+    "properties": {
+      "case": 826,
+      "value": 4.8626464734855765e-08
+    },
+    "uv": {
+      "case": 223,
+      "value": 1.4466650209134875e-11
+    },
+    "vertex": {
+      "case": 633,
+      "value": 6.4047456679787536e-15
+    },
+    "zone": {
+      "case": 779,
+      "value": 1.94957712083485e-11
+    }
+  },
+  "replays": 1,
+  "seed": 347291,
+  "smlib_sha256": "6b36c6105bf125ad2f88ac9080821182e9e31f441c839a559e0b9753c4efe776",
+  "totals": {
+    "cases": 1124,
+    "edges": 6396,
+    "faces": 4884,
+    "mass_bit_equal": 0,
+    "raw_numbering_equal": 381,
+    "triangles": 529064,
+    "uses": 12792,
+    "zones_bit_equal": 4929
+  }
+}

@@ -49,7 +49,7 @@ Read each cap loop backwards to recover the oriented profile of the wall strip.
 - **参数**　`epsilon` Minimum resolvable length.
 - **返回**　True for a simple planar section with consistent inner rings.
 
-**内核调用**　[affine-audit.cc L47](../../../solid/topo/affine-audit.cc#L47)
+**内核调用**　[affine-audit.cc L49](../../../solid/topo/affine-audit.cc#L49)
 
 ```cpp
 ReadSweepProfile(shell, inlet, plane, 3, rails, epsilon);

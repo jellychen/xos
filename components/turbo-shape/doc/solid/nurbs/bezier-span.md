@@ -99,7 +99,7 @@ Restricts a validated spline span to a Bezier polygon.
 - **参数**　`net` Active controls in increasing order, replaced with the restricted Bezier polygon.
 - **返回**　False on an invalid interval or unsupported knot spacing.
 
-**测试调用**　[solid-patch-test.cc L2549](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2549)
+**测试调用**　[solid-patch-test.cc L2569](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2569)
 
 ```cpp
 decltype(auto) result = Detail::BezierSpan(basis, i, a, b, net);

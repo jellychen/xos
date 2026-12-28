@@ -58,7 +58,7 @@ Fits a unit-domain polynomial spline by bisecting the worst interval until its b
 - **参数**　`limit` Control budget up to 4096.
 - **返回**　Rebuilt curve and error bound, or no value for unsupported data or unmet constraints.
 
-**测试调用**　[solid-patch-test.cc L2503](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2503)
+**测试调用**　[solid-patch-test.cc L2523](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2523)
 
 ```cpp
 RebuildWithin(source, 2, 0.);
@@ -80,7 +80,7 @@ Bounds fit point errors and chord deviation of connected spatial cubic pieces.
 - **参数**　`near` Pairs of junction index and nearby observation.
 - **返回**　Separate deviation and bulge bounds or no value on invalid input.
 
-**测试调用**　[solid-patch-test.cc L2521](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2521)
+**测试调用**　[solid-patch-test.cc L2541](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2541)
 
 ```cpp
 FitSplineBounds(piece);

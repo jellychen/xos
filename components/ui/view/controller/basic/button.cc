@@ -4,6 +4,7 @@
  */
 
 #include "button.h"
+#include "view/model/command.h"
 #include "renderer/control-relief.h"
 
 #include "view/attr/attributes.h"
@@ -26,6 +27,46 @@
 #include <utility>
 
 namespace XOS::UI {
+
+struct Button::CommandLink {
+    std::shared_ptr<Command> action_;
+    Observation changed_;
+};
+
+bool Button::SetCommand(std::shared_ptr<Command> command) {
+    if (GetCommand() == command) return true;
+    if (!command) {
+        command_.reset();
+        return true;
+    }
+    const auto weak = weak_from_this();
+    if (weak.expired()) return false;
+    auto link = std::make_shared<CommandLink>();
+    link->action_ = std::move(command);
+    link->changed_ = link->action_->Observe([weak] {
+        if (const auto view = weak.lock()) static_cast<Button&>(*view).SyncCommand();
+    });
+    command_ = std::move(link);
+    SyncCommand();
+    return true;
+}
+
+std::shared_ptr<Command> Button::GetCommand() const noexcept {
+    return command_ ? command_->action_ : nullptr;
+}
+
+void Button::UpdateCommandTitle(const Command& command) {
+    SetText(command.GetTitle());
+}
+
+void Button::SyncCommand() {
+    if (const auto command = GetCommand()) {
+        UpdateCommandTitle(*command);
+        SetVisualState(ElementState::CHECKED, command->IsChecked());
+        SetEnabled(command->IsEnabled());
+    }
+}
+
 namespace {
 
 /**
@@ -98,10 +139,7 @@ bool Button::SetAttribute(std::string_view name, std::string_view value) {
     if (name == "raised") {
         const auto enabled = Detail::ParseBoolean(value);
         if (!enabled) return false;
-        if (*enabled != relief_) {
-            relief_ = *enabled;
-            InvalidateAppearance();
-        }
+        SetRelief(*enabled);
         return true;
     }
     if (name == "icon-color") {
@@ -145,11 +183,15 @@ bool Button::SetAttribute(std::string_view name, std::string_view value) {
         Invalidate();
         return true;
     }
-    if (name == kIconSizeAttribute || name == kIconGapAttribute) {
+    if (name == kIconSizeAttribute) {
+        if (value == "auto") return SetIconSize(std::nullopt);
+        const auto number = Detail::ParseNumber(value);
+        return number && SetIconSize(*number);
+    }
+    if (name == kIconGapAttribute) {
         if (auto number = Detail::ParseNumber(value); number && *number >= 0) {
-            auto& current = name == kIconSizeAttribute ? icon_size_ : icon_gap_;
-            if (current == *number) return true;
-            current = *number;
+            if (icon_gap_ == *number) return true;
+            icon_gap_ = *number;
             InvalidateMeasurement();
             return true;
         }
@@ -278,21 +320,33 @@ void Button::SetIconView(std::unique_ptr<Element> icon) {
     InvalidateMeasurement();
 }
 
-/**
- * @brief Measure text, icon and spacing as one logical row.
- * @return Natural size of the combined content.
- */
+bool Button::SetIconSize(std::optional<float> size) noexcept {
+    if (size && (!std::isfinite(*size) || *size < 0)) return false;
+    const float value = size.value_or(-1);
+    if (icon_size_ != value) {
+        icon_size_ = value;
+        InvalidateMeasurement();
+    }
+    return true;
+}
+
+float Button::GetIconSize() const noexcept {
+    if (icon_size_ >= 0) return icon_size_;
+    const float font = GetFontSize();
+    if (GetText().empty()) return std::clamp(font + 2.f, 14.f, 18.f);
+    return std::max(font - 1.f, font * .85f);
+}
+
+/** Use the same resolved metrics for layout and drawing, including runtime font changes. */
 SkSize Button::MeasureContent() const {
-    if (GetText().empty() && (icon_ || glyph_ != Detail::ControlGlyph::None) && icon_size_ > 0) {
-        return SkSize::Make(icon_size_, icon_size_);
+    if ((!icon_ && glyph_ == Detail::ControlGlyph::None) || icon_size_ == 0) {
+        return Label::MeasureContent();
     }
+    const auto side = GetIconSize();
+    if (GetText().empty()) return SkSize::Make(side, side);
     const auto label = Label::MeasureContent();
-    if ((!icon_ && glyph_ == Detail::ControlGlyph::None) || icon_size_ <= 0) {
-        return label;
-    }
-    const float gap = GetText().empty() ? 0 : icon_gap_;
     return SkSize::Make(
-        std::ceil(label.width()) + gap + icon_size_, std::max(label.height(), icon_size_));
+        std::ceil(label.width()) + icon_gap_ + side, std::max(label.height(), side));
 }
 
 /**
@@ -321,16 +375,17 @@ void Button::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         SkPaint paint;
         paint.setAntiAlias(true);
         paint.setColor(state.value_or(button_color_));
-        if (!state && (!enabled || IsArmed())) {
+        if (!state && (!enabled || (!HasRelief() && IsArmed()))) {
             paint.setAlphaf(paint.getAlphaf() * (enabled ? 0.75f : 0.4f));
         }
         canvas.drawRRect(GetPaintOutline(bounds), paint);
     }
     if (enabled && HasRelief() && !IsBorderless()) {
-        Detail::ControlRelief(canvas, GetPaintOutline(bounds), GetStateWeight(ElementState::PRESSED),
-                              GetStateWeight(ElementState::HOVER));
+        const auto press = directPress ? 1.f : GetStateWeight(ElementState::PRESSED);
+        Detail::ControlRelief(canvas, GetPaintOutline(bounds), press, GetStateWeight(ElementState::HOVER));
     }
-    const float focus = IsBorderless() && HasPointerFocus() ? 0 : GetStateWeight(ElementState::FOCUS);
+    const float focus = (IsBorderless() || HasRelief()) && HasPointerFocus()
+                            ? 0 : GetStateWeight(ElementState::FOCUS);
     const float ringWidth = focus_ring_width_;
     if (enabled && focus > 0 && ringWidth > 0 && HasActiveWindow()) {
         const bool useAccent = IsBorderless() && !explicit_focus_color_ && AcceptsFocus();
@@ -354,11 +409,11 @@ void Button::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     }
     SkAutoCanvasRestore restoreContent(&canvas, true);
     canvas.clipRect(content);
-    if ((!icon_ && glyph_ == Detail::ControlGlyph::None) || icon_size_ <= 0) {
+    if ((!icon_ && glyph_ == Detail::ControlGlyph::None) || icon_size_ == 0) {
         DrawText(canvas, content, !trailing_icon_ || IsBorderless());
         return;
     }
-    const auto iconSize   = std::min({icon_size_, content.height(), content.width()});
+    const auto iconSize   = std::min({GetIconSize(), content.height(), content.width()});
     const auto gap        = GetText().empty() ? 0 : icon_gap_;
     const bool rtl        = GetWritingDirection() == YGDirectionRTL;
     // Align the complete group. Extra width belongs outside the group, never
@@ -375,7 +430,10 @@ void Button::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
                                              iconRight ? iconX - gap : start + total, content.bottom());
     if (glyph_ != Detail::ControlGlyph::None) {
         auto ink = icon_color_.value_or(GetTextColor());
-        if (!enabled) ink = SkColorSetA(ink, SkColorGetA(ink) * 115 / 255);
+        if (!enabled) {
+            const auto dimmed = SkColorSetA(ink, SkColorGetA(ink) * 115 / 255);
+            ink = icon_color_ ? dimmed : DisabledInk(dimmed);
+        }
         Detail::DrawControlGlyph(canvas, glyph_, {iconX + iconSize / 2, content.centerY()}, iconSize, ink);
     } else {
         const auto viewport = SkSize::Make(iconSize, iconSize);
@@ -523,10 +581,12 @@ void Button::Activate() {
  * @return True when the click was not canceled.
  */
 bool Button::DispatchClick() {
+    const auto command = command_;
     const auto click = click_;
     if (!EmitEvent(kClickEvent)) {
         return false;
     }
+    if (command && (command != command_ || !IsEnabled() || !command->action_->Invoke())) return false;
     if (click) {
         (*click)();
     }

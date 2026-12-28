@@ -29,8 +29,8 @@ A rigid station transition with no spin along its tangent.
 
 ## 函数索引
 
-- [`SweepSurface`](#h42) · [`Sweep` 1](#h51) · [`Sweep` 2](#h64) · [`SweepStations`](#h72) · [`Cartesian`](#cc33) · [`Positive`](#cc42)
-- [`Rotate`](#cc69) · [`Apply`](#cc80) · [`Decode`](#cc91) · [`Turn`](#cc120)
+- [`SweepSurface`](#h42) · [`Sweep` 1](#h51) · [`Sweep` 2](#h64) · [`SweepStations`](#h72) · [`Cartesian`](#cc34) · [`Positive`](#cc43)
+- [`Rotate`](#cc70) · [`Apply`](#cc81) · [`Decode`](#cc92) · [`Turn`](#cc121)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -38,7 +38,7 @@ A rigid station transition with no spin along its tangent.
 
 ### `XOS::TS::Solid::SweepSurface`
 
-头文件接口 · [sweep.cc L326](../../../solid/construct/sweep.cc#L326) · [sweep.h L42](../../../solid/construct/sweep.h#L42)
+头文件接口 · [sweep.cc L327](../../../solid/construct/sweep.cc#L327) · [sweep.h L42](../../../solid/construct/sweep.h#L42)
 
 ```cpp
 Surface SweepSurface(const Curve& profile, const Curve& path);
@@ -49,17 +49,17 @@ Carries the profile along a path without changing its orientation.
 - **参数**　`path` Clamped V path with positive weights.
 - **返回**　Exact translation surface or an empty handle for invalid inputs.
 
-**测试调用**　[solid-patch-test.cc L3372](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3372)
+**测试调用**　[solid-path-sheet-test.cc L115](../../../../../benchmark/turbo-shape/solid-path-sheet-test.cc#L115)
 
 ```cpp
-SweepSurface(disk[0], turn);
+SweepSurface(curve, rail);
 ```
 
 <a id="h51"></a>
 
 ### `XOS::TS::Solid::Sweep`
 
-头文件接口 · [sweep.cc L353](../../../solid/construct/sweep.cc#L353) · [sweep.h L51](../../../solid/construct/sweep.h#L51)
+头文件接口 · [sweep.cc L348](../../../solid/construct/sweep.cc#L348) · [sweep.h L51](../../../solid/construct/sweep.h#L51)
 
 ```cpp
 Body Sweep(std::span<const Curve> profile,
@@ -73,7 +73,7 @@ Sweeps closed curve loops including holes along a placed path.
 - **参数**　`frame` Transport mode. A closed path must return the section to its start.
 - **返回**　Validated solid with shared station boundaries or failure.
 
-**测试调用**　[solid-patch-test.cc L3355](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3355)
+**测试调用**　[solid-patch-test.cc L3375](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3375)
 
 ```cpp
 Sweep(disk, path);
@@ -83,7 +83,7 @@ Sweep(disk, path);
 
 ### `XOS::TS::Solid::Sweep`
 
-头文件接口 · [sweep.cc L436](../../../solid/construct/sweep.cc#L436) · [sweep.h L64](../../../solid/construct/sweep.h#L64)
+头文件接口 · [sweep.cc L431](../../../solid/construct/sweep.cc#L431) · [sweep.h L64](../../../solid/construct/sweep.h#L64)
 
 ```cpp
 Body Sweep(const Region& profile, std::span<const Curve> path, SweepFrame frame = SweepFrame::FOLLOW);
@@ -95,7 +95,7 @@ Sweeps a polygonal region drawn at the path start.
 - **参数**　`frame` Section transport along the path.
 - **返回**　Closed oriented shell or failure.
 
-**测试调用**　[solid-patch-test.cc L3357](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3357)
+**测试调用**　[solid-patch-test.cc L3377](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3377)
 
 ```cpp
 Sweep(square, path);
@@ -105,7 +105,7 @@ Sweep(square, path);
 
 ### `XOS::TS::Solid::SweepStations`
 
-头文件接口 · [sweep.cc L447](../../../solid/construct/sweep.cc#L447) · [sweep.h L72](../../../solid/construct/sweep.h#L72)
+头文件接口 · [sweep.cc L442](../../../solid/construct/sweep.cc#L442) · [sweep.h L72](../../../solid/construct/sweep.h#L72)
 
 ```cpp
 Body SweepStations(std::span<const Curve> profile, std::span<const glm::dmat4> stations);
@@ -116,17 +116,17 @@ Uses exact affine images of a section as interpolating loft stations.
 - **参数**　`stations` Two to 4096 regular affine matrices for column vectors.
 - **返回**　Capped solid or failure on a singular map or invalid skin.
 
-**测试调用**　[solid-patch-test.cc L3387](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3387)
+**测试调用**　[solid-patch-test.cc L3407](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3407)
 
 ```cpp
 SweepStations(disk, std::array{identity, mid, end});
 ```
 
-<a id="cc33"></a>
+<a id="cc34"></a>
 
 ### `XOS::TS::Solid::Cartesian`
 
-文件内部 · [sweep.cc L33](../../../solid/construct/sweep.cc#L33)
+文件内部 · [sweep.cc L34](../../../solid/construct/sweep.cc#L34)
 
 ```cpp
 Point Cartesian(Control p);
@@ -136,17 +136,17 @@ Reads a positive homogeneous control in model coordinates.
 - **参数**　`p` Projective control.
 - **返回**　Cartesian point.
 
-**内核调用**　[sweep.cc L378](../../../solid/construct/sweep.cc#L378)
+**内核调用**　[sweep.cc L373](../../../solid/construct/sweep.cc#L373)
 
 ```cpp
 Cartesian(p);
 ```
 
-<a id="cc42"></a>
+<a id="cc43"></a>
 
 ### `XOS::TS::Solid::Positive`
 
-文件内部 · [sweep.cc L42](../../../solid/construct/sweep.cc#L42)
+文件内部 · [sweep.cc L43](../../../solid/construct/sweep.cc#L43)
 
 ```cpp
 bool Positive(const Curve& curve);
@@ -156,17 +156,17 @@ Checks the finite clamped representation before forming tensor products.
 - **参数**　`curve` Bounded profile or path.
 - **返回**　True if convex hull bounds apply to the whole curve.
 
-**内核调用**　[sweep.cc L327](../../../solid/construct/sweep.cc#L327)
+**内核调用**　[sweep.cc L328](../../../solid/construct/sweep.cc#L328)
 
 ```cpp
 Positive(path);
 ```
 
-<a id="cc69"></a>
+<a id="cc70"></a>
 
 ### `XOS::TS::Solid::Motion::Rotate`
 
-文件内部 · [sweep.cc L69](../../../solid/construct/sweep.cc#L69)
+文件内部 · [sweep.cc L70](../../../solid/construct/sweep.cc#L70)
 
 ```cpp
 [[nodiscard]] Point Rotate(Point v, double angle) const;
@@ -177,17 +177,17 @@ Rotates a vector about the directed arc axis.
 - **参数**　`angle` Signed angle in radians.
 - **返回**　Transported displacement.
 
-**内核调用**　[sweep.cc L141](../../../solid/construct/sweep.cc#L141)
+**内核调用**　[sweep.cc L142](../../../solid/construct/sweep.cc#L142)
 
 ```cpp
 decltype(auto) result = motion.Rotate(p - center, half);
 ```
 
-<a id="cc80"></a>
+<a id="cc81"></a>
 
 ### `XOS::TS::Solid::Motion::Apply`
 
-文件内部 · [sweep.cc L80](../../../solid/construct/sweep.cc#L80)
+文件内部 · [sweep.cc L81](../../../solid/construct/sweep.cc#L81)
 
 ```cpp
 [[nodiscard]] Point Apply(Point p) const;
@@ -197,17 +197,17 @@ Carries a point to the next station.
 - **参数**　`p` Initial position.
 - **返回**　Transformed point.
 
-**内核调用**　[sweep.cc L142](../../../solid/construct/sweep.cc#L142)
+**内核调用**　[sweep.cc L143](../../../solid/construct/sweep.cc#L143)
 
 ```cpp
 decltype(auto) result = motion.Apply(p);
 ```
 
-<a id="cc91"></a>
+<a id="cc92"></a>
 
 ### `XOS::TS::Solid::Decode`
 
-文件内部 · [sweep.cc L91](../../../solid/construct/sweep.cc#L91)
+文件内部 · [sweep.cc L92](../../../solid/construct/sweep.cc#L92)
 
 ```cpp
 bool Decode(const Curve& piece, Motion& motion);
@@ -218,17 +218,17 @@ Identifies a line or an exact circle without replacing a general spline by sampl
 - **参数**　`motion` Receives the positive turn or line translation.
 - **返回**　True for a supported nonzero displacement.
 
-**内核调用**　[sweep.cc L221](../../../solid/construct/sweep.cc#L221)
+**内核调用**　[sweep.cc L222](../../../solid/construct/sweep.cc#L222)
 
 ```cpp
 Decode(piece, motion);
 ```
 
-<a id="cc120"></a>
+<a id="cc121"></a>
 
 ### `XOS::TS::Solid::Turn`
 
-文件内部 · [sweep.cc L120](../../../solid/construct/sweep.cc#L120)
+文件内部 · [sweep.cc L121](../../../solid/construct/sweep.cc#L121)
 
 ```cpp
 Surface Turn(const Curve& edge, const Motion& motion, Point start);
@@ -240,7 +240,7 @@ Creates one exact rational turn and checks the section stays outside its bend ax
 - **参数**　`start` Path point at the start of this span.
 - **返回**　Tensor patch or failure near the center of curvature.
 
-**内核调用**　[sweep.cc L249](../../../solid/construct/sweep.cc#L249)
+**内核调用**　[sweep.cc L250](../../../solid/construct/sweep.cc#L250)
 
 ```cpp
 Turn(curves[i], motion, start);

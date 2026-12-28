@@ -54,7 +54,7 @@ Builds an editable halfedge mesh from the input geometry.
 - **参数**　`isovalue` Scalar level of the extracted surface.
 - **返回**　Shared result, or null when the input cannot be converted.
 
-**内核调用**　[voxel-remesh.cc L194](../../sculpter/voxel-remesh.cc#L194)
+**内核调用**　[voxel-remesh.cc L195](../../sculpter/adapter/voxel-remesh.cc#L195)
 
 ```cpp
 Convert::VoxelConversion::ToMesh(field.get());

@@ -8,6 +8,7 @@
 #include "../../pipeline-lru.h"
 #include "../../../svm/program-key-hash.h"
 #include "../../../svm/closure-set.h"
+#include "../../../svm/shared-signals.h"
 #include "../../screen-reflection-uniforms.h"
 #include "../../indirect-history-uniforms.h"
 #include "../../clip-shift.h"
@@ -103,6 +104,36 @@ constexpr unsigned reflectionOutput = 1, indirectOutput = 2, occlusionOutput = 4
 constexpr std::size_t kSpecializationLimit = 4;
 
 /**
+ * @brief Bound the amount of three-channel code generated synchronously on a draw.
+ * @details Larger RGB programs use the same register interpreter from the first layout.
+ * Scalar chains and short RGB expressions retain the existing specialization budget.
+ */
+constexpr std::size_t kColorSpecializationRows = 16;
+
+/**
+ * @brief Determine whether a single surface reads the extended Metal material inputs.
+ * @param settings Packed material shared by pipeline selection and fragment binding.
+ * @return True when the fragment needs the substrate constant and its data sampler.
+ */
+[[nodiscard]] bool UsesSubstrateEffects(const LitDraw& settings) noexcept {
+    const auto& rows = settings.parameters_;
+    const auto& data = settings.material_data_;
+    if (rows[LitDraw::anisotropy_offset_].z > 0 || data.FilmEnabled() || data.SheenEnabled() ||
+        data.Source(MaterialDataLayout::ALPHA)) {
+        return true;
+    }
+    if (rows[LitDraw::diffuse_roughness_offset_].x <= 0) {
+        return false;
+    }
+    /*
+     * The forward graph uses a Lambert diffuse closure regardless of the path tracer's
+     * diffuse width. Only the standard fallback evaluates rough diffuse. Its model tag
+     * is -1, except when the dispersion flag repurposes the tag for spectral spread.
+     */
+    return rows[2].w == -1.f || (unsigned(rows[5].w) & LitDraw::dispersion_bit_) != 0;
+}
+
+/**
  * @brief Detect a draw range where per-layout compilation would stall the first frame.
  * @param draws Visible draw commands sharing a render encoder.
  * @return True when more than four distinct program layouts need fragment code.
@@ -134,6 +165,64 @@ constexpr std::size_t kSpecializationLimit = 4;
     }
     return false;
 }
+
+/**
+ * @brief Cache material diversity decisions for one scene encoder on the submission thread.
+ */
+struct MetalProgramRange {
+    /**
+     * @brief Visible packets borrowed from the frame until this encoder ends.
+     */
+    std::span<const Draw> draws_;
+
+    /**
+     * @brief Empty until a cache miss first requests the corresponding sharing decision.
+     */
+    std::optional<bool> mixed_transmission_;
+    std::optional<bool> many_layouts_;
+
+    /**
+     * @brief Test whether fixed and programmed single surfaces share a transmission pass.
+     * @return True when both can use the same interpreter for matching raster states.
+     */
+    [[nodiscard]] bool HasMixedTransmission() noexcept {
+        if (!mixed_transmission_) {
+            /*
+             * Layered draws read a separate argument table and cannot use the single
+             * surface fragment. Stop as soon as both single surface layouts are visible.
+             */
+            bool fixed   = false;
+            bool program = false;
+            for (const auto& draw : draws_) {
+                const auto* material = draw.Material().Standard();
+                if (!material || material->closures_ || !draw.Material().Transmissive()) {
+                    continue;
+                }
+                if (material->view_response_ && material->view_response_->HasPrograms()) {
+                    program = true;
+                } else {
+                    fixed = true;
+                }
+                if (program && fixed) {
+                    break;
+                }
+            }
+            mixed_transmission_ = program && fixed;
+        }
+        return *mixed_transmission_;
+    }
+
+    /**
+     * @brief Inspect program layouts once, only if a new specialization is possible.
+     * @return True when the range exceeds the synchronous specialization budget.
+     */
+    [[nodiscard]] bool HasManyLayouts() noexcept {
+        if (!many_layouts_) {
+            many_layouts_ = UseSharedMaterialInterpreter(draws_);
+        }
+        return *many_layouts_;
+    }
+};
 
 /**
  * @brief Convert the retained face into the native face to discard.
@@ -388,15 +477,15 @@ private:
     /**
      * @brief Select or compile the lit variant that needs precisely the requested coverage and
      * optics.
-     * @param material Fixed, specialized or interpreted fragment program.
+     * @param programs Encoder-local sharing decisions consulted on a cache miss.
+     * @param material Borrowed PBR material or null for classic lighting.
      * @param hdr Whether this operation uses an HDR target.
      * @param blend Blend mode for the draw or pass.
      * @param alphaTest Whether to discard fragments below the material threshold.
      * @param transmission Transmission inputs for the material pass.
      * @param receivingShadows Whether this draw samples shadow maps.
      * @param clearcoat Whether the draw evaluates and binds a clearcoat layer.
-     * @param substrateEffects Whether anisotropy, iridescence or sheen can contribute.
-     * @param pbrMaterial Whether to specialize the fragment for a physically based material.
+     * @param substrateEffects Whether the extended material data sampler is bound.
      * @param screenOutputs Resolved screen textures available to the pass.
      * @param samples Raster samples per pixel in the render attachments.
      * @param instanced Whether the vertex function indexes per-placement inputs.
@@ -406,21 +495,21 @@ private:
      * @return The Metal render pipeline for the requested configuration.
      */
     [[nodiscard]] id<MTLRenderPipelineState> LitPipeline(
-        const ProgramKey&          material,
-        bool                       hdr,
-        MaterialBlendMode          blend,
-        bool                       alphaTest,
-        bool                       transmission,
-        bool                       receivingShadows,
-        bool                       clearcoat,
-        bool                       substrateEffects,
-        bool                       pbrMaterial,
-        unsigned                   screenOutputs,
-        unsigned                   samples,
-        bool                       instanced,
-        bool                       colorWrite,
-        const MaterialCustomBlend* custom,
-        bool                       alphaCoverage);
+        MetalProgramRange&            programs,
+        const MeshStandardParameters* material,
+        bool                          hdr,
+        MaterialBlendMode             blend,
+        bool                          alphaTest,
+        bool                          transmission,
+        bool                          receivingShadows,
+        bool                          clearcoat,
+        bool                          substrateEffects,
+        unsigned                      screenOutputs,
+        unsigned                      samples,
+        bool                          instanced,
+        bool                          colorWrite,
+        const MaterialCustomBlend*    custom,
+        bool                          alphaCoverage);
 
     /**
      * @brief Drop unused forward pipeline and fragment references after encoding.
@@ -1491,15 +1580,15 @@ id<MTLRenderPipelineState> __strong& MetalDevice::ColorPipeline(
 
 /**
  * @brief Cache a forward pipeline for the resources that this draw actually reads.
- * @param material Fixed, specialized or interpreted fragment program.
+ * @param programs Encoder-local sharing decisions consulted on a cache miss.
+ * @param material Borrowed PBR material or null for classic lighting.
  * @param hdr Whether the view stores HDR color.
  * @param blend Native blend mode for the scene color attachment.
  * @param alphaTest Whether the shader tests alpha coverage.
  * @param transmission Whether the shader reads an opaque backdrop.
  * @param receivingShadows Whether the shader reads the light's depth atlas.
  * @param clearcoat Whether to evaluate a clearcoat lobe and include its three maps.
- * @param substrateEffects Whether the draw uses anisotropy, iridescence or sheen.
- * @param pbrMaterial Whether the material uses the physical reflection model.
+ * @param substrateEffects Whether the extended material data sampler is bound.
  * @param screenOutputs Mask of the required screen-space lighting responses.
  * @param samples Raster samples per pixel in the render attachments.
  * @param instanced Whether the specialized vertex entry indexes per-placement data.
@@ -1509,24 +1598,25 @@ id<MTLRenderPipelineState> __strong& MetalDevice::ColorPipeline(
  * @return Cached Metal pipeline state.
  */
 id<MTLRenderPipelineState> MetalDevice::LitPipeline(
-    const ProgramKey&          material,
-    bool                       hdr,
-    MaterialBlendMode          blend,
-    bool                       alphaTest,
-    bool                       transmission,
-    bool                       receivingShadows,
-    bool                       clearcoat,
-    bool                       substrateEffects,
-    bool                       pbrMaterial,
-    unsigned                   screenOutputs,
-    unsigned                   samples,
-    bool                       instanced,
-    bool                       colorWrite,
-    const MaterialCustomBlend* custom,
-    bool                       alphaCoverage) {
+    MetalProgramRange&            programs,
+    const MeshStandardParameters* material,
+    bool                          hdr,
+    MaterialBlendMode             blend,
+    bool                          alphaTest,
+    bool                          transmission,
+    bool                          receivingShadows,
+    bool                          clearcoat,
+    bool                          substrateEffects,
+    unsigned                      screenOutputs,
+    unsigned                      samples,
+    bool                          instanced,
+    bool                          colorWrite,
+    const MaterialCustomBlend*    custom,
+    bool                          alphaCoverage) {
     // Only shader features and raster state select a pipeline. Material values and textures
     // are bound at draw time so independent PBR objects can use the same pipeline.
-    const bool     layered = material.state_ != 0;
+    const bool     pbrMaterial = material != nullptr;
+    const bool     layered     = material && material->closures_;
     const unsigned materialFeatures =
         pbrMaterial ? 1 + unsigned(clearcoat) + 2 * unsigned(substrateEffects) : 0;
     const unsigned features = unsigned(alphaTest) | (unsigned(transmission) << 1) |
@@ -1540,22 +1630,55 @@ id<MTLRenderPipelineState> MetalDevice::LitPipeline(
     const auto state =
         ((std::uint64_t(features * kMaterialBlendModes + unsigned(blend)) * 64 + raster) << 22) |
         blendKey;
-    ProgramKey key{state, material.response_, material.interpreted_};
+    ProgramKey key{state, {}, layered};
+    if (material && !layered && material->view_response_ &&
+        material->view_response_->HasPrograms()) {
+        key.response_ = material->view_response_;
+    }
+    if (!layered && (transmission || key.response_)) {
+        /*
+         * Reuse either resident form before inspecting the other draws. A specialized
+         * function is valid only for its exact layout. The interpreter also accepts
+         * fixed inputs by testing the angular flag and per-channel program headers.
+         */
+        if (!key.response_ || specialized_builds_) {
+            if (const auto* resident = lit_pipelines_.UseIfPresent(key)) {
+                return *resident;
+            }
+        }
+        if (const auto* shared = lit_pipelines_.UseIfPresent(ProgramKey{state, {}, true})) {
+            return *shared;
+        }
+        /*
+         * A two-sided transmission pass may require two raster states per layout.
+         * Build just one interpreter per state even when a literal is drawn first.
+         */
+        if (transmission && programs.HasMixedTransmission()) {
+            key.response_.reset();
+            key.interpreted_ = true;
+        }
+    }
+    /*
+     * The signed normal terminal shares the RGB specialization budget.
+     * Long normal graphs use the same generic library as animated tints.
+     */
+    const auto largeProgram = [](const auto& program) {
+        return program && program->Rows().size() > kColorSpecializationRows &&
+               program->ReturnsColor();
+    };
+    if (key.response_ && (largeProgram(key.response_->normal_program_) ||
+                          std::ranges::any_of(key.response_->programs_, largeProgram))) {
+        key.response_.reset();
+        key.interpreted_ = true;
+    }
     if (key.response_) {
         /*
          * A succession of one-draw scenes must not compile a new Metal library
          * on every edit. Reserve one cache entry for the generic interpreter.
          * A previously specialized layout remains usable even in a crowded pass.
          */
-        const bool shared = key.interpreted_ || specialized_builds_ >= kSpecializationLimit ||
-                            specialized_builds_ + 1 >= forward_pipeline_capacity_;
-        key.interpreted_ = false;
-        if (shared) {
-            if (specialized_builds_) {
-                if (const auto* resident = lit_pipelines_.UseIfPresent(key)) {
-                    return *resident;
-                }
-            }
+        if (specialized_builds_ >= kSpecializationLimit ||
+            specialized_builds_ + 1 >= forward_pipeline_capacity_ || programs.HasManyLayouts()) {
             key.response_.reset();
             key.interpreted_ = true;
         }
@@ -1576,11 +1699,16 @@ id<MTLRenderPipelineState> MetalDevice::LitPipeline(
             const auto     name = [NSString stringWithFormat:@"LitScreenFragment%u", screenOutputs];
             id<MTLLibrary> active = library_;
             if (key.response_ || key.interpreted_) {
-                const ProgramKey graphKey{unsigned(layered), key.response_, key.interpreted_};
-                auto&            compiled = material_libraries_.Use(graphKey);
+                /*
+                 * Each generated library contains one output layout. Keep the mask in
+                 * its key while sharing code across formats, MSAA and blend variants.
+                 */
+                const ProgramKey graphKey{
+                    (screenOutputs << 1) | unsigned(layered), key.response_, key.interpreted_};
+                auto& compiled = material_libraries_.Use(graphKey);
                 if (!compiled) {
-                    const auto source =
-                        MetalShaderSource(key.response_.get(), key.interpreted_, layered);
+                    const auto source = MetalShaderSource(
+                        key.response_.get(), key.interpreted_, layered, screenOutputs);
                     compiled = [device_ newLibraryWithSource:@(source.c_str())
                                                      options:nil
                                                        error:&error];
@@ -2076,9 +2204,18 @@ void MetalDevice::BindClosures(
         throw std::domain_error("Metal forward shader closures require tier 2 argument buffers");
     }
     if (@available(macOS 13.0, iOS 16.0, tvOS 16.0, visionOS 1.0, *)) {
-        const auto count      = set->leaves_.size();
-        const auto imageCount = count * 4 + set->masks_.size();
-        const auto table      = [device_ newBufferWithLength:imageCount * sizeof(MTLResourceID) * 2
+        /*
+         * The argument buffer stores one texture and one sampler ID per
+         * view. Sampler states are shared by descriptor, independent of
+         * the number of views using that descriptor.
+         */
+        constexpr auto kViewBytes = 2 * sizeof(MTLResourceID);
+        const auto     count      = set->leaves_.size();
+        const auto     imageCount = count * 4 + set->masks_.size();
+        if (imageCount > device_.maxBufferLength / kViewBytes) {
+            throw std::domain_error("Metal closure image table exceeds the device buffer limit");
+        }
+        const auto table = [device_ newBufferWithLength:imageCount * kViewBytes
                                                 options:MTLResourceStorageModeShared];
         if (!table) {
             throw std::runtime_error("Allocating Metal closure images failed");
@@ -2093,11 +2230,20 @@ void MetalDevice::BindClosures(
         };
 
         /*
-         * The first row names the descriptor count and mask base. Each descriptor
-         * addresses its own LitDraw followed by optional program and weight rows.
+         * The root addresses the leaf descriptors, image table and UV
+         * transforms. Both weight and channel programs retain their local
+         * view indices and share the same two bases at execution time.
          */
         rows.resize(1 + count);
-        rows[0]     = {float(count), float(count * 4), 0, 0};
+        rows[0] = {float(count), float(count * 4), 0, 0};
+        /*
+         * Metal uses local view indices directly. Place the shared block
+         * immediately after the directory, before any per-leaf parameters.
+         */
+        const auto* signals = set->AppendFragmentSignals(rows);
+        if (signals) {
+            rows[0].w = float(signals->code_.size());
+        }
         auto packet = item;
         if (instanced) {
             packet.instance_tint_ = {1, 1, 1};
@@ -2116,8 +2262,22 @@ void MetalDevice::BindClosures(
             data.parameters_[LitDraw::uv_offset_ + 1].w =
                 root.parameters_[LitDraw::uv_offset_ + 1].w;
             const auto  start   = rows.size();
-            const auto& angular = leaf.material_.Standard()->view_response_;
+            const auto& angular = leaf.forward_response_
+                                      ? leaf.forward_response_
+                                      : leaf.material_.Standard()->view_response_;
             rows.insert(rows.end(), data.parameters_.begin(), data.parameters_.end());
+            if (signals) {
+                const auto& output = signals->outputs_[i];
+                if (angular) {
+                    output.Pack(*angular, std::span{rows}.last<LitDraw::angular_rows_>());
+                }
+                rows[1 + i] = {
+                    float(start),
+                    leaf.forward_weight_,
+                    float(output.weight_),
+                    output.weight_ < 0 ? 0.f : -1.f};
+                continue;
+            }
             if (angular && angular->HasPrograms()) {
                 rows.resize(start + LitDraw::angular_offset_ + angular->TraceRows());
                 angular->PackTrace(std::span{rows}.last(angular->TraceRows()));
@@ -2127,11 +2287,22 @@ void MetalDevice::BindClosures(
                 float(start), leaf.forward_weight_, float(rows.size()), float(code.size())};
             rows.insert(rows.end(), code.begin(), code.end());
         }
+        /*
+         * Keep a distinct pair of transform rows for every sampled view.
+         * MaterialTexture reuses the native image across transformed views.
+         */
+        rows[0].z               = float(rows.size());
+        const bool secondaryUvs = !item.geometry_->SecondaryUvs().empty();
+        for (const auto& mask : set->masks_) {
+            bind(mask);
+            const auto uv = PackTextureUv(mask, secondaryUvs);
+            rows.insert(rows.end(), uv.begin(), uv.end());
+        }
         if (rows.size() >= (1u << 24)) {
             throw std::domain_error("Metal forward closure buffer exceeds exact SVM addressing");
         }
-        for (const auto& mask : set->masks_) {
-            bind(mask);
+        if (rows.size() > device_.maxBufferLength / sizeof(glm::vec4)) {
+            throw std::domain_error("Metal closure parameters exceed the device buffer limit");
         }
         [encoder setFragmentBuffer:table offset:0 atIndex:7];
         const auto bytes = rows.size() * sizeof(glm::vec4);
@@ -3407,7 +3578,7 @@ void MetalDevice::DrawSceneRange(
      * Leave ordinary passes untouched. Inspect graph diversity only when a
      * program is actually requested, once for the entire encoder.
      */
-    std::optional<bool>     interpretPrograms;
+    MetalProgramRange       programs{draws, {}, {}};
     LitMaterialBinding      boundLitMaterial;
     LitMaterialBinding      boundLitVertexUvs;
     LitDrawCache            packedLit;
@@ -3758,33 +3929,16 @@ void MetalDevice::DrawSceneRange(
                 pipeline = NormalPipeline(
                     hdr, blend, samples, instanced, colorWrite, custom, alphaCoverage);
             } else if (lit) {
-                auto& settings   = packedLit.Prepare(item, true);
-                litSettings      = &settings;
-                substrateEffects = settings.parameters_[LitDraw::anisotropy_offset_].z > 0 ||
-                                   settings.material_data_.FilmEnabled() ||
-                                   settings.material_data_.SheenEnabled() ||
-                                   settings.parameters_[LitDraw::diffuse_roughness_offset_].x > 0 ||
-                                   settings.material_data_.Source(MaterialDataLayout::ALPHA);
+                auto& settings = packedLit.Prepare(item, true);
+                litSettings    = &settings;
+                substrateEffects =
+                    (standard && standard->closures_) || UsesSubstrateEffects(settings);
                 const float cutoff    = settings.parameters_[3].z;
                 const bool  alphaTest = cutoff > std::min(0.0f, item.Material().color_.a_);
-                ProgramKey  material;
-                if (standard && standard->closures_) {
-                    material.state_       = 1;
-                    material.interpreted_ = true;
-                    substrateEffects      = true;
-                } else if (
-                    standard && standard->view_response_ &&
-                    standard->view_response_->HasPrograms()) {
-                    if (!interpretPrograms.has_value()) {
-                        interpretPrograms = specialized_builds_ >= kSpecializationLimit ||
-                                            UseSharedMaterialInterpreter(draws);
-                    }
-                    material.interpreted_ = *interpretPrograms;
-                    material.response_    = standard->view_response_;
-                }
                 pipeline = item.environment_background_ ? SkyPipeline(hdr, screenOutputs, samples)
                                                         : LitPipeline(
-                                                              material,
+                                                              programs,
+                                                              standard,
                                                               hdr,
                                                               blend,
                                                               alphaTest,
@@ -3793,7 +3947,6 @@ void MetalDevice::DrawSceneRange(
                                                                   item.Material().ReceivesShadows(),
                                                               coated,
                                                               substrateEffects,
-                                                              standard != nullptr,
                                                               screenOutputs,
                                                               samples,
                                                               instanced,

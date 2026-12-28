@@ -31,6 +31,8 @@ namespace XOS::TS::Solid {
 
 namespace Detail {
 struct BodyData;
+class PeriodicTurn;
+class SweepOrder;
 }
 
 /**
@@ -381,6 +383,25 @@ public:
 
 private:
 
+    friend class HeldBody;
+    friend class HeldKernel;
+    friend struct Boundary;
+    friend struct Detail::PlanarStitch;
+
+    /**
+     * @brief Builds a planar shell with an optional source ordering of paired edge uses.
+     * @param vertices Transformed positions in the source order.
+     * @param faces Oriented face loops.
+     * @param order Source edge pairs expressed in destination use indices.
+     * @param seams Optional original planar trim positions before sewing.
+     * @return Fully checked candidate or a failure handle.
+     */
+    [[nodiscard]] static Body BuildFaces(
+        std::span<const glm::dvec3>                vertices,
+        std::span<const PlanarFace>                faces,
+        std::span<const glm::uvec2>                order,
+        std::shared_ptr<const Detail::PlanarSeams> seams = {});
+
     /**
      * @brief Records a failure without retaining incomplete data.
      * @param failure Diagnostic other than success.
@@ -402,13 +423,14 @@ private:
      * @param height Signed displacement along its normal.
      * @return Complete body or failure handle.
      */
+    friend class Detail::PeriodicTurn;
     friend Body Extrude(const Region& region, double height);
 
     /**
      * @brief Creates a closed one-face sphere with one shared meridian and two poles.
      * @param center Center before placement, in model units.
      * @param radius Positive radius above the primitive tolerance.
-     * @param place Right-handed orthogonal axes with optional positive scales and translation.
+     * @param place Finite nonsingular affine placement, including mirrors and shear.
      * @return Verified solid or a failure handle for invalid or unresolved geometry.
      */
     friend Body Ball(const glm::dvec3& center, double radius, const glm::dmat4& place);
@@ -418,6 +440,14 @@ private:
      */
     std::shared_ptr<const Detail::BodyData> data_;
     BodyStatus                              failure_ = BodyStatus::INVALID_PROFILE;
+
+    /**
+     * @brief Optional SMLib model zone after a scale-aware boundary placement.
+     */
+    double placement_zone_ = 0.;
+
+    friend class BodyQuery;
+    friend class Detail::SweepOrder;
 };
 
 /**
@@ -440,7 +470,7 @@ private:
  * @brief Creates a closed one-face sphere with one shared meridian and two poles.
  * @param center Center before placement, in model units.
  * @param radius Positive radius above the primitive tolerance.
- * @param place Right-handed orthogonal axes with optional positive scales and translation.
+ * @param place Finite nonsingular affine placement, including mirrors and shear.
  * @return Verified solid or a failure handle for invalid or unresolved geometry.
  */
 [[nodiscard]] Body

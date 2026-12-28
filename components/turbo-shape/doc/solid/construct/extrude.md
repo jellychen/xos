@@ -10,8 +10,8 @@
 
 ## 函数索引
 
-- [`Extrude` 1](#h25) · [`Extrude` 2](#h37) · [`Extrude` 3](#h45) · [`TaperedExtrude`](#h56) · [`Cartesian`](#cc29) · [`RoundProfile`](#cc43)
-- [`Sweep`](#cc115) · [`Orient`](#cc171)
+- [`Extrude` 1](#h25) · [`Extrude` 2](#h37) · [`Extrude` 3](#h45) · [`TaperedExtrude`](#h56) · [`Cartesian`](#cc30) · [`RoundProfile`](#cc44)
+- [`Sweep`](#cc118) · [`Orient`](#cc184)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -19,7 +19,7 @@
 
 ### `XOS::TS::Solid::Extrude`
 
-头文件接口 · [extrude.cc L248](../../../solid/construct/extrude.cc#L248) · [extrude.h L25](../../../solid/construct/extrude.h#L25)
+头文件接口 · [extrude.cc L261](../../../solid/construct/extrude.cc#L261) · [extrude.h L25](../../../solid/construct/extrude.h#L25)
 
 ```cpp
 Body Extrude(std::span<const Curve> profile,
@@ -36,7 +36,7 @@ Supply the exterior first, then complete through-hole loops. The direction is no
 - **参数**　`draft` Inward wall angle in radians. Zero preserves every profile curve.
 - **返回**　Immutable single shell or a failure handle. No input storage is retained.
 
-**测试调用**　[solid-patch-test.cc L3154](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3154)
+**测试调用**　[solid-patch-test.cc L3174](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3174)
 
 ```cpp
 Extrude(tube, z, 0.);
@@ -46,7 +46,7 @@ Extrude(tube, z, 0.);
 
 ### `XOS::TS::Solid::Extrude`
 
-头文件接口 · [extrude.cc L290](../../../solid/construct/extrude.cc#L290) · [extrude.h L37](../../../solid/construct/extrude.h#L37)
+头文件接口 · [extrude.cc L303](../../../solid/construct/extrude.cc#L303) · [extrude.h L37](../../../solid/construct/extrude.h#L37)
 
 ```cpp
 Body Extrude(std::span<const Curve> profile, const glm::dvec3& translation);
@@ -67,7 +67,7 @@ Extrude(bad, z);
 
 ### `XOS::TS::Solid::Extrude`
 
-头文件接口 · [extrude.cc L194](../../../solid/construct/extrude.cc#L194) · [extrude.h L45](../../../solid/construct/extrude.h#L45)
+头文件接口 · [extrude.cc L207](../../../solid/construct/extrude.cc#L207) · [extrude.h L45](../../../solid/construct/extrude.h#L45)
 
 ```cpp
 Body Extrude(const Region& region, const glm::dvec3& translation);
@@ -78,7 +78,7 @@ Makes a perpendicular or oblique prism from a planar region.
 - **参数**　`translation` World displacement, transverse to the sketch.
 - **返回**　Validated prism or failure.
 
-**测试调用**　[solid-patch-test.cc L3139](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3139)
+**测试调用**　[solid-patch-test.cc L3159](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3159)
 
 ```cpp
 Extrude(plate, move);
@@ -88,7 +88,7 @@ Extrude(plate, move);
 
 ### `XOS::TS::Solid::TaperedExtrude`
 
-头文件接口 · [extrude.cc L222](../../../solid/construct/extrude.cc#L222) · [extrude.h L56](../../../solid/construct/extrude.h#L56)
+头文件接口 · [extrude.cc L235](../../../solid/construct/extrude.cc#L235) · [extrude.h L56](../../../solid/construct/extrude.h#L56)
 
 ```cpp
 Body TaperedExtrude(const Region& region, double height, double draft, double foot = 0.);
@@ -101,17 +101,17 @@ Offsets polygon walls along the signed sketch normal with mitered corners.
 - **参数**　`foot` Straight wall height before the slope starts, less than absolute height.
 - **返回**　Single closed solid or failure on collapse, crossing or an invalid dimension.
 
-**测试调用**　[solid-patch-test.cc L3145](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3145)
+**测试调用**　[solid-patch-test.cc L3165](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3165)
 
 ```cpp
 TaperedExtrude(plate, 1., .1, 1.);
 ```
 
-<a id="cc29"></a>
+<a id="cc30"></a>
 
 ### `XOS::TS::Solid::Cartesian`
 
-文件内部 · [extrude.cc L29](../../../solid/construct/extrude.cc#L29)
+文件内部 · [extrude.cc L30](../../../solid/construct/extrude.cc#L30)
 
 ```cpp
 Point Cartesian(glm::dvec4 p) noexcept;
@@ -121,17 +121,17 @@ Recovers the Euclidean point of a positive rational control.
 - **参数**　`p` Homogeneous coordinate.
 - **返回**　Unweighted spatial point.
 
-**内核调用**　[extrude.cc L59](../../../solid/construct/extrude.cc#L59)
+**内核调用**　[extrude.cc L60](../../../solid/construct/extrude.cc#L60)
 
 ```cpp
 Cartesian(row.back());
 ```
 
-<a id="cc43"></a>
+<a id="cc44"></a>
 
 ### `XOS::TS::Solid::RoundProfile`
 
-文件内部 · [extrude.cc L43](../../../solid/construct/extrude.cc#L43)
+文件内部 · [extrude.cc L44](../../../solid/construct/extrude.cc#L44)
 
 ```cpp
 std::optional<Body> RoundProfile(std::span<const Curve> profile,
@@ -151,24 +151,26 @@ Recognizes complete circles and coordinates their seams for a narrow annulus.
 - **参数**　`aligned` Receives concentric loops with a shared radial seam for an inclined sweep.
 - **返回**　Empty optional for a general sweep, otherwise the analytic result.
 
-**内核调用**　[extrude.cc L269](../../../solid/construct/extrude.cc#L269)
+**内核调用**　[extrude.cc L282](../../../solid/construct/extrude.cc#L282)
 
 ```cpp
 RoundProfile(profile, axis, distance, offset, epsilon, aligned);
 ```
 
-<a id="cc115"></a>
+<a id="cc118"></a>
 
 ### `XOS::TS::Solid::Sweep`
 
-文件内部 · [extrude.cc L115](../../../solid/construct/extrude.cc#L115)
+文件内部 · [extrude.cc L118](../../../solid/construct/extrude.cc#L118)
 
 ```cpp
 Body Sweep(std::vector<Curve>& pieces,
     std::span<const unsigned> offsets,
     const PlaneForm& frame,
     Point travel,
-    double offset);
+    double offset,
+    Point direction,
+    double distance);
 ```
 
 Orients curve segments exactly as the normalized cap rings.
@@ -177,19 +179,21 @@ Orients curve segments exactly as the normalized cap rings.
 - **参数**　`frame` Common sketch frame.
 - **参数**　`travel` Translation of the terminal cap.
 - **参数**　`offset` Signed inward displacement at the terminal cap.
+- **参数**　`direction` Original directed wire sweep axis.
+- **参数**　`distance` Original requested distance.
 - **返回**　Independently validated boundary or failure.
 
-**内核调用**　[extrude.cc L281](../../../solid/construct/extrude.cc#L281)
+**内核调用**　[extrude.cc L294](../../../solid/construct/extrude.cc#L294)
 
 ```cpp
-Sweep(pieces, offsets, frame, distance * axis, offset);
+Sweep(pieces, offsets, frame, distance * axis, offset, direction, distance);
 ```
 
-<a id="cc171"></a>
+<a id="cc184"></a>
 
 ### `XOS::TS::Solid::Orient`
 
-文件内部 · [extrude.cc L171](../../../solid/construct/extrude.cc#L171)
+文件内部 · [extrude.cc L184](../../../solid/construct/extrude.cc#L184)
 
 ```cpp
 void Orient(Detail::Section& section, Point travel);
@@ -199,7 +203,7 @@ Orients polygon loops toward the destination cap for either height sign.
 - **参数**　`section` Normalized polygonal section.
 - **参数**　`travel` World translation.
 
-**内核调用**　[extrude.cc L236](../../../solid/construct/extrude.cc#L236)
+**内核调用**　[extrude.cc L249](../../../solid/construct/extrude.cc#L249)
 
 ```cpp
 Orient(section, travel);

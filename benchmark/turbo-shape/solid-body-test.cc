@@ -797,6 +797,51 @@ void CompoundChecks() {
 }
 
 /**
+ * @brief Checks native id lookup across changes of table size, ordering and density.
+ */
+void NumberingTables() {
+    using Id = HeldTopology::Id;
+    for (Id n = 3; n <= 48; ++n) {
+        HeldTopology input;
+        input.regions_.emplace_back().shells_.emplace_back(FaceShell<Id>{{{7, true}}, {}});
+        auto& face        = input.faces_.emplace_back();
+        face.first        = 7;
+        auto&      rim    = std::get<0>(face.second.emplace_back());
+        const auto vertex = [](Id i) { return UINT64_MAX - i * 17; };
+        for (Id i = 0; i < n; ++i) {
+            input.edges_.emplace_back(i, std::array{vertex(i), vertex((i + 1) % n)});
+            rim.emplace_back((i + 2) % n, true);
+        }
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            const auto top = Topology::Canonical(input);
+            Check(top && top->CheckStructure() && top->IsSheet(), "ring structure");
+            const auto& edges    = top->Edges();
+            const auto& vertices = top->Vertices();
+            for (Id i = 0; i < n; ++i) {
+                const Id slot = (i + 2) % n;
+                Check(edges.Index(slot) == i && edges.Ids()[i] == slot, "edge order");
+                Check(
+                    vertices.Index(vertex(slot)) == i && vertices.Ids()[i] == vertex(slot),
+                    "sparse vertex order");
+                const auto pair = top->EdgeVertices(i);
+                Check(pair && (*pair)[0] == i && (*pair)[1] == (i + 1) % n, "edge endpoints");
+            }
+            Check(!edges.Index(n) && !vertices.Index(1), "unlisted identifier");
+            std::ranges::reverse(input.edges_);
+        }
+        TopologyError error{};
+        rim.front().first = UINT64_MAX;
+        Check(
+            !Topology::Canonical(input, &error) && error == TopologyError::MISSING_EDGE,
+            "invalid dense edge lookup");
+        input.edges_.back().first = 0;
+        Check(
+            !Topology::Canonical(input, &error) && error == TopologyError::DUPLICATE_EDGE,
+            "duplicate record precedes missing edge");
+    }
+}
+
+/**
  * @brief Checks incidence across native round seams, invalid references and snapshots.
  */
 void TopologyChecks() {
@@ -1133,6 +1178,7 @@ int main() {
         FlushChecks();
         PickChecks();
         HeldCurveChecks();
+        NumberingTables();
         TopologyChecks();
         ContactChecks();
         CompoundChecks();

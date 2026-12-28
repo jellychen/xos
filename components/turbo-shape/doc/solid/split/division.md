@@ -102,7 +102,7 @@ KeepWhole(*record);
 
 ### `XOS::TS::Solid::Detail::TraceRound`
 
-实现细节 · [division.h L73](../../../solid/split/division.h#L73) · [round.cc L74](../../../solid/split/round.cc#L74)
+实现细节 · [division.h L73](../../../solid/split/division.h#L73) · [round.cc L87](../../../solid/split/round.cc#L87)
 
 ```cpp
 bool TraceRound(BodyDivision& record, const BodyParts& parts, const PlaneForm& tool);

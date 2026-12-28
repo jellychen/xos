@@ -54,15 +54,16 @@ struct ProgramKey {
          * The slot selects the destination in the generated fragment function.
          * Never interchange equal code attached to different surface inputs.
          */
+        const auto sameLayout = [](const auto& a, const auto& b) noexcept {
+            return a == b ||
+                   (a && b && a->LayoutHash() == b->LayoutHash() && a->Layout() == b->Layout());
+        };
         for (unsigned i = 0; i < ViewResponse::COUNT; ++i) {
-            const auto& a = response_->programs_[i];
-            const auto& b = other.response_->programs_[i];
-            if (a != b &&
-                (!a || !b || a->LayoutHash() != b->LayoutHash() || a->Layout() != b->Layout())) {
+            if (!sameLayout(response_->programs_[i], other.response_->programs_[i])) {
                 return false;
             }
         }
-        return true;
+        return sameLayout(response_->normal_program_, other.response_->normal_program_);
     }
 };
 

@@ -7,6 +7,7 @@
 #include "trim-geometry.h"
 
 #include "patch-shell.h"
+#include "periodic-turn.h"
 #include "wall-trim.h"
 
 #include <algorithm>
@@ -42,6 +43,17 @@ std::optional<glm::dvec3> Boundary::EdgePoint(std::size_t edge, double fraction)
             return c->Point(std::lerp(range.x, range.y, fraction));
         }
     }
+    if (seams_ && !seams_->Corners().empty()) {
+        if (seams_->Corners().size() != uses_.size() || uses_[e.x].next_ >= uses_.size() ||
+            uses_[e.y].next_ >= uses_.size()) {
+            return {};
+        }
+        const auto line = seams_->Line(*this, e);
+        if (const auto* span = seams_->Span(e)) {
+            return span->Point(line[1] - line[0], fraction);
+        }
+        return (1. - fraction) * line[0] + fraction * line[1];
+    }
     return (1. - fraction) * vertices_[a] + fraction * vertices_[b];
 }
 
@@ -66,6 +78,17 @@ std::optional<glm::dvec2> Boundary::TrimPoint(std::size_t use, double fraction) 
     const auto& g    = *geometry_;
     if (face >= faces_.size() || face >= g.surfaces_.size() || use >= g.maps_.size() ||
         use >= g.sides_.size() || use >= g.transverse_.size()) {
+        return {};
+    }
+    if (g.turn_ && !g.turn_->Trims().empty()) {
+        const auto curves = g.turn_->Trims();
+        if (use >= curves.size()) {
+            return {};
+        }
+        const auto range = curves[use].Space().Range();
+        if (const auto p = curves[use].Point(std::lerp(range.x, range.y, fraction))) {
+            return glm::dvec2(*p);
+        }
         return {};
     }
     const double f = edges_[u.edge_].x == use ? fraction : 1. - fraction;

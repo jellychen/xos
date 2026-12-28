@@ -12,7 +12,7 @@ namespace XOS::Nerion {
 namespace {
 
 /**
- * @brief Check a positive, finite shape dimension before Bullet allocates it.
+ * @brief Check a positive, finite shape dimension before Jolt allocates it.
  * @param length Collider dimension to validate, in world units.
  */
 void RequireDimension(float length) {

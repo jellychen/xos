@@ -17,6 +17,7 @@
 #include <cmath>
 #include <limits>
 #include <utility>
+#include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid {
 namespace {
@@ -100,6 +101,25 @@ std::optional<std::array<glm::dvec2, 5>> UVSpline::Derivatives(double t, unsigne
                        std::max({1., std::abs(range.x), std::abs(range.y)});
     if (!(t >= range.x - slack && t <= range.y + slack)) {
         return {};
+    }
+    if (analytic_line_) {
+        if (order > 4) {
+            return {};
+        }
+        const auto   a     = glm::dvec2(controls_[0]);
+        const auto   run   = glm::dvec2(controls_[1]) - a;
+        const double scale = glm::length(run);
+        const double width = range.y - range.x;
+        if (!(scale > 0. && width > 0.)) {
+            return {};
+        }
+        const auto                unit = run / scale;
+        std::array<glm::dvec2, 5> values{};
+        values[0] = a + ((t - range.x) / width) * unit * scale;
+        if (order > 0) {
+            values[1] = unit * scale * (1. / width);
+        }
+        return values;
     }
     return Detail::CurveDerivatives<glm::dvec2>(basis_, controls_, t, order, left, rational_);
 }

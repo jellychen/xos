@@ -26,6 +26,18 @@ bool HasOneTbb() noexcept {
 #endif
 }
 
+/**
+ * @brief Keep outer tasks from re-entering a pending initializer on its own worker.
+ * @param work Nested computation, borrowed for this call.
+ */
+void RunIsolated(const std::function<void()>& work) {
+#ifdef COMMON_HAS_ONETBB
+    oneapi::tbb::this_task_arena::isolate(work);
+#else
+    work();
+#endif
+}
+
 namespace Detail {
 
 /**

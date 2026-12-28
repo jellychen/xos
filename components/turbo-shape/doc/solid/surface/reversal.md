@@ -8,15 +8,15 @@
 
 ## 函数索引
 
-- [`ReverseControls`](#cc25)
+- [`ReverseControls`](#cc26)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc25"></a>
+<a id="cc26"></a>
 
 ### `XOS::TS::Solid::ReverseControls`
 
-文件内部 · [reversal.cc L25](../../../solid/surface/reversal.cc#L25)
+文件内部 · [reversal.cc L26](../../../solid/surface/reversal.cc#L26)
 
 ```cpp
 std::vector<glm::dvec4> ReverseControls(const Tensor& net, unsigned axis);
@@ -27,7 +27,7 @@ Permutes whole homogeneous points, retaining contiguous writes in both direction
 - **参数**　`axis` Reverse the points of each row for U or the order of rows for V.
 - **返回**　Owned U-fastest control net.
 
-**内核调用**　[reversal.cc L88](../../../solid/surface/reversal.cc#L88)
+**内核调用**　[reversal.cc L89](../../../solid/surface/reversal.cc#L89)
 
 ```cpp
 ReverseControls(*net, axis);

@@ -1,0 +1,64 @@
+{
+  "cases": 120000,
+  "enclosed_circles": 33039,
+  "entities": {
+    "A": 16577,
+    "E": 25921,
+    "L": 7638,
+    "O": 3708,
+    "P": 24142,
+    "S": 19416
+  },
+  "examples": {},
+  "groups": {
+    "admit": {
+      "cases": 10000,
+      "refused": 8000,
+      "same": 10000
+    },
+    "bounds": {
+      "cases": 20000,
+      "refused": 12000,
+      "same": 20000
+    },
+    "exact": {
+      "cases": 12000,
+      "refused": 1820,
+      "same": 12000
+    },
+    "match": {
+      "cases": 22000,
+      "refused": 0,
+      "same": 22000
+    },
+    "path": {
+      "cases": 46000,
+      "refused": 9733,
+      "same": 46000
+    },
+    "piece": {
+      "cases": 10000,
+      "refused": 6000,
+      "same": 10000
+    }
+  },
+  "input_sha256": "a524e064570fa434fcf1bda7a2161835b7fa331713dab98f4672e88b99e1e589",
+  "local_sha256": "1746c8eef3d325b60892e1f76a2227fd881e3eece6d7be57cb4a6bd595bd2256",
+  "maximum_scaled_error": {
+    "admit": 0,
+    "bounds": 0,
+    "exact": 0,
+    "match": 0,
+    "path": 0,
+    "piece": 0
+  },
+  "random_cases": 100000,
+  "reference_sha256": "06d833d49fc9719f3a9b4fbc6107188534d4100ec7395a182e9c9c738da092cd",
+  "replays": 2,
+  "seed": 476019,
+  "unequal_partitions": {
+    "matched": 8000,
+    "perturbed": 8000,
+    "regular": 8000
+  }
+}

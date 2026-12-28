@@ -59,6 +59,8 @@ public:
 
 private:
 
+    friend class HeldKernel;
+
     /**
      * @brief Starts an unpublished group for checked construction.
      */

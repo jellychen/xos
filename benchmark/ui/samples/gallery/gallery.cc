@@ -7,6 +7,9 @@
 
 #include "catalog.h"
 #include "chart-specimens.h"
+#include "table-specimen.h"
+#include "grid-specimen.h"
+#include "command-specimen.h"
 
 #include "common/format/format.h"
 #include "common/strings/ascii.h"
@@ -25,6 +28,85 @@
 #include <utility>
 
 namespace XOS::UI::Sample {
+struct ModelDemo {
+    std::shared_ptr<Bindings> bindings_ = std::make_shared<Bindings>();
+    std::shared_ptr<CommandHistory> history_ = std::make_shared<CommandHistory>();
+    Observation history_changes_, data_changes_;
+    const bool zh_ = LocalizationManager::GetInstance().GetLocale().starts_with("zh");
+
+    ModelDemo() {
+        auto data = std::make_shared<DataModel>([zh = zh_](RowId id, std::size_t) {
+            static constexpr std::array en{"First light", "Salt marsh", "Cape lookout", "The old pier",
+                "West of the bay", "Driftwood", "Tidal pools", "Dusk at the inlet"};
+            static constexpr std::array cn{"海岸初光", "盐沼与白鹭", "岬角的灯塔", "旧码头",
+                "海湾以西", "潮水留下的浮木", "退潮后的岩池", "入海口的黄昏"};
+            auto name = id <= en.size() ? std::string(zh ? cn[id-1] : en[id-1])
+                                         : (zh ? "海岸影像 " : "Coastline ") + std::to_string(id);
+            return name + "   ·   IMG_" + std::to_string(4200 + id) + ".raw";
+        });
+        data->ResetRange(1'000'000,1);
+        data->Selection().Select(3);
+        bindings_->AddModel("photos",data);
+        bindings_->AddDragGroup("order",std::make_shared<DragDrop>(history_));
+        auto undo = std::make_shared<Command>(zh_ ? "撤销" : "Undo", [h=history_]{ h->Undo(); });
+        auto redo = std::make_shared<Command>(zh_ ? "重做" : "Redo", [h=history_]{ h->Redo(); });
+        bindings_->AddCommand("undo",undo,Shortcut{'z'});
+        bindings_->AddCommand("redo",redo,Shortcut{'z',true});
+        auto refresh = [h=history_,undo,redo] {
+            undo->SetEnabled(h->CanUndo());
+            redo->SetEnabled(h->CanRedo());
+        };
+        history_changes_ = history_->Observe(refresh);
+        refresh();
+        for (const bool up : {true,false}) {
+            auto move = std::make_shared<Command>(
+                up ? (zh_ ? "上移" : "Move up") : (zh_ ? "下移" : "Move down"),
+                [data, h=history_, up] {
+                    const auto id = data->Selection().Current();
+                    const auto row = id ? data->IndexOf(*id) : std::nullopt;
+                    if (row && (up ? *row > 0 : *row+1 < data->Count())) {
+                        data->Move(*row,1,up ? *row-1 : *row+2,h.get());
+                    }
+                });
+            bindings_->AddCommand(up ? "up" : "down",move);
+        }
+    }
+
+    void Attach(ElementGroup& group) {
+        auto data = bindings_->FindModel("photos");
+        auto label = std::dynamic_pointer_cast<Label>(group.FindViewById("position"));
+        const auto update = [label,data,up=bindings_->FindCommand("up"),down=bindings_->FindCommand("down"),
+                             list=std::weak_ptr(std::dynamic_pointer_cast<ListView>(group.FindViewById("sample"))),
+                             zh=zh_] {
+            const auto id = data->Selection().Current();
+            const auto row = id ? data->IndexOf(*id) : std::nullopt;
+            up->SetEnabled(row && *row > 0);
+            down->SetEnabled(row && *row+1 < data->Count());
+            if (label) label->SetText((zh ? "位置  " : "Position  ") +
+                std::to_string(row ? *row+1 : 0) + "  /  1,000,000");
+            if (auto view = list.lock(); view && row && view->GetBounds().height() > 0) {
+                const auto top = *row * 34.;
+                const auto offset = view->GetScrollOffset();
+                const auto height = view->GetBounds().height();
+                if (top < offset) view->ScrollTo(top);
+                else if (top + 34 > offset + height) view->ScrollTo(top + 34 - height);
+            }
+        };
+        data_changes_ = data->Observe([update](const DataModel::Change&){ update(); });
+        update();
+        if (zh_) {
+            group.FindViewById("collection")->SetAttribute("text","海岸线");
+            group.FindViewById("hint")->SetAttribute("text","拖动照片调整顺序");
+            group.FindViewById("sample")->SetAttribute("accessibility-label","海岸线照片顺序");
+        }
+    }
+};
+
+std::shared_ptr<Bindings> Gallery::GetBindings() const noexcept {
+    if (commands_) return commands_->bindings_;
+    return demo_ ? demo_->bindings_ : nullptr;
+}
+
 namespace {
 
 /**
@@ -246,10 +328,10 @@ bool Gallery::SetAppearance(std::optional<bool> dark) {
     next.SetResource("color/window-sidebar", "@color/sidebar");
     if (backdrop == WindowBackdrop::GLASS && !appearance.increased_contrast_) {
         auto glass = window_->GetGlassOptions();
-        glass.tint_ = appearance.dark_ ? 0x80202026u : 0x95F7F8FCu;
+        glass.tint_ = appearance.dark_ ? 0x80181818u : 0x95F7F8FCu;
         glass.inactive_tint_ = SkColorSetA(*glass.tint_, 185);
         window_->SetGlassOptions(glass);
-        next.SetResource("color/window-sidebar", appearance.dark_ ? "#26202028" : "#26DCE1EC");
+        next.SetResource("color/window-sidebar", appearance.dark_ ? "#26181818" : "#26DCE1EC");
     }
     if (next == theme_session_->GetTheme()) {
         return true;
@@ -258,7 +340,7 @@ bool Gallery::SetAppearance(std::optional<bool> dark) {
         return false;
     }
     static_cast<void>(navigation_->RefreshItems(0, visible_.size()));
-    if (const auto list = std::dynamic_pointer_cast<ListView>(target_)) {
+    if (const auto list = std::dynamic_pointer_cast<ListView>(target_); list && !list->GetDataModel()) {
         static_cast<void>(list->RefreshItems(0, kStressRows));
     } else if (const auto web = std::dynamic_pointer_cast<WebView>(target_)) {
         SetWebPreview(*web, Color("@color/panel"), Color("@color/ink"));
@@ -365,6 +447,16 @@ bool Gallery::Check(std::string& error) {
                     std::string(GetGalleryCatalog()[index].title_) + " has no initial bounds.\n";
                 continue;
             }
+            if (demo_) {
+                auto& list = static_cast<ListView&>(*target_);
+                const auto data = demo_->bindings_->FindModel("photos");
+                if (list.GetDataModel() != data || list.GetRealizedCount() > 12 ||
+                    !demo_->bindings_->FindCommand("down")->Invoke() || data->IndexOf(3) != 3 ||
+                    !demo_->bindings_->FindCommand("undo")->Invoke() || data->IndexOf(3) != 2 ||
+                    !demo_->bindings_->FindCommand("redo")->Invoke() || data->IndexOf(3) != 3) {
+                    error += "Models lost a binding or failed to restore the photo order.\n";
+                }
+            }
             for (std::size_t i = 0; i < kStates.size(); ++i) {
                 PreviewState(i + 1);
                 if (target_->GetState() != kStates[i]) {
@@ -428,12 +520,31 @@ bool Gallery::BeginInteractionCheck(ElementHost& host) {
            theme->IsOpen() && theme->SetOptionsSize(SkSize::Make(252, 90));
 }
 
+FilePickerOptions Gallery::PickerSample() const {
+    FilePickerOptions options;
+    options.dark_ = appearance_override_;
+    const auto chinese = LocalizationManager::GetInstance().GetLocale().starts_with("zh");
+    options.filters_ = {
+        {chinese ? "所有文件" : "All files", {}},
+        {chinese ? "图像" : "Images", {"png", "jpg", "gif"}}};
+    options.directory_ = directory_.parent_path() / "chat" / "assets";
+    options.filename_ = "coast.jpg";
+    options.places_ = std::make_shared<FilePickerPlaces>();
+    options.places_->bookmarks_.push_back(options.directory_.parent_path());
+    options.places_->recent_.push_back(directory_);
+    return options;
+}
+
 /**
  * @brief Open the control's real popup and reveal two distinct dropdown states.
  * @param host Window or in-memory host currently displaying the specimen.
  * @return True when the specimen has an open popup.
  */
 bool Gallery::OpenCurrentPopup(ElementHost& host) {
+    if (GetGalleryCatalog()[selected_].title_ == "Tooltip") {
+        host.SetTooltipDelay(std::chrono::milliseconds::zero());
+        return target_->RequestFocus();
+    }
     if (!target_->RequestFocus()) {
         return false;
     }
@@ -652,7 +763,16 @@ void Gallery::Filter(std::string_view query) {
  */
 bool Gallery::Select(std::size_t index, bool resetSize, std::string& error) {
     const auto& definition = GetGalleryCatalog()[index];
-    auto        next       = BuildLayoutXml(definition.xml_, MakeOptions(), error);
+    auto options = MakeOptions();
+    auto demo = definition.title_ == "Models" ? std::make_shared<ModelDemo>() : nullptr;
+    if (demo) options.bindings_ = demo->bindings_;
+    auto commands = definition.title_ == "ToolBar" || definition.title_ == "MenuBar"
+        ? std::make_shared<CommandDemo>() : nullptr;
+    if (commands) options.bindings_ = commands->bindings_;
+    if (definition.title_ == "GridView") options.bindings_ = MakeGridBindings();
+    if (definition.title_ == "TreeTableView") options.bindings_ = MakeTreeTableBindings();
+    if (definition.title_ == "TableView") options.bindings_ = MakeTableBindings();
+    auto next = BuildLayoutXml(definition.xml_, options, error);
     auto        target     = next && next->GetId() == "sample" ? next : nullptr;
     if (!target) {
         if (const auto group = std::dynamic_pointer_cast<ElementGroup>(next)) {
@@ -664,6 +784,17 @@ bool Gallery::Select(std::size_t index, bool resetSize, std::string& error) {
                 (error.empty() ? "Missing or invalid sample view" : error);
         return false;
     }
+    if (definition.title_ == "ColorPickerWindow") {
+        auto& panel = static_cast<ElementGroup&>(*next);
+        const auto hex = ColorPickerWindow::FormatHex(fill_color_);
+        panel.FindViewById("color-well")->SetBackground(fill_color_);
+        panel.FindViewById("color-value")->SetAttribute("text", hex);
+    }
+    if (demo) demo->Attach(static_cast<ElementGroup&>(*next));
+    if (commands) commands->Attach(static_cast<ElementGroup&>(*next));
+    if (definition.title_ == "GridView") AttachGridDemo(static_cast<ElementGroup&>(*next));
+    if (definition.title_ == "TreeTableView") AttachTreeTableDemo(static_cast<ElementGroup&>(*next), options.bindings_->FindModel("project-index"));
+    if (definition.title_ == "TableView") AttachTableDemo(static_cast<ElementGroup&>(*next), options.bindings_->FindModel("all-photos"));
     if (!resetSize && requested_size_) {
         static_cast<void>(target->SetSize(requested_size_->first, requested_size_->second));
     }
@@ -676,6 +807,9 @@ bool Gallery::Select(std::size_t index, bool resetSize, std::string& error) {
         static_cast<void>(stage_->RemoveChild(*preview_));
     }
     preview_  = std::move(next);
+    demo_ = std::move(demo);
+    commands_ = std::move(commands);
+    if (const auto host = root_->GetElementHost()) host->SetBindings(GetBindings());
     target_   = std::move(target);
     selected_ = index;
     if (definition.title_ == "Controls") UpdateWorkspace("mount");
@@ -703,11 +837,55 @@ void Gallery::PreviewState(std::size_t index) {
     const auto state = index ? std::optional{kStates[index - 1]} : std::nullopt;
     stage_->SetEnabled(state != ElementState::DISABLED);
     stage_->SetStatePreview(state);
-    if (GetGalleryCatalog()[selected_].title_ == "Control states") {
+    const auto title = GetGalleryCatalog()[selected_].title_;
+    if (title == "Control states") {
         preview_->SetStatePreview(state);
-    } else {
-        PreviewTree(*preview_, state);
+        return;
     }
+    // A composite has a single keyboard or pointer target. Keep surrounding
+    // chrome, unrelated commands and recycled neighbours in their resting state.
+    if (auto* list = dynamic_cast<ListView*>(target_.get())) {
+        list->SetStatePreview(state);
+        for (const auto& child : list->GetChildren()) child->SetStatePreview({});
+        if (state == ElementState::HOVER || state == ElementState::PRESSED ||
+            (state == ElementState::FOCUS && !list->GetDataModel())) {
+            if (const auto row = list->GetRealizedRow(1)) row->SetStatePreview(state);
+        }
+        return;
+    }
+    if (auto* bar = dynamic_cast<CommandBar*>(target_.get())) {
+        bar->SetStatePreview(state);
+        if (const auto item = bar->FindItem(title == "MenuBar" ? "art" : "add")) {
+            item->SetStatePreview(state);
+        }
+        return;
+    }
+    auto* strip = dynamic_cast<ElementGroup*>(target_.get());
+    if (strip && (title == "SegmentedControl" || title == "TabView" ||
+                  title == "Breadcrumb" || title == "RadioButton")) {
+        target_->SetStatePreview(state);
+        if (title == "TabView") {
+            strip = dynamic_cast<ElementGroup*>(strip->GetChildren().front().get());
+            if (!strip) return;
+        }
+        const bool focus = state == ElementState::FOCUS;
+        bool found = false;
+        for (const auto& item : strip->GetChildren()) {
+            const bool selected = item->GetStates().Has(ElementState::SELECTED) ||
+                                  item->GetStates().Has(ElementState::CHECKED);
+            const bool active = !found && dynamic_cast<Button*>(item.get()) && item->IsEnabled() &&
+                                (title == "Breadcrumb" || selected == focus);
+            item->SetStatePreview(active ? state : std::nullopt);
+            found |= active;
+        }
+        return;
+    }
+    if (title == "SplitView" || title == "TreeView" ||
+        title == "TableView" || title == "TreeTableView") {
+        target_->SetStatePreview(state);
+        return;
+    }
+    PreviewTree(*preview_, state);
 }
 
 /**
@@ -730,6 +908,39 @@ void Gallery::PreviewState(std::size_t index) {
  * @return True when the sample model was installed.
  */
 bool Gallery::ConfigureSample(Element& root, Element& target, std::string_view specimen) {
+    if (LocalizationManager::GetInstance().GetLocale().starts_with("zh")) {
+        if (specimen == "SegmentedControl") return target.SetAttribute("items", "概览|动态|文件");
+        if (specimen == "Breadcrumb") return target.SetAttribute("items", "工作区|设计资源|2026|桌面端|海岸线");
+        if (specimen == "ColorPickerWindow") {
+            auto& panel = static_cast<ElementGroup&>(root);
+            panel.FindViewById("color-title")->SetAttribute("text", "填充颜色");
+            panel.FindViewById("edit-color")->SetAttribute("text", "编辑颜色");
+            target.SetAttribute("text", "新建颜色");
+        }
+        if (specimen == "Notification") return target.SetAttribute("text", "发送系统通知");
+        if (specimen == "Tooltip") {
+            target.SetTooltip("导出所选图片");
+            return target.SetAttribute("text", "导出");
+        }
+        if (specimen == "Toast") {
+            auto& column = static_cast<ElementGroup&>(root);
+            const auto backup = column.FindViewById("backup");
+            const auto invite = column.FindViewById("invite");
+            return target.SetAttribute("title", "导出完成") &&
+                   target.SetAttribute("message", "已将 12 张图片保存到「海岸线」") &&
+                   target.SetAttribute("meta", "刚刚") &&
+                   backup->SetAttribute("title", "正在备份工作区") &&
+                   backup->SetAttribute("message", "设计资源 · 136 MB / 200 MB") &&
+                   invite->SetAttribute("title", "收到协作邀请") &&
+                   invite->SetAttribute("message", "林知夏邀请你加入「产品设计」项目。") &&
+                   invite->SetAttribute("meta", "2 分钟前") && invite->SetAttribute("action", "接受邀请") &&
+                   invite->SetAttribute("secondary", "忽略") &&
+                   column.FindViewById("show-toast")->SetAttribute("text", "导出");
+        }
+    }
+    if (specimen == "ComboBox" && LocalizationManager::GetInstance().GetLocale().starts_with("zh")) {
+        return static_cast<ComboBox&>(target).SetItems({"自动（推荐）", "CPU", "GPU"});
+    }
     if (specimen == "Button") {
         auto* container = dynamic_cast<ElementGroup*>(&root);
         if (!container) return false;
@@ -741,7 +952,7 @@ bool Gallery::ConfigureSample(Element& root, Element& target, std::string_view s
             auto column = BuildLayoutXml(R"xml(
               <Flex gap="6" align-items="center" flex-grow="1" flex-basis="0" min-width="0">
                 <Label id="caption" style="Caption" />
-                <Button borderless="true" icon="share" text="Share" font-size="13" icon-size="16"
+                <Button borderless="true" icon="share" text="Share" font-size="13"
                         height="30" icon-gap="6" padding-horizontal="10" />
                 <Button borderless="true" icon="more" accessibility-label="More" icon-size="16"
                         width="30" height="30" padding="5" />
@@ -763,14 +974,14 @@ bool Gallery::ConfigureSample(Element& root, Element& target, std::string_view s
     }
     if (specimen == "Control states") {
         auto& row = static_cast<ElementGroup&>(target);
-        constexpr std::array titles{"Normal", "Hover", "Pressed", "Disabled"};
+        constexpr std::array titles{"Normal", "Hover", "Pressed", "Disabled", "Focus"};
         for (std::size_t i = 0; i < titles.size(); ++i) {
             std::string error;
             auto column = BuildLayoutXml(R"xml(
-              <Flex gap="12" padding-horizontal="3" flex-grow="1" flex-basis="0" min-width="0">
+              <Flex gap="11" padding-horizontal="2" flex-grow="1" flex-basis="0" min-width="0">
                 <Label id="state-name" style="Heading" />
                 <Divider />
-                <Button style="DesktopPrimary" text="Save changes" height="30" />
+                <Button style="DesktopPrimary" text="Save" icon="check" height="30" />
                 <Button text="Search" height="30" svg-icon-src="search.svg" icon-color="@color/ink" />
                 <Flex flex-direction="row" gap="8" justify-content="center" padding-vertical="3">
                   <Button text="Find" height="30" svg-icon-src="search.svg" icon-color="@color/ink"
@@ -780,17 +991,17 @@ bool Gallery::ConfigureSample(Element& root, Element& target, std::string_view s
                 </Flex>
                 <TextField text="Field notes" accessibility-label="Workspace name" height="30" />
                 <ComboBox items="Automatic|CPU|GPU" accessibility-label="Renderer" selected-index="0" height="30" />
-                <Flex flex-direction="row" gap="12" align-items="center">
+                <Flex flex-direction="row" gap="5" align-items="center">
                   <Switch checked="true" accessibility-label="Live preview" width="56" height="24" />
                   <Switch checked="false" accessibility-label="Auto save" width="40" height="24" />
                 </Flex>
-                <Flex flex-direction="row" gap="12" align-items="center">
-                  <CheckBox text="Sync" checked="true" width="56" />
-                  <CheckBox text="Log" width="56" />
+                <Flex flex-direction="row" gap="3" align-items="center">
+                  <CheckBox text="Pin" checked="true" width="49" />
+                  <CheckBox text="Log" width="52" />
                 </Flex>
-                <Flex flex-direction="row" gap="12" align-items="center">
-                  <RadioButton text="Auto" checked="true" width="56" />
-                  <RadioButton text="Off" width="56" />
+                <Flex flex-direction="row" gap="5" align-items="center">
+                  <RadioButton text="Auto" checked="true" width="54" />
+                  <RadioButton text="Off" width="48" />
                 </Flex>
                 <Slider accessibility-label="Adjustment" value="0.61" height="24" />
                 <ProgressBar accessibility-label="Progress" value="0.61" height="12" />
@@ -831,6 +1042,7 @@ bool Gallery::ConfigureSample(Element& root, Element& target, std::string_view s
                                      : Common::Format("record-{:06}.json", id - names.size() + 1);
         }) && tree->Select(6);
     } else if (auto* list = dynamic_cast<ListView*>(&target)) {
+        if (specimen == "Models" || specimen == "GridView") return list->GetDataModel() && list->GetDataModel()->Count() == 1'000'000;
         std::vector<float> heights(kStressRows);
         for (std::size_t index = 0; index < heights.size(); ++index) {
             heights[index] = index % 7 == 0 ? 40.f : 24.f;
@@ -840,12 +1052,21 @@ bool Gallery::ConfigureSample(Element& root, Element& target, std::string_view s
         list->SetAccessibleRows(recordName, activate);
         return list->SetSizedItems(
             heights,
-            [] { return std::make_shared<Button>(); },
+            [] {
+                auto row = std::make_shared<Button>();
+                row->SetAttribute("text-align", "left");
+                row->SetAttribute("min-height", "0");
+                row->SetAttribute("focus-ring-width", "1");
+                row->SetFontSize(12);
+                return row;
+            },
             [this, recordName, activate](Element& view, std::size_t index) {
                 auto& row = static_cast<Button&>(view);
-                row.SetAttribute("text-align", "left");
-                row.SetAttribute("min-height", "0");
-                row.SetFontSize(12);
+                row.SetStatePreview({});
+                row.SetAttribute("focus-ring-color", theme_session_->GetTheme().Resolve("@color/focus")
+                                                        .value_or("#2865E6"));
+                row.SetStateStyle(ElementState::HOVER, {.background_ = Color("@color/highlight")});
+                row.SetStateStyle(ElementState::PRESSED, {.background_ = Color("@color/pressed")});
                 row.SetText(recordName(index));
                 row.SetTextColor(Color("@color/ink"));
                 row.SetAttribute(
@@ -929,6 +1150,20 @@ void Gallery::Handle(std::string_view action, ViewEvent& event) {
         if (restoring_) return;
         UpdateWorkspace(action);
         Log(DescribeEvent(event, false));
+    } else if (action == "toast" || action == "notify") {
+        const bool zh = LocalizationManager::GetInstance().GetLocale().starts_with("zh");
+        auto& owner = event.GetTarget();
+        if (const auto host = owner.GetElementHost()) host->SetThemeSession(theme_session_);
+        ToastOptions card{.title_ = zh ? "导出完成" : "Export complete",
+                          .message_ = zh ? "已将 12 张图片保存到「海岸线」" : "12 images saved to Coastline",
+                          .kind_ = ToastOptions::Kind::SUCCESS};
+        if (action == "notify") {
+            Notification::Show(owner, std::move(card));
+        } else {
+            card.meta_ = zh ? "刚刚" : "Just now";
+            Toast::Show(owner, std::move(card));
+        }
+        Log(DescribeEvent(event, false));
     } else if (action == "preview-state") {
         PreviewState(static_cast<ComboBox&>(event.GetTarget()).GetSelectedIndex().value_or(0));
     } else if (action == "filter") {
@@ -995,23 +1230,31 @@ void Gallery::Handle(std::string_view action, ViewEvent& event) {
  * @return True when the overlay opened.
  */
 bool Gallery::OpenOverlay(std::string_view action, Element& anchor) {
+    const bool zh = LocalizationManager::GetInstance().GetLocale().starts_with("zh");
     constexpr std::string_view kContent = R"xml(
-      <Flex background="@color/panel" padding="14">
-        <Flex id="overlay-content" gap="7">
-          <Label style="Heading" text="Workspace name" window-drag="true" />
-          <TextField placeholder="Enter a name" accessibility-label="Workspace name" />
-          <Button text="Done" style="DesktopPrimary" width="68" align-self="end"
-                  window-action="close" />
+      <Flex background="@color/panel" window-drag="true">
+        <Flex flex-grow="1" padding-horizontal="18" gap="9" justify-content="center">
+          <Label id="heading" font-size="15" font-weight="600" />
+          <TextField id="name" height="32" font-size="13" padding-horizontal="10"
+                     window-drag="false"/>
+        </Flex>
+        <Divider />
+        <Flex flex-direction="row" gap="8" padding-horizontal="16" padding-vertical="12"
+              background="@color/shell" justify-content="end">
+          <Button id="cancel" icon="close" icon-gap="5" width="84" height="32" font-size="13"
+                  window-drag="false" window-action="close"/>
+          <Button id="save" icon="check" icon-gap="5" style="DesktopPrimary" width="90"
+                  height="32" font-size="13" font-weight="600" window-drag="false"/>
         </Flex>
       </Flex>)xml";
     constexpr std::string_view kImageDetails = R"xml(
-      <Flex background="@color/panel" padding="14" corner-radii="5 10 10 10"
-            clip-to-outline="true" border-width="0.75" border-color="@color/field-line">
-        <Flex id="overlay-content" gap="7">
-          <Label style="Heading" text="Image caption" />
-          <TextField placeholder="Enter a caption" accessibility-label="Image caption" />
+      <Flex background="@color/panel" padding="14" corner-radii="6 12 12 12"
+            clip-to-outline="true" border-width="hairline" border-color="@color/field-line">
+        <Flex id="overlay-content" gap="9">
+          <Label id="caption-title" style="Heading" text="Image caption" />
+          <TextField id="caption" height="30" placeholder="Enter a caption" accessibility-label="Image caption" />
           <Flex flex-direction="row" gap="8" align-items="center" height="24">
-            <Label text="Background blur" />
+            <Label id="blur-title" text="Background blur" />
             <Slider id="blur" flex-basis="0" flex-grow="1" flex-shrink="1" min-width="0" height="24"
                     accessibility-label="Background blur" value="0.375" />
             <Label id="blur-value" width="44" flex-shrink="0" text-align="right" text="12 px" />
@@ -1020,18 +1263,28 @@ bool Gallery::OpenOverlay(std::string_view action, Element& anchor) {
       </Flex>)xml";
     bool                       opened   = false;
     if (action == "color-picker" && app_) {
-        opened = static_cast<bool>(ColorPickerWindow::Open(
-            *app_, {.owner_ = window_}, Color("@color/accent"), [this](auto value) {
-                Log(value ? ColorPickerWindow::FormatHex(*value) : "Color picker dismissed");
-            }));
+        WindowOptions options;
+        options.owner_ = window_;
+        options.render_mode_ = render_mode_;
+        options.frame_dark_ = appearance_override_;
+        const auto done = [this](std::optional<SkColor> value) {
+            if (!value) {
+                Log("Color picker dismissed");
+                return;
+            }
+            fill_color_ = *value;
+            const auto hex = ColorPickerWindow::FormatHex(*value);
+            if (auto well = root_->FindViewById("color-well")) well->SetBackground(*value);
+            if (auto label = root_->FindViewById("color-value")) label->SetAttribute("text", hex);
+            Log(hex);
+        };
+        opened = static_cast<bool>(anchor.GetId() == "edit-color"
+            ? ColorPickerWindow::Open(*app_, options, fill_color_, done)
+            : ColorPickerWindow::Open(*app_, options, done));
     } else if (action == "file-picker" && app_) {
-        FilePickerOptions options;
+        auto options = PickerSample();
         options.window_.owner_ = window_;
         options.window_.render_mode_ = render_mode_;
-        const auto chinese = LocalizationManager::GetInstance().GetLocale().starts_with("zh");
-        options.filters_ = {
-            {chinese ? "所有文件" : "All files", {}},
-            {chinese ? "图像" : "Images", {"png", "jpg", "gif"}}};
         opened = static_cast<bool>(FilePickerWindow::Open(*app_, std::move(options), [this](auto paths) {
             if (paths && !paths->empty()) {
                 const auto text = paths->front().u8string();
@@ -1043,7 +1296,7 @@ bool Gallery::OpenOverlay(std::string_view action, Element& anchor) {
     } else if (action == "menu") {
         const MenuStyle style{
             .width_         = 196,
-            .row_height_    = 24,
+            .row_height_    = 28,
             .background_    = Color("@color/popup"),
             .border_        = Color("@color/field-line"),
             .hover_         = Color("@color/menu-hover"),
@@ -1051,23 +1304,23 @@ bool Gallery::OpenOverlay(std::string_view action, Element& anchor) {
             .disabled_text_ = Color("@color/disabled-ink"),
             .accent_        = Color("@color/mark"),
             .gap_           = 3,
-            .font_size_     = 12,
+            .font_size_     = 13,
         };
         opened = MenuWindow::Open(
             anchor,
             {
-                {.text_      = "Open",
+                {.text_      = zh ? "打开" : "Open",
                  .svg_icon_  = std::string(kOpenIcon),
                  .on_select_ = [this] { Log("Open selected"); }},
-                {.text_ = "Options",
+                {.text_ = zh ? "选项" : "Options",
                  .children_ =
-                     {{.text_      = "New window",
+                     {{.text_      = zh ? "新建窗口" : "New window",
                        .on_select_ = [this] { Log("New window selected"); }}}},
                 {},
-                {.text_      = "Show previews",
+                {.text_      = zh ? "显示预览" : "Show previews",
                  .on_select_ = [this] { Log("Preview setting selected"); },
                  .checked_   = true},
-                {.text_ = "Export", .enabled_ = false},
+                {.text_ = zh ? "导出" : "Export", .enabled_ = false},
         },
             {},
             style);
@@ -1075,11 +1328,12 @@ bool Gallery::OpenOverlay(std::string_view action, Element& anchor) {
         MessageBoxOptions options;
         options.window_.owner_       = window_;
         options.window_.render_mode_ = render_mode_;
-        options.window_.title_       = "Confirm action";
-        options.message_             = "Apply the sample changes to this workbench session?";
-        options.buttons_             = {"Cancel", "Apply"};
+        options.window_.title_       = zh ? "应用更改？" : "Apply changes?";
+        options.window_.frame_dark_  = appearance_override_;
+        options.message_ = zh ? "当前工作区的所有窗口都会使用新的设置。"
+                              : "All windows in this workspace will use the new settings.";
+        options.buttons_             = {zh ? "取消" : "Cancel", zh ? "应用" : "Apply"};
         options.cancel_button_       = 0;
-        options.theme_               = &theme_session_->GetTheme();
         options.default_button_      = 1;
         opened = static_cast<bool>(MessageBox::Show(*app_, options, [this](auto result) {
             Log(result ? Common::Format("message-result · {}", *result) : "message-dismissed");
@@ -1092,9 +1346,16 @@ bool Gallery::OpenOverlay(std::string_view action, Element& anchor) {
             const auto body = content->FindViewById("overlay-content");
             const auto slider = std::static_pointer_cast<Slider>(content->FindViewById("blur"));
             const auto value = std::static_pointer_cast<Label>(content->FindViewById("blur-value"));
-            if (system_appearance_.increased_contrast_) {
+            if (zh) {
+                content->FindViewById("caption-title")->SetAttribute("text", "图片说明");
+                content->FindViewById("caption")->SetAttribute("placeholder", "输入图片说明");
+                content->FindViewById("caption")->SetAttribute("accessibility-label", "图片说明");
+                content->FindViewById("blur-title")->SetAttribute("text", "背景模糊");
+                slider->SetAttribute("accessibility-label", "背景模糊");
+            }
+            if (system_appearance_.increased_contrast_ || system_appearance_.reduced_transparency_) {
                 slider->SetEnabled(false);
-                value->SetText("Off");
+                value->SetText(zh ? "关闭" : "Off");
             } else {
                 const auto fill = Color("@color/panel");
                 content->SetBackground(SkColorSetA(fill, SkColorGetR(fill) < 128 ? 216 : 224));
@@ -1113,20 +1374,62 @@ bool Gallery::OpenOverlay(std::string_view action, Element& anchor) {
                         }
                     });
             }
-            opened = Popup::Open(anchor, std::move(content), SkSize::Make(278, 108), 4);
+            opened = Popup::Open(anchor, std::move(content), SkSize::Make(292, 124), 5);
             if (opened) {
                 Popup::AnimateContent(*body);
             }
         } else if (action == "dialog" && app_ && content) {
-            opened = static_cast<bool>(Dialog::Open(
+            const auto name = std::static_pointer_cast<TextField>(content->FindViewById("name"));
+            const auto save = std::static_pointer_cast<Button>(content->FindViewById("save"));
+            const auto prompt = zh ? "工作区名称" : "Workspace name";
+            content->FindViewById("heading")->SetAttribute("text", prompt);
+            content->FindViewById("cancel")->SetAttribute("text", zh ? "取消" : "Cancel");
+            save->SetText(zh ? "保存" : "Save");
+            name->SetAttribute("accessibility-label", prompt);
+            static_cast<void>(name->SetText(saved_.name));
+            name->SetOnTextChanged([button = std::weak_ptr(save)](TextField& field) {
+                if (const auto target = button.lock()) {
+                    target->SetEnabled(!Common::TrimAsciiWhitespace(field.GetText()).empty());
+                }
+            });
+            auto dialog = Dialog::Open(
                 *app_,
-                {.title_       = "Workspace settings",
-                 .width_       = 320,
-                 .height_      = 116,
+                {.title_       = zh ? "重命名工作区" : "Rename workspace",
+                 .width_       = 348,
+                 .height_      = 154,
+                 .resizable_   = false,
                  .owner_       = window_,
-                 .render_mode_ = render_mode_},
-                std::move(content),
-                [this] { Log("dialog-closed"); }));
+                 .render_mode_ = render_mode_,
+                 .frame_dark_  = appearance_override_},
+                content, [this] { Log("dialog-closed"); });
+            if (dialog) {
+                const auto finish = [this, weak = std::weak_ptr(dialog), input = std::weak_ptr(name)](bool apply) {
+                    auto window = weak.lock();
+                    if (!window || window->IsClosed()) return;
+                    if (apply) {
+                        const auto field = input.lock();
+                        if (!field) return;
+                        const auto text = field->GetText();
+                        const auto trimmed = Common::TrimAsciiWhitespace(text);
+                        if (trimmed.empty()) return;
+                        saved_.name = trimmed;
+                    }
+                    window->Close();
+                };
+                save->SetOnClick([finish] { finish(true); });
+                content->AddEventListener("key-command", EventPhase::CAPTURE, [finish](ViewEvent& event) {
+                    const auto* key = std::get_if<TextCommand>(&event.GetValue());
+                    const auto* field = dynamic_cast<TextField*>(&event.GetTarget());
+                    if (!key || (field && field->HasMarkedText())) return;
+                    if (*key == TextCommand::ESCAPE || (*key == TextCommand::ENTER && field)) {
+                        event.PreventDefault();
+                        finish(*key == TextCommand::ENTER);
+                    }
+                });
+                static_cast<void>(name->RequestFocus());
+                name->SetSelection(0, saved_.name.size());
+                opened = true;
+            }
         }
     }
     Log(std::string(action) + (opened ? "-opened" : " could not open"));

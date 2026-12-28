@@ -1,0 +1,43 @@
+{
+  "examples": [],
+  "groups": {
+    "cartesian": {
+      "accepted": 20004,
+      "exact": 20004,
+      "poles": 719212,
+      "rows": 20004
+    },
+    "poles": {
+      "accepted": 18823,
+      "exact": 19999,
+      "poles": 880115,
+      "rejected": 1176,
+      "rows": 19999
+    },
+    "threshold": {
+      "accepted": 19999,
+      "exact": 19999,
+      "poles": 925465,
+      "rows": 19999
+    },
+    "tilted": {
+      "accepted": 19999,
+      "exact": 19999,
+      "poles": 717672,
+      "rows": 19999
+    },
+    "weighted": {
+      "accepted": 19999,
+      "exact": 19999,
+      "poles": 945881,
+      "rows": 19999
+    }
+  },
+  "rows": 100000,
+  "sha256": {
+    "input": "363cc1c66d74b781c1bad1cd2997c6bff01693f402a961474c682cdf62924b84",
+    "parallel": "0a9ed3945898c13dc9ea5cd655ef5a0b796b65abf66a7e222d879712c188dec4",
+    "serial": "0a9ed3945898c13dc9ea5cd655ef5a0b796b65abf66a7e222d879712c188dec4",
+    "smlib": "0a9ed3945898c13dc9ea5cd655ef5a0b796b65abf66a7e222d879712c188dec4"
+  }
+}

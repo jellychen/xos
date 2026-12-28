@@ -136,7 +136,7 @@ enum class AccessibilityAction {
      */
     SCROLL_TO_VISIBLE,
 
-    /** Idempotent popup commands. Never commit the highlighted option. */
+    /** Idempotent popup or outline commands. Never commit the highlighted option. */
     EXPAND,
     COLLAPSE,
 };
@@ -198,8 +198,12 @@ struct AccessibilityNode {
     /** Whether the native adapter may move keyboard focus to this control. */
     bool focusable_ = false;
 
-    /** Whether the choice list is currently presented. */
+    /** Whether a choice list is open or an outline branch is expanded. */
     bool expanded_ = false;
+
+    /** Zero for a root, absent for flat rows. Leaf rows carry a level too. */
+    std::optional<std::uint32_t> row_level_;
+    bool row_expandable_ = false;
 };
 
 }

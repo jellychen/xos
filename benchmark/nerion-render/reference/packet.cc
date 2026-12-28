@@ -199,7 +199,16 @@ struct Resources {
                 record["photometry"] = node.ies_->Source();
             }
             if (node.curves_) {
+                if (node.curves_->extension_ == CurveExtension::HORIZONTAL) {
+                    record["curveExtension"] = "HORIZONTAL";
+                }
                 for (unsigned i = 0; i < node.curves_->size(); ++i) {
+                    for (const auto handle : node.curves_->handles_[i]) {
+                        record["curveHandles"][std::to_string(i)].push_back(
+                            handle == CurveHandle::AUTO           ? "AUTO"
+                            : handle == CurveHandle::AUTO_CLAMPED ? "AUTO_CLAMPED"
+                                                                  : "VECTOR");
+                    }
                     for (const auto p : (*node.curves_)[i]) {
                         record["curves"][std::to_string(i)].push_back({p.x, p.y});
                     }
@@ -407,7 +416,7 @@ void WritePacket(
              * contains world vertices, so the reference must undo this basis
              * before asking its own object transform node to evaluate it.
              */
-            if (tangent || (fields & kModelFields)) {
+            if (tangent || (fields & (kModelFields | ObjectBit(ObjectField::GENERATED)))) {
                 record["object"]["basis"] = {
                     Vector(draw.model_[0]), Vector(draw.model_[1]), Vector(draw.model_[2])};
             }
@@ -465,6 +474,9 @@ void WritePacket(
         {         "materials",                           std::move(materials)}
     };
     if (source) {
+        if (source->ambient_occlusion_distance_ != 10.f) {
+            packet["aoDistance"] = source->ambient_occlusion_distance_;
+        }
         for (const auto& [name, value] : source->attributes_.Entries()) {
             packet["viewAttributes"][name] = {value.x, value.y, value.z, value.w};
         }

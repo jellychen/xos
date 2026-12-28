@@ -7,7 +7,12 @@
 #define NXR_RENDER_TRACER_TRACE_CLOSURE_SCRATCH_H
 
 #include "trace-lobe.h"
+#include "trace-node.h"
 
+#include <glm/vec4.hpp>
+
+#include <limits>
+#include <span>
 #include <vector>
 
 namespace XOS::Nerion::Detail {
@@ -19,14 +24,37 @@ namespace XOS::Nerion::Detail {
  */
 struct TraceClosureScratch {
     /**
+     * @brief Borrowed CPU hierarchy for visibility probes. Empty outside path integration.
+     */
+    std::span<const TraceNode> nodes_;
+
+    /**
+     * @brief Absolute sample, pixel scramble and depth of the current path vertex.
+     * @details Receiver and direct emitter use a dedicated sequence independent of transport.
+     */
+    unsigned sample_{}, pixel_seed_{}, bounces_{};
+
+    /**
+     * @brief Smallest directional density encountered on this path, infinite at the camera.
+     * @details Broad scattering disables the expensive local normal estimator.
+     */
+    float minimum_pdf_{std::numeric_limits<float>::infinity()};
+
+    /**
      * @brief Positive sampling masses, normalized after every leaf has been evaluated.
      */
     std::vector<TraceLobe> lobes_;
 
     /**
-     * @brief Shared UV factors. Direct emitter evaluation may reuse them after setup.
+     * @brief The current mixture has portals and no conventional surface to shade.
      */
-    std::vector<float> masks_;
+    bool portal_only_{};
+
+    /**
+     * @brief Filtered RGBA views shared by the weights and leaf programs at a hit.
+     * @details After the lobes are resolved, a sampled emitter may overwrite these values.
+     */
+    std::vector<glm::vec4> masks_;
 };
 
 }

@@ -6,25 +6,33 @@
 
 本页记录实现文件中的局部类型和辅助函数。它们只能在原作用域中调用。
 
+## `XOS::TS::Solid::BallChart`
+
+Records the edge and vertex data kept separately from the swept patch.
+
 ## 字段、枚举与别名
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
 | `Solid` | `using Weighted = glm::dvec4` |  |
 | `Solid` | `constexpr std::array kSweep = {0., 0., 0., .25, .25, .5, .5, .75, .75, 1., 1., 1.}` | Full quadratic knot sequences of the sweep and meridian. |
+| `BallChart` | `std::array<Point, 2> poles_` | South and north vertices in model space. |
+| `BallChart` | `std::array<Weighted, 5> meridian_` | Independent edge transformed without rebuilding the surface. |
+| `BallChart` | `double zone_ = 1.e-5` | Edge resolution from the last scale stage. |
+| `BallChart` | `bool revolution_ = false` | Whether a reflected meridian exceeded the half-circle threshold. |
 
 ## 函数索引
 
-- [`Arc`](#cc44) · [`Placed`](#cc81) · [`Frame`](#cc92) · [`Pole`](#cc107) · [`RevolveBall`](#cc128) · [`Regular`](#cc179)
-- [`EdgeLimit`](#cc203) · [`Seam`](#cc216)
+- [`Arc`](#cc45) · [`Placed`](#cc82) · [`Pole`](#cc93) · [`Sweep`](#cc132) · [`ReflectedSweep`](#cc175) · [`RevolveBall`](#cc217)
+- [`Regular`](#cc260) · [`Seam`](#cc282)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc44"></a>
+<a id="cc45"></a>
 
 ### `XOS::TS::Solid::Arc`
 
-文件内部 · [ball.cc L44](../../../solid/construct/ball.cc#L44)
+文件内部 · [ball.cc L45](../../../solid/construct/ball.cc#L45)
 
 ```cpp
 template <unsigned Segments> std::array<Weighted,
@@ -43,17 +51,17 @@ Constructs consecutive quadratic quarter arcs from their endpoint tangents.
 - **参数**　`start` Starting angle in degrees.
 - **返回**　Homogeneous points including both ends.
 
-**内核调用**　[ball.cc L160](../../../solid/construct/ball.cc#L160)
+**内核调用**　[ball.cc L157](../../../solid/construct/ball.cc#L157)
 
 ```cpp
 Arc<4>(center, x, y, distance, 0.);
 ```
 
-<a id="cc81"></a>
+<a id="cc82"></a>
 
 ### `XOS::TS::Solid::Placed`
 
-文件内部 · [ball.cc L81](../../../solid/construct/ball.cc#L81)
+文件内部 · [ball.cc L82](../../../solid/construct/ball.cc#L82)
 
 ```cpp
 Point Placed(const glm::dmat4& place, Point point) noexcept;
@@ -64,120 +72,127 @@ Applies the three rows of the native control point transformation.
 - **参数**　`point` Cartesian model point.
 - **返回**　Placed Cartesian point.
 
-**内核调用**　[ball.cc L166](../../../solid/construct/ball.cc#L166)
+**内核调用**　[ball.cc L267](../../../solid/construct/ball.cc#L267)
 
 ```cpp
-Placed(matrix, q / w);
+Placed(m, form.center_);
 ```
 
-<a id="cc92"></a>
-
-### `XOS::TS::Solid::Frame`
-
-文件内部 · [ball.cc L92](../../../solid/construct/ball.cc#L92)
-
-```cpp
-glm::dmat4 Frame(const glm::dmat4& place, Point& scale) noexcept;
-```
-
-Resolves the scale factors and the right-handed axes used by the placement.
-- **参数**　`place` Regular placement with orthogonal columns.
-- **参数**　`scale` Output lengths applied before rotation.
-- **返回**　Normalized placement with the original displacement.
-
-**内核调用**　[ball.cc L117](../../../solid/construct/ball.cc#L117)
-
-```cpp
-Frame(form.place_, scale);
-```
-
-<a id="cc107"></a>
+<a id="cc93"></a>
 
 ### `XOS::TS::Solid::Pole`
 
-文件内部 · [ball.cc L107](../../../solid/construct/ball.cc#L107)
+文件内部 · [ball.cc L93](../../../solid/construct/ball.cc#L93)
 
 ```cpp
 Point Pole(const Detail::BallForm& form, bool north) noexcept;
 ```
 
-Transforms a vertex with displacement first, independently of surface reweighting.
+Computes a pole in the unplaced frame before any scaling.
 - **参数**　`form` Generating sphere.
 - **参数**　`north` Selects the last generator endpoint.
 - **返回**　Transformed endpoint using the native vertex operation order.
 
-**内核调用**　[ball.cc L207](../../../solid/construct/ball.cc#L207)
+**内核调用**　[ball.cc L219](../../../solid/construct/ball.cc#L219)
 
 ```cpp
 Pole(form, true);
 ```
 
-<a id="cc128"></a>
+<a id="cc132"></a>
+
+### `XOS::TS::Solid::Sweep`
+
+文件内部 · [ball.cc L132](../../../solid/construct/ball.cc#L132)
+
+```cpp
+bool Sweep(Point origin,
+    Point axis,
+    const std::array<Weighted, 5>& generator,
+    std::span<Weighted, 45> net) noexcept;
+```
+
+Sweeps the control polygon about the recovered axis.
+- **参数**　`origin` Reference point on the axis.
+- **参数**　`axis` Unit direction of revolution.
+- **参数**　`generator` Weighted meridian.
+- **参数**　`net` Destination with consecutive U controls.
+- **返回**　False if a polar or interior row cannot be resolved.
+
+**内核调用**　[ball.cc L207](../../../solid/construct/ball.cc#L207)
+
+```cpp
+Sweep(origin, axis, generator, net);
+```
+
+<a id="cc175"></a>
+
+### `XOS::TS::Solid::ReflectedSweep`
+
+文件内部 · [ball.cc L175](../../../solid/construct/ball.cc#L175)
+
+```cpp
+bool ReflectedSweep(std::span<Weighted, 45> net, bool& revolution);
+```
+
+Recovers the two reference circles of a reflected canonical ball.
+- **参数**　`net` Reflected controls replaced by the reconstructed revolution.
+- **参数**　`revolution` Whether the reference keeps the general revolution tag.
+- **返回**　True if the meridian and first nonpolar latitude determine a regular surface.
+
+**内核调用**　[ball.cc L240](../../../solid/construct/ball.cc#L240)
+
+```cpp
+ReflectedSweep(net, chart.revolution_);
+```
+
+<a id="cc217"></a>
 
 ### `XOS::TS::Solid::RevolveBall`
 
-文件内部 · [ball.cc L128](../../../solid/construct/ball.cc#L128)
+文件内部 · [ball.cc L217](../../../solid/construct/ball.cc#L217)
 
 ```cpp
-bool RevolveBall(const Detail::BallForm& form, std::span<Weighted, 45> net) noexcept;
+bool RevolveBall(const Detail::BallForm& form, BallChart& chart, std::span<Weighted, 45> net);
 ```
 
-Builds the five latitudes in the order used by the original revolution.
-- **参数**　`form` Canonical sphere and optional placement.
+Maps the vertices, edge and patch using the same sequence of frames.
+- **参数**　`form` Generating sphere and placement.
+- **参数**　`chart` Resulting poles, meridian, tolerance and recognition flag.
 - **参数**　`net` Output homogeneous grid with contiguous U indices.
-- **返回**　False if a polar row or one of the three finite radii cannot be resolved.
+- **返回**　False for an unresolved placement or inconsistent seam.
 
-**内核调用**　[ball.cc L302](../../../solid/construct/ball.cc#L302)
+**内核调用**　[ball.cc L358](../../../solid/construct/ball.cc#L358)
 
 ```cpp
-RevolveBall(*this, expected);
+RevolveBall(*this, chart, expected);
 ```
 
-<a id="cc179"></a>
+<a id="cc260"></a>
 
 ### `XOS::TS::Solid::Regular`
 
-文件内部 · [ball.cc L179](../../../solid/construct/ball.cc#L179)
+文件内部 · [ball.cc L260](../../../solid/construct/ball.cc#L260)
 
 ```cpp
 bool Regular(const Detail::BallForm& form) noexcept;
 ```
 
-Checks the right-handed orthogonal placement branch of the native body transform.
+Bounds the smallest thickness using the inverse linear map.
 - **参数**　`form` Requested sphere and placement.
 - **返回**　True if both the source and placed geometry are numerically resolved.
 
-**内核调用**　[ball.cc L246](../../../solid/construct/ball.cc#L246)
+**内核调用**　[ball.cc L378](../../../solid/construct/ball.cc#L378)
 
 ```cpp
-Regular(*this);
+Regular(form);
 ```
 
-<a id="cc203"></a>
-
-### `XOS::TS::Solid::EdgeLimit`
-
-文件内部 · [ball.cc L203](../../../solid/construct/ball.cc#L203)
-
-```cpp
-double EdgeLimit(const Detail::BallForm& form) noexcept;
-```
-
-Applies the native zone tolerance to the transformed two-vertex box.
-- **参数**　`form` Source sphere.
-- **返回**　Positive edge distance tolerance.
-
-**内核调用**　[ball.cc L359](../../../solid/construct/ball.cc#L359)
-
-```cpp
-EdgeLimit(form);
-```
-
-<a id="cc216"></a>
+<a id="cc282"></a>
 
 ### `XOS::TS::Solid::Seam`
 
-文件内部 · [ball.cc L216](../../../solid/construct/ball.cc#L216)
+文件内部 · [ball.cc L282](../../../solid/construct/ball.cc#L282)
 
 ```cpp
 bool Seam(const Boundary& shell, const TrimGeometry& g) noexcept;
@@ -188,7 +203,7 @@ Checks both uses of the only meridian, including the parameter maps.
 - **参数**　`g` Stored geometry tables.
 - **返回**　True for opposite walks connecting the same two poles.
 
-**内核调用**　[ball.cc L285](../../../solid/construct/ball.cc#L285)
+**内核调用**　[ball.cc L340](../../../solid/construct/ball.cc#L340)
 
 ```cpp
 Seam(shell, *shell.geometry_);

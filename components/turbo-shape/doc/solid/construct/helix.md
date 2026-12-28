@@ -64,7 +64,7 @@ Builds a capped screw sweep about a world axis.
 - **参数**　`helix` Motion and accuracy. The section must lie in one meridian half-plane.
 - **返回**　Validated body or failure on unsafe geometry or excessive refinement.
 
-**测试调用**　[solid-patch-test.cc L3756](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3756)
+**测试调用**　[solid-patch-test.cc L3776](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3776)
 
 ```cpp
 SweepHelix(tube, h);
@@ -85,7 +85,7 @@ Builds a capped screw sweep about a world axis.
 - **参数**　`helix` Motion and accuracy. The section must lie in one meridian half-plane.
 - **返回**　Validated body or failure on unsafe geometry or excessive refinement.
 
-**测试调用**　[solid-patch-test.cc L3758](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3758)
+**测试调用**　[solid-patch-test.cc L3778](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3778)
 
 ```cpp
 SweepHelix(std::array{circle.value()}, h);

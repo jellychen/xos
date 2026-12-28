@@ -5,6 +5,7 @@
 
 #include "doctor.h"
 
+#include "degeneracy.h"
 #include "repair.h"
 
 #include <algorithm>
@@ -136,8 +137,8 @@ void Translate(const Detail::PolygonMap& map, Report& scan, Report& report) {
     report.complete_ =
         scan.complete_ && report.duplicate_faces_.empty() && report.degenerate_faces_.empty();
     for (auto e : scan.degenerate_edges_) {
-        report.degenerate_edges_.push_back(
-            {map.source_vertices_[e[0]], map.source_vertices_[e[1]]});
+        const auto a = map.source_vertices_[e[0]], b = map.source_vertices_[e[1]];
+        report.degenerate_edges_.push_back({std::min(a, b), std::max(a, b)});
     }
     /*
      * A self-loop may have been recorded while compacting a repeated corner.
@@ -287,10 +288,20 @@ Report Inspect(const Soup& soup, const Options& options) {
     Detail::Validate(options);
     Report             report;
     Detail::PolygonMap map;
-    if (map.Build(soup, report, options)) {
+    const bool         built = map.Build(soup, report, options);
+    if (built) {
         Audit(soup, map, report);
-        report.details_ = {};
     }
+    /*
+     * Missing and compacted rings must remain selectable even when no
+     * triangle of that original face reached the contact index.
+     */
+    if (!built || report.HasDegeneracies() || !report.duplicate_faces_.empty()) {
+        if (!Detail::MeasureDegeneracies(soup, built ? &map : nullptr, options, report)) {
+            report.valid_ = false;
+        }
+    }
+    report.details_ = {};
     return report;
 }
 

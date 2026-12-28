@@ -24,6 +24,9 @@ struct LayoutOptions;
 
 namespace Sample {
 
+struct ModelDemo;
+struct CommandDemo;
+
 /**
  * @brief Default logical width of the workbench viewport.
  */
@@ -98,6 +101,9 @@ public:
      */
     bool OpenCurrentPopup(ElementHost& host);
 
+    /** Shared starting directory and selection for the native picker and exported preview. */
+    [[nodiscard]] FilePickerOptions PickerSample() const;
+
     /**
      * @brief Select an option and resize the preview through its native command path.
      * @param host Attached host after the first native layout.
@@ -123,6 +129,7 @@ public:
      * @return Owned workbench view tree.
      */
     [[nodiscard]] const std::shared_ptr<ElementGroup>& GetRoot() const noexcept;
+    [[nodiscard]] std::shared_ptr<Bindings> GetBindings() const noexcept;
 
     /**
      * @brief Report final logical dimensions and the associated physical scale.
@@ -223,6 +230,9 @@ private:
      * @brief Live palette shared by the workbench and its XML specimens.
      */
     std::shared_ptr<ThemeSession> theme_session_;
+    std::shared_ptr<ModelDemo> demo_;
+    std::shared_ptr<CommandDemo> commands_;
+    SkColor fill_color_ = 0xFFED623F;
 
     /**
      * @brief Current inherited window appearance.

@@ -1,0 +1,6 @@
+target("me")
+    add_files("../posix/*.cc", "../apple/process.mm", "../portable/affinity.cc")
+    add_mxxflags("-fobjc-arc", {force = true})
+    add_frameworks("Foundation", {public = true})
+    add_frameworks("Security", {public = true})
+target_end()

@@ -16,7 +16,7 @@
 
 ## 函数索引
 
-- [`SupportSpan`](#h24) · [`MatchingEndSpans`](#h50) · [`CurveWeights`](#h64) · [`FillKnotRows`](#h94) · [`FillShortRows`](#h165) · [`FillBasisRows`](#h183)
+- [`SupportSpan`](#h24) · [`MatchingEndSpans`](#h50) · [`CurveWeights`](#h64) · [`FillKnotRows`](#h95) · [`FillShortRows`](#h170) · [`FillBasisRows`](#h188)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -85,22 +85,24 @@ Accumulates a single N_BasisEval row in the supplied span.
 CurveWeights(basis, span, t, row);
 ```
 
-<a id="h94"></a>
+<a id="h95"></a>
 
 ### `XOS::TS::Solid::Detail::FillKnotRows`
 
-实现细节 · [basis-rows.h L94](../../../solid/nurbs/basis-rows.h#L94)
+实现细节 · [basis-rows.h L95](../../../solid/nurbs/basis-rows.h#L95)
 
 ```cpp
 template <bool CurveOrder,
-    bool Second> bool FillKnotRows(std::span<const double> knots,
-    int degree,
+    bool Second,
+    typename Degree> bool FillKnotRows(std::span<const double> knots,
+    Degree degree,
     std::size_t span,
     double t,
     std::array<std::array<double, 17>, 3>& rows) noexcept;
 ```
 
 Retains only the final levels needed for the first two derivative rows.
+- **模板参数**　`Degree` Runtime degree or integral constant for short scalar profiles.
 - **参数**　`knots` Clamped or general knot vector.
 - **参数**　`degree` Polynomial degree.
 - **参数**　`span` Knot interval containing the parameter.
@@ -108,17 +110,17 @@ Retains only the final levels needed for the first two derivative rows.
 - **参数**　`rows` Basis values and derivatives, scaled by falling factorials.
 - **返回**　False if the curve path encounters an unresolved span.
 
-**内核调用**　[projection-box.cc L141](../../../solid/curve/projection-box.cc#L141)
+**内核调用**　[tensor-evaluator.cc L235](../../../solid/surface/tensor-evaluator.cc#L235)
 
 ```cpp
-FillKnotRows<true, false>(knots, int(degree), degree, t, rows);
+FillKnotRows<false, false>(b.Knots(), 1, vs, v, column);
 ```
 
-<a id="h165"></a>
+<a id="h170"></a>
 
 ### `XOS::TS::Solid::Detail::FillShortRows`
 
-实现细节 · [basis-rows.h L165](../../../solid/nurbs/basis-rows.h#L165)
+实现细节 · [basis-rows.h L170](../../../solid/nurbs/basis-rows.h#L170)
 
 ```cpp
 template <bool CurveOrder,
@@ -135,17 +137,17 @@ Retains only the final levels needed for the first two derivative rows.
 - **参数**　`rows` Basis values and derivatives, scaled by falling factorials.
 - **返回**　False if the curve path encounters an unresolved span.
 
-**内核调用**　[tensor-evaluator.cc L317](../../../solid/surface/tensor-evaluator.cc#L317)
+**内核调用**　[tensor-evaluator.cc L352](../../../solid/surface/tensor-evaluator.cc#L352)
 
 ```cpp
 FillShortRows<false, Second>(a, us, u, du);
 ```
 
-<a id="h183"></a>
+<a id="h188"></a>
 
 ### `XOS::TS::Solid::Detail::FillBasisRows`
 
-实现细节 · [basis-rows.h L183](../../../solid/nurbs/basis-rows.h#L183)
+实现细节 · [basis-rows.h L188](../../../solid/nurbs/basis-rows.h#L188)
 
 ```cpp
 template <bool CurveOrder> bool FillBasisRows(const Basis& space,

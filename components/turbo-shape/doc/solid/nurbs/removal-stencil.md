@@ -73,7 +73,7 @@ Determines the conditional residual scale and the paired center blend.
 - **参数**　`failed` Receives the last peak search failure flag.
 - **返回**　Native multiplier for the homogeneous residual.
 
-**内核调用**　[tensor-removal.cc L514](../../../solid/nurbs/tensor-removal.cc#L514)
+**内核调用**　[tensor-removal.cc L549](../../../solid/nurbs/tensor-removal.cc#L549)
 
 ```cpp
 step.Scale(knots, p, search, weight, failed);
@@ -99,7 +99,7 @@ Reconstructs both ends into interleaved scratch storage.
 - **参数**　`out` Optional storage for two controls per step. Null for residual queries.
 - **返回**　Homogeneous residual at the center.
 
-**内核调用**　[tensor-removal.cc L282](../../../solid/nurbs/tensor-removal.cc#L282)
+**内核调用**　[tensor-removal.cc L303](../../../solid/nurbs/tensor-removal.cc#L303)
 
 ```cpp
 step.Evaluate(origin, stride, true, row.data());
@@ -119,7 +119,7 @@ Checks weights before or after blending as required by the caller.
 - **参数**　`out` Interleaved reconstructed controls.
 - **返回**　True if all affected weights satisfy the native range.
 
-**内核调用**　[tensor-removal.cc L292](../../../solid/nurbs/tensor-removal.cc#L292)
+**内核调用**　[tensor-removal.cc L313](../../../solid/nurbs/tensor-removal.cc#L313)
 
 ```cpp
 step.Valid(out);
@@ -140,7 +140,7 @@ Reconciles the center if two reconstructed runs meet.
 - **参数**　`weight` Coefficient of the right center.
 - **参数**　`polynomial` Whether all weights are implicit.
 
-**内核调用**　[tensor-removal.cc L295](../../../solid/nurbs/tensor-removal.cc#L295)
+**内核调用**　[tensor-removal.cc L316](../../../solid/nurbs/tensor-removal.cc#L316)
 
 ```cpp
 step.Merge(out, weight, false);
@@ -161,7 +161,7 @@ Writes one line without compacting the omitted control yet.
 - **参数**　`stride` Number of controls between adjacent entries.
 - **参数**　`out` Reconstructed controls.
 
-**内核调用**　[tensor-removal.cc L284](../../../solid/nurbs/tensor-removal.cc#L284)
+**内核调用**　[tensor-removal.cc L305](../../../solid/nurbs/tensor-removal.cc#L305)
 
 ```cpp
 step.Store(origin, stride, row.data());

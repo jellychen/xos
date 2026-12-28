@@ -72,7 +72,7 @@ Evaluates trim membership after the caller checks the supporting plane.
 - **参数**　`accept` Nonnegative distance to include around trim edges.
 - **返回**　True for interior and points near a boundary.
 
-**内核调用**　[body-query.cc L316](../../../solid/query/body-query.cc#L316)
+**内核调用**　[body-query.cc L318](../../../solid/query/body-query.cc#L318)
 
 ```cpp
 decltype(auto) result = contour->Contains( index_->body_.Shell(), UV(*p, point - p->origin_), point, accept);

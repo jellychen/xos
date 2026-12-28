@@ -44,7 +44,7 @@ namespace {
  * @return Revolved components or no value when a common exact meridian cannot be proved.
  */
 std::optional<std::vector<Body>> RoundBoolean(const Body& a, const Body& b, BoolOp op) {
-    const auto x = ReadRoundProfile(a), y = ReadRoundProfile(b);
+    const auto x = ReadCompleteRoundProfile(a), y = ReadCompleteRoundProfile(b);
     if (x && !y && !x->inner_) {
         return AxialBoolean(b, a, *x->outer_, op, true);
     }

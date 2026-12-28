@@ -4,6 +4,7 @@
  */
 
 #include "sculpter.h"
+#include "sculpter/adapter/bridge.h"
 
 #include "brushes/operations.h"
 
@@ -16,38 +17,15 @@ namespace XOS::TS::Sculpter {
 namespace {
 
 /**
- * @brief Selects tools whose handle is positioned relative to the initial hit.
- * @param tool Active preset.
- * @return True if the stroke must sample its initial coordinates at every step.
- */
-bool IsAnchored(Tool tool) noexcept {
-    switch (tool) {
-    case Tool::GRAB:
-    case Tool::GRAB_2D:
-    case Tool::GRAB_SILHOUETTE:
-    case Tool::ELASTIC_GRAB:
-    case Tool::TWIST:
-    case Tool::BOUNDARY:
-    case Tool::POSE:
-    case Tool::GRAB_CLOTH:
-    case Tool::GRAB_PLANAR_CLOTH:
-    case Tool::GRAB_RANDOM_CLOTH:
-    case Tool::BEND_TWIST_CLOTH:
-    case Tool::STRETCH_MOVE_CLOTH:
-    case Tool::BEND_BOUNDARY_CLOTH:
-    case Tool::TWIST_BOUNDARY_CLOTH: return true;
-    default:                         return false;
-    }
-}
-
-/**
  * @brief Checks the pressure and all supplied components before any state transition.
  * @param sample Local input from the interaction layer.
  * @return True for a finite sample with positive pressure in the supported range.
  */
 bool ValidSample(const Sample& sample) noexcept {
-    return sample.pressure_ > 0.0 && sample.pressure_ <= 1.0 && Detail::IsFinite(sample.center_) &&
+    return sample.radius_scale_ > 0.0 && sample.radius_scale_ <= 1.0 && sample.pressure_ > 0.0 &&
+           sample.pressure_ <= 1.0 && Detail::IsFinite(sample.center_) &&
            Detail::IsFinite(sample.normal_) && Detail::IsFinite(sample.drag_) &&
+           Detail::IsFinite(sample.view_) && Detail::IsFinite(sample.right_) &&
            std::isfinite(sample.angle_);
 }
 
@@ -65,13 +43,13 @@ Session::Session(std::shared_ptr<Surface::Mesh> mesh, size_t historyLimit)
         throw std::invalid_argument("Sculpting requires a nonempty manifold surface");
     }
     current_ = origin_ = mesh_->MakeSnapshot();
-    footprint_.face_bits_.resize((mesh_->FacesSize() + 63) / 64);
+    footprint_.changed_bits_.resize((mesh_->VerticesSize() + 63) / 64);
 
     /*
      * Prepare the index while opening the session so the first pointer event, and an
      * explicit snapshot taken before that event, both have a warm query path.
      */
-    published_tree_ = std::make_shared<Detail::VertexTree>(*current_);
+    published_tree_ = std::make_shared<Detail::VertexTree>(Detail::ImportMesh(*current_));
 }
 
 /**
@@ -79,7 +57,7 @@ Session::Session(std::shared_ptr<Surface::Mesh> mesh, size_t historyLimit)
  * @return True while every column still belongs to the published version.
  */
 bool Session::IsCurrent() const noexcept {
-    return mesh_->SharesStateWith(*current_);
+    return native_ || mesh_->SharesStateWith(*current_);
 }
 
 /**
@@ -94,7 +72,7 @@ bool Session::Apply(const Brush& brush, const Sample& sample) {
         return false;
     }
     try {
-        if (Dab(sample)) {
+        if (Dab(sample) || !short_edges_.empty()) {
             return EndStroke();
         }
         CancelStroke();
@@ -132,7 +110,10 @@ bool Session::ApplyStroke(const Brush& brush, std::span<const Sample> samples, d
 
     try {
         if (IsAnchored(brush.tool_) || length == 0) {
-            auto hit    = samples.back();
+            auto hit = samples.back();
+            if (hit.drag_ == glm::dvec3(0.)) {
+                hit.drag_ = hit.center_ - samples.front().center_;
+            }
             hit.center_ = samples.front().center_;
             hit.normal_ = samples.front().normal_;
             (void)Dab(hit);
@@ -142,6 +123,14 @@ bool Session::ApplyStroke(const Brush& brush, std::span<const Sample> samples, d
             }
         } else {
             (void)Dab(samples.front());
+            auto       previous = samples.front().center_;
+            const auto deposit  = [&](Sample hit) {
+                if (hit.drag_ == glm::dvec3(0.)) {
+                    hit.drag_ = hit.center_ - previous;
+                }
+                previous = hit.center_;
+                (void)Dab(hit);
+            };
             size_t index = 1;
             double start = 0;
             for (size_t i = 1; i < samples.size(); ++i) {
@@ -156,17 +145,20 @@ bool Session::ApplyStroke(const Brush& brush, std::span<const Sample> samples, d
                     }
                     const double t = (distance - start) / segment;
                     Sample       hit;
-                    hit.center_   = glm::mix(a.center_, b.center_, t);
-                    hit.normal_   = glm::mix(a.normal_, b.normal_, t);
-                    hit.drag_     = glm::mix(a.drag_, b.drag_, t);
-                    hit.pressure_ = std::lerp(a.pressure_, b.pressure_, t);
-                    hit.angle_    = std::lerp(a.angle_, b.angle_, t);
-                    (void)Dab(hit);
+                    hit.center_       = glm::mix(a.center_, b.center_, t);
+                    hit.normal_       = glm::mix(a.normal_, b.normal_, t);
+                    hit.drag_         = glm::mix(a.drag_, b.drag_, t);
+                    hit.pressure_     = std::lerp(a.pressure_, b.pressure_, t);
+                    hit.radius_scale_ = std::lerp(a.radius_scale_, b.radius_scale_, t);
+                    hit.view_         = glm::mix(a.view_, b.view_, t);
+                    hit.right_        = glm::mix(a.right_, b.right_, t);
+                    hit.angle_        = std::lerp(a.angle_, b.angle_, t);
+                    deposit(hit);
                     ++index;
                 }
                 start = finish;
             }
-            (void)Dab(samples.back());
+            deposit(samples.back());
         }
 
         /*
@@ -190,29 +182,75 @@ bool Session::BeginStroke(const Brush& brush) {
         !(brush.radius_ > 0.0) || !std::isfinite(brush.radius_ * brush.radius_) ||
         !(std::abs(brush.strength_) <= 1.0) || brush.strength_ == 0.0 ||
         !Detail::IsFinite(brush.origin_) || !Detail::IsFinite(glm::dvec3(brush.color_)) ||
-        brush.detail_ < 0.0 || !std::isfinite(brush.detail_) || brush.face_set_ < 1) {
+        !(brush.falloff_ > 0.0) || !std::isfinite(brush.falloff_) || brush.detail_ < 0.0 ||
+        !std::isfinite(brush.detail_) || brush.face_set_ < 1) {
         return false;
+    }
+    if (native_) {
+        if (brush.dynamic_topology_ || !SupportsGeometry(brush.tool_)) {
+            return false;
+        }
+        rest_  = initial_->positions_;
+        start_ = native_;
+    } else {
+        auto start = std::make_shared<Detail::SculptMesh>(
+            Detail::ImportMesh(*current_, published_tree_->Topology()));
+        rest_  = origin_->VertexPages<Surface::Point>("v:point");
+        start_ = std::move(start);
     }
     brush_ = brush;
     if (brush.invert_) {
         brush_->strength_ = -brush.strength_;
     }
-    footprint_.mask_mode_ = mask_mode_;
-    preview_              = current_;
-    tree_                 = published_tree_;
+    footprint_.blocks_.ready_ = false;
+    footprint_.draw_.clear();
+    footprint_.previous_draw_.clear();
+    footprint_.mask_mode_    = mask_mode_;
+    footprint_.tilt_         = 0.0;
+    footprint_.scrape_angle_ = 0.;
+    footprint_.pressures_.fill(0.);
+    footprint_.pressure_index_ = 0;
+    footprint_.stabilized_     = 0.;
+    preview_                   = current_;
+    tree_                      = published_tree_;
     return true;
 }
 
 /**
  * @brief Evaluates a private candidate and retains only accepted samples.
  * @param sample Current pressure, pointer displacement and rotation.
+ * @param stop Cancel the entire stroke before exposing any partially computed result.
  * @return True if the visible preview changed.
  */
-bool Session::Dab(const Sample& sample) {
+bool Session::Dab(const Sample& sample, const std::stop_token& stop) {
+    /*
+     * No worker owns session state after TryDab returns. Discard the draft here,
+     * even for clients that feed individual samples without ApplyRayStroke.
+     */
+    const bool changed = !stop.stop_requested() && TryDab(sample, stop);
+    if (stop.stop_requested()) {
+        if (brush_) {
+            CancelStroke();
+        }
+        return false;
+    }
+    return changed;
+}
+
+/**
+ * @brief Compute a private sample with cancellation barriers between geometry phases.
+ * @param sample Local brush position, pressure and accumulated motion.
+ * @param stop Shared cancellation state borrowed for this synchronous operation.
+ * @return True if the candidate passed validation and replaced the private preview.
+ */
+bool Session::TryDab(const Sample& sample, const std::stop_token& stop) {
     if (!brush_ || !IsCurrent() || !ValidSample(sample)) {
         return false;
     }
-    const auto tool     = brush_->tool_;
+    const auto tool = brush_->tool_;
+    if (RequiresMotion(tool) && glm::length(sample.drag_) < 1.e-9 * brush_->radius_) {
+        return false;
+    }
     const bool anchored = IsAnchored(tool);
     Version    source   = anchored ? current_ : preview_;
     auto       hit      = sample;
@@ -227,15 +265,46 @@ bool Session::Dab(const Sample& sample) {
      */
     auto       index  = anchored ? published_tree_ : tree_;
     const bool refine = tool == Tool::DENSITY || brush_->dynamic_topology_;
-    if (!footprint_.Prepare(*source, *index, *brush_, hit, refine)) {
+    auto       stamp  = *brush_;
+    stamp.radius_ *= hit.radius_scale_;
+    if (tool == Tool::CLAY_THUMB) {
+        auto& ring = footprint_.pressures_;
+        auto& slot = footprint_.pressure_index_;
+        footprint_.stabilized_ += (hit.pressure_ - ring[slot]) / ring.size();
+        ring[slot]       = hit.pressure_;
+        slot             = (slot + 1) % ring.size();
+        footprint_.tilt_ = std::min(1.0471975511965976, footprint_.tilt_ + 0.0139626340159546);
+    }
+    const bool original =
+        !refine &&
+        (tool == Tool::RELAX_PINCH || tool == Tool::RELAX_SLIDE || tool == Tool::DRAW_SHARP ||
+         tool == Tool::LAYER || tool == Tool::DRAW || tool == Tool::BLOB || tool == Tool::CREASE ||
+         tool == Tool::SCRAPE_MULTIPLANE || tool == Tool::CREASE_SHARP);
+    const bool         direct = native_ || (!refine && !Detail::IsAttribute(tool));
+    const auto&        start  = *start_;
+    Detail::SculptMesh imported;
+    if (!direct) {
+        imported = Detail::ImportMesh(*source, index->Topology());
+    }
+    const auto& frame = direct ? (anchored || !draft_ ? start : *draft_) : imported;
+    if (!footprint_.Prepare(
+            frame,
+            original ? *published_tree_ : *index,
+            stamp,
+            hit,
+            refine,
+            original ? &start : nullptr,
+            stop) ||
+        stop.stop_requested()) {
         return false;
     }
     if (anchored) {
         anchor_ = hit;
         if (hit.drag_ == glm::dvec3(0.0) && hit.angle_ == 0.0) {
-            const bool changed = preview_ != current_;
-            preview_           = current_;
-            tree_              = published_tree_;
+            const bool changed = draft_ || preview_ != current_;
+            draft_.reset();
+            preview_ = current_;
+            tree_    = published_tree_;
             return changed;
         }
     }
@@ -245,36 +314,55 @@ bool Session::Dab(const Sample& sample) {
      * visible change cannot leave behind unrequested topology or consume undo.
      */
     if (refine) {
+        if (tool == Tool::DENSITY && stamp.strength_ < 0) {
+            Detail::ShortEdges(*source, footprint_, short_edges_);
+            return false;
+        }
         auto refined = source->MakeSnapshot();
         if (!Detail::Refine(*refined, *origin_, footprint_)) {
             return false;
         }
+        // Density still performs local relaxation if no edge needs splitting.
         if (refined->VerticesSize() != source->VerticesSize()) {
-            index = std::make_shared<Detail::VertexTree>(*index);
-            index->Append(*refined, source->VerticesSize(), footprint_.longest_squared_);
+            index    = std::make_shared<Detail::VertexTree>(*index);
+            imported = Detail::ImportMesh(*refined);
+            index->Append(frame, source->VerticesSize(), footprint_.longest_squared_);
             source = std::move(refined);
-        } else if (tool == Tool::DENSITY) {
-            return false;
         }
-        if (tool == Tool::DENSITY) {
-            preview_ = std::move(source);
-            tree_    = std::move(index);
-            return true;
-        }
-        if (!footprint_.Prepare(*source, *index, *brush_, hit)) {
+        if (!footprint_.Prepare(frame, *index, stamp, hit, false, nullptr, stop) ||
+            stop.stop_requested()) {
             return false;
         }
     }
 
-    auto candidate = source->MakeSnapshot();
+    auto candidate = direct ? nullptr : source->MakeSnapshot();
     if (Detail::IsAttribute(tool)) {
-        if (!Detail::Paint(*candidate, *source, footprint_)) {
+        if (native_) {
+            auto painted = frame.MakeSnapshot();
+            if (!Detail::Paint(*painted, frame, start, footprint_)) {
+                return false;
+            }
+            draft_ = std::move(painted);
+            return true;
+        }
+        if (!Detail::Paint(*candidate, *source, *current_, footprint_)) {
             return false;
         }
     } else {
-        if (!Detail::Deform(*candidate, *source, *current_, *origin_, footprint_)) {
+        auto edited = frame;
+        if (!Detail::Deform(edited, frame, start, rest_, footprint_, stop)) {
+            // A planar patch can have a successful split with no relaxation.
+            if (tool == Tool::DENSITY && source != preview_) {
+                preview_ = std::move(source);
+                tree_    = std::move(index);
+                return true;
+            }
             return false;
         }
+        if (stop.stop_requested()) {
+            return false;
+        }
+
         /*
          * The local handle and tree_ can be the only two owners on later dabs.
          * A preview snapshot, history entry or frozen start requires a fresh directory.
@@ -282,7 +370,18 @@ bool Session::Dab(const Sample& sample) {
         if (index.use_count() > (index == tree_ ? 2 : 1)) {
             index = std::make_shared<Detail::VertexTree>(*index);
         }
-        index->Refit(*candidate, footprint_.visited_, footprint_.longest_squared_);
+        if (direct) {
+            auto draft = std::make_shared<const Detail::SculptMesh>(std::move(edited));
+            index->Refit(*draft, footprint_.visited_, footprint_.longest_squared_);
+            tree_  = std::move(index);
+            draft_ = std::move(draft);
+            return true;
+        }
+        Detail::ExportPoints(edited, *candidate);
+        index->Refit(edited, footprint_.visited_, footprint_.longest_squared_);
+    }
+    if (refine && tool != Tool::DENSITY && !anchored && !Detail::IsAttribute(tool)) {
+        Detail::ShortEdges(*candidate, footprint_, short_edges_);
     }
     tree_    = std::move(index);
     preview_ = std::move(candidate);
@@ -294,7 +393,14 @@ bool Session::Dab(const Sample& sample) {
  * @return Independent COW snapshot or null for an externally changed session.
  */
 std::shared_ptr<Surface::Mesh> Session::Preview() const {
-    return IsCurrent() ? (preview_ ? preview_ : current_)->MakeSnapshot() : nullptr;
+    if (native_ || !IsCurrent()) {
+        return {};
+    }
+    auto result = (preview_ ? preview_ : current_)->MakeSnapshot();
+    if (draft_) {
+        Detail::ExportPoints(*draft_, *result);
+    }
+    return result;
 }
 
 /**
@@ -302,6 +408,30 @@ std::shared_ptr<Surface::Mesh> Session::Preview() const {
  * @return True only if a changed preview was published.
  */
 bool Session::EndStroke() {
+    if (native_) {
+        const bool changed = brush_ && draft_ && CommitGeometry(draft_, mask_mode_);
+        if (changed) {
+            published_tree_ = std::move(tree_);
+        }
+        CancelStroke();
+        return changed;
+    }
+    if (brush_ && IsCurrent() && !short_edges_.empty()) {
+        /*
+         * One compaction and one index rebuild per stroke, never per sample.
+         * Splits append slots, so the queued handles still name the same patch.
+         */
+        auto compact = Detail::Coarsen(*preview_, *origin_, *brush_, short_edges_);
+        short_edges_.clear();
+        if (compact) {
+            auto index = std::make_shared<Detail::VertexTree>(Detail::ImportMesh(*compact));
+            preview_   = std::move(compact);
+            tree_      = std::move(index);
+        }
+    }
+    if (draft_ && IsCurrent()) {
+        preview_ = Preview();
+    }
     if (!brush_ || !IsCurrent() || preview_ == current_) {
         CancelStroke();
         return false;
@@ -313,9 +443,7 @@ bool Session::EndStroke() {
         return false;
     }
     published_tree_ = std::move(tree_);
-    preview_.reset();
-    anchor_.reset();
-    brush_.reset();
+    CancelStroke();
     return true;
 }
 
@@ -323,7 +451,19 @@ bool Session::EndStroke() {
  * @brief Discards private pages and invalidates any bounds computed on the abandoned version.
  */
 void Session::CancelStroke() noexcept {
+    // The accepted change list remains available until the next dab.
+    footprint_.blocks_.active_.clear();
+    footprint_.blocks_.scratch_.clear();
+    footprint_.blocks_.order_.reset();
+    footprint_.draw_slots_.Release();
+    footprint_.touched_.clear();
+    footprint_.distances_.Release();
+    footprint_.reachable_.Release();
+    short_edges_.clear();
     tree_.reset();
+    draft_.reset();
+    start_.reset();
+    rest_ = {};
     preview_.reset();
     anchor_.reset();
     brush_.reset();
@@ -338,6 +478,8 @@ Snapshot Session::TakeSnapshot() const noexcept {
     if (IsCurrent()) {
         result.origin_    = origin_;
         result.state_     = preview_ ? preview_ : current_;
+        result.draft_     = draft_ ? draft_ : native_;
+        result.initial_   = initial_;
         result.tree_      = brush_ ? tree_ : published_tree_;
         result.mask_mode_ = mask_mode_;
     }
@@ -350,8 +492,24 @@ Snapshot Session::TakeSnapshot() const noexcept {
  * @return False for an invalid session, empty version or unchanged selection.
  */
 bool Session::Rollback(const Snapshot& snapshot) {
-    if (brush_ || !IsCurrent() || snapshot.origin_ != origin_ || !snapshot.state_ ||
-        !Publish(snapshot.state_, false, snapshot.mask_mode_)) {
+    if (native_) {
+        if (brush_ || snapshot.initial_ != initial_ || !snapshot.draft_ ||
+            !CommitGeometry(snapshot.draft_, snapshot.mask_mode_)) {
+            return false;
+        }
+        published_tree_ = snapshot.tree_;
+        return true;
+    }
+    if (brush_ || !IsCurrent() || snapshot.origin_ != origin_ || !snapshot.state_) {
+        return false;
+    }
+    auto state = snapshot.state_;
+    if (snapshot.draft_) {
+        auto materialized = state->MakeSnapshot();
+        Detail::ExportPoints(*snapshot.draft_, *materialized);
+        state = std::move(materialized);
+    }
+    if (!Publish(state, false, snapshot.mask_mode_)) {
         return false;
     }
     published_tree_ = snapshot.tree_;
@@ -366,6 +524,8 @@ Snapshot Session::Published() const noexcept {
     Snapshot result;
     result.origin_    = origin_;
     result.state_     = current_;
+    result.draft_     = native_;
+    result.initial_   = initial_;
     result.tree_      = published_tree_;
     result.mask_mode_ = mask_mode_;
     return result;
@@ -433,21 +593,47 @@ bool Session::Step(std::deque<Snapshot>& source, std::deque<Snapshot>& destinati
         destination.pop_back();
         throw;
     }
-    mask_mode_      = source.back().mask_mode_;
-    current_        = std::move(source.back().state_);
+    mask_mode_ = source.back().mask_mode_;
+    current_   = std::move(source.back().state_);
+    if (native_) {
+        native_ = std::move(source.back().draft_);
+    }
     published_tree_ = std::move(source.back().tree_);
     source.pop_back();
     return true;
 }
 
 /**
- * @brief Records a mode-only step with the same geometry, index and mask pages.
- * @param mode Requested mask behavior.
- * @return True on a valid mode change while idle.
+ * @brief Commit only after the replacement geometry and its bounds have been validated.
+ * @param revision Native version sharing untouched pages with its predecessor.
+ * @param mode Mask policy for this revision.
+ * @return True if this commit created a different version.
  */
+bool Session::CommitGeometry(
+    const std::shared_ptr<const Detail::SculptMesh>& revision,
+    MaskMode                                         mode) {
+    if (native_ == revision && mode == mask_mode_) {
+        return false;
+    }
+    if (limit_) {
+        undo_.push_back(Published());
+        if (undo_.size() > limit_) {
+            undo_.pop_front();
+        }
+    }
+    native_    = revision;
+    mask_mode_ = mode;
+    redo_.clear();
+    return true;
+}
+
+bool Session::SupportsGeometry(Tool tool) noexcept {
+    return static_cast<size_t>(tool) < Presets().size() && tool != Tool::DENSITY;
+}
+
 bool Session::SetMaskMode(MaskMode mode) {
     return !brush_ && IsCurrent() && mode >= MaskMode::PROTECT && mode <= MaskMode::OUTSIDE &&
-           Publish(current_, false, mode);
+           (native_ ? CommitGeometry(native_, mode) : Publish(current_, false, mode));
 }
 
 /**
@@ -455,13 +641,7 @@ bool Session::SetMaskMode(MaskMode mode) {
  * @return False for a missing mask, a stale version or an active stroke.
  */
 bool Session::ClearMask() {
-    if (brush_ || !IsCurrent() || !current_->GetVertexProperty<float>("v:sculpt:mask")) {
-        return false;
-    }
-    auto candidate = current_->MakeSnapshot();
-    auto mask      = candidate->GetVertexProperty<float>("v:sculpt:mask");
-    candidate->RemoveVertexProperty(mask);
-    return Publish(candidate, false);
+    return ApplyChannel(ChannelEdit::CLEAR_MASK) == ChannelStatus::EDITED;
 }
 
 /**

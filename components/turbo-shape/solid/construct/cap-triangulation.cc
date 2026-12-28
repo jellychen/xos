@@ -6,6 +6,7 @@
 
 #include "planar-predicates.h"
 #include "section.h"
+#include "solid/tessellation/arrangement.h"
 
 #include <algorithm>
 #include <cmath>
@@ -57,6 +58,63 @@ public:
      * @return False if constraints could not be recovered within the work limit.
      */
     bool Run(std::vector<glm::uvec3>& triangles) {
+        if (!InsertAll()) {
+            return false;
+        }
+        for (Index ring = 0; ring + 1 < s_.offsets_.size(); ++ring) {
+            const auto first = s_.offsets_[ring], end = s_.offsets_[ring + 1];
+            for (Index i = first; i < end; ++i) {
+                if (!Constrain(i, i + 1 == end ? first : i + 1)) {
+                    return false;
+                }
+            }
+        }
+        return Collect(triangles, [&](Point p) { return Inside(p); });
+    }
+
+    /**
+     * @brief Recovers pre-split constraint chains before the union flood.
+     * @param segments Directed constraint pairs.
+     * @param inside Cell classification in the original regions.
+     * @param triangles Output material triangles.
+     * @return True on successful recovery.
+     */
+    bool RunArrangement(
+        std::span<const glm::uvec2>       segments,
+        const std::function<bool(Point)>& inside,
+        std::vector<glm::uvec3>&          triangles) {
+        if (!InsertAll()) {
+            return false;
+        }
+        for (auto edge : segments) {
+            if (!Constrain(edge.x, edge.y)) {
+                return false;
+            }
+        }
+        if (!Collect<true>(triangles, inside)) {
+            return false;
+        }
+        // A second outgoing boundary at the same vertex would pinch two material fans.
+        std::fill(outgoing_.begin(), outgoing_.end(), kNone);
+        for (Index h = 0; h < arcs_.size(); ++h) {
+            if (arcs_[h].active_ && !arcs_[h ^ 1].active_) {
+                auto& arc = outgoing_[Start(h)];
+                if (arc != kNone) {
+                    return false;
+                }
+                arc = h;
+            }
+        }
+        return true;
+    }
+
+private:
+
+    /**
+     * @brief Inserts the unique input vertices in order.
+     * @return True for a noncollinear Delaunay triangulation.
+     */
+    bool InsertAll() {
         Index apex = 2;
         while (apex < p_.size() && Side(0, 1, apex) == 0.) {
             ++apex;
@@ -86,18 +144,8 @@ public:
                 return false;
             }
         }
-        for (Index ring = 0; ring + 1 < s_.offsets_.size(); ++ring) {
-            const auto first = s_.offsets_[ring], end = s_.offsets_[ring + 1];
-            for (Index i = first; i < end; ++i) {
-                if (!Constrain(i, i + 1 == end ? first : i + 1)) {
-                    return false;
-                }
-            }
-        }
-        return Collect(triangles);
+        return true;
     }
-
-private:
 
     /**
      * @brief Tests the side of a directed line using filtered orientation.
@@ -407,15 +455,18 @@ private:
     /**
      * @brief Floods each unconstrained triangle component without crossing trim edges.
      * @param triangles Material triangles in the source vertex indices.
+     * @tparam MarkMaterial Whether to retain directed interior flags for a boundary fan check.
+     * @param contains Test for a point within the component.
      * @return True when all retained faces are positively oriented.
      */
-    bool Collect(std::vector<glm::uvec3>& triangles) {
+    template <bool MarkMaterial = false>
+    bool Collect(std::vector<glm::uvec3>& triangles, const auto& contains) {
         for (Index h = 0; h < arcs_.size(); ++h) {
             if (Next(h) == kNone || arcs_[h].seen_) {
                 continue;
             }
             const auto center = (p_[Start(h)] + p_[Start(Next(h))] + p_[Start(Next(Next(h)))]) / 3.;
-            const bool inside = Inside(center);
+            const bool inside = contains(center);
             pending_.push_back(h);
             while (!pending_.empty()) {
                 const auto a = pending_.back();
@@ -432,6 +483,9 @@ private:
                 }
                 for (const auto e : {a, b, c}) {
                     arcs_[e].seen_ = true;
+                    if constexpr (MarkMaterial) {
+                        arcs_[e].active_ = inside;
+                    }
                     if (!arcs_[e].fixed_ && Next(e ^ 1) != kNone && !arcs_[e ^ 1].seen_) {
                         pending_.push_back(e ^ 1);
                     }
@@ -506,6 +560,21 @@ bool Verify(Section& s) {
     }
     return true;
 }
+}
+
+/**
+ * @brief Builds one constrained triangulation and classifies each connected cell once.
+ * @param section Unique arrangement points and output triangles.
+ * @param segments Constraints split at crossings and at existing vertices.
+ * @param inside Synchronous predicate for a sample in a connected cell.
+ * @return True on successful recovery of the constraints and a consistently oriented fill.
+ */
+bool FillArrangement(
+    Section&                               section,
+    std::span<const glm::uvec2>            segments,
+    const std::function<bool(glm::dvec2)>& inside) {
+    return section.points_.size() >= 3 && inside &&
+           PlanarFill(section).RunArrangement(segments, inside, section.fill_);
 }
 
 /**

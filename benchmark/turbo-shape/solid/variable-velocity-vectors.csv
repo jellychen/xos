@@ -1,0 +1,14 @@
+family,native_branch,result,cases
+large_rate,collapsed,equal,1074
+large_rate,plane,equal,3022
+nearly_parallel,direct,equal,1923
+nearly_parallel,plane,equal,1128
+nearly_parallel,refused,equal,1045
+parallel,refused,equal,4096
+regular,direct,equal,4096
+short,collapsed,equal,1074
+short,direct,equal,121
+short,plane,equal,2901
+threshold,collapsed,equal,1
+threshold,direct,equal,17
+zero,collapsed,equal,4096

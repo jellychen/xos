@@ -12,6 +12,7 @@
 #include "revolve.h"
 
 #include "solid/surface/revolved-patch.h"
+#include "solid/surface/translation-net.h"
 
 #include <algorithm>
 #include <cmath>
@@ -328,19 +329,13 @@ Surface SweepSurface(const Curve& profile, const Curve& path) {
         profile.Controls().size() > kMaxControls / path.Controls().size()) {
         return {};
     }
-    const auto origin = Cartesian(path.Controls().front());
-    Tensor     net{
-            {profile.Space(), path.Space()},
-            {}
-    };
-    net.controls_.reserve(profile.Controls().size() * path.Controls().size());
-    for (const auto q : path.Controls()) {
-        const auto move = Point(q) - q.w * origin;
-        for (const auto p : profile.Controls()) {
-            net.controls_.emplace_back(q.w * Point(p) + p.w * move, p.w * q.w);
-        }
-    }
-    return Surface::Nurbs(std::move(net));
+    auto net = Detail::TranslationNet(
+        profile.Space(),
+        profile.Controls(),
+        path.Space(),
+        path.Controls(),
+        Cartesian(path.Controls().front()));
+    return net ? Surface::Nurbs(std::move(*net)) : Surface{};
 }
 
 /**

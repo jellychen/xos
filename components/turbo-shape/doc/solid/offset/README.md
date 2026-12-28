@@ -10,5 +10,5 @@
 
 | 文件 | 声明与实现 | 函数数 |
 | --- | --- | ---: |
-| [intersection](intersection.md) | `RebuildPlanes`、`Corner`、`CopyFace`、`Wall` | 4 |
+| [intersection](intersection.md) | `RebuildPlanes`、`OffsetShell`、`ThickenPlanes`、`Corner` | 6 |
 | [offset](offset.md) | `OffsetFaces`、`TransformFace`、`Draft`、`Shell` | 13 |

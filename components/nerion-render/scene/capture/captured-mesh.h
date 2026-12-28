@@ -6,6 +6,7 @@
 #ifndef NXR_RENDER_SCENE_CAPTURE_CAPTURED_MESH_H
 #define NXR_RENDER_SCENE_CAPTURE_CAPTURED_MESH_H
 
+#include "captured-normal.h"
 #include "scene-capture.h"
 
 #include <cstdint>
@@ -49,6 +50,7 @@ enum class CapturedTangent {
  * @param positions Reusable world-space scratch for the current mesh.
  * @param tangent Transform to apply to generated tangent directions.
  * @param normalUv Normalize the UV tangent with the normal matrix before interpolation.
+ * @param precision Directional precision applied after skinning and the normal transform.
  * @param cancelled Optional polling function, checked once per block of vertices or indices.
  * @throws std::length_error For unrepresentable vertex or triangle indices.
  */
@@ -59,6 +61,7 @@ void AppendCapturedMesh(
     std::vector<glm::vec4>&      positions,
     CapturedTangent              tangent,
     bool                         normalUv,
+    CapturedNormal               precision = CapturedNormal::FLOAT32,
     const std::function<bool()>& cancelled = {});
 
 }  // namespace XOS::Nerion::Detail

@@ -224,7 +224,7 @@ void Geometry::AddGroup(
 std::uint32_t Geometry::DrawElementCount() const noexcept {
     auto count = Vertices().size();
     if (!Indices().empty()) {
-        count = attributes_->indices_.size() - unsigned(topology_ == PrimitiveTopology::LINE_LOOP);
+        count = Indices().size() - unsigned(topology_ == PrimitiveTopology::LINE_LOOP);
     } else if (topology_ == PrimitiveTopology::POINTS) {
         count = points_.size();
     } else if (topology_ == PrimitiveTopology::WIDE_LINES) {
@@ -272,6 +272,28 @@ Geometry::Geometry(std::vector<Vertex>&& vertices, std::vector<std::uint32_t>&& 
     if (std::ranges::any_of(attributes_->indices_, [this](auto index) { return index >= attributes_->vertices_.size(); })) {
         throw std::invalid_argument("Geometry index is outside its vertex array");
     }
+    bounds_ = ComputeBounds(attributes_->vertices_, &Vertex::position_);
+    PrepareRenderSnapshot();
+}
+
+/**
+ * @brief Attach streams to fixed connectivity without copying a second index array.
+ * @param layout Shared triangle order and vertex count.
+ * @param vertices Interleaved attributes for this revision.
+ * @param colors Optional linear RGBA values.
+ */
+Geometry::Geometry(
+    std::shared_ptr<const TriangleLayout> layout,
+    std::vector<Vertex>&&                vertices,
+    std::vector<Color>&&                 colors)
+    : attributes_(std::make_shared<Detail::GeometryAttributes>()) {
+    if (!layout || vertices.size() != layout->VertexCount() ||
+        (!colors.empty() && colors.size() != vertices.size())) {
+        throw std::invalid_argument("Vertex streams do not match the fixed triangle layout");
+    }
+    attributes_->layout_   = std::move(layout);
+    attributes_->vertices_ = std::move(vertices);
+    attributes_->colors_   = std::move(colors);
     bounds_ = ComputeBounds(attributes_->vertices_, &Vertex::position_);
     PrepareRenderSnapshot();
 }

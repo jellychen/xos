@@ -123,7 +123,7 @@ void Encoder::DrawWideLines(
      * Culling can leave gaps in the immutable stream. Root constants select each
      * surviving run while all commands keep the same GPU resource and PSO.
      */
-    const unsigned vertices = WideLineVertexCount(style);
+    const unsigned vertices = quad ? 4u : WideLineVertexCount(style);
     draw.ForEachVisibleInstanceRange([&](UINT first, UINT count) {
         list->SetGraphicsRoot32BitConstant(0, first, kCoverageWord);
         list->DrawInstanced(vertices, count, 0, 0);

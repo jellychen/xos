@@ -4,12 +4,15 @@
  * @details C++20 adaptation of SolidCore geometry. See solid/NOTICE.
  */
 
+#include "step-contact.h"
 #include "text.h"
 
 #include "solid/surface/cylinder.h"
 #include "solid/surface/revolved-patch.h"
+#include "solid/topo/periodic-turn.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <glm/geometric.hpp>
 
@@ -29,16 +32,18 @@ public:
      * @param output Destination replaced only when every entity fits.
      * @param sheets Oriented independent circular sheets.
      * @param assembly Product structure or null for an independent collection.
+     * @param loose Optional independent curves and surfaces.
      * @return True after writing a complete document.
      */
     bool Write(
         std::span<const Body>          bodies,
         std::string&                   output,
         std::span<const CircularSheet> sheets,
-        const Assembly*                assembly) {
+        const Assembly*                assembly,
+        const Geometry*                loose) {
         if ((bodies.empty() && sheets.empty()) || bodies.size() > kMaxRecords ||
             sheets.size() > kMaxRecords / 17 ||
-            (assembly && (!sheets.empty() || !assembly->IsValid(bodies.size())))) {
+            (assembly && (loose || !sheets.empty() || !assembly->IsValid(bodies.size())))) {
             return false;
         }
         text_.Add(
@@ -77,6 +82,9 @@ public:
             if (const auto& geometry = body.Shell().geometry_) {
                 curved      = true;
                 uncertainty = std::max(uncertainty, geometry->uncertainty_);
+                if (geometry->turn_ && !geometry->turn_->Trims().empty()) {
+                    uncertainty = std::max(uncertainty, geometry->gap_);
+                }
             }
         }
         if (uncertainty > 0.) {
@@ -114,6 +122,24 @@ public:
         }
         if (!roots.empty()) {
             Represent(roots, true);
+        }
+        if (loose) {
+            roots.clear();
+            std::size_t next = next_;
+            if (!StepEntities(text_, next, *loose, &roots) || roots.empty() ||
+                next > kMaxRecords - 2) {
+                return false;
+            }
+            next_            = static_cast<unsigned>(next);
+            const auto group = Begin("GEOMETRIC_SET('',");
+            List(roots);
+            text_.Add(");\n");
+            const auto rep = Begin("SHAPE_REPRESENTATION('',(");
+            Ref(group);
+            text_.Add("),#14);\n");
+            Begin("SHAPE_DEFINITION_REPRESENTATION(#9,");
+            Ref(rep);
+            text_.Add(");\n");
         }
         text_.Add("ENDSEC;\nEND-ISO-10303-21;\n");
         return next_ - 1 <= kMaxRecords && text_.Finish(output);
@@ -576,13 +602,85 @@ private:
     }
 
     /**
+     * @brief Writes a three-dimensional spline with both increasing parameter curves.
+     * @param shell Checked source shell.
+     * @param pair Positive and negative use of one spatial edge.
+     * @param curve Shared spatial edge.
+     * @param supports STEP surface identifiers in face order.
+     * @return SURFACE_CURVE or SEAM_CURVE identifier, zero on failure.
+     */
+    unsigned Contact(
+        const Boundary&           shell,
+        glm::uvec2                pair,
+        const Curve&              curve,
+        std::span<const unsigned> supports) {
+        const auto spatial = Spline(curve.Space(), nullptr, curve.Controls());
+        if (!spatial) {
+            return 0;
+        }
+        std::array<unsigned, 2> trims{};
+        for (int k = 0; k < 2; ++k) {
+            const auto  use  = pair[k];
+            const auto  face = shell.loops_[shell.uses_[use].loop_].face_;
+            const auto  uv   = StepContact(shell, use);
+            std::size_t next = next_;
+            if (!uv || !StepSpline(text_, next, uv->Space(), nullptr, uv->Controls(), true)) {
+                return 0;
+            }
+            next_                     = unsigned(next);
+            const auto representation = Begin("DEFINITIONAL_REPRESENTATION('',(");
+            Ref(representation - 1);
+            text_.Add("),");
+            Ref(parameter_context_);
+            text_.Add(");\n");
+            trims[k] = Begin("PCURVE('',");
+            Ref(supports[face]);
+            text_.Add(",");
+            Ref(representation);
+            text_.Add(");\n");
+        }
+        const bool seam = shell.uses_[pair.x].loop_ == shell.uses_[pair.y].loop_;
+        const auto id   = Begin(seam ? "SEAM_CURVE(''," : "SURFACE_CURVE('',");
+        Ref(spatial);
+        text_.Add(",");
+        List(trims);
+        text_.Add(",.CURVE_3D.);\n");
+        return id;
+    }
+
+    /**
+     * @brief Emits a support before its referring trims or face.
+     * @param shell Source boundary.
+     * @param index Face identifier.
+     * @param reverse Selects the reversed placement for a plane.
+     * @return Support identifier or zero when its net cannot be encoded.
+     */
+    unsigned FaceSupport(const Boundary& shell, unsigned index, bool reverse) {
+        if (const auto& g = shell.geometry_) {
+            const auto& surface = g->surfaces_[index];
+            if (const auto* wall = surface.LinearSupport()) {
+                return Wall(*wall);
+            }
+            if (const auto* net = surface.ControlNet()) {
+                return Spline(net->basis_[0], &net->basis_[1], net->controls_);
+            }
+        }
+        return Support(Placement(shell.faces_[index].plane_, reverse));
+    }
+
+    /**
      * @brief Emits one spatial curve and one topological edge shared by two oriented edge uses.
      * @param shell Source shell.
      * @param pair Directed use indices, the first defining the positive direction.
      * @param base First point record, followed by its vertex and the remaining pairs.
+     * @param supports Prewritten surfaces for explicit parameter curves, empty otherwise.
      * @return Edge curve identifier.
      */
-    unsigned Edge(const Boundary& shell, glm::uvec2 pair, unsigned base) {
+    unsigned Edge(
+        const Boundary&           shell,
+        glm::uvec2                pair,
+        unsigned                  base,
+        std::span<const unsigned> supports) {
         const auto  a = shell.uses_[pair.x].vertex_, b = shell.uses_[pair.y].vertex_;
         unsigned    line;
         const auto  index = shell.uses_[pair.x].edge_;
@@ -597,7 +695,8 @@ private:
              shell.geometry_->surfaces_[shell.loops_[shell.uses_[pair.y].loop_].face_]
                  .LinearSupport());
         if (curve && !generator) {
-            line = SpatialCurve(shell, pair, *curve);
+            line = supports.empty() ? SpatialCurve(shell, pair, *curve)
+                                    : Contact(shell, pair, *curve, supports);
             if (!line) {
                 return 0;
             }
@@ -663,10 +762,14 @@ private:
      * @return True if the per-document record and byte limits still hold.
      */
     bool Shell(const Body& body) {
+        const auto& g = body.Shell().geometry_;
+        if (g && g->turn_ && g->turn_->Trims().empty()) {
+            return g->turn_->Charts() && Shell(g->turn_->Charts());
+        }
         const auto& shell    = body.Shell();
         const auto  required = 2 * shell.vertices_.size() + 4 * shell.edges_.size() +
-                              shell.uses_.size() + 2 * shell.loops_.size() +
-                              6 * shell.faces_.size() + 2;
+                               shell.uses_.size() + 2 * shell.loops_.size() +
+                               6 * shell.faces_.size() + 2;
         if (next_ + required + 1 > kMaxRecords) {
             return false;
         }
@@ -677,10 +780,27 @@ private:
             Ref(point);
             text_.Add(");\n");
         }
+        std::vector<unsigned> supports;
+        if (g && g->turn_) {
+            if (!parameter_context_) {
+                parameter_context_ = Begin(
+                    "(GEOMETRIC_REPRESENTATION_CONTEXT(2) "
+                    "PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D "
+                    "SPACE',''));\n");
+            }
+            supports.reserve(shell.faces_.size());
+            for (unsigned i = 0; i < shell.faces_.size(); ++i) {
+                const auto support = FaceSupport(shell, i, g->reversed_[i]);
+                if (!support) {
+                    return false;
+                }
+                supports.push_back(support);
+            }
+        }
         edges_.clear();
         edges_.reserve(shell.edges_.size());
         for (const auto e : shell.edges_) {
-            edges_.push_back(Edge(shell, e, base));
+            edges_.push_back(Edge(shell, e, base, supports));
             if (!edges_.back()) {
                 return false;
             }
@@ -689,17 +809,9 @@ private:
         faces_.reserve(shell.faces_.size());
         const auto sketch = body.SketchFace();
         for (unsigned i = 0; i < shell.faces_.size(); ++i) {
-            const auto& face = shell.faces_[i];
-            const auto* net  = shell.geometry_
-                                   ? std::get_if<Tensor>(shell.geometry_->surfaces_[i].Form())
-                                   : nullptr;
-            const bool  reverse =
-                shell.geometry_ ? shell.geometry_->reversed_[i] : sketch == i && body.Height() > 0.;
-            const auto* wall =
-                shell.geometry_ ? shell.geometry_->surfaces_[i].LinearSupport() : nullptr;
-            const auto support = wall  ? Wall(*wall)
-                                 : net ? Spline(net->basis_[0], &net->basis_[1], net->controls_)
-                                       : Support(Placement(face.plane_, reverse));
+            const auto& face    = shell.faces_[i];
+            const bool  reverse = g ? g->reversed_[i] : sketch == i && body.Height() > 0.;
+            const auto  support = supports.empty() ? FaceSupport(shell, i, reverse) : supports[i];
             if (!support) {
                 return false;
             }
@@ -734,7 +846,8 @@ private:
      * @brief Transactional text storage, next identifier and reusable references per solid.
      */
     Text                  text_;
-    unsigned              next_ = 15;
+    unsigned              parameter_context_ = 0;
+    unsigned              next_              = 15;
     std::vector<unsigned> edges_, faces_, bounds_;
 };
 }
@@ -745,14 +858,16 @@ private:
  * @param output Destination replaced only on complete success.
  * @param sheets Additional surface model roots.
  * @param assembly Optional nested product definitions.
+ * @param loose Additional independent geometry for a non-assembly document.
  * @return True when all body and sheet records were written.
  */
 bool WriteStepBodies(
     std::span<const Body>          bodies,
     std::string&                   output,
     std::span<const CircularSheet> sheets,
-    const Assembly*                assembly) {
-    return ShellWriter{}.Write(bodies, output, sheets, assembly);
+    const Assembly*                assembly,
+    const Geometry*                loose) {
+    return ShellWriter{}.Write(bodies, output, sheets, assembly, loose);
 }
 }
 

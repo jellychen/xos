@@ -16,6 +16,15 @@
 #include <charconv>
 
 namespace XOS::UI {
+
+void Element::SetTooltip(std::string_view text) {
+    if (GetTooltip() == text) return;
+    if (text.empty()) tooltip_.reset();
+    else if (tooltip_) tooltip_->assign(text);
+    else tooltip_ = std::make_unique<std::string>(text);
+    if (GetStates().Has(ElementState::HOVER) || HasActiveKeyboardFocus()) InvalidateAppearance();
+}
+
 namespace {
 
 /**
@@ -117,6 +126,10 @@ bool SetGradient(Element& view, std::string_view value) {
  * @return True if the corresponding property changed or was already valid.
  */
 bool Element::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "tooltip") {
+        SetTooltip(value);
+        return true;
+    }
     if (name == "width" || name == "height" || name == "padding" || name == "gap" ||
         name == "flex-grow") {
         if (!Detail::ApplyLayoutAttribute(node_, name, value)) {

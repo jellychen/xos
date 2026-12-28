@@ -19,7 +19,7 @@
 
 ## 函数索引
 
-- [`LinearImage`](#h36) · [`Half`](#cc37) · [`Enclose`](#cc53)
+- [`LinearImage`](#h36) · [`Half`](#cc42) · [`Enclose`](#cc58)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -27,7 +27,7 @@
 
 ### `XOS::TS::Solid::LinearImage`
 
-头文件接口 · [linear-image.cc L118](../../../solid/curve/linear-image.cc#L118) · [linear-image.h L36](../../../solid/curve/linear-image.h#L36)
+头文件接口 · [linear-image.cc L123](../../../solid/curve/linear-image.cc#L123) · [linear-image.h L36](../../../solid/curve/linear-image.h#L36)
 
 ```cpp
 std::optional<LinearExtent> LinearImage(std::span<const glm::dvec2> points,
@@ -45,17 +45,17 @@ Classifies an exact projected net and encloses the extrema even when the curve d
 - **参数**　`roundoff` Finite nonnegative allowance for projection roundoff.
 - **返回**　Monostate for a planar image, endpoints for a line or point, or no value on failure.
 
-**测试调用**　[solid-patch-test.cc L2589](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2589)
+**测试调用**　[solid-patch-test.cc L2609](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2609)
 
 ```cpp
 LinearImage(points, d, space.Knots(), weights, 0.);
 ```
 
-<a id="cc37"></a>
+<a id="cc42"></a>
 
 ### `XOS::TS::Solid::Half`
 
-文件内部 · [linear-image.cc L37](../../../solid/curve/linear-image.cc#L37)
+文件内部 · [linear-image.cc L42](../../../solid/curve/linear-image.cc#L42)
 
 ```cpp
 double Half(double a, double b, double direction) noexcept;
@@ -67,17 +67,17 @@ Computes a rounded convex combination for one interval endpoint.
 - **参数**　`direction` Positive infinity for upper bounds and negative infinity for lower bounds.
 - **返回**　Outward rounded midpoint.
 
-**内核调用**　[linear-image.cc L96](../../../solid/curve/linear-image.cc#L96)
+**内核调用**　[linear-image.cc L101](../../../solid/curve/linear-image.cc#L101)
 
 ```cpp
 Half(a.y, b.y, kInfinity);
 ```
 
-<a id="cc53"></a>
+<a id="cc58"></a>
 
 ### `XOS::TS::Solid::Enclose`
 
-文件内部 · [linear-image.cc L53](../../../solid/curve/linear-image.cc#L53)
+文件内部 · [linear-image.cc L58](../../../solid/curve/linear-image.cc#L58)
 
 ```cpp
 bool Enclose(Bounds row,
@@ -99,7 +99,7 @@ Bounds one rational Bezier image using subdivision and endpoint witnesses.
 - **参数**　`depth` Current subdivision depth.
 - **返回**　False if precision or work is exhausted.
 
-**内核调用**　[linear-image.cc L193](../../../solid/curve/linear-image.cc#L193)
+**内核调用**　[linear-image.cc L205](../../../solid/curve/linear-image.cc#L205)
 
 ```cpp
 Enclose(row, degree, accuracy, inner, extent, work);

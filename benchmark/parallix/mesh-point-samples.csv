@@ -1,0 +1,13 @@
+program,symbol,ordinal,signature,inputs
+point_no_sign_value,warp.mesh_query_point_no_sign,1,"(id, point, max_dist)","id=uint64, point=vec3f, max_dist=float32"
+point_no_sign_out,warp.mesh_query_point_no_sign,0,"(id, point, max_dist, face, bary_u, bary_v)","id=uint64, point=vec3f, max_dist=float32, face=int32, bary_u=float32, bary_v=float32"
+furthest_point_no_sign_value,warp.mesh_query_furthest_point_no_sign,1,"(id, point, min_dist)","id=uint64, point=vec3f, min_dist=float32"
+furthest_point_no_sign_out,warp.mesh_query_furthest_point_no_sign,0,"(id, point, min_dist, face, bary_u, bary_v)","id=uint64, point=vec3f, min_dist=float32, face=int32, bary_u=float32, bary_v=float32"
+point_value,warp.mesh_query_point,1,"(id, point, max_dist)","id=uint64, point=vec3f, max_dist=float32"
+point_out,warp.mesh_query_point,0,"(id, point, max_dist, inside, face, bary_u, bary_v)","id=uint64, point=vec3f, max_dist=float32, inside=float32, face=int32, bary_u=float32, bary_v=float32"
+point_sign_normal_value,warp.mesh_query_point_sign_normal,1,"(id, point, max_dist, epsilon=0.001)","id=uint64, point=vec3f, max_dist=float32, epsilon=float32"
+point_sign_normal_out,warp.mesh_query_point_sign_normal,0,"(id, point, max_dist, inside, face, bary_u, bary_v, epsilon=0.001)","id=uint64, point=vec3f, max_dist=float32, inside=float32, face=int32, bary_u=float32, bary_v=float32, epsilon=float32"
+point_sign_parity_value,warp.mesh_query_point_sign_parity,1,"(id, point, max_dist, n_sample=1, perturbation_scale=0.1)","id=uint64, point=vec3f, max_dist=float32, n_sample=int32, perturbation_scale=float32"
+point_sign_parity_out,warp.mesh_query_point_sign_parity,0,"(id, point, max_dist, inside, face, bary_u, bary_v, n_sample=1, perturbation_scale=0.1)","id=uint64, point=vec3f, max_dist=float32, inside=float32, face=int32, bary_u=float32, bary_v=float32, n_sample=int32, perturbation_scale=float32"
+point_sign_winding_number_value,warp.mesh_query_point_sign_winding_number,1,"(id, point, max_dist, accuracy=2.0, threshold=0.5)","id=uint64, point=vec3f, max_dist=float32, accuracy=float32, threshold=float32"
+point_sign_winding_number_out,warp.mesh_query_point_sign_winding_number,0,"(id, point, max_dist, inside, face, bary_u, bary_v, accuracy=2.0, threshold=0.5)","id=uint64, point=vec3f, max_dist=float32, inside=float32, face=int32, bary_u=float32, bary_v=float32, accuracy=float32, threshold=float32"

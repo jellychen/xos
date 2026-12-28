@@ -70,7 +70,7 @@ inline constexpr unsigned vulkanEnvironmentMap = 6;
         &surface.emissive_map_,
         standard ? &standard->ao_map_ : &material.AlphaMap(),
         materialData ? &materialData : (standard ? &SpecularIntegration() : &white),
-        cube ? &cube : (normal || matcap || toon) ? &white : &environment,
+        cube ? &cube : (normal || material.ViewShaded() || toon) ? &white : &environment,
         standard ? &standard->specular_intensity_map_
                  : phong && phong->light_map_intensity_ != 0.0f ? &phong->light_map_
                  : lambert && lambert->light_map_intensity_ != 0.0f ? &lambert->light_map_

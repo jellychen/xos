@@ -63,7 +63,7 @@ Evaluates a segment with angle-linear arc parameters.
 - **参数**　`t` Local parameter, normally in the unit interval.
 - **返回**　Finite point or no value on invalid input.
 
-**测试调用**　[solid-patch-test.cc L1474](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1474)
+**测试调用**　[solid-patch-test.cc L1494](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1494)
 
 ```cpp
 SegmentPoint(segment, u);
@@ -87,7 +87,7 @@ Measures the support interval of a region along a unit vector.
 - **参数**　`epsilon` Positive absolute target for curved spans.
 - **返回**　Minimum and maximum, or no value if unresolved.
 
-**测试调用**　[solid-patch-test.cc L1821](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1821)
+**测试调用**　[solid-patch-test.cc L1841](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1841)
 
 ```cpp
 RegionExtentAlong(arch, {0., 2.}, 1.e-8);
@@ -108,7 +108,7 @@ Classifies a point by ray parity, including chords across gaps.
 - **参数**　`point` Query in sketch space.
 - **返回**　Interior parity or no decision on an unresolved boundary.
 
-**测试调用**　[solid-patch-test.cc L1790](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1790)
+**测试调用**　[solid-patch-test.cc L1810](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1810)
 
 ```cpp
 LoopHolds(disk, {});

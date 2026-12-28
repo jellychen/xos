@@ -2,10 +2,10 @@
 
 # sculpter/snapshot
 
-[上一级](README.md) · [文档首页](../README.md) · [snapshot.h](../../sculpter/snapshot.h)
+[上一级](README.md) · [文档首页](../README.md) · [snapshot.h](../../sculpter/session/snapshot.h)
 
 ```cpp
-#include <sculpter/snapshot.h>
+#include <sculpter/session/snapshot.h>
 ```
 
 ## `XOS::TS::Sculpter::Snapshot`
@@ -31,7 +31,7 @@ Pins COW pages independently of the session's bounded stroke history.
 
 ### `XOS::TS::Sculpter::Snapshot::IsValid`
 
-头文件接口 · [snapshot.h L35](../../sculpter/snapshot.h#L35)
+头文件接口 · [snapshot.h L35](../../sculpter/session/snapshot.h#L35)
 
 ```cpp
 [[nodiscard]] bool IsValid() const noexcept;

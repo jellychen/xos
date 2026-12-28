@@ -28,7 +28,7 @@ Applies the ordered size bands of SmTol, including its default-size sentinel.
 - **参数**　`size` Characteristic size in model units.
 - **返回**　Zone distance in the same units.
 
-**测试调用**　[solid-patch-test.cc L1514](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1514)
+**测试调用**　[solid-patch-test.cc L1534](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1534)
 
 ```cpp
 ZoneToleranceForSize(500.);

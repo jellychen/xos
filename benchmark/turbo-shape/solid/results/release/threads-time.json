@@ -1,0 +1,9 @@
+{
+  "rows": 397,
+  "runs": 3,
+  "rust_ms": 4258.098,
+  "native_ms": 6.248,
+  "ratio": 681.51,
+  "cold_rust_ms": 12.94,
+  "cold_native_ms": 4.002
+}

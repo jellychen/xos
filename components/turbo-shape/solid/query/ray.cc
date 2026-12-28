@@ -120,7 +120,7 @@ bool AnalyticLine(
         consider(level / den);
         return resolved;
     }
-    const auto* wall = face >= 4 ? index.round_->inner_ : index.round_->outer_;
+    const auto* wall = index.RoundSlot(face) >= 4 ? index.round_->inner_ : index.round_->outer_;
     return IntersectWall(*wall, through, d, consider) && resolved;
 }
 
@@ -240,7 +240,8 @@ bool BodyQuery::TraceRay(
             }
             return;
         }
-        const auto* wall = f >= 4 ? index_->round_->inner_ : index_->round_->outer_;
+        const auto* wall =
+            index_->RoundSlot(f) >= 4 ? index_->round_->inner_ : index_->round_->outer_;
         if (!IntersectWall(*wall, origin, d, emit)) {
             unresolved();
         }
@@ -472,7 +473,10 @@ std::optional<ClassifiedPoint> BodyQuery::Locate(Point point, double accept, Kno
      */
     const double floor = 32. * std::numeric_limits<double>::epsilon() *
                          std::max({1., std::abs(point.x), std::abs(point.y), std::abs(point.z)});
-    const double               band       = std::max(accept, floor);
+    const double band = std::max(accept, floor);
+    if (const auto* sweep = index_->Sweep()) {
+        return sweep->Locate(point, accept, band);
+    }
     bool                       unresolved = false;
     std::optional<std::size_t> face;
     double                     best = band;

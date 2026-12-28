@@ -1,0 +1,138 @@
+--- a/solid/blend/variable-band.cc
++++ b/solid/blend/variable-band.cc
+@@ -12,6 +12,7 @@
+ #include "variable-band.h"
+ 
+ #include "variable-trace.h"
++#include "variable-knots.h"
+ #include "variable-chart.h"
+ #include "solid/construct/skin.h"
+ #include "solid/nurbs/interpolate.h"
+@@ -32,7 +33,7 @@
+ /**
+  * @brief Forms the three-control increments of each cubic contact span.
+  * @param trace Centerline samples including both extensions.
+- * @return Axial coordinate followed by the two transverse contact coordinates.
++ * @return Axial coordinate and radius of the shared contact rails.
+  */
+ std::optional<Curve> Hermite(Samples trace) {
+     std::vector<double>     knots;
+@@ -45,11 +46,11 @@
+         knots.insert(knots.end(), 3, p.parameter_);
+         if (i) {
+             const auto& prev = trace[i - 1];
+-            const auto  span = p.parameter_ - prev.parameter_;
+-            poles.emplace_back(prev.RailControl(span), 1.);
+-            poles.emplace_back(p.RailControl(-span), 1.);
++            const auto  h    = (p.parameter_ - prev.parameter_) / 3.;
++            poles.emplace_back(prev.point_ + h * prev.tangent_, 0., 1.);
++            poles.emplace_back(p.point_ - h * p.tangent_, 0., 1.);
+         }
+-        poles.emplace_back(p.point_, p.point_.y, 1.);
++        poles.emplace_back(p.point_, 0., 1.);
+     }
+     knots.push_back(trace.back().parameter_);
+     auto space = Basis::Adopt(3, std::move(knots));
+@@ -97,16 +98,13 @@
+                 return {};
+             }
+             parameters.insert(parameters.begin() + i, t);
+-            values.insert(values.begin() + i, Point(p->x, p->y, 0.));
++            values.insert(values.begin() + i, *p);
+         }
+     }
+     std::vector<double> knots(4, parameters.front());
+     knots.reserve(parameters.size() + 4);
+     for (std::size_t i = 1; i + 3 < parameters.size(); ++i) {
+-        const auto average   = (parameters[i] + parameters[i + 1] + parameters[i + 2]) / 3.;
+-        const auto tolerance = 1.e-12 * (parameters.back() - parameters.front());
+-        knots.push_back(
+-            std::abs(average - parameters[i + 1]) < tolerance ? parameters[i + 1] : average);
++        knots.push_back((parameters[i] + parameters[i + 1] + parameters[i + 2]) / 3.);
+     }
+     knots.insert(knots.end(), 4, parameters.back());
+     const auto basis = Basis::Adopt(3, std::move(knots));
+@@ -117,26 +115,16 @@
+ }
+ 
+ /**
+- * @brief Refines one cubic coordinate pair into the shared strip space in a single pass.
+- * @param curve Contact or interior curve over the extended domain.
+- * @param target Unified basis, including both curves' knot multiplicities.
+- * @param scratch Reusable sorted insertion buffer.
+- * @param out Destination row with the target number of poles.
+- * @return False if refinement fails or is cancelled.
++ * @brief Builds the target space for one side of a matched pair of rows.
++ * @param source Original cubic knot sequence.
++ * @param add Sorted insertions for this row.
++ * @return Refined space preserving every source knot.
+  */
+-bool Align(
+-    const Curve&          curve,
+-    const Basis&          target,
+-    std::vector<double>&  scratch,
+-    std::span<glm::dvec4> out) {
+-    if (WorkScope::Cancelled()) {
+-        return false;
+-    }
+-    const auto source = curve.Space().Knots();
+-    scratch.clear();
+-    scratch.reserve(target.Count() - curve.Space().Count());
+-    std::ranges::set_difference(target.Knots(), source, std::back_inserter(scratch));
+-    return RefineSkinRow(curve.Controls(), source, scratch, target, out);
++std::optional<Basis> Refined(std::span<const double> source, std::span<const double> add) {
++    std::vector<double> knots;
++    knots.reserve(source.size() + add.size());
++    std::ranges::merge(add, source, std::back_inserter(knots));
++    return Basis::Adopt(3, std::move(knots));
+ }
+ 
+ /**
+@@ -151,18 +139,27 @@
+ Surface Skin(const Curve& rail, const Curve& inside, const Curve& section, Point a, Point b) {
+     const auto          axis = glm::normalize(b - a);
+     const auto          u = rail.Space().Knots(), interior = inside.Space().Knots();
+-    std::vector<double> knots;
+-    knots.reserve(u.size() + interior.size());
+-    std::ranges::set_union(u, interior, std::back_inserter(knots));
+-    auto basis = Basis::Adopt(3, std::move(knots));
+-    if (!basis) {
++    std::vector<double> innerAdd, outerAdd;
++    if (WorkScope::Cancelled() || !VariableInsertions(interior, u, innerAdd, outerAdd)) {
+         return {};
+     }
++    auto basis = Refined(interior, innerAdd);
++    if (!basis || basis->Count() != rail.Space().Count() + outerAdd.size()) {
++        return {};
++    }
+     const auto              count = basis->Count();
+     std::vector<glm::dvec4> rows(2 * count);
+-    const auto          outer = std::span(rows).first(count), inner = std::span(rows).last(count);
+-    std::vector<double> scratch;
+-    if (!Align(rail, *basis, scratch, outer) || !Align(inside, *basis, scratch, inner)) {
++    const auto outer = std::span(rows).first(count), inner = std::span(rows).last(count);
++    if (outerAdd.empty()) {
++        std::ranges::copy(rail.Controls(), outer.begin());
++    } else {
++        const auto boundary = Refined(u, outerAdd);
++        if (!boundary || !RefineSkinRow(rail.Controls(), u, outerAdd, *boundary, outer)) {
++            return {};
++        }
++    }
++    if (WorkScope::Cancelled() ||
++        !RefineSkinRow(inside.Controls(), interior, innerAdd, *basis, inner)) {
+         return {};
+     }
+     const auto              profile = section.Controls();
+@@ -172,10 +169,7 @@
+         const auto controls = v == 0 || v + 1 == profile.size() ? outer : inner;
+         const auto radius   = Point(profile[v]);
+         for (const auto& p : controls) {
+-            // The outward section starts on the opposite support. Interior rows
+-            // keep their interpolated radius and the last row uses the clipped rail.
+-            const auto distance = v == 0 ? p.z : p.y;
+-            poles.emplace_back(a + p.x * axis + distance * radius, 1.);
++            poles.emplace_back(a + p.x * axis + p.y * radius, 1.);
+         }
+     }
+     const auto skin = Surface::Nurbs(Tensor{

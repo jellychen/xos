@@ -66,7 +66,7 @@ Measures the closest pair on at most one positive turn of an ellipse or circle.
 - **参数**　`maxSplits` Upper limit on subdivisions, at most 400000.
 - **返回**　Closest pair with certification status or no value on cancellation or invalid data.
 
-**测试调用**　[solid-patch-test.cc L2117](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2117)
+**测试调用**　[solid-patch-test.cc L2137](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2137)
 
 ```cpp
 EllipseClosest(ellipse, {}, Point{});
@@ -194,7 +194,7 @@ Prioritizes the smallest lower bound in the open heap.
 **按签名构造的调用片段**
 
 ```cpp
-self < other;
+auto result = self < other;
 ```
 
 <a id="cc179"></a>

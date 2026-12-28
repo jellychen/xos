@@ -88,7 +88,19 @@ float EvaluateScalarMath(SvmOp op, float a, float b, float c) noexcept {
     case SvmOp::TANH:       return std::tanh(a);
     case SvmOp::RADIANS:    return glm::radians(a);
     case SvmOp::DEGREES:    return glm::degrees(a);
-    default:                return 0.f;
+    case SvmOp::GAMMA:      return b == 0.f ? 1.f : a > 0.f ? std::pow(a, b) : a;
+    case SvmOp::HUE_SECTOR: {
+        const float high = std::max({a, b, c});
+        const float span = high - std::min({a, b, c});
+        if (span == 0.f) {
+            return 0.f;
+        }
+        return high == a ? (b - c) / span : high == b ? 2.f + (c - a) / span : 4.f + (a - b) / span;
+    }
+    case SvmOp::HSV_RED:   return std::clamp(std::abs(a - 3.f) - 1.f, 0.f, 1.f) * b + c;
+    case SvmOp::HSV_GREEN: return std::clamp(2.f - std::abs(a - 2.f), 0.f, 1.f) * b + c;
+    case SvmOp::HSV_BLUE:  return std::clamp(2.f - std::abs(a - 4.f), 0.f, 1.f) * b + c;
+    default:               return 0.f;
     }
 }
 

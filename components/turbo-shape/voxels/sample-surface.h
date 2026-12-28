@@ -21,10 +21,11 @@ namespace XOS::TS::Detail {
  * @param builder Builder receiving the generated geometry.
  * @param spacing Spacing.
  * @param band Half-width of the narrow band in voxels.
+ * @param solid Fill sealed cavities independent of polygon winding.
  * @return Sample surface.
  */
 template <class Builder>
-Voxels SampleSurface(const Builder& builder, float spacing, float band) {
+Voxels SampleSurface(const Builder& builder, float spacing, float band, bool solid = false) {
     if (!(spacing > 0 && band > 0 && std::isfinite(spacing * band))) {
         return {};
     }
@@ -71,7 +72,7 @@ Voxels SampleSurface(const Builder& builder, float spacing, float band) {
         }
     }
     auto grid = std::make_shared<DistanceGrid>(spacing, band);
-    grid->Rasterize(mesh);
+    grid->Rasterize(mesh, solid);
     return Voxels(std::move(grid));
 }
 }

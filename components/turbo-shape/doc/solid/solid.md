@@ -22,7 +22,25 @@
 
 - [solid/blend/blend.h](../../solid/blend/blend.h)
 
+- [solid/blend/fillet-taper.h](../../solid/blend/fillet-taper.h)
+
+- [solid/blend/foot-blend.h](../../solid/blend/foot-blend.h)
+
+- [solid/blend/linear-blend.h](../../solid/blend/linear-blend.h)
+
+- [solid/blend/radius-spline.h](../../solid/blend/radius-spline.h)
+
+- [solid/blend/removing.h](../../solid/blend/removing.h)
+
+- [solid/blend/rim-properties.h](../../solid/blend/rim-properties.h)
+
+- [solid/blend/rim-trace.h](../../solid/blend/rim-trace.h)
+
 - [solid/blend/section-frame.h](../../solid/blend/section-frame.h)
+
+- [solid/blend/setback.h](../../solid/blend/setback.h)
+
+- [solid/blend/vertex-chamfer.h](../../solid/blend/vertex-chamfer.h)
 
 - [solid/boolean/boolean.h](../../solid/boolean/boolean.h)
 
@@ -70,6 +88,8 @@
 
 - [solid/curve/plane-section.h](../../solid/curve/plane-section.h)
 
+- [solid/curve/planar-projection.h](../../solid/curve/planar-projection.h)
+
 - [solid/curve/projection.h](../../solid/curve/projection.h)
 
 - [solid/curve/property.h](../../solid/curve/property.h)
@@ -108,15 +128,41 @@
 
 - [solid/dev/smooth-piece.h](../../solid/dev/smooth-piece.h)
 
+- [solid/held/assembled-body.h](../../solid/held/assembled-body.h)
+
+- [solid/held/body-assembly.h](../../solid/held/body-assembly.h)
+
+- [solid/held/capabilities.h](../../solid/held/capabilities.h)
+
+- [solid/held/contact-depth.h](../../solid/held/contact-depth.h)
+
+- [solid/held/held-kernel.h](../../solid/held/held-kernel.h)
+
+- [solid/held/run-on-column.h](../../solid/held/run-on-column.h)
+
+- [solid/held/stored-body.h](../../solid/held/stored-body.h)
+
+- [solid/held/tapered-fillet.h](../../solid/held/tapered-fillet.h)
+
 - [solid/historical/body-history.h](../../solid/historical/body-history.h)
+
+- [solid/io/backend.h](../../solid/io/backend.h)
 
 - [solid/io/dxf-geometry.h](../../solid/io/dxf-geometry.h)
 
+- [solid/io/dxf-path.h](../../solid/io/dxf-path.h)
+
 - [solid/io/geometry.h](../../solid/io/geometry.h)
+
+- [solid/io/import-check-run.h](../../solid/io/import-check-run.h)
+
+- [solid/io/import-store.h](../../solid/io/import-store.h)
 
 - [solid/io/step-crossing.h](../../solid/io/step-crossing.h)
 
 - [solid/io/tagged-body.h](../../solid/io/tagged-body.h)
+
+- [solid/mesh/fit.h](../../solid/mesh/fit.h)
 
 - [solid/net/control-nets.h](../../solid/net/control-nets.h)
 
@@ -126,6 +172,8 @@
 
 - [solid/offset/offset.h](../../solid/offset/offset.h)
 
+- [solid/pipe/pipe-geometry.h](../../solid/pipe/pipe-geometry.h)
+
 - [solid/query/axial-piece.h](../../solid/query/axial-piece.h)
 
 - [solid/query/axis-match.h](../../solid/query/axis-match.h)
@@ -133,6 +181,8 @@
 - [solid/query/axis-spread.h](../../solid/query/axis-spread.h)
 
 - [solid/query/body-query.h](../../solid/query/body-query.h)
+
+- [solid/query/face-integrals.h](../../solid/query/face-integrals.h)
 
 - [solid/query/face-surface.h](../../solid/query/face-surface.h)
 
@@ -142,7 +192,15 @@
 
 - [solid/query/plane-recognition.h](../../solid/query/plane-recognition.h)
 
+- [solid/query/surface-pair.h](../../solid/query/surface-pair.h)
+
 - [solid/query/wall-draft.h](../../solid/query/wall-draft.h)
+
+- [solid/runtime/drawing-workers.h](../../solid/runtime/drawing-workers.h)
+
+- [solid/runtime/runtime.h](../../solid/runtime/runtime.h)
+
+- [solid/runtime/work-scope.h](../../solid/runtime/work-scope.h)
 
 - [solid/sketch/arc.h](../../solid/sketch/arc.h)
 
@@ -152,7 +210,11 @@
 
 - [solid/sketch/cubic.h](../../solid/sketch/cubic.h)
 
+- [solid/sketch/hatch/hatching.h](../../solid/sketch/hatch/hatching.h)
+
 - [solid/sketch/line-split.h](../../solid/sketch/line-split.h)
+
+- [solid/sketch/outline.h](../../solid/sketch/outline.h)
 
 - [solid/sketch/profile.h](../../solid/sketch/profile.h)
 
@@ -176,7 +238,23 @@
 
 - [solid/surface/trim-gap.h](../../solid/surface/trim-gap.h)
 
+- [solid/tessellation/face-plan.h](../../solid/tessellation/face-plan.h)
+
+- [solid/tessellation/tess-plan.h](../../solid/tessellation/tess-plan.h)
+
+- [solid/tessellation/flat-edges.h](../../solid/tessellation/flat-edges.h)
+
 - [solid/tessellation/planar-mesh.h](../../solid/tessellation/planar-mesh.h)
+
+- [solid/tessellation/planar-union.h](../../solid/tessellation/planar-union.h)
+
+- [solid/threads/class-limits.h](../../solid/threads/class-limits.h)
+
+- [solid/threads/drill.h](../../solid/threads/drill.h)
+
+- [solid/threads/fit.h](../../solid/threads/fit.h)
+
+- [solid/threads/specification.h](../../solid/threads/specification.h)
 
 - [solid/topo/body.h](../../solid/topo/body.h)
 

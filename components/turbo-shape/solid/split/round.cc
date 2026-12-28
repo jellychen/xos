@@ -8,6 +8,7 @@
 #include "division.h"
 #include "plane-cut.h"
 #include <array>
+#include "solid/topo/periodic-turn.h"
 #include "solid/topo/round-profile.h"
 
 #include <cmath>
@@ -25,7 +26,7 @@ namespace XOS::TS::Solid::Detail {
  */
 std::optional<BodyParts> SplitRound(const Body& body, const PlaneForm& tool, bool& missed) {
     missed             = false;
-    const auto profile = ReadRoundProfile(body);
+    const auto profile = ReadCompleteRoundProfile(body);
     const auto frame   = CutFrame(tool);
     if (!frame || !profile) {
         return std::nullopt;
@@ -50,11 +51,23 @@ std::optional<BodyParts> SplitRound(const Body& body, const PlaneForm& tool, boo
     const double radius = std::lerp(outer->radius_, outer->end_radius_, height / outer->height_);
     const double rest   = outer->height_ - height;
     PlaneForm    base{outer->origin_, outer->x_, glm::cross(outer->z_, outer->x_)};
-    auto         lower = hollow ? Tube(radius, inner->radius_, height, base)
-                                : Frustum(outer->radius_, radius, height, base);
+    const auto   cut = [&](double start, double end, double length) {
+        if (body.Shell().geometry_->turn_) {
+            const double bore = hollow ? inner->radius_ : 0.;
+            return PeriodicTurn::Create(
+                std::array{
+                    glm::dvec2(bore, 0.),
+                    glm::dvec2(start, 0.),
+                    glm::dvec2(end, length),
+                    glm::dvec2(bore, length)},
+                base);
+        }
+        return hollow ? Tube(start, inner->radius_, length, base)
+                        : Frustum(start, end, length, base);
+    };
+    auto lower = cut(outer->radius_, radius, height);
     base.origin_ += height * outer->z_;
-    auto upper = hollow ? Tube(radius, inner->radius_, rest, base)
-                        : Frustum(radius, outer->end_radius_, rest, base);
+    auto upper = cut(radius, outer->end_radius_, rest);
     if (!lower || !upper) {
         return std::nullopt;
     }
@@ -72,7 +85,7 @@ std::optional<BodyParts> SplitRound(const Body& body, const PlaneForm& tool, boo
  * @return True if both pieces have the original chart topology.
  */
 bool TraceRound(BodyDivision& record, const BodyParts& parts, const PlaneForm& tool) {
-    const auto profile = ReadRoundProfile(record.source_);
+    const auto profile = ReadCompleteRoundProfile(record.source_);
     const auto frame   = CutFrame(tool);
     if (!profile || !frame || parts.back_.size() != 1 || parts.front_.size() != 1) {
         return false;
@@ -83,7 +96,7 @@ bool TraceRound(BodyDivision& record, const BodyParts& parts, const PlaneForm& t
     for (const bool front : {false, true}) {
         const auto& body  = front ? parts.front_.front() : parts.back_.front();
         const auto& shell = body.Shell();
-        if (shell.faces_.size() != source.faces_.size() || !ReadRoundProfile(body)) {
+        if (shell.faces_.size() != source.faces_.size() || !ReadCompleteRoundProfile(body)) {
             return false;
         }
         auto& piece        = record.pieces_.emplace_back();
@@ -91,9 +104,11 @@ bool TraceRound(BodyDivision& record, const BodyParts& parts, const PlaneForm& t
         piece.side_        = front ? PieceSide::FRONT : PieceSide::BACK;
         const unsigned cap = front == forward ? 0 : 1;
         piece.faces_.resize(shell.faces_.size());
-        piece.faces_[1 - cap] = 1 - cap;
+        const bool     periodic = bool(source.geometry_->turn_);
+        const unsigned retained = (1 - cap) * (periodic ? 2 : 1);
+        piece.faces_[retained]  = retained;
         piece.edges_.resize(shell.edges_.size());
-        for (std::size_t i = 2; i < shell.faces_.size(); ++i) {
+        for (std::size_t i = periodic ? 1 : 2; i < shell.faces_.size(); i += periodic ? 2 : 1) {
             piece.faces_[i] = i;
             std::array<std::optional<std::size_t>, 4> parents{};
             for (const auto& use : record.source_.FaceEdges(i)) {

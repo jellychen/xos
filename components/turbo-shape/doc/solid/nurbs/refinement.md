@@ -42,7 +42,7 @@ Prepares one insertion without increasing multiplicity beyond the degree.
 - **参数**　`t` Native knot value.
 - **返回**　Refined basis on success.
 
-**内核调用**　[curve.cc L223](../../../solid/curve/curve.cc#L223)
+**内核调用**　[curve.cc L256](../../../solid/curve/curve.cc#L256)
 
 ```cpp
 decltype(auto) result = edit.Insert(basis_, t);
@@ -64,7 +64,7 @@ Prepares an exact restriction, retaining only active support.
 - **参数**　`end` Last parameter to retain.
 - **返回**　Basis clamped at both ends on success.
 
-**内核调用**　[curve.cc L243](../../../solid/curve/curve.cc#L243)
+**内核调用**　[curve.cc L276](../../../solid/curve/curve.cc#L276)
 
 ```cpp
 decltype(auto) result = edit.Segment(basis_, start, end);
@@ -85,7 +85,7 @@ Applies the prepared factors to a single row or column.
 - **参数**　`target` First control of the distinct result polygon.
 - **参数**　`stride` Positive spacing between controls along either polygon.
 
-**内核调用**　[curve.cc L228](../../../solid/curve/curve.cc#L228)
+**内核调用**　[curve.cc L261](../../../solid/curve/curve.cc#L261)
 
 ```cpp
 edit.Apply(controls_.data(), polygon.data());

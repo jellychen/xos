@@ -21,11 +21,6 @@ namespace XOS::TS::Solid {
 
 namespace {
 /**
- * @brief Upper bound on a direction's stored knots, including repetitions.
- */
-constexpr std::size_t kMaxKnots = 1u << 18;
-
-/**
  * @brief Checks dimensions, range, monotonicity and multiplicity.
  * @param degree Polynomial degree.
  * @param knots Full sequence.
@@ -33,7 +28,7 @@ constexpr std::size_t kMaxKnots = 1u << 18;
  */
 bool ValidKnots(unsigned degree, std::span<const double> knots) noexcept {
     if (!degree || degree > Basis::MaxDegree() || knots.size() < 2 * (degree + 1) ||
-        knots.size() > kMaxKnots) {
+        knots.size() > Basis::MaxKnots()) {
         return false;
     }
     const auto count = knots.size() - degree - 1;
@@ -102,7 +97,7 @@ std::optional<Basis> Basis::Uniform(unsigned degree, std::size_t count) {
     if (!count) {
         count = degree + 1;
     }
-    if (count <= degree || count > kMaxKnots - degree - 1) {
+    if (count <= degree || count > Basis::MaxKnots() - degree - 1) {
         return {};
     }
     std::vector<double> knots(count + degree + 1, 1.);

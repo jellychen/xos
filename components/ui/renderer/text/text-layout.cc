@@ -13,6 +13,7 @@
 #include "modules/skparagraph/include/FontCollection.h"
 #include "modules/skparagraph/include/Paragraph.h"
 #include "modules/skparagraph/include/TextStyle.h"
+#include "modules/skparagraph/include/TypefaceFontProvider.h"
 #include "modules/skunicode/include/SkUnicode_icu.h"
 
 #include "view/attr/attributes.h"
@@ -211,6 +212,23 @@ sk_sp<skia::textlayout::FontCollection> GetTextFonts(bool cacheParagraphs) {
     }
     static const auto kLargeParagraphFonts = create(false);
     return kLargeParagraphFonts;
+}
+
+sk_sp<skia::textlayout::FontCollection> MakeFaceFonts(
+    skia::textlayout::TextStyle& style, sk_sp<SkTypeface> face) {
+    // SkParagraph resolves runs by family and style, even when setTypeface is set.
+    // Keep the private alias out of the shared paragraph cache.
+    const SkString alias("ExplicitFace");
+    auto provider = sk_make_sp<skia::textlayout::TypefaceFontProvider>();
+    provider->registerTypeface(face, alias);
+    auto fonts = sk_make_sp<skia::textlayout::FontCollection>();
+    fonts->setAssetFontManager(std::move(provider));
+    fonts->setDefaultFontManager(GetSystemFontManager());
+    fonts->getParagraphCache()->turnOn(false);
+    style.setFontFamilies({alias});
+    style.setFontStyle(face->fontStyle());
+    style.setTypeface(std::move(face));
+    return fonts;
 }
 
 /**

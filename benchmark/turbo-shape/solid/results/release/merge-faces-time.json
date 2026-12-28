@@ -1,0 +1,19 @@
+{
+  "groups": {
+    "binary": 1024,
+    "fractional": 350,
+    "gap": 403,
+    "mixed": 129,
+    "turned": 98
+  },
+  "native": {
+    "median_ns": 25625.0,
+    "p95_ns": 115459
+  },
+  "rounds": 5,
+  "rows": 2004,
+  "smlib": {
+    "median_ns": 123749.5,
+    "p95_ns": 700583
+  }
+}

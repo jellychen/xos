@@ -257,7 +257,9 @@ Disallows borrowing the form of a temporary.
 **编译期约束**
 
 ```cpp
-static_assert(!std::is_move_constructible_v<RecordSurface>);
+static_assert(![]<class T>() {
+    return requires { std::declval<const T&&>().Form(); };
+}.operator()<RecordSurface>());
 ```
 
 <a id="h112"></a>

@@ -338,7 +338,12 @@ enum class Program : unsigned {
     /**
      * @brief Instanced camera rays writing the first occupied depth.
      */
-    VOLUME
+    VOLUME,
+
+    /**
+     * @brief Resolve a camera-adaptive grid over the completed scene color.
+     */
+    COORDINATE
 };
 
 /**
@@ -556,7 +561,7 @@ struct PipelineKey {
      * @pre Canonical winding and disabled state have already been folded into observable state.
      */
     [[nodiscard]] PipelineId Id() const noexcept {
-        static_assert(unsigned(Program::VOLUME) < (1u << 6));
+        static_assert(unsigned(Program::COORDINATE) < (1u << 7));
         static_assert(D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE < (1u << 2));
         /*
          * Render targets only use supported power-of-two sample counts. Store that exponent
@@ -568,8 +573,13 @@ struct PipelineKey {
         static_assert(
             DXGI_FORMAT_R8G8B8A8_UNORM < 128 && DXGI_FORMAT_B8G8R8A8_UNORM < 128 &&
             DXGI_FORMAT_R16G16B16A16_FLOAT < 128);
+        /*
+         * Keep the low six program bits in place. Bit 25 is the remaining
+         * free raster bit and distinguishes the new program from program zero.
+         */
+        const UINT64 program = (UINT64(program_) & 63u) | ((UINT64(program_) >> 6) << 25);
         const UINT64 raster =
-            UINT64(program_) | UINT64(format_) << 6 | UINT64(reflection_guide_) << 13 |
+            program | UINT64(format_) << 6 | UINT64(reflection_guide_) << 13 |
             UINT64(std::countr_zero(samples_)) << 14 | UINT64(side_) << 17 |
             UINT64(compare_) << 19 | UINT64(depth_test_) << 22 | UINT64(depth_write_) << 23 |
             UINT64(color_write_) << 24 | UINT64(diffuse_guide_) << 26 | UINT64(deformed_) << 27 |

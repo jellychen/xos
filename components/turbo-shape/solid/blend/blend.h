@@ -104,7 +104,8 @@ struct EdgeBlend {
 [[nodiscard]] Body Fillet(const Body& body, std::span<const std::size_t> edges, double radius);
 
 /**
- * @brief Rounds independent picks at individual radii in one edit.
+ * @brief Rounds selected edges at individual radii in one edit.
+ * @details Unequal neighbours require an orthogonal convex corner and two free far ends.
  * @param body Borrowed immutable solid.
  * @param edges Distinct edge indices.
  * @param radii One positive radius per pick in model units.

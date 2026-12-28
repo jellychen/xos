@@ -20,6 +20,8 @@
 
 #include <algorithm>
 #include <array>
+#include <numeric>
+#include <random>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -104,6 +106,22 @@ void TestUpdates() {
 }
 
 void TestIdempotentUpdates() {
+    {
+        auto data = std::make_shared<DataModel>();
+        auto action = std::make_shared<Command>("Export", [] {});
+        CHECK_UPDATE(data->ResetRange(1'000'000) && data->Selection().SelectAll());
+        int signals = 0;
+        auto subscription = data->Observe([&](const auto&) { ++signals; });
+        const auto start = allocations;
+        for (int i = 0; i < 1000; ++i) {
+            CHECK_UPDATE(data->ResetRange(1'000'000) && data->Selection().SelectAll());
+            action->SetEnabled(true);
+            action->SetTitle("Export");
+            action->SetChecked(false);
+        }
+        CHECK_UPDATE(allocations == start && signals == 0);
+    }
+
     std::string error;
     const auto repeat = [&](Element& view, std::initializer_list<Element::LayoutAttribute> attributes) {
         const auto apply = [&] {
@@ -121,6 +139,44 @@ void TestIdempotentUpdates() {
         CHECK_UPDATE(allocations == before);
         CHECK_UPDATE(revision == view.GetPaintRevision() && !view.NeedsLayout({320, 180}));
     };
+#if !defined(XOS_UI_DISABLE_VIEW_TOOL_BAR) && !defined(XOS_UI_DISABLE_VIEW_MENU_BAR)
+    {
+        Bindings bindings;
+        auto action = std::make_shared<Command>("Open", [] {});
+        CHECK_UPDATE(bindings.AddCommand("open", action, Shortcut{'o'}, "open") &&
+                     bindings.AddMenu("file", "File", "open"));
+        ToolBar tools;
+        MenuBar menu;
+        CHECK_UPDATE(tools.SetCommands(bindings, "open") && menu.SetMenus(bindings, "file"));
+        repeat(tools, {{"show-labels", "false"}, {"raised", "true"}, {"item-height", "30"},
+                       {"gap", "4"}, {"button-color", "#eeeefe"}});
+        repeat(menu, {{"text-color", "#333333"}, {"gap", "3"}, {"item-height", "26"}});
+        const auto before = allocations;
+        for (int i=0; i<1000; ++i) {
+            CHECK_UPDATE(tools.SetCommands(bindings, "open") && menu.SetMenus(bindings, "file"));
+            action->SetTitle("Open");
+            action->SetChecked(false);
+            action->SetEnabled(true);
+        }
+        CHECK_UPDATE(allocations == before);
+    }
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_GRID_VIEW)
+    GridView tiles;
+    repeat(tiles, {{"columns","4"}, {"item-width","94"}, {"item-height","55"}, {"item-gap","6"},
+                   {"item-background","#111111"}, {"item-border-color","#cccccc"},
+                   {"item-radius","9"}, {"accent-color","#3377ff"}});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TABLE_VIEW)
+    TableView table;
+    repeat(table, {{"columns","Name|Kind|Time"}, {"column-widths","152|96|120"},
+                   {"frozen-columns","1"}, {"row-height","32"}, {"sortable","true"}, {"editable","true"}});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
+    TreeTableView outline;
+    repeat(outline, {{"columns","Name|Kind|Size"}, {"column-editable","true|false|false"},
+                     {"indent","18"}, {"show-icons","true"}, {"frozen-columns","1"}});
+#endif
     Element view;
     repeat(view, {{"id", "main"}, {"width", "100%"}, {"height", "24"}, {"visible", "true"},
                   {"background", "#2299ff"}, {"opacity", "0.7"}, {"padding", "8"}, {"gap", "2"},
@@ -131,6 +187,22 @@ void TestIdempotentUpdates() {
                  error.find("private") == std::string::npos && view.GetOpacity() == .7f);
     CHECK_UPDATE(view.GetPaintRevision() == revision && !view.NeedsLayout({320, 180}));
     const std::string payload = "编译与输入状态需要保持一致 🧑‍💻 àä — long string";
+    repeat(view, {{"tooltip", payload}});
+#if !defined(XOS_UI_DISABLE_VIEW_SEGMENTED_CONTROL)
+    SegmentedControl segments;
+    repeat(segments, {{"items", "Overview|Activity|Files"}, {"selected-index", "1"},
+                      {"selected-color", "#245FE0"}, {"text-color", "#667080"}});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_BREADCRUMB)
+    Breadcrumb path;
+    repeat(path, {{"items", "Home|Work|2026|Desktop|Export"}, {"max-visible", "4"},
+                  {"current-color", "#20242D"}});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TOAST)
+    Toast toast;
+    repeat(toast, {{"title", payload}, {"message", payload}, {"kind", "backup"}, {"meta", "68%"},
+                   {"progress", "0.68"}, {"duration-ms", "0"}, {"surface-color", "#202020"}});
+#endif
     auto mutableText = payload;
     const auto before = allocations;
     for (int i = 0; i < 10000; ++i) {
@@ -163,6 +235,25 @@ void TestIdempotentUpdates() {
                  {"button-color", "#222222"}, {"pressed-color", "#333333"},
                  {"icon-position", "trailing"}, {"icon-gap", "4"}, {"icon-size", "20"},
                  {"focus-ring-color", "#111111"}, {"focus-ring-width", "1"}});
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_GRID_VIEW)
+    {
+        GridView grid;
+        std::size_t created = 0, bound = 0;
+        CHECK_UPDATE(grid.SetItemSize(90, 48) && grid.SetItems(1'000'000,
+            [&] { ++created; return std::make_shared<Element>(); },
+            [&](Element&, std::size_t index) { CHECK_UPDATE(index < 1'000'000); ++bound; }));
+        const auto jump = [&](std::size_t i) {
+            const auto prior = bound;
+            grid.ScrollToIndex(3 * (2 + i * 7919 % 330000));
+            grid.Layout({320, 180});
+            CHECK_UPDATE(grid.GetRealizedCount() <= 18 && bound - prior <= 18);
+        };
+        for (std::size_t i = 0; i < 8; ++i) jump(i);
+        const auto warm = allocations;
+        for (std::size_t i = 8; i < 264; ++i) jump(i);
+        CHECK_UPDATE(created <= 18 && warm == allocations);
+    }
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_LIST_VIEW)
     ListView list;
@@ -1049,6 +1140,108 @@ void BenchmarkPipeline() {
     });
     std::printf("fixed-label dirty layouts %d / 700\n", dirty);
 #endif
+#if !defined(XOS_UI_DISABLE_VIEW_TABLE_VIEW)
+    {
+        auto view = std::make_shared<TableView>();
+        std::size_t reads = 0;
+        auto rows = std::make_shared<DataModel>([&](RowId id, std::size_t col) {
+            ++reads;
+            return std::to_string(id) + "-" + std::to_string(col);
+        });
+        std::vector<TableView::Column> columns(4096, {"Column", 100});
+        CHECK_UPDATE(rows->ResetRange(1'000'000) && view->SetDataModel(rows) &&
+                     view->SetColumns(columns) && view->SetFrozenColumns(1));
+        view->Layout({320, 180});
+        view->Paint(canvas);
+        const auto initial = reads;
+        Measure("table-redraw-1m", 80, [&](int) { view->Paint(canvas); });
+        CHECK_UPDATE(reads == initial);
+        Measure("table-step-1m", 80, [&](int i) {
+            view->ScrollTo(0, (i + 1) * 34.);
+            view->Paint(canvas);
+        });
+        Measure("table-jump-1m", 60, [&](int i) {
+            view->ScrollTo(i * 6000., i * 500000.);
+            view->Paint(canvas);
+        });
+        CHECK_UPDATE(view->GetRealizedCellCount() <= 20);
+    }
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_GRID_VIEW)
+    {
+        auto view = std::make_shared<GridView>();
+        std::size_t reads = 0;
+        auto data = std::make_shared<DataModel>([&](RowId id,std::size_t) {
+            ++reads;
+            return std::to_string(id);
+        });
+        CHECK_UPDATE(data->ResetRange(1'000'000) && view->SetDataModel(data) && view->SetItemSize(90,48));
+        view->Layout({320,180});
+        view->Paint(canvas);
+        const auto initial = reads;
+        Measure("grid-redraw-1m",80,[&](int){ view->Paint(canvas); });
+        CHECK_UPDATE(reads==initial);
+        Measure("grid-step-1m",80,[&](int i){
+            const auto previous = reads;
+            view->ScrollTo((i+1)*56.);
+            view->Layout({320,180});
+            view->Paint(canvas);
+            CHECK_UPDATE(reads - previous <= view->GetRealizedCount());
+        });
+        Measure("grid-jump-1m",60,[&](int i){
+            const auto previous = reads;
+            view->ScrollToIndex(i*16000);
+            view->Layout({320,180});
+            view->Paint(canvas);
+            CHECK_UPDATE(reads - previous <= view->GetRealizedCount());
+        });
+        Measure("grid-resize-1m",60,[&](int i){
+            const auto previous = reads;
+            view->Layout({i%2 ? 320.f : 450.f,180});
+            view->Paint(canvas);
+            CHECK_UPDATE(reads - previous <= view->GetRealizedCount());
+        });
+        CHECK_UPDATE(view->GetRealizedCount()<=24);
+    }
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
+    {
+        std::vector<TreeNode> nodes(1'000'000);
+        for (std::uint32_t i = 0; i < nodes.size(); ++i)
+            nodes[i] = {i, i ? 1u : 0u, !i};
+        auto view = std::make_shared<TreeTableView>();
+        std::size_t reads = 0;
+        CHECK_UPDATE(view->SetColumns({{"Name",180}, {"Size",120}}) &&
+                     view->SetNodes(nodes, [&](RowId id, std::size_t) {
+                         ++reads;
+                         return std::to_string(id);
+                     }));
+        view->Layout({320,180});
+        view->Paint(canvas);
+        CHECK_UPDATE(view->SetExpanded(0,false) && view->SetExpanded(0,true));
+        view->Paint(canvas);
+        const auto initial = reads;
+        Measure("tree-table-redraw-1m", 80, [&](int) { view->Paint(canvas); });
+        const auto start = allocations;
+        Measure("tree-table-fold-1m", 2000, [&](int i) {
+            CHECK_UPDATE(view->SetExpanded(0, (i&1) != 0));
+        });
+        CHECK_UPDATE(reads == initial && allocations == start);
+        Measure("tree-table-jump-1m", 60, [&](int i) {
+            view->ScrollTo(0, i * 500000.);
+            view->Paint(canvas);
+        });
+        CHECK_UPDATE(view->GetRealizedCellCount() <= 12);
+        // Hundreds of thousands of hidden gaps should not force a full projection.
+        for (std::uint32_t i = 0; i < nodes.size(); ++i) nodes[i] = {i, i%2, false};
+        CHECK_UPDATE(view->SetNodes(nodes));
+        const auto before = reads;
+        Measure("tree-table-gaps-1m", 2000, [&](int i) {
+            CHECK_UPDATE(view->SetExpanded(128, !(i&1)));
+        });
+        CHECK_UPDATE(reads == before && view->GetVisibleCount() == 500000);
+    }
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_LIST_VIEW)
     ListView list;
     CHECK_UPDATE(list.SetRowHeight(20) && list.SetItems(1000000,
@@ -1066,6 +1259,22 @@ void BenchmarkPipeline() {
 }
 
 void BenchmarkUpdates() {
+    {
+        auto rows = std::make_shared<DataModel>();
+        std::vector<RowId> ids(100'000);
+        std::iota(ids.begin(), ids.end(), RowId{0});
+        std::mt19937 rng(11);
+        std::shuffle(ids.begin(), ids.end(), rng);
+        CHECK_UPDATE(rows->Reset(ids));
+        CommandHistory history(32);
+        Measure("model-move-100k", 32, [&](int i) {
+            CHECK_UPDATE(rows->Move(i, 1, 98765, &history));
+        });
+        Measure("model-select-shuffled-100k", 1000, [&](int) {
+            CHECK_UPDATE(rows->Selection().SelectAll());
+        });
+        for (int i = 0; i < 32; ++i) CHECK_UPDATE(history.Undo());
+    }
     BenchmarkPipeline();
     const auto layout = Builder::Column().Padding(8).Gap(4).Children(
         Builder::View("View").Width(100).Height(24), Builder::View("View").Grow(1));
@@ -1127,9 +1336,20 @@ void BenchmarkUpdates() {
 }
 }
 
+void CheckUIModels();
+void CheckUITable();
+void CheckUITreeTable();
+void CheckUIGrid();
+void CheckCommandBars();
+
 int main(int argc, char** argv) {
     TestUpdates();
     TestIdempotentUpdates();
+    CheckUIModels();
+    CheckUITable();
+    CheckUITreeTable();
+    CheckUIGrid();
+    CheckCommandBars();
     TestEvents();
     TestTitleBars();
     TestAnimation();

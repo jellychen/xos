@@ -110,9 +110,9 @@ public:
                                options.GetRole() == WindowRole::TOOL;
         if (auxiliary) {
             // Use the same alpha surface on every supported Windows version.
-            // Do not request a client caption or take focus from a dropdown's owner.
+            // A modal can supply its own caption. Anchored popups stay undecorated.
             resolved.borderless_ = true;
-            resolved.custom_title_bar_ = false;
+            resolved.custom_title_bar_ = options.modal_ && options.custom_title_bar_;
         } else if (options.custom_title_bar_ && options.render_mode_ != RenderMode::EXTERNAL &&
                    !options.layered_) {
             // The redirection surface is chosen at HWND creation. Older DWM

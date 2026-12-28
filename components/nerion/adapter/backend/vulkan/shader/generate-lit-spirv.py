@@ -76,12 +76,15 @@ def main():
     stages.add_argument("--volumes-only", action="store_true")
     stages.add_argument("--gaussians-only", action="store_true")
     stages.add_argument("--bokeh-only", action="store_true")
+    stages.add_argument("--coordinate-only", action="store_true")
     stages.add_argument("--render-pixelated-only", action="store_true")
     stages.add_argument("--outline-only", action="store_true")
     stages.add_argument("--indirect-only", action="store_true")
     stages.add_argument("--reflection-only", action="store_true")
     stages.add_argument("--transmission-only", action="store_true",
                         help="regenerate the forward fragments that sample the glass backdrop")
+    stages.add_argument("--view-materials-only", action="store_true",
+                        help="regenerate camera-relative surfaces with color and guide outputs")
     stages.add_argument("--lit-fragments-only", action="store_true",
                         help="regenerate forward fragments, ambient guide variants and lit masks")
     stages.add_argument("--shadowed-fragments-only", action="store_true",
@@ -129,6 +132,7 @@ def main():
     aces = literal((backend / "aces-shading.h").read_text(), "kVulkanAcesShading")
     scene_raster = literal(
         (backend / "scene-raster-shading.h").read_text(), "kVulkanSceneRasterShading")
+    inspect = literal((backend / "inspect-shading.h").read_text(), "kVulkanInspectShading")
     matcap = literal((backend / "matcap-shading.h").read_text(), "kVulkanMatcapShading")
     toon = literal((backend / "toon-shading.h").read_text(), "kVulkanToonShading")
     shadow_uniforms = (backend.parents[2] / "shadow-uniforms.h").read_text()
@@ -186,6 +190,7 @@ def main():
         + "#ifdef NXR_TRANSMISSION\n"
         + literal(transmission, "kVulkanTransmissionShadingFunctions")
         + "#endif\n\n"
+        + inspect
         + matcap
         + toon
         + punctual
@@ -326,6 +331,10 @@ def main():
             "\n", "\n#define NXR_HALFTONE_ATLAS\n", 1),
          "postprocess/halftone-atlas-fragment-spirv.h"),
     )
+    coordinate_shader = (backend / "postprocess/coordinate.h").read_text()
+    coordinate_variants = (("coordinateFragment", "frag",
+                            literal(coordinate_shader, "vulkanCoordinateFragment"),
+                            "postprocess/coordinate-fragment-spirv.h"),)
     bokeh_shader = (backend / "postprocess/bokeh.h").read_text()
     bokeh_variants = (("bokehFragment", "frag", literal(bokeh_shader, "vulkanBokehFragment"),
                        "postprocess/bokeh-fragment-spirv.h"),)
@@ -533,6 +542,8 @@ void main() {
         variants = mirror_variants + tuple(
             variant for variant in basic_fragments + color_variants + ambient_mesh_variants
             if variant[3].endswith("textured-fragment-spirv.h"))
+    elif options.coordinate_only:
+        variants = coordinate_variants
     elif options.bokeh_only:
         variants = bokeh_variants
     elif options.render_pixelated_only:
@@ -568,6 +579,10 @@ void main() {
     elif options.transmission_only:
         variants = tuple(v for v in lit_variants + color_variants + ambient_mesh_variants
                          if v[1] == "frag" and "#define NXR_TRANSMISSION\n" in v[2])
+    elif options.view_materials_only:
+        # Neither Inspect nor Matcap receives shadows or reads a transmission backdrop.
+        variants = tuple(v for v in lit_variants + color_variants + ambient_mesh_variants
+                         if v[3].endswith("lit-fragment-spirv.h"))
     elif options.lit_fragments_only:
         variants = tuple(variant for variant in lit_variants + color_variants + ambient_mesh_variants
                          if variant[1] == "frag" and (variant[2].endswith(fragment) or
@@ -580,7 +595,8 @@ void main() {
         variants = shadow_instance_variants
     else:
         variants = (composite_variants + mesh_variants + color_variants + shadow_clip + instance_variants + normal_variants + canvas_variants + output_variants
-                    + effect_variants + bokeh_variants + occlusion_variants + pixelated_variants + outline_variants
+                    + effect_variants + bokeh_variants + coordinate_variants
+                    + occlusion_variants + pixelated_variants + outline_variants
                     + point_variants + wide_variants + gaussian_variants + volume_variants
                     + ambient_mesh_variants + ambient_pass_variants + indirect_variants
                     + reflection_variants + mirror_variants + sky_variants + shadow_instance_variants)

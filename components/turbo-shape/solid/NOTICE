@@ -228,7 +228,8 @@ these computations.
 
 The tensor removal path in nurbs/tensor-removal.cc, nurbs/removal-stencil.h
 and nurbs/removal-error.h adapts N_SrfRemoveOneKnot,
-N_SrfRemoveKnotConditional and N_SrfRemoveAllKnots in NVIDIA USD BRep
+N_SrfRemoveKnotConditional, N_SrfRemoveAllKnots and
+N_SrfRemoveKnotsConstraints in NVIDIA USD BRep
 v1.0.1 SMLib NL_SrfTool.cpp, including the homogeneous budget from
 NL_SrfNurb.cpp. The curve and tensor paths share the span costs and
 residual arithmetic. A nonprogressing sentinel selection returns an
@@ -405,6 +406,8 @@ and NL_Geom.cpp construction with local homogeneous control storage.
 
 DxfGeometry in io/ adapts the SolidCore DXF import and export operations
 and solidcore-sweep prism/arc_conversion.rs, bounds.rs and transform.rs.
+DxfPath also follows prism/recognition.rs and bounds/bulges.rs for closed
+conic loops, angular precision and conservative directed intervals.
 The C++ port uses spans for point ranges and fixed storage for arc extrema.
 
 ControlNets in net/ follows SmBSplineSurface::GetControlPointNet and the
@@ -439,7 +442,10 @@ Axis and surface queries follow NVIDIA SMLib SmAxis2Placement.cpp and
 SmGeomUtility.cpp and SolidCore surface_kind.rs, axial_section.rs,
 same_surface.rs, extended_levels.rs and walls_square.rs.
 
-ConeCosine in query/meeting-levels.cc follows the Sun msun polynomials
+The positive conic half angle in curve/ellipse-arc.cc follows the Sun
+msun e_acos.c approximation used by rust-lang/libm. DrawingLength shares
+the split-square order of libm hypot.rs. DrawingDirection in
+curve/drawing-angle.cc follows the Sun msun polynomials
 and quadrant reduction used by cad-geom via rust-lang/libm 0.2.16
 (k_cos, k_sin and rem_pio2).
 
@@ -477,3 +483,558 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+BodyQuery::OutlineStretches adapts the closed-shell branch of
+solidcore-kernel src/eval/outline.rs and solidcore-ops src/query.rs.
+The native split-chart seam filter accounts for the local boundary layout.
+
+
+SubdivideFlatEdges adapts solidcore-tess src/mesh.rs. A midpoint on a
+welded edge requires capacity for both charts and eligibility on both
+incident faces. Generated display meshes undergo the native shell audit.
+
+The threads module adapts the catalogue, custom profiles, basic dimensions,
+drill selection and fit algorithms of SolidCore solidcore-threads
+(src/threads/catalogue.rs, custom.rs, tap_drills.rs and family modules)
+and cad-values src/threads.rs. catalogue.inc and stock.inc contain nominal
+data and standard table entries exported from revision 2e34587e.
+The reduced tangent shared by thread flanks and DXF bulges in curve/drawing-angle.cc adapts the msun kernel as used
+by rust-lang/libm 0.2.16 (src/math/k_tan.rs).
+
+Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.
+
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+
+Thread classes and written callouts follow SolidCore solidcore-threads
+1.0.1 (revision 2e34587e). The references include src/threads/num.rs,
+types.rs, catalogue.rs, metric.rs, metric/iso965.rs, camera_filter.rs,
+unified.rs, unj.rs, acme.rs, buttress.rs, trapezoidal.rs, whitworth.rs,
+sti.rs, hose.rs, pipe/american.rs and pipe/iso.rs. The C++ implementations
+retain the preferred numbers, size bands and printed exceptions needed
+by the catalogue. The reference programs are separate test executables.
+
+Sketch outline cleanup adapts solidcore-ops/src/outline.rs and
+solidcore-kernel/src/eval/outline/pieces.rs (revision 2e34587e).
+The C++ path reuses sketch chords, streams sample points and retains
+only the current sweep when joining adjacent arcs.
+
+The shared drawing and outline angle reduction follows cad-geom/src/det/atan2.rs at the
+same revision, using the s_atan.c polynomial and reduction constants.
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+
+The drawing projection and spline splitting routines adapt SolidCore
+2e34587e, solidcore-ops/src/{conic_projection,spline_projection}.rs,
+solidcore-kernel/src/curve/{spline_projection,conic_projection,
+fit_projection,joint_copies}.rs and prism/{read,profile}.rs.
+They reuse the curve derivative and knot removal paths adapted from
+NVIDIA SMLib NL_CrvNurb.cpp and NL_CrvTool.cpp.
+
+Retained construction and native boundary exchange in held/ adapt
+SolidCraft 2e34587e crates/kernel-api/src/held.rs and the SolidCore
+adapter in crates/kernel-solidcore/src/{loopback,build}.rs. The native
+payload and its byte budget describe the local C++ representation.
+
+Retained operations follow SolidCraft revision 2e34587e,
+crates/kernel-solidcore/src/{loopback,blend_smlib}.rs, and SolidCore
+solidcore-kernel/src/boolean/{api_brep,apart}.rs, solidcore-ops/src/
+{boolean,blend}.rs and solidcore-blend/src/blend/rim_cone.rs.
+The planar three-chamfer corner follows NVIDIA USD BRep v1.0.1
+source/SMLib/src/SmFilletCorner.cpp (MakeAnalyticCornerSurface and
+sm_CreatePlanarSurface) and SmPlane.cpp. External comparisons exercise
+SmMerge::ManifoldBoolean and SmFilletExecutive::DoFillet independently.
+
+Directed tangent strings follow NVIDIA USD BRep v1.0.1 source/SMLib/src/
+SmEdge.cpp, SmVertex.cpp, SmEdgeuse.cpp and SmVector3d.cpp. Retained
+chain selection follows the SolidCraft adapter at 2e34587e and SolidCore
+crates/solidcore-ops/src/tangent.rs and crates/solidcore-kernel/src/query/
+edge_turn.rs. Periodic rim connectivity is checked against SMLib output.
+
+Planar variable-radius chains in blend/ follow NVIDIA USD BRep
+v1.0.1 source/SMLib/src/SmFilletExecutive.cpp (CreateLawSequence,
+SetFilletParameters), SmFilletSolver.cpp (SetExtensionFlags),
+SmSurfaceIntersector.cpp (step reduction), SmFilletIntersector.cpp
+(FlushCurve), SmFilletStandardSolver.cpp (short rail refinement)
+and NL_CrvApprox.cpp (N_ApproxCircArcWithCrvData, N_FitCrvDerivs).
+Section sizing follows SmVector3d.cpp (CCWAngleBetween and AngleBetween),
+SmBSplineCurveNLib.cpp (ApproximateArc and sm_ApproxCircArc),
+NL_FuncsBasic.cpp (N_SrfFuncEvalPt), NL_BasisBasic.cpp (N_BasisEval)
+and SmFilletStandardSolver.cpp
+(SmCircularCrossSectionFSG::CreateSurfaceFromCurves). The local planar
+specialization reuses one cross section across joins and retains the
+geometry-independent normal and constraint matrices per control count.
+
+Local projection steps in query/drop-step.cc adapt NVIDIA USD BRep v1.0.1
+source/SMLib/src/SmSurfaceDropLib.cpp and SmGeomUtility.cpp.
+The sided projection and candidate stack in query/drop-frame.cc,
+query/drop-jet.cc and query/drop-walk.cc follow SmSurfaceDropLib.cpp,
+SmSurface.cpp and NL_SrfNurb.cpp. Each restored candidate retains
+its own Cartesian point and normal.
+
+Projection rates in query/drop-jet.cc adapt NVIDIA USD BRep v1.0.1
+source/SMLib/src/SmOffsetSurface.cpp, SmSurface.cpp, SmGeomUtility.cpp,
+SmAxis2Placement.cpp and inc/SmVector3d.h. Projection accuracy tests in
+query/drop-accuracy.cc follow SmSurfaceDropLib.cpp, SmHermiteCurve.cpp,
+SmSurface.cpp, SmExtent2d.cpp and SmGeomUtility.cpp on regular tensor spans.
+
+Regular projected UV runs in query/drop-span.cc adapt sm_AddToCurve,
+sm_FixBoundaryCurves and sm_FlushCrv in NVIDIA USD BRep v1.0.1
+source/SMLib/src/SmSurfaceDropLib.cpp. Singularities and discontinuous
+runs are outside this assembly step.
+
+The orthogonal variable fillet end sections in blend/variable-cap.cc
+adapt NVIDIA USD BRep v1.0.1 source/SMLib/src/SmSurfaceIntersector.cpp
+(TraceCurve, ComputeNextPoint and TestSpanAccuracy) and SmSurface.cpp
+(LocalSurfaceIntersect).
+The planar, constant-U case reduces the correction to the remaining
+section parameter.
+
+Linear contact rails and cylinder end sheets in blend/ adapt NVIDIA
+USD BRep v1.0.1 source/SMLib/src/SmSurfaceIntersector.cpp (TraceCurve
+and sm_UpdateTsectPoint), SmFilletSolver.cpp (StepSolve and
+PointOnPlaneSolve), SmFilletIntersector.cpp (ComputeNextPoint,
+FlushCurve and sm_FlushCrv), SmHermiteCurve.cpp (EvaluatePoint),
+SmFilletStandardSolver.cpp (SmLinearCrossSectionFSG::CreateSurface)
+and NL_SrfCommon.cpp (N_CreateRuledSrf). The cylinder/plane branch
+eliminates the three linear coordinates before the Newton iteration.
+The synchronized cylinder trims also follow SmPrimitiveCreation.cpp
+(sm_CreateConicSolid), SmSurface.cpp (CreatePlaneWith3DCurves) and
+SmFilletIntersector.cpp (FlushCurve) from the same SMLib revision.
+
+The zero-thickness property selection and integration in query/face-property.h,
+query/face-integrals.cc and query/face-quadrature.h adapt USD BRep v1.0.1
+source/SMLib/inc/SmFace.h (SmPrecisePropertyFlags), src/SmFace.cpp
+(SmPrecisePropertyLayout, ComputePreciseProperties, SmODEIsoCurveLengthIFEO, SmODEAreaIFEO)
+and SmIntegrator.cpp (RungeKuttaODEIntegrate, RungeKutta5thOrderStep,
+RungeKuttaCashKarpAdvance). The planar centroid path shares the stepper.
+The cylinder face assembly and moment accumulation in blend/rim-face.cc
+and blend/rim-properties.cc follow SmPrimitiveCreation.cpp, SmFace.cpp
+(CreateOrientedTrimBoundary) and SmBrep.cpp (ComputePreciseProperties).
+Polynomial tensor columns follow NL_SrfNurb.cpp and SmNurbsCrv.cpp.
+
+The local cylinder zone calculation in blend/rail-zone.cc follows
+NVIDIA USD BRep v1.0.1 source/SMLib/src/SmSurfaceDropLib.cpp,
+SmSurface.cpp (smsurf_IsPointOnNormal), SmCrvOnSurf.cpp
+(SurfaceCurveMaxDistanceBetween) and SmEdgeuse.cpp (CreateUVTrimCurve
+and SetUVTrimCurve). The normal intersection is specialized to a single
+turn. The Bernstein lift bound is an independent acceptance check.
+topo/rim-shell.cc follows the oriented boundary output of the SMLib
+fillet executive. tessellation/rim-mesh.cc uses a local welded grid.
+
+io/step-contact.cc writes paired pcurves on the local chamfer shell and
+checks the full spline and topology records on import. The independent
+Open CASCADE import probe runs only in the external benchmark suite.
+
+The held placement implementation follows NVIDIA USD BRep v1.0.1
+SmBrep.cpp (matrix Transform, scale-aware placement and Mirror),
+SmAxis2Placement.cpp, SmVector3d.h, SmMatrix.cpp (SVDecompose),
+SmMath.h, SmBSplineCurve.cpp and SmBSplineSurface.cpp. The fixed-size
+C++20 decomposition retains the original signed rotations and factor
+order. Reflected balls in construct/ball.cc follow the circle and surface
+recognition paths in SmCurve.cpp, SmBSplineSurface.cpp, SmSphere.cpp and
+SmSurfOfRevolution.cpp. The rigid-motion contract follows SolidCraft
+kernel-api held.rs
+and kernel-solidcore placement.rs. See the license notices above.
+
+Sheet operations in held/held-sheet.cc, held/sheet-edit.cc, held/sheet-view.cc
+and held/sheet-mesh.cc follow SolidCraft 2e34587e crates/kernel-solidcore/
+src/surfaces.rs and kernel-api/src/held.rs. Face selection, deletion, separation
+and orientation follow NVIDIA USD BRep v1.0.1 SmBrep.cpp and SmFace.cpp.
+The exact shared-edge path reuses immutable source geometry. The independent
+planar path in held/planar-stitch.cc and held/stitch-weld.cc follows the
+two passes in SmBrep::StitchAndOrient, the free-edge splits and projection
+ordering in SmStitch.cpp, and successive bounded parameter conversions in
+SmBrep::MakeVertexSplitEdge and SmLine::Trim.
+It requires one verified outward solid. See the license notices above.
+Planar seam geometry in held/stitch-record.cc and topo/planar-seams.cc
+follows vertex gluing and exterior region probes in SmBrep.cpp, pairing
+in SmStitch.cpp, bounded projection in SmPlane.cpp and SmTopologySolver.cpp,
+and local tolerance propagation in SmEdgeuse.cpp and SmEdge.cpp.
+Retained parameter ranges and line evaluation in topo/seam-line.h,
+topo/planar-seams.cc, topo/trim-geometry.cc and topo/held-curve.cc follow
+SmLine.cpp. The planar selection and orientation paths follow SmCurve.cpp,
+SmVertex.cpp, SmOwningTopology.h, SmBrep.cpp, SmStitch.cpp, SmEdge.cpp and
+SmVector3d.cpp. Support scale recovery in topo/seam-frame.cc follows
+SmFace.cpp, SmBSplineSurface.cpp and SmPlane.cpp from the same release.
+
+Exterior ray handling in topo/seam-probe.cc, topo/planar-seams.cc and
+held/stitch-weld.cc follows NVIDIA USD BRep v1.0.1 SmBrep.cpp, SmShell.cpp,
+SmBrepCache.cpp, SmTree.cpp, SmGlobalSolver.cpp, SmCurve.cpp,
+SmLocalSolve1d.cpp, SmEdge.cpp, SmEdgeuse.cpp and SmGeomUtility.cpp.
+See the license notices above.
+
+Planar regularization in held/merge-faces.cc and held/merge-history.h
+follows SolidCraft 2e34587e kernel-api/src/held.rs and kernel-solidcore/
+src/planar_regularize.rs. The edge, domain and straight segment passes
+follow NVIDIA USD BRep v1.0.1 SmBrep.cpp, SmEdge.cpp, SmVertex.cpp,
+SmSurface.cpp, SmLine.cpp, SmBSplineCurve.cpp, SmGeomUtility.cpp and
+SmTol.cpp. See the license notices above.
+
+Uncapped linear sheets in held/swept-sheet.cc, held/swept-mesh.cc and
+held/plane-boundary.h follow the linear sweep, ruled NURBS and ordered
+endpoint calculations in NVIDIA USD BRep v1.0.1 SmPrimitiveCreation.cpp,
+SmSurfOfExtrusion.cpp, SmPlane.cpp and SmStitch.cpp. The sheet interface
+and profile records follow SolidCraft 2e34587e crates/kernel-api/src/held.rs.
+
+Runtime work controls in runtime/ and their propagation in execution.h
+follow SolidCraft 2e34587e crates/kernel-api/src/watch.rs, crates/smlib/
+src/stop.rs, solidcore/crates/solidcore-kernel/src/kernel.rs and
+solidcore/crates/solidcore-ops/src/cancel.rs. The STEP reader and selected
+modelling operations use local checkpoints over private candidates.
+
+Picked planar rims in held/edge-patch.cc follow the selection and support
+rules in SolidCraft 2e34587e crates/kernel-solidcore/src/fill.rs and
+surfaces.rs. Single-face construction and planar projection in
+construct/planar-sheet.cc, construct/plane-drop.cc and curve/uv-spline.cc
+adapt NVIDIA USD BRep 3fd5b954 SMLib SmBrep.cpp, SmPlane.cpp, SmLine.cpp,
+SmSurface.cpp, SmCacheMgrCrv.cpp and SmSurfaceDropLib.cpp.
+
+Rational rotations in surface/rotation-net.cc and rotational sheets in
+held/revolved-sheet.cc, held/turn-profile.cc, held/revolved-mesh.cc,
+held/sweep-profile.cc and held/wall-sampling.cc adapt NVIDIA USD BRep
+3fd5b954 SMLib SmBSplineSurface.cpp, SmBSplineCurve.cpp, SmPrimitiveCreation.cpp,
+SmRotationalSweepGeometry.cpp, SmTopologySweep.cpp, NL_CrvBasic.cpp,
+NL_CrvCommon.cpp and NL_Geom.cpp. Sketch placement follows SolidCraft
+2e34587e crates/kernel-solidcore/src/surfaces.rs, checks.rs and
+solidcore/crates/cad-geom/src/path.rs.
+
+Uncapped path sweeps in held/path-sheet.cc, held/sheet-route.cc,
+held/sheet-rail.cc, held/path-mesh.cc, held/wall-seam.h,
+surface/translation-net.cc and construct/sweep.cc adapt NVIDIA USD BRep
+3fd5b954 SMLib SmPrimitiveCreation.cpp, SmAxis2Placement.cpp, SmVector3d.cpp,
+SmBSplineCurve.cpp, SmNurbsCrv.cpp, SmBSplineSurfaceNLib.cpp, SmBrep.cpp,
+NL_Geom.cpp, NL_Math.cpp and NL_SrfAdv.cpp. Sketch placement and mitres
+follow SolidCraft 2e34587e crates/kernel-solidcore/src/surfaces.rs,
+sweep_path.rs, checks.rs and smlib_sweeps.rs.
+
+Curve::FromEuclidean, construct/skin.cc, construct/skin-net.cc and
+held/loft-walls.cc adapt the clamped profile, skin interpolation and
+continuity tests of NVIDIA SMLib v1.0.1. The references are
+N_Iges126Crv, N_CrvPruneRat, N_CrvsMakeCompatibleKnotTol,
+N_GetCompatibleKnotVectorToTol, N_CrvRefine, N_FitSrfInterpParams,
+N_CreateSkinSrfBoundaryContinuity, CreateByJoining, CreateSkinFromFaces,
+CalculateContinuities and smgu_EvaluateCurveContinuity in NL_Iges.cpp,
+NL_CrvBasic.cpp, NL_CrvTool.cpp, NL_BasisBasic.cpp, NL_SrfFit.cpp,
+NL_SrfAdv.cpp, SmBSplineCurve.cpp, SmPrimitiveCreation.cpp,
+SmSurface.cpp and SmGeomUtility.cpp. The vertex order in held/path-sheet.cc
+follows SmStitch.cpp. The loft profile interface follows SolidCraft
+2e34587e crates/kernel-api/src/held.rs and kernel-solidcore/src/surfaces.rs.
+
+held/sheet-imprint.cc and held/sheet-cut.cc specialize the finite imprint
+and connected-region model of NVIDIA USD BRep SmMerge.cpp (SM_BO_IMPRINT)
+and SolidCore solidcore-ops/src/trim.rs (sheet_regions, split_sheet,
+trim_sheet). The selection API follows SolidCraft 2e34587e
+crates/kernel-solidcore/src/surface_trim.rs. This planar specialization
+uses the local PlaneCut and Contours. It does not implement the full
+SMLib surface intersection algorithm.
+
+blend/corner-cut.cc, blend/vertex-chamfer.cc and held/vertex-chamfer.cc
+follow SolidCraft 2e34587e solidcore/crates/solidcore-local/src/vertex_chamfer.rs
+and crates/kernel-solidcore/src/vertex_chamfer.rs. Straight-edged planar
+cuts use local incidence maps. The reference for the material removed is
+SmMerge::ManifoldBoolean in NVIDIA USD BRep 3fd5b954 SmMerge.cpp.
+The per-edge point and radius interface in held/held-kernel.cc follows
+SolidCraft 2e34587e crates/kernel-solidcore/src/checks.rs and blend_corner.rs.
+The original SMLib comparison uses SmFilletExecutive::DoFillet.
+
+blend/straight.cc and blend/fillet-mitre.cc specialize the two-radius
+corner and intersection tracing routines of NVIDIA USD BRep 3fd5b954.
+The reference files are SmFilletCorner.cpp, SmFilletGeom.cpp, SmSurface.cpp,
+SmSurfaceIntersector.cpp, SmLocalSolveNd.cpp and SmMatrix.cpp. The bounded
+normal solve retains four columns and the signed pivot adjustment.
+nurbs/solve-small.h shares the fixed-size factorization between the
+three-coordinate queries and the two quarter-cylinder charts. The topology validation in
+topo/fillet-separation.cc checks the positive branch on those charts.
+
+topo/fillet-chart.cc follows SmCacheMgrCrv.cpp, SmCurveCache.cpp,
+SmSurfaceDropLib.cpp, SmSurface.cpp and SmCone.cpp from the same
+NVIDIA USD BRep revision. It uses a normal drop on rational quadrants.
+topo/patch-mass.cc integrates these UV curves with the SmFace.cpp
+and SmBrep.cpp conventions. surface/tensor-evaluator.cc reuses the
+first parameter basis for the integration columns without changing
+the reduction order of the rational basis derivatives.
+
+sketch/hatch/ follows the bounded line-family and pen-disk operations in
+SolidCraft 2e34587e, solidcore/crates/solidcore-ops/src/profile.rs,
+solidcore-kernel/src/prism/profile/line_family.rs and its submodules,
+and cad-values/src/profile/line_family.rs. The implementation uses
+two unsigned words for the phase coefficient and caches projections.
+curve/drawing-angle.cc applies the existing msun medium-range reduction
+to the admissible family angles.
+
+runtime/drawing-workers.cc follows the scoped runner interface and
+thread lifecycle of SolidCraft 2e34587e, crates/kernel-api/src/hlr.rs
+and crates/kernel-solidcore/src/hlr.rs.
+
+query/surface-pair.cc and query/pair-iteration.h adapt the bounded
+surface pair equations from NVIDIA USD BRep 3fd5b954, SMLib
+SmSurface.cpp, SmLocalSolveNd.cpp, SmExtentNd.cpp and SmVector3d.cpp.
+nurbs/solve-small.h uses the SmMatrix.cpp factorization with fixed
+three-, four- and five-entry rows. query/roll-chart.cc implements the
+bounded cylindrical portion of SmCone.cpp, SmEllipse.cpp and SmNurbsCrv.cpp.
+Its generator trimming path and the retained fit in surface/surface.cc,
+topo/wall-trim.cc and topo/fillet-chart.cc follow SmFace::ShrinkGeometry,
+SmSurfOfRevolution::UpdateAnalyticalDomain, SmCone::ConvertUVFromNURBSToSTEP
+and the line interval conversion and normalization in SmLine.cpp.
+The original polar placement is kept separate from the cylinder frame.
+
+blend/fillet-roll.cc adapts the right-angle, constant-radius case of
+SmFilletSolver::CalcCylinderFilletGeom, SmCone::IsNurbSurfaceCone,
+SmCone::CreateIsoParametricCurve and the bounded search in
+SmSurfaceIntersector::ComputePointValues. The source is NVIDIA USD BRep
+3fd5b954, including SmVector3d.cpp and SmGeomUtility.cpp. The observed
+rail and contact data are used only by independent test drivers.
+
+tessellation/planar-union.cc and the arrangement mode of
+construct/cap-triangulation.cc adapt the planar region and cell
+classification of SolidCore 2e34587e, solidcore-tess mesher/cdt.rs.
+Only the independent reference executable links the Rust tessellator.
+
+The clipped coordinate-plane branch of blend/fillet-mitre.cc uses
+the decimal cleanup in NVIDIA USD BRep 3fd5b954, SmMath.cpp and the
+contact ordering of SmFilletSolver.cpp.
+
+blend/roll-step.cc, blend/roll-correction.cc and the plane iteration
+in query/pair-iteration.h adapt the cylindrical branch of NVIDIA USD
+BRep 3fd5b954, SmSurface.cpp, SmLocalSolveNd.cpp, SmPlane.cpp,
+SmVector3d.cpp and SmMatrix.cpp. The comparison drivers separately
+observe the original solver before and after section correction.
+
+pipe/ adapts the centerline and control cage operations of SolidCraft
+2e34587e, crates/kernel-api/src/pipe.rs and solidcore/crates/
+solidcore-ops/src/form_pipe.rs. Only independent tests use the Rust
+implementations of the operations and geometry types.
+
+runtime/runtime.* and runtime/runtime-error.* adapt SolidCraft 2e34587e,
+crates/kernel-solidcore/src/lib.rs, backend/runtime.rs and failure.rs,
+crates/smlib/src/failure.rs, solidcore-ops/src/session.rs and
+solidcore-failure/src/code.rs and kind.rs. The C++ adapter uses
+thread-local records and exception boundaries.
+
+blend/roll-station.* and the analytic generator path in query/surface-line.cc
+and query/line-solve.cc adapt NVIDIA USD BRep 3fd5b954, SmCone.cpp, SmLine.cpp,
+SmSurfaceIntersector.cpp, SmExtent2d.cpp and SmGeomUtility.cpp. The capture
+drivers observe the original library exclusively in the benchmark directory.
+
+held/capabilities.h and the continuity and version queries follow SolidCraft
+2e34587e, crates/kernel-api/src/held.rs and continuity.rs, and
+crates/kernel-solidcore/src/continuity_order.rs. The advertised construction
+orders reflect only the operations of this kernel.
+
+held/body-contact.cc and held/contact-*.{cc,h} adapt SolidCraft 2e34587e,
+solidcore-ops/src/contact.rs and solidcore-kernel/src/query/contact.rs.
+The complete cylinder and sleeve branch adds directed binary64 bounds
+to avoid accepting positive material overlap inside a geometric tolerance.
+The native witnesses and budget comparison use separate Rust executables.
+
+io/import-* and io/backend.* adapt the task, store and exchange contracts
+of SolidCraft 2e34587e, crates/kernel-api/src/import.rs and lib.rs and
+crates/kernel-solidcore/src/backend. The local codec, scheduling and native
+boundary representations are independent of the Rust runtime.
+
+blend/rail-box.*, blend/rail-plane.*, blend/roll-prediction.h,
+blend/roll-trace.* and blend/roll-tangency.* specialize the rolling-sphere
+intersections on rectangular stock in NVIDIA USD BRep 3fd5b954. Sources
+include SmFilletSolver.cpp, SmFilletStandardSolver.cpp, SmSurfacePointSolve.cpp,
+SmLocalSolveNd.cpp, SmMath.cpp, SmSurface.cpp, SmSurfaceIntersector.cpp and
+SmAdvSurfaceIntersector.cpp.
+topo/axis-box.h shares the original held contact recognition checks.
+
+held/run-on-column.h and held/run-on.cc follow SolidCraft 2e34587e,
+crates/kernel-solidcore/src/cylinder_clear.rs. The planar branch of the
+SCBREP05 held shape cache in held/stored-* follows the kernel-api held
+contract and solidcore-record brep format in that revision. The C++ reader
+additionally validates the restored shell and optional local index maps.
+
+The held assembly records, canonical planar numbering and single-source
+history in held/assembl*-*, held/assembled-body.h and held/body-assembly.*
+follow SolidCraft 2e34587e, Modelling::assemble, Assembly, Finish and
+body_with_history. The shared planar record importer is also used for
+SCBREP05 restoration.
+
+held/carried-face.*, held/carry-chamfer.cc and held/carry-rim.* adapt
+the supported wall and pocket cases of SolidCraft 2e34587e, carried_face,
+carry_on and fill_past_rim. Their equal-distance comparison uses NVIDIA
+USD BRep 3fd5b954, SmEdge::GetBlendEdgeuse and SmFilletExecutive.
+
+held/display-plan.cc and tessellation/{display-*,face-plan.h,tess-plan.*}
+implement portions of the display_plan, solidcore-tess plan and cad_mesh
+TessPlan contracts from SolidCraft 2e34587e. The point and derivative
+evaluators retain the separate SMLib evaluation paths described above.
+
+blend/radius-spline.*, blend/fillet-taper.*, held/tapered-fillet.* and
+held/variable-fillet.cc adapt RadiusSpline, EdgeSetup and the straight
+edge branches of blend_variable.rs at SolidCraft 2e34587e. The mapped
+radius derivatives and fitted cross sections in blend/variable-arc.*
+use NVIDIA USD BRep 3fd5b954, SmBSplineFilletLaw::Evaluate,
+N_ApproxCircArcWithCrvData and N_FitCrvWeightedLstSqKnots. Canonical
+scalar laws follow SmBSplineCurve.cpp and the left-first coefficient
+order in NL_CrvTool.cpp, N_CrvRefine. The tensor
+construction in blend/variable.cc does not reproduce the complete
+axial fit and extension of the native fillet executive.
+
+blend/curvature-*, blend/two-distance.cc and held/curvature-fillet.cc
+adapt the plane-supported sections of SmBlendCurveCrossSectionFSG and
+SmBSplineCurve::FairBlendCurveDerivatives from the same NVIDIA revision.
+The two-distance contract is from SolidCore fillet_two_distances.
+
+blend/setback*, held/setback-round.cc and the support for split natural
+edges in topo/patch-partition.cc and tessellation/patch-* cover part of
+SmFilletVertex::CalcSetBackVert, SmFilletEdge::CalcRailRailInterpolation,
+SmFilletCorner::CreateCornerPatch, SmTangentField and N_FillNSidedHole.
+The conversion, fit and knot reduction of rational boundaries retain
+differences from the original implementation. The topological checks
+and shared-edge sampling run on the local shell.
+
+blend/curvature-corner.* and held/curvature-corner.cc use the same
+three-edge setback operation and the circular or curvature sections of
+NVIDIA USD BRep 3fd5b954. blend/variable-trace.* and blend/variable-band.*
+adapt SmSurfaceIntersector::TraceCurve step growth and retry,
+SmSurfaceIntersector::ReverseCurveDirection parameter accumulation,
+ComputeNextPoint and FlushCurve, including the two transverse
+rail rates of a one-sided clipped finite difference in
+SmFilletSolver::ComputePointValues, endpoint projection in
+SmFilletSolver::StepSolve for section sizing and upper rail fitting,
+initial residual acceptance in SmVariableRadiusFS::LoadJacobian and
+SmLocalSolveNd::SolveIt, the adjusted-plane retry of
+SmFilletSolver.cpp with the support sizing of SmSurface::CreatePlaneWith3DCurves
+in SmSurface.cpp, SmExtent2d::ClipLine2d in
+SmExtent2d.cpp, and the constrained removal stage
+of N_CreateSkinSrfBoundaryContinuity in NL_SrfAdv.cpp. The separate
+blend/variable-knots.* replay stage adapts N_MergeKnotVectors in the
+same file for clamped cubic rows on identical domains. Bulk refinement
+shares the reverse insertion pass in construct/skin-net.cc with the same
+coefficient order as N_CrvRefineToKnotVector. The planar branch
+clips the resulting tensor at protected cubic breaks. The tests separately
+compare this construction against the native fillet executive.
+
+blend/variable-law.h and blend/radius-jet.h adapt the mapped fillet
+radius evaluation and the C-infinity end extension of NVIDIA USD BRep
+3fd5b954, SmFilletExecutive.cpp, NL_CrvAdv.cpp, NL_CrvNurb.cpp,
+NL_Geom.cpp and SmNurbsCrv.cpp. See the NVIDIA notice above.
+
+blend/variable-extend.h adapts the open, nonrational degree-one G1
+extension in NVIDIA USD BRep 3fd5b954, SmBSplineCurveNLib.cpp,
+NL_CrvAdv.cpp and NL_Geom.cpp. See the NVIDIA notice above.
+
+blend/variable-system.h, blend/variable-newton.h, blend/variable-plane.h,
+blend/variable-predict.h and blend/variable-seed.h adapt the five-parameter
+rolling-sphere equations and the nonperiodic bounded iteration of NVIDIA
+USD BRep 3fd5b954, SmFilletStandardSolver.cpp, SmFilletSolver.cpp,
+SmLocalSolveNd.cpp, SmGeomUtility.cpp, SmNurbsCrv.cpp, SmExtentNd.cpp,
+SmExtent2d.cpp and SmVector3d.h.
+See the NVIDIA notice above.
+
+held/band-rim.* and held/raise-band.cc adapt the planar lip algorithm in
+crates/feature-plastic/src/lip.rs and the closed profile offsets in
+crates/feature-sheet-metal/src/flat/contour.rs at SolidCraft 2e34587e.
+Independent native primitive and merge calls are used only in tests.
+
+blend/removing.* and held/removing-fillet.cc implement a subset of
+SolidCore's overflow_first and picked-edge tracking for box edges from
+SolidCraft 2e34587e. NVIDIA 3fd5b954 has no matching overflow-first mode.
+
+mesh/*, blend/foot-blend.*, held/morph.*, held/proof.* and held/bridge*
+adapt subsets of SolidCraft 2e34587e, including solidcore-faceted,
+solidcore-meshfit, solidcore-kernel and solidcore-ops. The C++ versions
+use local checked shells, ownership, cancellation and history facilities.
+The planar equal-order bridge also adapts SmSurface::CreateBlendSurface
+and N_FitCrvHighDerivs from NVIDIA USD BRep 3fd5b954. The transverse
+system is factored once and reused for each station on the two rails.
+
+The mixed extrusion fit in mesh/contour.cc and mesh/profile.cc follows
+mesh_reconstruction/{mod,geometry,native}.rs in solidcore-meshfit at
+2e34587e. It uses local trim identities, periodic shells and validation.
+construct/sweep-order.cc follows SolidCore plane construction and the
+stitch ordering in solidcore-kernel/src/heal/stitch/{p1,p2}.rs for the
+first support of a straight weld. The equal-order planar bridge uses
+the parameter direction and derivative transforms of SmSurface.cpp
+from NVIDIA USD BRep 3fd5b954.
+
+query/drop-origin.cc, query/polygon-guess.cc and query/drop-walk.cc
+adapt the open polynomial starting-point search of SmSurfPtGlobalSolver
+and SmSurface::DropCurve from SmSurfacePointSolve.cpp and
+SmSurfaceDropLib.cpp in NVIDIA USD BRep v1.0.1, revision 3fd5b954.
+
+query/drop-schedule.cc and the endpoint checks in query/drop-walk.cc
+adapt SmCacheMgrCrv.cpp, SmCurve.cpp and SmSurfaceDropLib.cpp in NVIDIA
+USD BRep v1.0.1, revision 3fd5b954. The diagnostic trace follows short
+interval acceptance, but an inaccurate trim is never returned.
+
+query/drop-iso.cc, query/drop-pole.cc and query/drop-loop.cc adapt
+the isoparametric projection, pole direction search and oriented boundary
+construction of SmSurfaceDropLib.cpp, SmSurface.cpp, SmLocalSolve1d.cpp
+and SmFace.cpp in NVIDIA USD BRep v1.0.1, revision 3fd5b954.
+
+blend/variable-chart.cc, query/drop-schedule.cc and topo/patch-mass.cc
+adapt support trimming, spline knot spacing, derivative averaging and
+boundary reprojection from SmFace.cpp, SmBSplineSurfaceNLib.cpp,
+SmBSplineSurface.cpp, SmNurbsCrv.cpp, SmSurface.cpp and
+SmSurfaceDropLib.cpp in NVIDIA USD BRep v1.0.1, revision 3fd5b954.
+
+query/drop-schedule.cc, blend/variable-chart.cc and topo/patch-mass.cc
+adapt sampling and edge tolerance updates for single regular trims from
+SmCrvOnSurf.cpp, SmCurve.cpp, SmSurfaceDropLib.cpp and SmEdgeuse.cpp in
+NVIDIA USD BRep v1.0.1, revision 3fd5b954.
+
+blend/variable-boundary.h and blend/variable-newton.h adapt clipped
+offset intersections, local distance refinement and bounded step cutting
+from SmFilletSolver.cpp, SmSurface.cpp and SmLocalSolveNd.cpp in NVIDIA
+USD BRep v1.0.1, revision 3fd5b954.
+
+blend/project-rate.h, blend/variable-march.h and blend/variable-crossing.h
+adapt regular velocity projection, clipped trial continuation and station
+finite differences from SmGeomUtility.cpp, SmSurface.cpp and SmFilletSolver.cpp
+in NVIDIA USD BRep v1.0.1, revision 3fd5b954.
+
+blend/variable-span.h, blend/variable-next.h and blend/variable-stride.h
+adapt planar Hermite rail checks, crossing acceptance, trial-step selection
+and through-point replacement from SmHermiteCurve.cpp, SmCrvOnSurf.cpp,
+SmFilletIntersector.cpp and SmSurfaceIntersector.cpp in NVIDIA USD BRep
+v1.0.1, revision 3fd5b954.
+
+blend/variable-marker.h, blend/variable-stop.h and blend/variable-walk.h
+adapt planar prescribed point tests, termination and open trace control
+from SmSurfaceIntersector.cpp, SmHermiteCurve.cpp, SmCurve.cpp, SmExtent2d.cpp
+and SmLocalSolve1d.cpp in NVIDIA USD BRep v1.0.1, revision 3fd5b954.
+
+blend/variable-route.h, blend/variable-balance.h and blend/variable-profiles.h
+adapt planar open intersection reversal, station refinement, plane solving
+and cubic rail construction from SmSurfaceIntersector.cpp, SmFilletSolver.cpp,
+SmFilletIntersector.cpp and SmVector3d.h in NVIDIA USD BRep v1.0.1,
+revision 3fd5b954.
+
+blend/variable-launch.h, blend/variable-trim.h, blend/variable-order.h and
+blend/variable-roll.h adapt planar contact evaluation, bounded analytic
+UV line projection, rail ordering and launch selection from SmLine.cpp,
+SmMath.cpp, SmGeomUtility.cpp, SmExtent1d.cpp, SmExtent2d.cpp,
+SmFilletSolver.cpp, SmSurfaceIntersector.cpp and SmVector3d.h in NVIDIA
+USD BRep v1.0.1, revision 3fd5b954.
+
+blend/variable-circular.h adapts the synchronized polynomial rail sampling,
+circular section passes and endpoint edits from SmFilletStandardSolver.cpp
+and SmBSplineCurve.cpp in NVIDIA USD BRep v1.0.1, revision 3fd5b954.
+
+blend/variable-net.cc and blend/variable-net.h adapt the polynomial
+two-rail skinning path in SmFilletStandardSolver.cpp, SmBSplineSurfaceNLib.cpp,
+NL_SrfAdv.cpp, NL_CrvFit.cpp and NL_CrvAdv.cpp. The physical chart uses
+sm_FixupKnotVector from SmNurbsCrv.cpp, with invalid knot sequences rejected.
+Source: NVIDIA USD BRep v1.0.1, revision 3fd5b954.
+
+blend/variable-loop.h and blend/variable-chart.cc adapt full-width band
+projection and restriction from SmEdgeuse.cpp, SmSurfaceDropLib.cpp and
+SmFace.cpp in NVIDIA USD BRep v1.0.1, revision 3fd5b954.
+
+query/drop-origin.cc, query/drop-iso.cc and blend/variable-loop.cc adapt
+regular seam checks, edge-use selection and endpoint edits from
+SmSurfacePointSolve.cpp, SmSurface.cpp, SmEdgeuse.cpp, SmFace.cpp,
+SmVertexuse.cpp, SmCurve.cpp and SmBSplineCurve.cpp in NVIDIA USD BRep
+v1.0.1, revision 3fd5b954.

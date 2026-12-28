@@ -76,7 +76,7 @@ Infers the encoding without trimming binary payloads.
 - **参数**　`bytes` Original document.
 - **返回**　Known scan format or AUTO.
 
-**内核调用**　[geometry.cc L72](../../../solid/io/geometry.cc#L72)
+**内核调用**　[geometry.cc L74](../../../solid/io/geometry.cc#L74)
 
 ```cpp
 Detail::DetectScan(bytes);
@@ -97,7 +97,7 @@ Decodes point data in the selected format.
 - **参数**　`result` Private staging object with the chosen format.
 - **返回**　Status for the entire scan.
 
-**内核调用**　[geometry.cc L93](../../../solid/io/geometry.cc#L93)
+**内核调用**　[geometry.cc L95](../../../solid/io/geometry.cc#L95)
 
 ```cpp
 Detail::ReadScan(bytes, candidate);
@@ -119,7 +119,7 @@ Writes a scan in the selected format.
 - **参数**　`output` Buffer kept unchanged on failure.
 - **返回**　True only when all columns could be represented.
 
-**内核调用**　[geometry.cc L162](../../../solid/io/geometry.cc#L162)
+**内核调用**　[geometry.cc L169](../../../solid/io/geometry.cc#L169)
 
 ```cpp
 Detail::WriteScan(data.cloud_, format, output);

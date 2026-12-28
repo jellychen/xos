@@ -2282,7 +2282,7 @@ VertexIterator VerticesBegin() const;
 Retrieves the vertices begin of the mesh.
 - **返回**　Vertices begin.
 
-**内核调用**　[spatial-order.cc L54](../../sculpter/spatial-order.cc#L54)
+**内核调用**　[op-cylindrical.cc L22](../../surface/operator/parameterization/op-cylindrical.cc#L22)
 
 ```cpp
 mesh.VerticesBegin();

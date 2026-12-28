@@ -70,10 +70,11 @@ public:
     wgpu::Queue    queue_;
 
     /**
-     * @brief Physical adapter name and negotiated storage and dispatch limits.
+     * @brief Physical adapter name, hardware class and negotiated resource limits.
      */
-    std::string  name_;
-    wgpu::Limits limits_{};
+    std::string       name_;
+    wgpu::AdapterType adapter_type_{wgpu::AdapterType::Unknown};
+    wgpu::Limits      limits_{};
 
     /**
      * @brief Finish a single synchronous native WebGPU operation.

@@ -5,7 +5,7 @@
  */
 
 #include "section.h"
-#include "solid/construct/revolve.h"
+#include "solid/topo/periodic-turn.h"
 
 #include <algorithm>
 #include <array>
@@ -16,23 +16,6 @@ namespace XOS::TS::Solid::Detail {
 namespace {
 using Point = glm::dvec3;
 
-/**
- * @brief Identifies the unique junction of a cap with the exterior or bore.
- * @param body Two-chart full turn.
- * @param edge Selected edge index.
- * @return Corner from zero to three or four for a seam or invalid pick.
- */
-unsigned Rim(const Body& body, std::size_t edge) {
-    const auto faces = body.EdgeFaces(edge);
-    if (!faces) {
-        return 4;
-    }
-    const auto cap = std::min(faces->x, faces->y), wall = std::max(faces->x, faces->y);
-    if (cap > 1 || wall < 2) {
-        return 4;
-    }
-    return wall < 4 ? 1 + cap : 3 * cap;
-}
 }
 
 /**
@@ -62,7 +45,7 @@ Body BlendRims(const Body& body, const RoundProfile& profile, std::span<const Ed
     std::array<bool, 12>                used{};
     const auto                          normal = glm::cross(wall.x_, wall.z_);
     for (const auto& edit : edits) {
-        const auto i = Rim(body, edit.edge_);
+        const auto i = RoundRim(body, edit.edge_);
         if (i >= 4 || edit.edge_ >= used.size() || used[edit.edge_]) {
             return {};
         }
@@ -106,7 +89,7 @@ Body BlendRims(const Body& body, const RoundProfile& profile, std::span<const Ed
         }
         chain.push_back(std::move(*side));
     }
-    return Revolve(chain, {wall.origin_, wall.z_});
+    return PeriodicTurn::Create(chain, {wall.origin_, wall.z_});
 }
 
 }

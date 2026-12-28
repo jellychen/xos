@@ -2,10 +2,10 @@
 
 # sculpter/sample
 
-[上一级](README.md) · [文档首页](../README.md) · [sample.h](../../sculpter/sample.h)
+[上一级](README.md) · [文档首页](../README.md) · [sample.h](../../sculpter/stroke/sample.h)
 
 ```cpp
-#include <sculpter/sample.h>
+#include <sculpter/stroke/sample.h>
 ```
 
 ## `XOS::TS::Sculpter::Sample`

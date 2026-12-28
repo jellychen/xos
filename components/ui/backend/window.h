@@ -328,7 +328,8 @@ public:
     [[nodiscard]] bool SetAlwaysOnTop(bool enabled);
 
     /**
-     * @brief Query the current client size, pixel scale and refresh rate.
+     * @brief Query client size, pixel scale and refresh rate. During drawing these
+     * describe the frame being prepared, including native resize prepaints.
      * @return Metrics with zero size while closed or without a drawable.
      */
     [[nodiscard]] WindowMetrics GetMetrics() const noexcept;
@@ -583,6 +584,48 @@ public:
         return false;
     }
 
+    /**
+     * @brief Lifecycle of a compositor-routed drag between windows of one application.
+     */
+    enum class SurfaceDragPhase {
+        /** Pointer motion or exit, with a null receiver outside this application. */
+        PREVIEW,
+        /** Physical release, including a drop outside the application's windows. */
+        DROP,
+        /** Lost seat or aborted drag. */
+        CANCEL
+    };
+
+    /**
+     * @brief Observe a local target and its surface coordinates without exporting document data.
+     */
+    using SurfaceDragHandler =
+        std::function<void(SurfaceDragPhase, std::weak_ptr<Window>, SkPoint)>;
+
+    /**
+     * @brief Check whether a compositor can move a toplevel during a local drag.
+     * @return False for desktop-coordinate backends and unsupported compositors.
+     */
+    [[nodiscard]] virtual bool SupportsSurfaceDrag() const noexcept {
+        return false;
+    }
+
+    /**
+     * @brief Give a captured press to a compositor that owns desktop placement.
+     * @param moving Toplevel to carry or null for a local transfer without a moving window.
+     * @param grip Offset from its top left in surface points.
+     * @param handler UI-thread callback receiving preview and one terminal event.
+     * @return Whether the compositor took over the drag.
+     */
+    [[nodiscard]] virtual bool BeginSurfaceDrag(Window* moving, SkPoint grip, SurfaceDragHandler handler) {
+        return false;
+    }
+
+    /** @brief Client bounds in native desktop units, absent on positionless compositors. */
+    [[nodiscard]] virtual std::optional<SkRect> GetDesktopClientBounds() const {
+        return std::nullopt;
+    }
+
 protected:
 
     virtual bool PlaceNative(WindowAnchor) { return false; }
@@ -646,6 +689,21 @@ protected:
      * @param event Translated input in logical pixels.
      */
     void DispatchPointer(PointerEvent event);
+
+    /**
+     * @brief Route a middle or right button transition to an opted-in target.
+     * @param event Button transition in logical client coordinates.
+     * @return False to preserve normal platform menu handling.
+     */
+    bool DispatchAuxiliaryButton(PointerEvent event);
+
+    /**
+     * @brief Check for an active right or middle button grab.
+     * @return True until release or cancellation.
+     */
+    [[nodiscard]] bool HasAuxiliaryDrag() const noexcept {
+        return auxiliary_drag_.has_value();
+    }
 
     /**
      * @brief Notify the window client that the native pointer left its bounds.
@@ -1223,6 +1281,11 @@ private:
      * @brief True during a primary-button press that is still available to start a native move.
      */
     bool move_press_ = false;
+
+    /**
+     * @brief Pair auxiliary releases with the native button that began the drag.
+     */
+    std::optional<PointerEvent::Button> auxiliary_drag_;
 
     /**
      * @brief Application callback which may veto a user-initiated close.

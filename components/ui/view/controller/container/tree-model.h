@@ -114,6 +114,11 @@ public:
      */
     [[nodiscard]] std::size_t Size() const noexcept;
 
+    /** True when the stable ID is the first ID plus the preorder index. */
+    [[nodiscard]] bool HasConsecutiveIds() const noexcept {
+        return consecutive_ids_;
+    }
+
     /**
      * @brief Count rows in the visible projection.
      * @param enabledOnly Count only interactive rows.
@@ -152,6 +157,11 @@ public:
      */
     [[nodiscard]] std::uint32_t NextVisible(std::uint32_t index) const noexcept;
 
+    template <class Visitor>
+    void PreviousSpans(TreeVisibility::Disclosure change, std::size_t skip, Visitor visit) const {
+        visibility_.PreviousSpans(change, skip, visit);
+    }
+
 private:
 
     /**
@@ -183,6 +193,7 @@ private:
      * @brief Topology and disclosure states in preorder.
      */
     std::vector<Entry> entries_;
+    bool               consecutive_ids_ = true;
 
     /**
      * @brief Lookup by stable ID, independent of current row visibility.

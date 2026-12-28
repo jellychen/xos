@@ -80,7 +80,7 @@ Bounds the rational gap over the entire shared unit domain.
 - **参数**　`work` Remaining operation budget, debited even on failure.
 - **返回**　Certified upper bound or a distinct failure status.
 
-**测试调用**　[solid-patch-test.cc L2150](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2150)
+**测试调用**　[solid-patch-test.cc L2170](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2170)
 
 ```cpp
 RationalRimGap(a, b, {}, 1.e-7, work);
@@ -108,7 +108,7 @@ Bounds the rational gap over the entire shared unit domain.
 - **参数**　`work` Remaining operation budget, debited even on failure.
 - **返回**　Certified upper bound or a distinct failure status.
 
-**测试调用**　[solid-patch-test.cc L2180](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2180)
+**测试调用**　[solid-patch-test.cc L2200](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2200)
 
 ```cpp
 RationalRimToNativeGap(a, bow, {}, .1, work);

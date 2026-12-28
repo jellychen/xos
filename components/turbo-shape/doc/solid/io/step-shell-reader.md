@@ -41,17 +41,17 @@ Builds one body while preserving explicit vertex and edge identities.
 
 ## 函数索引
 
-- [`ShellReader`](#cc63) · [`Read`](#cc78) · [`BindScrews`](#cc286) · [`SplitFlank`](#cc345) · [`AlignRims`](#cc434) · [`Round`](#cc471)
-- [`Oriented`](#cc482) · [`Face`](#cc501) · [`ExtraEdge`](#cc648) · [`SplitWall`](#cc664) · [`SplitProfile`](#cc711) · [`DivideWall`](#cc831)
-- [`Area`](#cc932) · [`Loop`](#cc950) · [`Use`](#cc1010) · [`Turn`](#cc1067) · [`Vertex`](#cc1106)
+- [`ShellReader`](#cc65) · [`Read`](#cc80) · [`BindScrews`](#cc298) · [`SplitFlank`](#cc357) · [`AlignRims`](#cc446) · [`Round`](#cc483)
+- [`Oriented`](#cc494) · [`Face`](#cc513) · [`ExtraEdge`](#cc660) · [`SplitWall`](#cc676) · [`SplitProfile`](#cc723) · [`DivideWall`](#cc843)
+- [`Area`](#cc944) · [`Loop`](#cc962) · [`Use`](#cc1022) · [`Turn`](#cc1079) · [`Vertex`](#cc1118)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc63"></a>
+<a id="cc65"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::ShellReader`
 
-文件内部 · [step-shell-reader.cc L63](../../../solid/io/step-shell-reader.cc#L63)
+文件内部 · [step-shell-reader.cc L65](../../../solid/io/step-shell-reader.cc#L65)
 
 ```cpp
 ShellReader(const StepModel& model, double scale, double angle, Identifiers& used, std::size_t& budget);
@@ -64,17 +64,17 @@ Opens a private shell candidate.
 - **参数**　`used` Topology records already consumed anywhere in this document.
 - **参数**　`budget` Remaining spline controls for all roots.
 
-**内核调用**　[step-shell-reader.cc L1162](../../../solid/io/step-shell-reader.cc#L1162)
+**内核调用**　[step-shell-reader.cc L1181](../../../solid/io/step-shell-reader.cc#L1181)
 
 ```cpp
 auto instance = ShellReader(model, scale, model.AngleScale(id), used, budget);
 ```
 
-<a id="cc78"></a>
+<a id="cc80"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::Read`
 
-文件内部 · [step-shell-reader.cc L78](../../../solid/io/step-shell-reader.cc#L78)
+文件内部 · [step-shell-reader.cc L80](../../../solid/io/step-shell-reader.cc#L80)
 
 ```cpp
 ReadStatus Read(unsigned id, std::vector<Body>& bodies);
@@ -85,17 +85,17 @@ Traverses one closed shell and validates its boundary before publication.
 - **参数**　`bodies` Complete earlier solids in a private document.
 - **返回**　Diagnostic for this root.
 
-**内核调用**　[step-shell-reader.cc L1162](../../../solid/io/step-shell-reader.cc#L1162)
+**内核调用**　[step-shell-reader.cc L1181](../../../solid/io/step-shell-reader.cc#L1181)
 
 ```cpp
 ShellReader(model, scale, model.AngleScale(id), used, budget) .Read(id, result.bodies_);
 ```
 
-<a id="cc286"></a>
+<a id="cc298"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::BindScrews`
 
-文件内部 · [step-shell-reader.cc L286](../../../solid/io/step-shell-reader.cc#L286)
+文件内部 · [step-shell-reader.cc L298](../../../solid/io/step-shell-reader.cc#L298)
 
 ```cpp
 bool BindScrews(std::span<const CurveEdge> curves, std::vector<TrimmedFace>& inputs);
@@ -106,17 +106,17 @@ Resolves possible screw walls only after the shared spatial edges have been deco
 - **参数**　`inputs` Destination tensor or analytic charts.
 - **返回**　False if no bounded chart exists for a deferred cylinder.
 
-**内核调用**　[step-shell-reader.cc L214](../../../solid/io/step-shell-reader.cc#L214)
+**内核调用**　[step-shell-reader.cc L226](../../../solid/io/step-shell-reader.cc#L226)
 
 ```cpp
 BindScrews(curves, inputs);
 ```
 
-<a id="cc345"></a>
+<a id="cc357"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::SplitFlank`
 
-文件内部 · [step-shell-reader.cc L345](../../../solid/io/step-shell-reader.cc#L345)
+文件内部 · [step-shell-reader.cc L357](../../../solid/io/step-shell-reader.cc#L357)
 
 ```cpp
 bool SplitFlank(std::vector<TrimmedFace>& inputs,
@@ -132,17 +132,17 @@ Cuts a joined ruled flank at the existing double knots of its two helical rails.
 - **参数**　`table` Native curves keyed by STEP edge identity.
 - **返回**　False for inconsistent rail orientation, coverage or knot multiplicities.
 
-**内核调用**　[step-shell-reader.cc L330](../../../solid/io/step-shell-reader.cc#L330)
+**内核调用**　[step-shell-reader.cc L342](../../../solid/io/step-shell-reader.cc#L342)
 
 ```cpp
 SplitFlank(inputs, i, *net, table);
 ```
 
-<a id="cc434"></a>
+<a id="cc446"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::AlignRims`
 
-文件内部 · [step-shell-reader.cc L434](../../../solid/io/step-shell-reader.cc#L434)
+文件内部 · [step-shell-reader.cc L446](../../../solid/io/step-shell-reader.cc#L446)
 
 ```cpp
 bool AlignRims(std::vector<CurveEdge>& curves);
@@ -152,17 +152,17 @@ Gives every analytic arc the longitude origin of the incident wall.
 - **参数**　`curves` Spatial curves after all splits in the original parametrization.
 - **返回**　False for a missing source edge or an unresolved arc.
 
-**内核调用**　[step-shell-reader.cc L186](../../../solid/io/step-shell-reader.cc#L186)
+**内核调用**　[step-shell-reader.cc L198](../../../solid/io/step-shell-reader.cc#L198)
 
 ```cpp
 AlignRims(curves);
 ```
 
-<a id="cc471"></a>
+<a id="cc483"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::Round`
 
-文件内部 · [step-shell-reader.cc L471](../../../solid/io/step-shell-reader.cc#L471)
+文件内部 · [step-shell-reader.cc L483](../../../solid/io/step-shell-reader.cc#L483)
 
 ```cpp
 bool Round(unsigned id) const noexcept;
@@ -172,17 +172,17 @@ Recognizes a straight-sided surface of revolution.
 - **参数**　`id` Support identifier.
 - **返回**　True for analytic cylinders and cones.
 
-**内核调用**　[step-shell-reader.cc L453](../../../solid/io/step-shell-reader.cc#L453)
+**内核调用**　[step-shell-reader.cc L465](../../../solid/io/step-shell-reader.cc#L465)
 
 ```cpp
 Round(support);
 ```
 
-<a id="cc482"></a>
+<a id="cc494"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::Oriented`
 
-文件内部 · [step-shell-reader.cc L482](../../../solid/io/step-shell-reader.cc#L482)
+文件内部 · [step-shell-reader.cc L494](../../../solid/io/step-shell-reader.cc#L494)
 
 ```cpp
 bool Oriented(unsigned& id, bool& flip);
@@ -193,17 +193,17 @@ Composes the orientation of a shell or face wrapper with its parent.
 - **参数**　`flip` Accumulated reversal.
 - **返回**　True for a complete reference with an unused child.
 
-**内核调用**　[step-shell-reader.cc L88](../../../solid/io/step-shell-reader.cc#L88)
+**内核调用**　[step-shell-reader.cc L90](../../../solid/io/step-shell-reader.cc#L90)
 
 ```cpp
 Oriented(shell, flip);
 ```
 
-<a id="cc501"></a>
+<a id="cc513"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::Face`
 
-文件内部 · [step-shell-reader.cc L501](../../../solid/io/step-shell-reader.cc#L501)
+文件内部 · [step-shell-reader.cc L513](../../../solid/io/step-shell-reader.cc#L513)
 
 ```cpp
 ReadStatus Face(unsigned id, bool faceted, bool reversed, std::vector<PlanarFace>& faces);
@@ -216,17 +216,17 @@ Resolves the support and all oriented bounds of one face.
 - **参数**　`faces` Candidate faces in shell order, including split walls.
 - **返回**　Failure if the support, bound references or orientations are invalid.
 
-**内核调用**　[step-shell-reader.cc L109](../../../solid/io/step-shell-reader.cc#L109)
+**内核调用**　[step-shell-reader.cc L121](../../../solid/io/step-shell-reader.cc#L121)
 
 ```cpp
 Face(face, faceted, reversed, faces);
 ```
 
-<a id="cc648"></a>
+<a id="cc660"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::ExtraEdge`
 
-文件内部 · [step-shell-reader.cc L648](../../../solid/io/step-shell-reader.cc#L648)
+文件内部 · [step-shell-reader.cc L660](../../../solid/io/step-shell-reader.cc#L660)
 
 ```cpp
 unsigned ExtraEdge();
@@ -235,17 +235,17 @@ unsigned ExtraEdge();
 Reserves a new edge ID without shadowing an existing STEP record.
 - **返回**　Fresh, nonzero key. The record and corner limits bound the number of IDs.
 
-**内核调用**　[step-shell-reader.cc L407](../../../solid/io/step-shell-reader.cc#L407)
+**内核调用**　[step-shell-reader.cc L419](../../../solid/io/step-shell-reader.cc#L419)
 
 ```cpp
 ExtraEdge();
 ```
 
-<a id="cc664"></a>
+<a id="cc676"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::SplitWall`
 
-文件内部 · [step-shell-reader.cc L664](../../../solid/io/step-shell-reader.cc#L664)
+文件内部 · [step-shell-reader.cc L676](../../../solid/io/step-shell-reader.cc#L676)
 
 ```cpp
 ReadStatus SplitWall(unsigned support, std::vector<PlanarFace>& faces, unsigned repeated);
@@ -258,17 +258,17 @@ A whole turn at each end gives A B B' B A A'. Separate it into two half turns di
 - **参数**　`repeated` Edge traversed twice by this specific loop.
 - **返回**　Success only for complete charts with opposite seam traversal.
 
-**内核调用**　[step-shell-reader.cc L614](../../../solid/io/step-shell-reader.cc#L614)
+**内核调用**　[step-shell-reader.cc L626](../../../solid/io/step-shell-reader.cc#L626)
 
 ```cpp
 SplitWall(support, faces, key);
 ```
 
-<a id="cc711"></a>
+<a id="cc723"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::SplitProfile`
 
-文件内部 · [step-shell-reader.cc L711](../../../solid/io/step-shell-reader.cc#L711)
+文件内部 · [step-shell-reader.cc L723](../../../solid/io/step-shell-reader.cc#L723)
 
 ```cpp
 ReadStatus SplitProfile(unsigned support, std::size_t seam, std::vector<PlanarFace>& faces);
@@ -280,17 +280,17 @@ Splits a cylindrical wall opposite its doubled seam, preserving all raised edges
 - **参数**　`faces` Candidate faces ending in the periodic wall.
 - **返回**　Success for two charts sharing an antipodal generator.
 
-**内核调用**　[step-shell-reader.cc L865](../../../solid/io/step-shell-reader.cc#L865)
+**内核调用**　[step-shell-reader.cc L877](../../../solid/io/step-shell-reader.cc#L877)
 
 ```cpp
 SplitProfile(support, seam, faces);
 ```
 
-<a id="cc831"></a>
+<a id="cc843"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::DivideWall`
 
-文件内部 · [step-shell-reader.cc L831](../../../solid/io/step-shell-reader.cc#L831)
+文件内部 · [step-shell-reader.cc L843](../../../solid/io/step-shell-reader.cc#L843)
 
 ```cpp
 ReadStatus DivideWall(unsigned support, std::size_t seam, std::vector<PlanarFace>& faces);
@@ -302,17 +302,17 @@ Aligns two differently partitioned circular sides of a periodic wall.
 - **参数**　`faces` Candidate shell ending at the periodic face.
 - **返回**　Success for complete rational charts sharing a generator at every station.
 
-**内核调用**　[step-shell-reader.cc L682](../../../solid/io/step-shell-reader.cc#L682)
+**内核调用**　[step-shell-reader.cc L694](../../../solid/io/step-shell-reader.cc#L694)
 
 ```cpp
 DivideWall(support, seam, faces);
 ```
 
-<a id="cc932"></a>
+<a id="cc944"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::Area`
 
-文件内部 · [step-shell-reader.cc L932](../../../solid/io/step-shell-reader.cc#L932)
+文件内部 · [step-shell-reader.cc L944](../../../solid/io/step-shell-reader.cc#L944)
 
 ```cpp
 double Area(const Ring& ring) const noexcept;
@@ -322,17 +322,17 @@ Compares loop sizes when every bound has the generic FACE_BOUND type.
 - **参数**　`ring` Checked dense vertex indices.
 - **返回**　Twice the unsigned area of a planar polygon.
 
-**内核调用**　[step-shell-reader.cc L586](../../../solid/io/step-shell-reader.cc#L586)
+**内核调用**　[step-shell-reader.cc L598](../../../solid/io/step-shell-reader.cc#L598)
 
 ```cpp
 Area(hole);
 ```
 
-<a id="cc950"></a>
+<a id="cc962"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::Loop`
 
-文件内部 · [step-shell-reader.cc L950](../../../solid/io/step-shell-reader.cc#L950)
+文件内部 · [step-shell-reader.cc L962](../../../solid/io/step-shell-reader.cc#L962)
 
 ```cpp
 ReadStatus Loop(unsigned id, unsigned support, Ring& ring, Ring* ids, std::size_t available);
@@ -346,17 +346,17 @@ Reads one closed cycle before applying its bound orientation.
 - **参数**　`available` Remaining corner budget on this face.
 - **返回**　Success on a connected loop. Two-edge curved caps require explicit edge IDs.
 
-**内核调用**　[step-shell-reader.cc L563](../../../solid/io/step-shell-reader.cc#L563)
+**内核调用**　[step-shell-reader.cc L575](../../../solid/io/step-shell-reader.cc#L575)
 
 ```cpp
 Loop(loop, faceted ? 0 : support, ring, ids, 4096 - corners);
 ```
 
-<a id="cc1010"></a>
+<a id="cc1022"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::Use`
 
-文件内部 · [step-shell-reader.cc L1010](../../../solid/io/step-shell-reader.cc#L1010)
+文件内部 · [step-shell-reader.cc L1022](../../../solid/io/step-shell-reader.cc#L1022)
 
 ```cpp
 bool Use(unsigned id, unsigned support, unsigned& start, unsigned& end, unsigned& key, bool& forward);
@@ -371,17 +371,17 @@ Resolves an oriented use and records its incident support once.
 - **参数**　`forward` Whether the use follows the topological edge.
 - **返回**　False for a missing, repeated or overused edge.
 
-**内核调用**　[step-shell-reader.cc L969](../../../solid/io/step-shell-reader.cc#L969)
+**内核调用**　[step-shell-reader.cc L981](../../../solid/io/step-shell-reader.cc#L981)
 
 ```cpp
 Use(item, support, start, end, edge, forward);
 ```
 
-<a id="cc1067"></a>
+<a id="cc1079"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::Turn`
 
-文件内部 · [step-shell-reader.cc L1067](../../../solid/io/step-shell-reader.cc#L1067)
+文件内部 · [step-shell-reader.cc L1079](../../../solid/io/step-shell-reader.cc#L1079)
 
 ```cpp
 bool Turn(unsigned key, bool forward, Ring& ring, Ring& ids);
@@ -394,17 +394,17 @@ Splits a closed edge only once for both incident supports.
 - **参数**　`ids` Receives two outgoing arc identities in this traversal order.
 - **返回**　False when the common bounded curve cannot be split.
 
-**内核调用**　[step-shell-reader.cc L975](../../../solid/io/step-shell-reader.cc#L975)
+**内核调用**　[step-shell-reader.cc L987](../../../solid/io/step-shell-reader.cc#L987)
 
 ```cpp
 Turn(edge, forward, ring, *ids);
 ```
 
-<a id="cc1106"></a>
+<a id="cc1118"></a>
 
 ### `XOS::TS::Solid::Detail::ShellReader::Vertex`
 
-文件内部 · [step-shell-reader.cc L1106](../../../solid/io/step-shell-reader.cc#L1106)
+文件内部 · [step-shell-reader.cc L1118](../../../solid/io/step-shell-reader.cc#L1118)
 
 ```cpp
 bool Vertex(unsigned id, bool direct, unsigned& index);
@@ -416,7 +416,7 @@ Maps an explicit point identity to a dense local index without welding by distan
 - **参数**　`index` Position in the shared shell vertex table.
 - **返回**　True for a valid, finite point.
 
-**内核调用**　[step-shell-reader.cc L983](../../../solid/io/step-shell-reader.cc#L983)
+**内核调用**　[step-shell-reader.cc L995](../../../solid/io/step-shell-reader.cc#L995)
 
 ```cpp
 Vertex(item, true, start);

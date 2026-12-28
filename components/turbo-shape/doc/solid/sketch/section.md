@@ -42,7 +42,7 @@ Marks arcs that turn against the winding of the section.
 - **参数**　`outline` Cyclic borrowed pieces and their controls.
 - **返回**　One inward flag per piece.
 
-**测试调用**　[solid-patch-test.cc L1967](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1967)
+**测试调用**　[solid-patch-test.cc L1987](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1987)
 
 ```cpp
 InsideCornerArcs(contour);
@@ -62,7 +62,7 @@ Detects an open structural section from its inward turns.
 - **参数**　`outline` Cyclic borrowed pieces and their controls.
 - **返回**　True for a reentrant fillet or adjacent straight segments turning inward.
 
-**测试调用**　[solid-patch-test.cc L1970](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1970)
+**测试调用**　[solid-patch-test.cc L1990](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1990)
 
 ```cpp
 IsOpenSection({});
@@ -88,7 +88,7 @@ Measures the farthest exit of a section through a rectangular bar.
 - **参数**　`box` Ordered corners of the bar cross section.
 - **返回**　Signed reach or no value for invalid or parallel geometry.
 
-**测试调用**　[solid-patch-test.cc L1925](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1925)
+**测试调用**　[solid-patch-test.cc L1945](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1945)
 
 ```cpp
 ReachThroughBox({}, z, profiles, box);
@@ -116,7 +116,7 @@ Measures the largest exit through the round bars covering the member end.
 - **参数**　`most` Nonnegative maximum extension.
 - **返回**　Reach clamped to the extension limit or no value for invalid inputs.
 
-**测试调用**　[solid-patch-test.cc L1932](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1932)
+**测试调用**　[solid-patch-test.cc L1952](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1952)
 
 ```cpp
 ReachThroughRounds({}, x, offsets, bars, 4.);

@@ -18,6 +18,7 @@
 namespace XOS::UI {
 
 class ListView;
+class DataModel;
 
 namespace Detail {
 class TreeModel;
@@ -218,6 +219,9 @@ public:
      */
     void SetMultiSelect(bool enabled);
 
+    /** Share visible selection by stable ID without replacing this tree's hierarchy. */
+    bool BindSelection(std::shared_ptr<DataModel> data);
+
     /**
      * @brief Check whether the tree accepts multiple selected rows.
      * @return True in multiple selection mode.
@@ -403,6 +407,11 @@ public:
 private:
 
     friend class Detail::TreeRow;
+    struct SelectionBinding;
+    std::shared_ptr<SelectionBinding> binding_;
+    void PullSelection();
+    void SyncProjection(std::optional<std::uint64_t> previous, bool changed);
+    void PushSelection();
 
     /**
      * @brief Tracks transient pointer state without modifying the model.

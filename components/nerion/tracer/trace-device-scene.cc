@@ -31,18 +31,18 @@ glm::vec3 Rgb(Color color) noexcept {
 /**
  * @brief Pack one fixed material when all its active lobes are supported.
  * @param draw Captured material and per-instance tint.
+ * @param features Accumulated requirements for the scene's material layout.
  * @return Material records matching the device PathMaterial structure.
  */
-std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(const Draw& draw) {
+std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(
+    const Draw& draw,
+    unsigned&   features) {
     const auto& material = draw.Material();
     if (material.AlphaMap()) {
         return {};
     }
     const auto* surface = material.Surface();
-    if (surface && surface->bump_map_ && !surface->normal_map_) {
-        return {};
-    }
-    const auto cutoff = surface ? surface->alpha_test_ : material.UnlitAlphaThreshold();
+    const auto  cutoff  = surface ? surface->alpha_test_ : material.UnlitAlphaThreshold();
     const auto blend = material.Transparent() || material.alpha_hash_ || (!surface && cutoff == -2);
     const auto threshold = surface ? cutoff : (cutoff > 0 ? material.unlit_.alpha_cutoff_ : 0);
     const auto coverage  = material.Opacity() * material.color_.a_;
@@ -54,41 +54,58 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(const Draw& draw
     bool       flat{};
     if (const auto* standard = material.Standard()) {
         /*
-         * Opaque surfaces have no interior medium. Their unused absorption lanes carry
-         * clearcoat strength and roughness without changing the five-vector device stride.
-         * A separate coating normal, textured lobes or a participating medium require more
-         * data. Reject them explicitly until the device can represent both layers.
+         * Keep all texture multipliers independent. In particular, a metallic map can
+         * restore transmission even if the uniform metal fraction is one.
+         */
+        const bool mappedMetal = bool(standard->metallic_roughness_map_);
+        const bool mappedTransmission =
+            standard->transmission_ > 0 && (mappedMetal || standard->transmission_map_);
+        if (HasTraceStandardMaps(draw)) {
+            features |= TraceDeviceScene::standard_maps_feature_;
+        }
+
+        /*
+         * Plain opaque coatings reuse the absorption lanes. Transmission needs those
+         * lanes for extinction, and mapped substrates need a separate coating normal.
+         * Use independent records for both layers.
          */
         if (standard->clearcoat_ > 0) {
-            if (standard->transmission_ > 0 || standard->normal_map_ || standard->clearcoat_map_ ||
-                standard->clearcoat_roughness_map_ || standard->clearcoat_normal_map_) {
+            if (standard->clearcoat_normal_map_) {
                 return {};
             }
-            absorption.x = std::clamp(standard->clearcoat_, 0.0f, 1.0f);
-            absorption.y = std::clamp(standard->clearcoat_roughness_, 0.015f, 1.0f);
+            if (standard->transmission_ > 0 || standard->normal_map_ || standard->bump_map_) {
+                features |= TraceDeviceScene::layered_coat_feature_;
+            } else {
+                absorption.x = std::clamp(standard->clearcoat_, 0.0f, 1.0f);
+                absorption.y = std::clamp(standard->clearcoat_roughness_, 0.015f, 1.0f);
+            }
+        }
+        if (standard->anisotropy_ > 0) {
+            features |= TraceDeviceScene::anisotropy_feature_;
+        }
+        if (standard->diffuse_roughness_ > 0) {
+            features |= TraceDeviceScene::rough_diffuse_feature_;
         }
 
         const auto sheen = Rgb(standard->sheen_color_);
-        if (standard->metallic_roughness_map_ || standard->specular_color_map_ ||
-            standard->specular_intensity_map_ || standard->ao_map_ ||
-            standard->anisotropy_ > 0 || standard->iridescence_ > 0 ||
-            standard->diffuse_roughness_ > 0 || glm::any(glm::greaterThan(sheen, glm::vec3{0})) ||
-            (standard->transmission_ > 0 &&
-             (standard->thickness_map_ || standard->transmission_map_ ||
-              standard->dispersion_ > 0))) {
+        if (standard->specular_color_map_ || standard->specular_intensity_map_ ||
+            standard->iridescence_ > 0 || glm::any(glm::greaterThan(sheen, glm::vec3{0})) ||
+            (standard->transmission_ > 0 && standard->dispersion_ > 0)) {
             return {};
         }
         const auto ior = std::clamp(standard->ior_, 1.0f, 3.0f);
         const auto f0  = (ior - 1) / (ior + 1);
-        tint.w         = std::clamp(standard->roughness_, 0.015f, 1.0f);
-        specular       = {
+        tint.w =
+            mappedMetal ? standard->roughness_ : std::clamp(standard->roughness_, 0.015f, 1.0f);
+        specular = {
             glm::clamp(
                 f0 * f0 * standard->specular_intensity_ * Rgb(standard->specular_color_),
                 0.0f,
                 1.0f),
-            std::clamp(standard->metalness_, 0.0f, 1.0f)};
+            mappedMetal ? standard->metalness_ : std::clamp(standard->metalness_, 0.0f, 1.0f)};
         const auto transmission =
-            (1 - specular.w) * std::clamp(standard->transmission_, 0.0f, 1.0f);
+            mappedTransmission ? standard->transmission_
+                               : (1 - specular.w) * std::clamp(standard->transmission_, 0.0f, 1.0f);
         const auto thin                = !(standard->thickness_ > 0);
         optical                        = {transmission, ior, float(thin), 0};
         const auto attenuationDistance = standard->attenuation_distance_;
@@ -132,6 +149,58 @@ std::optional<std::array<glm::vec4, 5>> PackDeviceTraceMaterial(const Draw& draw
     };
 }
 
+/**
+ * @brief Widen material records after shared texture packing has filled the five base vectors.
+ * @param scene Draws with the original scalar material controls.
+ * @param packed Material stream and feature mask for this job.
+ * @param tangentBase Optional world-space tangent plane in the vertex buffer.
+ * @param stop Cancellation checked between blocks of draws.
+ */
+void ExpandTraceMaterials(
+    const TraceScene& scene,
+    TraceDeviceScene& packed,
+    std::size_t       tangentBase,
+    TraceStopToken    stop) {
+    /*
+     * Move from the back so the wider output never overwrites unread records.
+     * The offset is stored as raw bits to keep large vertex indices exact.
+     */
+    auto& materials = packed.materials_;
+    materials.resize(scene.draws_.size() * 7);
+    for (auto end = scene.draws_.size(); end > 0; --end) {
+        if ((end & 1023u) == 0 && stop.stop_requested()) {
+            return;
+        }
+        const auto i      = end - 1;
+        auto*      record = materials.data() + 7 * i;
+        if (i != 0) {
+            std::copy_backward(materials.data() + 5 * i, materials.data() + 5 * end, record + 5);
+        }
+        record[5] = {};
+        record[6] = {};
+        if (const auto* standard = scene.draws_[i].Material().Standard()) {
+            const auto angle = standard->anisotropy_rotation_;
+            record[5]        = {
+                standard->diffuse_roughness_map_
+                           ? standard->diffuse_roughness_
+                           : std::clamp(standard->diffuse_roughness_, 0.0f, 1.0f),
+                standard->anisotropy_map_ ? standard->anisotropy_
+                                          : std::clamp(standard->anisotropy_, 0.0f, 1.0f),
+                standard->anisotropy_map_ ? angle : std::cos(angle),
+                std::sin(angle)};
+            record[6] = {
+                standard->clearcoat_ > 0 && standard->clearcoat_map_
+                    ? standard->clearcoat_
+                    : std::clamp(standard->clearcoat_, 0.0f, 1.0f),
+                standard->clearcoat_roughness_map_
+                    ? standard->clearcoat_roughness_
+                    : std::clamp(standard->clearcoat_roughness_, 0.015f, 1.0f),
+                std::bit_cast<float>(static_cast<std::uint32_t>(tangentBase)),
+                standard->ao_map_intensity_};
+        }
+    }
+}
+
 }  // namespace
 
 /**
@@ -160,7 +229,7 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
             return {};
         }
         extended |= NeedsTraceAttributes(draw);
-        const auto material = PackDeviceTraceMaterial(draw);
+        const auto material = PackDeviceTraceMaterial(draw, packed.shader_features_);
         if (!material) {
             unsupported =
                 "GPU integration does not support a texture or "
@@ -201,8 +270,7 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
         std::ranges::copy(*scene.ggx_, packed.view_.begin() + 17);
     }
     const auto atlas = [](const Texture& texture, const glm::vec4& rotation, float intensity) {
-        return glm::vec4{
-            rotation.w, rotation.y, intensity, texture.IsRgba16f() ? 1.0f : 2.0f};
+        return glm::vec4{rotation.w, rotation.y, intensity, texture.IsRgba16f() ? 1.0f : 2.0f};
     };
     if (scene.environment_ && scene.environment_intensity_ > 0) {
         TraceEnvironment sampling{scene, stop};
@@ -256,17 +324,27 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
     if (vertexColors && vertexCount > packed.vertices_.max_size() / 2) {
         throw std::length_error("Trace vertex colors exceed addressable storage");
     }
-    const auto uvBase = vertexColors ? vertexCount * 2 : vertexCount;
+    const auto  uvBase = vertexColors ? vertexCount * 2 : vertexCount;
+    std::size_t tangentBase{};
+
     /**
      * Empty geometry has no texture fetches or emitter hits. Avoid allocating
      * unused bindings for draws with a zero-length index range.
      */
-    if (!extended || scene.faces_.empty()) {
+    if ((!extended && !(packed.shader_features_ & TraceDeviceScene::standard_maps_feature_)) ||
+        scene.faces_.empty()) {
         packed.vertices_.resize(uvBase);
-    } else if (!PackTraceAttributes(scene, packed, uvBase, stop)) {
+    } else if (!PackTraceAttributes(scene, packed, uvBase, stop, tangentBase)) {
         unsupported = "GPU material attributes exceed the record budget or require non-RGBA8 data";
         return {};
     }
+
+    /*
+     * Anisotropy reuses the normal map's tangent plane. If the mesh has no
+     * authored tangents, derive a frame from the normal without uploading zeros.
+     */
+    const bool addTangents =
+        !tangentBase && (packed.shader_features_ & TraceDeviceScene::anisotropy_feature_);
     for (std::size_t index = 0; index < scene.vertices_.size(); ++index) {
         if ((index & 4095u) == 0 && stop.stop_requested()) {
             return {};
@@ -275,6 +353,23 @@ PackTraceDeviceScene(const TraceScene& scene, TraceStopToken stop, std::string_v
         packed.vertices_[index] = {vertex.normal_, 0};
         if (vertexColors) {
             packed.vertices_[vertexCount + index] = vertex.color_;
+        }
+        if (addTangents && vertex.tangent_ != glm::vec3{}) {
+            if (!tangentBase) {
+                tangentBase = packed.vertices_.size();
+                if (tangentBase > UINT32_MAX || vertexCount > UINT32_MAX - tangentBase) {
+                    unsupported = "Trace tangents exceed the device vertex address range";
+                    return {};
+                }
+                packed.vertices_.resize(tangentBase + vertexCount, glm::vec4{0});
+            }
+            packed.vertices_[tangentBase + index] = {vertex.tangent_, 0};
+        }
+    }
+    if (packed.shader_features_ & TraceDeviceScene::extended_lobes_) {
+        ExpandTraceMaterials(scene, packed, tangentBase, stop);
+        if (stop.stop_requested()) {
+            return {};
         }
     }
     packed.faces_.reserve(scene.faces_.size() * 2);

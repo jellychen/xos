@@ -33,7 +33,7 @@ The polygon closes automatically. A segment along the axis disappears in a full 
 - **参数**　`base` Level-zero plane. U gives the first ray, U cross V gives the axis.
 - **返回**　Verified solid or an empty handle on failure.
 
-**测试调用**　[solid-patch-test.cc L4614](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4614)
+**测试调用**　[solid-patch-test.cc L4640](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4640)
 
 ```cpp
 Revolve(pinch);
@@ -56,7 +56,7 @@ The sketch must stay on one side of the axis. Holes are supported for partial tu
 - **参数**　`angle` Positive right-handed sweep in radians.
 - **返回**　A single closed manifold or an empty handle on failure.
 
-**测试调用**　[solid-patch-test.cc L4614](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4614)
+**测试调用**　[solid-patch-test.cc L4640](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4640)
 
 ```cpp
 Revolve(window, axis);
@@ -80,7 +80,7 @@ Turns a closed chain of clamped rational curves in a meridian plane.
 - **参数**　`angle` Positive right-handed sweep in radians.
 - **返回**　Oriented curved solid or an empty handle if closure cannot be certified.
 
-**测试调用**　[solid-patch-test.cc L4567](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4567)
+**测试调用**　[solid-patch-test.cc L4593](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4593)
 
 ```cpp
 Revolve(std::array{arc}, axis, t);

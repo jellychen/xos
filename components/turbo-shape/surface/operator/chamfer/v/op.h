@@ -53,10 +53,13 @@ public:
 
     /**
      * @brief Creates a bevel along the selected geometry.
-     * @param offset Displacement or starting offset.
+     * @param offset Maximum distance traveled along any incident edge.
      * @return True if the requested operation succeeds.
      */
     bool Bevel(float offset);
+
+    /** @brief Interactive bevel, saturating before the first incident edge collapses. */
+    bool BevelClamped(float offset);
 
     /**
      * @brief Retrieves the context.
@@ -72,13 +75,16 @@ public:
 
 private:
 
+    bool ApplyBevel(float offset, bool clamp);
+
     /**
      * @brief Applies the bevel vertex operation to the current selection.
      * @param vertex Vertex handle in the active mesh.
+     * @param travel Precomputed displacements for a polygonal cap, null for degree two or three.
      * @param offset Displacement or starting offset.
      * @return True if the requested operation succeeds.
      */
-    bool BevelVertex(const Vertex& vertex, float offset);
+    bool BevelVertex(const Vertex& vertex, float offset, const glm::vec3* travel);
 
     /**
      * @brief Surface mesh used by the current operation.

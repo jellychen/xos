@@ -5,6 +5,8 @@
 
 #include <base/parallel/parallel.h>
 #include <soup/doctor/doctor.h>
+#include <soup/doctor/repair.h>
+#include <soup/doctor/triangle-repair.h>
 #include <soup/tess/triangulator.h>
 
 #include <algorithm>
@@ -757,6 +759,27 @@ void SharedEar() {
     Require(
         input.manifold_ && input.watertight_ && input.intersections_.size() == 1,
         "shared ear setup");
+
+    // A missing parent or a stale corner range must never redirect a triangle write.
+    namespace Kernel = XOS::TS::SoupDoctor::Detail;
+    Kernel::PolygonMap parents;
+    Kernel::Ring       owners;
+    RepairDetails      details;
+    Soup               stream;
+    Require(Kernel::Triangulate(original, stream, owners, parents, details), "shared ear ancestry");
+    const Soup         unchanged = stream;
+    Kernel::PolygonMap missing;
+    Require(
+        !Kernel::RepairSharedEars(original, {}, missing, stream) &&
+            std::ranges::equal(stream.FacesIndices().View(), unchanged.FacesIndices().View()),
+        "missing ear owner changed triangle slots");
+    for (size_t i = 0; i < parents.offsets_.size(); ++i) {
+        parents.offsets_[i] = 3 * i;
+    }
+    Require(
+        !Kernel::RepairSharedEars(original, {}, parents, stream) &&
+            std::ranges::equal(stream.FacesIndices().View(), unchanged.FacesIndices().View()),
+        "stale ear offsets changed triangle slots");
 
     for (auto strategy : {RepairStrategy::POLYGONS, RepairStrategy::TRIANGLES}) {
         auto     mesh = original;
@@ -1736,8 +1759,9 @@ void ContinuousCrossings(uint32_t cases) {
  * @param crossings Odd number of penetrations along one closed loop.
  * @param seed Section variation and damage phase.
  * @param triangular Run the explicitly triangulated path.
+ * @param damage Inject short edges, retraces and collapsed faces at every penetration.
  */
-void CrossingChain(uint32_t crossings, uint32_t seed, bool triangular) {
+void CrossingChain(uint32_t crossings, uint32_t seed, bool triangular, bool damage = false) {
     const auto width = (85 + seed % 25) / 256.f;
     const auto high  = (160 + seed / 25 % 40) / 256.f;
     const auto low   = (48 + seed / 1000 % 23) / 256.f;
@@ -1821,6 +1845,27 @@ void CrossingChain(uint32_t crossings, uint32_t seed, bool triangular) {
         if ((i + seed) % 3 == 0) {
             std::ranges::reverse(mesh.faces_[start + 3]);
         }
+        if (damage) {
+            /*
+             * Insert an extra short side at the lower wall and a repeated
+             * corner on another polygon. Each upper face keeps a measured
+             * paired side underneath an almost flat four-corner remnant.
+             */
+            auto& lower  = mesh.faces_[start + 1];
+            auto  sample = mesh.points_[lower.front()];
+            sample.y     = std::nextafter(sample.y, 1.f);
+            lower.insert(lower.begin() + 1, uint32_t(mesh.points_.size()));
+            mesh.points_.push_back(sample);
+            auto& wall = mesh.faces_[start + 4];
+            wall.insert(wall.begin() + 1, {wall.front(), wall.back(), wall.front()});
+
+            const auto a = uint32_t(offset + 8), b = a + 1;
+            const auto first = uint32_t(mesh.points_.size());
+            mesh.points_.push_back({x + .25f, .25f, 2});
+            mesh.points_.push_back({x + .75f, .25f, 2});
+            mesh.faces_.push_back({a, first, b, first + 1});
+            mesh.faces_.push_back({a, b});
+        }
     }
     /*
      * Open one side of the continuous tube at the same seam as a damaged
@@ -1836,6 +1881,12 @@ void CrossingChain(uint32_t crossings, uint32_t seed, bool triangular) {
         !input.non_manifold_edges_.empty() && !input.open_edges_.empty() &&
             !input.intersections_.empty(),
         "joint defects");
+    if (damage) {
+        Require(
+            input.degenerate_faces_.size() >= 3 * crossings &&
+                input.degenerate_edges_.size() >= crossings,
+            "missing injected degeneracies");
+    }
     Pipeline pipeline;
     pipeline.strategy_ = triangular ? RepairStrategy::TRIANGLES : RepairStrategy::POLYGONS;
     Report     report;
@@ -1853,6 +1904,15 @@ void CrossingChain(uint32_t crossings, uint32_t seed, bool triangular) {
         report.IsClean() && soup.IsManifoldSurface(true) &&
             CheckSelfIntersections(soup) == IntersectionStatus::CLEAR,
         "interlaced manifold");
+    if (damage) {
+        std::vector<Edge> edges;
+        Ring              faces;
+        Require(
+            report.details_.degeneracies_.status_ == StageStatus::APPLIED &&
+                FindDegeneracies(soup, edges, faces) && edges.empty() && faces.empty() &&
+                Inspect(soup).IsClean(),
+            "packed chain degeneracies");
+    }
     const auto error = std::abs(Volume(soup) / expected - 1.);
     if (error > 1.e-6) {
         std::cerr << "seed=" << seed << " triangles=" << triangular << " volume=" << Volume(soup)
@@ -1955,6 +2015,303 @@ void DefectChecks() {
 }
 
 /**
+ * @brief Checks a flat diagonal, a protected chart, an actual fold and cumulative weld drift.
+ */
+void DegeneracyGuards() {
+    /*
+     * Split the top into four triangles. The interior sample lies on or
+     * just above the diagonal. A planar flip must leave all points intact.
+     */
+    for (float offset : {0.f, 1.e-7f, 1.e-4f}) {
+        Model model;
+        model.Prism();
+        model.faces_.pop_back();
+        model.points_.push_back({.5f, .5f + offset, 1});
+        model.faces_.insert(
+            model.faces_.end(),
+            {
+                {4, 5, 6},
+                {4, 6, 8},
+                {6, 7, 8},
+                {7, 4, 8}
+        });
+        Options limits;
+        limits.require_measured_surface_ = true;
+        limits.minimum_area_             = .0001;
+
+        for (auto strategy : {RepairStrategy::POLYGONS, RepairStrategy::TRIANGLES}) {
+            Pipeline pipeline;
+            pipeline.strategy_ = strategy;
+            auto   input       = model.Pack(2);
+            auto   mesh        = input;
+            Report report;
+            Require(Inspect(input, limits).degenerate_faces_ == Ring{6}, "thin source face");
+            Require(
+                pipeline.Run(mesh, limits, &report) && report.IsClean() &&
+                    report.details_.committed_ && !report.details_.inferred_surface_ &&
+                    report.details_.flipped_diagonals_ == 1 &&
+                    report.details_.degeneracies_.status_ == StageStatus::APPLIED &&
+                    std::ranges::equal(input.Vertices().View(), mesh.Vertices().View()) &&
+                    std::abs(Volume(mesh) - 1.) < 1.e-7 && Inspect(mesh, limits).IsClean(),
+                "coplanar sliver diagonal");
+            if (strategy == RepairStrategy::POLYGONS) {
+                Require(report.changed_faces_ == Ring{5, 6}, "only planar pair changed");
+            }
+            for (size_t i = 0; i < mesh.FacesIndices().Count(); ++i) {
+                Require(mesh.FacesVerticesUv()[i].x == mesh.FacesIndices()[i], "paired chart");
+            }
+
+            const std::array<uint32_t, 1> lock{5};
+            auto                          locked = limits;
+            locked.protected_faces_              = lock;
+            mesh                                 = input;
+            const auto* original                 = mesh.FacesIndices().Data();
+            Require(
+                !pipeline.Run(mesh, locked, &report) && report.preservation_failed_ &&
+                    mesh.FacesIndices().Data() == original && !report.details_.committed_,
+                "protected diagonal");
+
+            auto folded = input;
+            folded.Vertices()[8].z += .00001f;
+            Require(
+                !pipeline.Run(folded, limits, &report) && !report.details_.flipped_diagonals_ &&
+                    !report.details_.committed_,
+                "fold must not be flattened");
+        }
+    }
+
+    /*
+     * A stray sample with the lowest index must not pull the real corner
+     * away from the otherwise unmodified bottom and adjacent wall.
+     */
+    Model early;
+    early.Prism();
+    early.points_.push_back(early.points_[0]);
+    early.points_[0] = {1.e-8f, 0, 0};
+    for (auto& face : early.faces_) {
+        std::ranges::replace(face, 0u, 8u);
+    }
+    early.faces_[1].insert(early.faces_[1].begin() + 1, 0);
+    auto anchored = early.Pack();
+    Require(
+        Verify(anchored, 1.).changed_faces_ == Ring{1} &&
+            std::ranges::find(anchored.Vertices().View(), glm::vec3(0)) !=
+                anchored.Vertices().View().end(),
+        "measured corner survives reindexing");
+
+    Model chain;
+    chain.Prism();
+    for (unsigned i = 1; i <= 8; ++i) {
+        chain.points_.push_back({i * 1.e-7f, 0, 0});
+        chain.faces_[1].insert(chain.faces_[1].begin() + i, 7 + i);
+    }
+    auto mesh = chain.Pack();
+    Require(
+        Reject(mesh).details_.degeneracies_.status_ == StageStatus::FAILED,
+        "transitive contractions cannot consume a feature");
+
+    /*
+     * No usable face survives this input. Diagnostics still select the
+     * original rings and an invalid index clears both output buffers.
+     */
+    chain.faces_ = {
+        {},
+        {0},
+        {0, 1},
+        {0, 0, 1, 1}
+    };
+    auto              empty = chain.Pack(1);
+    std::vector<Edge> edges;
+    Ring              faces;
+    Require(
+        FindDegeneracies(empty, edges, faces) && faces == Ring{0, 1, 2, 3} && !Repair(empty),
+        "zero-area model");
+    empty.FacesIndices()[empty.FacesVerticesStart()[2]] = UINT32_MAX;
+    Require(
+        !FindDegeneracies(empty, edges, faces) && edges.empty() && faces.empty(),
+        "invalid two-corner face");
+}
+
+/**
+ * @brief Challenges rollback on unreadable source buffers and incompatible preservation limits.
+ * @param damaged Model containing coincident paths, short sides and an unsupported ring.
+ * @param seed Determines which source field to invalidate or which limit to enforce.
+ * @param policy Repair strategy to exercise, with cleanup enabled.
+ */
+void CheckDegenerateRollback(const Soup& damaged, unsigned seed, const Pipeline& policy) {
+    auto                          mesh = damaged;
+    Options                       limits;
+    const auto                    failure = seed % 6;
+    const auto                    face    = uint32_t((seed / 6) % mesh.FacesCount());
+    const std::array<uint32_t, 1> lock{3};
+    switch (failure) {
+    case 0: mesh.FacesVerticesCount()[face] = UINT32_MAX; break;
+    case 1: mesh.FacesIndices()[0] = UINT32_MAX; break;
+    case 2:
+        mesh.Vertices()[seed % mesh.VerticesCount()].z = std::numeric_limits<float>::infinity();
+        break;
+    case 3:  limits.protected_faces_ = lock; break;
+    case 4:  limits.max_changed_faces_ = 0; break;
+    default: limits.expected_shells_ = 2; break;
+    }
+
+    const auto  before  = mesh;
+    const auto* indices = mesh.FacesIndices().Data();
+    const auto* points  = mesh.Vertices().Data();
+    const auto* chart   = mesh.FacesVerticesUv().Data();
+    Report      report;
+    if (failure < 3) {
+        std::vector<Edge> edges{
+            {0, 1}
+        };
+        Ring faces{1};
+        Require(
+            !FindDegeneracies(mesh, edges, faces) && edges.empty() && faces.empty(),
+            "invalid layout returned a selection");
+    }
+    Require(
+        !policy.Run(mesh, limits, &report) && !report.details_.committed_ &&
+            report.repair_error_ != RepairError::NONE &&
+            (failure < 3 ? !report.valid_ : report.preservation_failed_) &&
+            indices == mesh.FacesIndices().Data() && points == mesh.Vertices().Data() &&
+            chart == mesh.FacesVerticesUv().Data() &&
+            std::ranges::equal(before.Vertices().View(), mesh.Vertices().View()) &&
+            std::ranges::equal(before.FacesIndices().View(), mesh.FacesIndices().View()) &&
+            std::ranges::equal(
+                before.FacesVerticesCount().View(), mesh.FacesVerticesCount().View()) &&
+            std::ranges::equal(before.FacesVerticesUv().View(), mesh.FacesVerticesUv().View()),
+        "damaged model rollback");
+}
+
+/**
+ * @brief Exercises compacted slots, padded UVs and a redundant strip on an intact crease.
+ * @param seed Reproducible dimensions, strip layout, invalidation and cyclic shifts.
+ */
+void CheckDegenerateModel(unsigned seed) {
+    /*
+     * Binary fractions give exact corners and independent closed reference volumes.
+     * Alternate convex and concave caps, with a separate warped reference every fourth run.
+     */
+    Model intact;
+    intact.Prism({}, seed % 2);
+    const float width = 1.f + float(seed % 401) / 256.f;
+    const float depth = 1.f + float(seed / 401 % 251) / 256.f;
+    for (auto& point : intact.points_) {
+        point.x *= width;
+        point.y *= depth;
+    }
+    if (seed % 4 == 2) {
+        intact.points_[6].z += .125f;
+    }
+    const auto reference = intact.Pack();
+    const auto volume    = Volume(reference);
+    auto       broken    = intact;
+
+    /*
+     * The first side of the bottom cap is used by a genuine adjacent pair.
+     * Add an almost collinear strip across that side. No hole fill is required.
+     */
+    const auto first = uint32_t(broken.points_.size());
+    const auto drift = seed % 3 ? 1.e-9f : 0.f;
+    broken.points_.push_back({.25f * width, drift, 0});
+    broken.points_.push_back({.75f * width, drift, 0});
+    Ring strip = seed % 2 ? Ring{0, first, 1, first + 1} : Ring{0, first, first + 1, 1};
+    std::rotate(strip.begin(), strip.begin() + (seed / 3) % 4, strip.end());
+    broken.faces_.push_back(strip);
+
+    /*
+     * A zero-length side, nested inverse steps, and a two-corner ring
+     * test the shared cleanup with a surviving original chart on each wall.
+     */
+    broken.points_.push_back({0, 1.e-9f, 0});
+    auto& wall = broken.faces_[intact.faces_.front().size()];
+    wall.insert(wall.begin() + 1, first + 2);
+    std::rotate(wall.begin(), wall.begin() + (seed / 7) % wall.size(), wall.end());
+    auto& spur = broken.faces_[2];
+    spur.insert(spur.begin() + 1, {first, first + 1, first, spur.front()});
+    std::rotate(spur.begin(), spur.begin() + seed % spur.size(), spur.end());
+    broken.faces_.insert(broken.faces_.begin() + 3, Ring{0, 1});
+    const auto        original = broken.Pack(seed % 3);
+    const auto        scan     = Inspect(original);
+    std::vector<Edge> edges;
+    Ring              faces;
+    Require(
+        FindDegeneracies(original, edges, faces) && scan.HasDegeneracies() &&
+            scan.degenerate_edges_ == edges && scan.degenerate_faces_ == faces &&
+            std::ranges::binary_search(faces, 3u) &&
+            std::ranges::binary_search(faces, uint32_t(original.FacesCount() - 1)) &&
+            std::ranges::binary_search(edges, Edge{0, first + 2}),
+        "original degenerate selections");
+
+    for (auto strategy : {RepairStrategy::POLYGONS, RepairStrategy::TRIANGLES}) {
+        Pipeline policy;
+        policy.strategy_      = strategy;
+        auto        candidate = original;
+        Report      report;
+        const auto* source          = candidate.FacesIndices().Data();
+        policy.repair_degeneracies_ = false;
+        Require(
+            !policy.Run(candidate, {}, &report) &&
+                report.details_.degeneracies_.status_ == StageStatus::DISABLED &&
+                report.repair_error_ == RepairError::DEGENERATE &&
+                candidate.FacesIndices().Data() == source && !report.details_.committed_,
+            "disabled degeneracy cleanup");
+        policy.repair_degeneracies_ = true;
+        CheckDegenerateRollback(original, seed, policy);
+        Options strict;
+        strict.require_measured_surface_ = true;
+        if (!policy.Run(candidate, strict, &report)) {
+            throw std::runtime_error(
+                "strip seed " + std::to_string(seed) + " strategy " +
+                std::to_string(int(strategy)) + " error " +
+                std::to_string(int(report.repair_error_)));
+        }
+        Require(
+            report.details_.degeneracies_.status_ == StageStatus::APPLIED && report.IsClean() &&
+                Inspect(candidate).IsClean() && IsWatertight(candidate) &&
+                CheckSelfIntersections(candidate) == IntersectionStatus::CLEAR &&
+                FindDegeneracies(candidate, edges, faces) && edges.empty() && faces.empty() &&
+                std::ranges::equal(candidate.Vertices().View(), reference.Vertices().View()) &&
+                std::abs(Volume(candidate) - volume) < 1.e-7 && !report.details_.inferred_surface_,
+            "degenerate cleanup geometry");
+        if (strategy == RepairStrategy::POLYGONS) {
+            Require(
+                candidate.FacesCount() == reference.FacesCount() &&
+                    report.retained_faces_ == reference.FacesCount() - 2 &&
+                    candidate.FacesVerticesCount()[0] == intact.faces_[0].size(),
+                "local original polygons");
+        }
+        for (size_t i = 0; i < candidate.FacesIndices().Count(); ++i) {
+            Require(
+                candidate.FacesVerticesUv()[i].x == candidate.FacesIndices()[i],
+                "trimmed corner chart");
+        }
+
+        const auto* verified = candidate.FacesIndices().Data();
+        Require(
+            policy.Run(candidate, strict, &report) && report.IsClean() &&
+                !report.details_.committed_ && candidate.FacesIndices().Data() == verified &&
+                report.details_.degeneracies_.status_ == StageStatus::UNCHANGED,
+            "repeated cleanup must be a no-op");
+    }
+}
+
+/**
+ * @brief Reports the exact failing sample for deterministic replay.
+ * @param count Number of models to exercise on both strategies.
+ */
+void DegenerateRepairs(unsigned count) {
+    for (unsigned seed = 0; seed < count; ++seed) {
+        try {
+            CheckDegenerateModel(seed);
+        } catch (const std::exception& error) {
+            std::cerr << "degenerate seed=" << seed << " invariant=" << error.what() << '\n';
+            throw;
+        }
+    }
+}
+
+/**
  * @brief Audits an independent OFF result or repairs the matching input.
  * @param file Path to a mesh submitted by the comparison script.
  * @param repair Run the candidate or only inspect a reference result.
@@ -1983,13 +2340,20 @@ void Measure(const char* file, bool repair) {
 /**
  * @brief Runs the regression matrix in release builds.
  * @param argc Number of command line arguments.
- * @param argv Optional --weave, --cavities or --tangle batch size, --chain or --chain-triangles
- * count, or --repair or --inspect followed by an OFF file.
+ * @param argv Optional --degeneracies, --weave, --cavities or --tangle batch size,
+ * --damaged-chain, --chain or --chain-triangles count, or --repair or --inspect with an OFF file.
  * @return Zero after every independent invariant passes.
  */
 int main(int argc, char** argv) {
     if (argc == 3) {
         const std::string_view operation(argv[1]);
+        if (operation == "--degeneracies") {
+            const auto count = std::stoul(argv[2]);
+            Require(count && count <= 100000, "degenerate sample count");
+            DegenerateRepairs(count);
+            std::cout << count << " mixed degeneracy cases passed on both paths\n";
+            return 0;
+        }
         if (operation == "--tubes") {
             const auto count = std::stoul(argv[2]);
             Require(count && count <= 100000, "tube sample count");
@@ -2014,6 +2378,18 @@ int main(int argc, char** argv) {
                 }
             }
             std::cout << count << " mixed networks passed on both paths\n";
+            return 0;
+        }
+        if (operation == "--damaged-chain") {
+            const auto crossings = std::stoul(argv[2]);
+            Require(
+                crossings > 0 && crossings % 2 == 1 && crossings <= 10001, "odd count up to 10001");
+            for (bool triangles : {false, true}) {
+                for (unsigned axis = 0; axis < 3; ++axis) {
+                    CrossingChain(crossings, axis, triangles, true);
+                }
+            }
+            std::cout << crossings << " damaged penetrations in each of six runs passed\n";
             return 0;
         }
         if (operation == "--chain" || operation == "--chain-triangles") {
@@ -2050,6 +2426,8 @@ int main(int argc, char** argv) {
     LocalRepairs();
     CollapsedCorners();
     DefectChecks();
+    DegeneracyGuards();
+    DegenerateRepairs(12);
     OpenTubes(16);
     MixedScales();
     PerforatedPlate();
@@ -2062,6 +2440,8 @@ int main(int argc, char** argv) {
     ThinWalls(12);
     ContinuousCrossings(3);
     CrossingChain(5, 1, false);
+    CrossingChain(5, 1, false, true);
+    CrossingChain(5, 1, true, true);
     CrossingChain(5, 1, true);
     CrossingChain(7, 8858, false);
     CrossingChain(7, 11483, true);

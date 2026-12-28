@@ -1,0 +1,16 @@
+{
+  "method": "SmMatrix::SolveLinearSystem",
+  "seed": 219419,
+  "count": 100000,
+  "statuses": {
+    "regular": 63334,
+    "warning": 20000,
+    "rejected": 16666
+  },
+  "sha256": {
+    "reference": "3f98f65e6c3b9b202f40b493e611afea47308c3b7bc7bff9742fdb5aa8d46686",
+    "serial": "3f98f65e6c3b9b202f40b493e611afea47308c3b7bc7bff9742fdb5aa8d46686",
+    "parallel": "3f98f65e6c3b9b202f40b493e611afea47308c3b7bc7bff9742fdb5aa8d46686"
+  },
+  "order": 4
+}

@@ -1,0 +1,17 @@
+--- a/components/turbo-shape/solid/blend/variable-trace.cc
++++ b/components/turbo-shape/solid/blend/variable-trace.cc
+@@ -790,6 +790,14 @@
+                     trialStep *= kGrowth;
+                     auto larger = Trial(p, trialStep, clipped, angle);
+                     if (!larger) {
++                        const auto retry = trialStep / kGrowth;
++                        if (cumulative_ && retry != step && step * kGrowth == trialStep) {
++                            q = Trial(p, retry, terminal, angle);
++                            if (!q) {
++                                return false;
++                            }
++                            step = retry;
++                        }
+                         break;
+                     }
+                     // The adjusted plane may move a longer trial back into the stock.

@@ -23,6 +23,7 @@
 #include "fs/rom.h"
 #endif
 #if defined(MINIOS_FOREGROUND_USER)
+#include "abi/startup.h"
 #include "arch/foreground.h"
 #endif
 #if defined(MINIOS_HAS_POSIX)
@@ -206,6 +207,44 @@ void ListDevices(const char* name, const DriverBus& bus) noexcept {
     }
 }
 
+#if defined(MINIOS_FOREGROUND_USER) && MINIOS_MODULE_foreground_tools
+/**
+ * @brief Removes console quoting in place without interpreting shell operators.
+ * @param line Nonempty cursor advanced past the argument and its trailing spaces.
+ * @return The argument, including a possible empty string, or null on invalid quoting.
+ */
+[[nodiscard]] const char* TakeArgument(char*& line) noexcept {
+    char* const argument = line;
+    char*       output   = line;
+    char        quote    = '\0';
+    while (*line) {
+        const char value = *line++;
+        if (!quote && (value == ' ' || value == '\t')) {
+            break;
+        }
+        if (value == quote) {
+            quote = '\0';
+        } else if (!quote && (value == '\'' || value == '"')) {
+            quote = value;
+        } else if (value == '\\' && quote != '\'') {
+            if (!*line) {
+                return nullptr;
+            }
+            if (quote && *line != '"' && *line != '\\') {
+                *output++ = value;
+            } else {
+                *output++ = *line++;
+            }
+        } else {
+            *output++ = value;
+        }
+    }
+    *output = '\0';
+    line    = SkipSpaces(line);
+    return quote ? nullptr : argument;
+}
+#endif
+
 /**
  * @brief Dispatches a complete, bounded command line.
  * @param line Writable, NUL-terminated serial input.
@@ -247,7 +286,10 @@ void RunCommand(char* line) noexcept {
         WriteText("romls, romcat NAME\n");
 #endif
 #if defined(MINIOS_FOREGROUND_USER)
-        WriteText("run NAME\n");
+        WriteText("run NAME [ARG ...]\n");
+#if MINIOS_MODULE_foreground_tools && MINIOS_MODULE_shell
+        WriteText("sh\n");
+#endif
 #endif
 #if defined(MINIOS_HAS_POSIX)
         WriteText(
@@ -314,12 +356,29 @@ void RunCommand(char* line) noexcept {
         }
 #endif
 #if defined(MINIOS_FOREGROUND_USER)
+#if MINIOS_MODULE_foreground_tools && MINIOS_MODULE_shell
+    } else if (MatchesText(command, "sh") && !*line) {
+        RunForegroundProgram(1, &command);
+#endif
     } else if (MatchesText(command, "run")) {
-        const char* name = TakeWord(line);
-        if (*name == '\0' || *line != '\0') {
-            WriteText("usage: run NAME\n");
+        const char* arguments[Abi::kStartupStrings];
+        unsigned    count = 0;
+        while (*line && count < Abi::kStartupStrings) {
+#if MINIOS_MODULE_foreground_tools
+            const char* argument = TakeArgument(line);
+            if (!argument) {
+                WriteText("user: invalid quoting\n");
+                return;
+            }
+            arguments[count++] = argument;
+#else
+            arguments[count++] = TakeWord(line);
+#endif
+        }
+        if (!count || *line) {
+            WriteText("usage: run NAME [ARG ...]\n");
         } else {
-            RunForegroundProgram(name);
+            RunForegroundProgram(count, arguments);
         }
 #endif
     } else if (MatchesText(command, "drivers") && !*line) {

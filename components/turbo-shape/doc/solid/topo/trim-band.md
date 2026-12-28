@@ -67,7 +67,7 @@ Checks a reconstructed chart including every interior fit control.
 - **参数**　`other` Chart rebuilt from the same incidence.
 - **返回**　Whether both describe the same native paths.
 
-**内核调用**　[patch-shell.cc L593](../../../solid/topo/patch-shell.cc#L593)
+**内核调用**　[patch-shell.cc L621](../../../solid/topo/patch-shell.cc#L621)
 
 ```cpp
 decltype(auto) result = first->Matches(*second);

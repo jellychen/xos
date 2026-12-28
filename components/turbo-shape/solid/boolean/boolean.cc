@@ -7,6 +7,7 @@
 #include "boolean.h"
 #include "round.h"
 #include "sections.h"
+#include "solid/runtime/work-scope.h"
 #include "solid/topo/components.h"
 #include "solid/topo/shell-audit.h"
 
@@ -242,7 +243,7 @@ PrismBoolean(const Body& a, const Body& b, BoolOp op, double epsilon) {
     Faces              faces;
     faces.reserve(planes.size());
     for (const auto& plane : planes) {
-        if (!sections.Evaluate(a, b, op, plane, epsilon, points, faces)) {
+        if (WorkScope::Cancelled() || !sections.Evaluate(a, b, op, plane, epsilon, points, faces)) {
             return std::nullopt;
         }
     }
@@ -259,16 +260,15 @@ PrismBoolean(const Body& a, const Body& b, BoolOp op, double epsilon) {
     }
     return result;
 }
-}
 
 /**
- * @brief Combines two immutable bodies and publishes only complete verified components.
+ * @brief Evaluates two immutable bodies, including the empty and disjoint shortcuts.
  * @param a First body.
  * @param b Second body.
  * @param op Material selection rule.
  * @return Independent closed components, a valid empty set or no value on failure.
  */
-std::optional<std::vector<Body>> Boolean(const Body& a, const Body& b, BoolOp op) {
+std::optional<Parts> Combine(const Body& a, const Body& b, BoolOp op) {
     if (!a || !b || !Detail::ValidOperation(op)) {
         return std::nullopt;
     }
@@ -324,6 +324,25 @@ std::optional<std::vector<Body>> Boolean(const Body& a, const Body& b, BoolOp op
         return std::nullopt;
     }
     return parts;
+}
+}
+
+/**
+ * @brief Checks for a stop before calculation and again before publishing any result.
+ * @param a First immutable body.
+ * @param b Second immutable body.
+ * @param op Material selection rule.
+ * @return Checked components, an empty set for no material, or no value on failure or stop.
+ */
+std::optional<std::vector<Body>> Boolean(const Body& a, const Body& b, BoolOp op) {
+    if (WorkScope::Cancelled()) {
+        return {};
+    }
+    auto result = Combine(a, b, op);
+    if (result && WorkScope::Cancelled()) {
+        return {};
+    }
+    return result;
 }
 
 }

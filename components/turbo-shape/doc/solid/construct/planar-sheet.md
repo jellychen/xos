@@ -22,21 +22,23 @@ Immutable open faces sharing a support plane and their original spatial curves.
 | `PlanarSheet` | `std::vector<Curve> edges_` | 私有　Input geometry and oriented parameter curves for each face. |
 | `PlanarSheet` | `std::vector<std::vector<UVSpline>> trims_` | 私有　 |
 | `PlanarSheet` | `double residual_ = 0.` | 私有　Maximum join gap and projection residual reserved for tessellation. |
+| `PlanarSheet` | `bool natural_domain_ = true` | 私有　Fitted sheets retain the support's natural domain after trimming. Planar solid faces and extended rims instead use their own parameter extent. |
 | `Solid` | `using Rings = std::vector<std::vector<glm::dvec2>>` |  |
 | `Solid` | `using Cycle = Detail::PlaneLoops::Cycle` |  |
 
 ## 函数索引
 
-- [`Incidence`](#h28) · [`Edges`](#h36) · [`Support`](#h44) · [`Chart`](#h50) · [`Trims`](#h59) · [`Properties`](#h71)
-- [`Triangulate`](#h78) · [`PlanarSheet`](#h87) · [`PlanarFaces`](#h117) · [`Project`](#cc33) · [`Classify`](#cc59) · [`Orient`](#cc128)
+- [`Incidence`](#h31) · [`Edges`](#h39) · [`VertexPoint`](#h48) · [`Support`](#h63) · [`Chart`](#h69) · [`Trims`](#h78)
+- [`Properties`](#h90) · [`Triangulate`](#h97) · [`Build`](#h111) · [`PlanarSheet`](#h118) · [`PlanarFaces`](#h154) · [`Project`](#cc37)
+- [`Classify`](#cc84) · [`Orient`](#cc155)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h28"></a>
+<a id="h31"></a>
 
 ### `XOS::TS::Solid::PlanarSheet::Incidence`
 
-头文件接口 · [planar-sheet.h L28](../../../solid/construct/planar-sheet.h#L28)
+头文件接口 · [planar-sheet.h L31](../../../solid/construct/planar-sheet.h#L31)
 
 ```cpp
 [[nodiscard]] const Topology& Incidence() const noexcept;
@@ -45,17 +47,17 @@ Immutable open faces sharing a support plane and their original spatial curves.
 Reads the oriented loops and original curve IDs.
 - **返回**　Canonical sheet topology.
 
-**测试调用**　[solid-planar-compare.cc L143](../../../../../benchmark/turbo-shape/solid-planar-compare.cc#L143)
+**测试调用**　[solid-edge-patch-test.cc L426](../../../../../benchmark/turbo-shape/solid-edge-patch-test.cc#L426)
 
 ```cpp
-decltype(auto) result = sheet.Incidence();
+decltype(auto) result = fit.Incidence();
 ```
 
-<a id="h36"></a>
+<a id="h39"></a>
 
 ### `XOS::TS::Solid::PlanarSheet::Edges`
 
-头文件接口 · [planar-sheet.h L36](../../../solid/construct/planar-sheet.h#L36)
+头文件接口 · [planar-sheet.h L39](../../../solid/construct/planar-sheet.h#L39)
 
 ```cpp
 [[nodiscard]] std::span<const Curve> Edges() const noexcept;
@@ -64,17 +66,37 @@ decltype(auto) result = sheet.Incidence();
 Reads the spatial splines in input order.
 - **返回**　Edge geometry indexed by Incidence().Edges().Ids().
 
-**测试调用**　[solid-planar-compare.cc L149](../../../../../benchmark/turbo-shape/solid-planar-compare.cc#L149)
+**测试调用**　[solid-edge-patch-test.cc L414](../../../../../benchmark/turbo-shape/solid-edge-patch-test.cc#L414)
 
 ```cpp
-decltype(auto) result = sheet.Edges();
+decltype(auto) result = fit.Edges();
 ```
 
-<a id="h44"></a>
+<a id="h48"></a>
+
+### `XOS::TS::Solid::PlanarSheet::VertexPoint`
+
+头文件接口 · [planar-sheet.h L48](../../../solid/construct/planar-sheet.h#L48)
+
+```cpp
+[[nodiscard]] std::optional<glm::dvec3> VertexPoint(std::size_t vertex) const noexcept;
+```
+
+Looks up the original endpoint that established a shared vertex.
+- **参数**　`vertex` Canonical vertex index.
+- **返回**　Position of the owning endpoint or no value for an invalid index.
+
+**测试调用**　[solid-planar-edit-compare.cc L237](../../../../../benchmark/turbo-shape/solid-planar-edit-compare.cc#L237)
+
+```cpp
+decltype(auto) result = sheet.VertexPoint(vertex);
+```
+
+<a id="h63"></a>
 
 ### `XOS::TS::Solid::PlanarSheet::Support`
 
-头文件接口 · [planar-sheet.cc L235](../../../solid/construct/planar-sheet.cc#L235) · [planar-sheet.h L44](../../../solid/construct/planar-sheet.h#L44)
+头文件接口 · [planar-sheet.cc L286](../../../solid/construct/planar-sheet.cc#L286) · [planar-sheet.h L63](../../../solid/construct/planar-sheet.h#L63)
 
 ```cpp
 [[nodiscard]] Tensor Support() const;
@@ -83,17 +105,17 @@ decltype(auto) result = sheet.Edges();
 Builds the shared bilinear support.
 - **返回**　Unit-domain control net in U-fast order.
 
-**测试调用**　[solid-planar-compare.cc L244](../../../../../benchmark/turbo-shape/solid-planar-compare.cc#L244)
+**测试调用**　[solid-edge-patch-test.cc L422](../../../../../benchmark/turbo-shape/solid-edge-patch-test.cc#L422)
 
 ```cpp
-decltype(auto) result = sheet->Support();
+decltype(auto) result = fit.Support();
 ```
 
-<a id="h50"></a>
+<a id="h69"></a>
 
 ### `XOS::TS::Solid::PlanarSheet::Chart`
 
-头文件接口 · [planar-sheet.h L50](../../../solid/construct/planar-sheet.h#L50)
+头文件接口 · [planar-sheet.h L69](../../../solid/construct/planar-sheet.h#L69)
 
 ```cpp
 [[nodiscard]] const PlanarChart& Chart() const noexcept;
@@ -102,17 +124,17 @@ decltype(auto) result = sheet->Support();
 Reads the plane and its parameter scales.
 - **返回**　Shared chart in model coordinates.
 
-**测试调用**　[solid-planar-compare.cc L144](../../../../../benchmark/turbo-shape/solid-planar-compare.cc#L144)
+**测试调用**　[solid-edge-patch-test.cc L339](../../../../../benchmark/turbo-shape/solid-edge-patch-test.cc#L339)
 
 ```cpp
-decltype(auto) result = sheet.Chart();
+decltype(auto) result = cap->Chart();
 ```
 
-<a id="h59"></a>
+<a id="h78"></a>
 
 ### `XOS::TS::Solid::PlanarSheet::Trims`
 
-头文件接口 · [planar-sheet.h L59](../../../solid/construct/planar-sheet.h#L59)
+头文件接口 · [planar-sheet.h L78](../../../solid/construct/planar-sheet.h#L78)
 
 ```cpp
 [[nodiscard]] std::span<const UVSpline> Trims(std::size_t face) const noexcept;
@@ -122,17 +144,17 @@ Reads the projected parametric curves in loop traversal order.
 - **参数**　`face` Canonical face index.
 - **返回**　Flattened oriented trims or an empty range for an unknown face.
 
-**测试调用**　[solid-planar-compare.cc L186](../../../../../benchmark/turbo-shape/solid-planar-compare.cc#L186)
+**测试调用**　[solid-capabilities.cc L94](../../../../../benchmark/turbo-shape/solid-capabilities.cc#L94)
 
 ```cpp
-decltype(auto) result = sheet.Trims(i);
+decltype(auto) result = patch.Trims(0);
 ```
 
-<a id="h71"></a>
+<a id="h90"></a>
 
 ### `XOS::TS::Solid::PlanarSheet::Properties`
 
-头文件接口 · [planar-sheet.cc L253](../../../solid/construct/planar-sheet.cc#L253) · [planar-sheet.h L71](../../../solid/construct/planar-sheet.h#L71)
+头文件接口 · [planar-sheet.cc L304](../../../solid/construct/planar-sheet.cc#L304) · [planar-sheet.h L90](../../../solid/construct/planar-sheet.h#L90)
 
 ```cpp
 [[nodiscard]] std::optional<std::pair<double, glm::dvec3>> Properties(std::size_t face) const;
@@ -142,17 +164,17 @@ Integrates an exterior and its holes using the retained rational trims.
 - **参数**　`face` Canonical face index.
 - **返回**　Area and centroid, absent for an invalid index or unresolved integration.
 
-**测试调用**　[solid-planar-compare.cc L209](../../../../../benchmark/turbo-shape/solid-planar-compare.cc#L209)
+**测试调用**　[solid-edge-patch-test.cc L580](../../../../../benchmark/turbo-shape/solid-edge-patch-test.cc#L580)
 
 ```cpp
-decltype(auto) result = sheet.Properties(i);
+decltype(auto) result = cap->Properties(0);
 ```
 
-<a id="h78"></a>
+<a id="h97"></a>
 
 ### `XOS::TS::Solid::PlanarSheet::Triangulate`
 
-头文件接口 · [planar-sheet.h L78](../../../solid/construct/planar-sheet.h#L78) · [sheet-boundary.cc L130](../../../solid/construct/sheet-boundary.cc#L130)
+头文件接口 · [planar-sheet.h L97](../../../solid/construct/planar-sheet.h#L97) · [sheet-boundary.cc L148](../../../solid/construct/sheet-boundary.cc#L148)
 
 ```cpp
 [[nodiscard]] RenderMesh Triangulate(double tolerance = .01) const;
@@ -162,17 +184,41 @@ Tessellates each material face while keeping holes empty.
 - **参数**　`tolerance` Maximum boundary deviation including float packing, in model units.
 - **返回**　Indexed faces with unit-domain UV coordinates or a mesh error.
 
-**测试调用**　[solid-planar-compare.cc L279](../../../../../benchmark/turbo-shape/solid-planar-compare.cc#L279)
+**测试调用**　[solid-sheet-cut-test.cc L154](../../../../../benchmark/turbo-shape/solid-sheet-cut-test.cc#L154)
 
 ```cpp
-decltype(auto) result = annulus->Triangulate(0.);
+decltype(auto) result = a.Triangulate(.01);
 ```
 
-<a id="h87"></a>
+<a id="h111"></a>
+
+### `XOS::TS::Solid::PlanarSheet::Build`
+
+私有 · [planar-sheet.cc L202](../../../solid/construct/planar-sheet.cc#L202) · [planar-sheet.h L111](../../../solid/construct/planar-sheet.h#L111)
+
+```cpp
+[[nodiscard]] static std::optional<PlanarSheet> Build(std::vector<Curve> edges,
+    const PlanarChart* support,
+    bool single = false);
+```
+
+Builds bounded faces on a retained chart or fits a new support.
+- **参数**　`edges` Spatial curves in input order.
+- **参数**　`support` Existing chart to preserve, or null to infer a plane.
+- **参数**　`single` Use the single-face constructor's loop start.
+- **返回**　Checked sheet or no value if projection or nesting fails.
+
+**内核调用**　[planar-edit.cc L142](../../../solid/held/planar-edit.cc#L142)
+
+```cpp
+decltype(auto) result = PlanarSheet::Build(std::move(edges_), &chart_);
+```
+
+<a id="h118"></a>
 
 ### `XOS::TS::Solid::PlanarSheet::PlanarSheet`
 
-私有 · [planar-sheet.h L87](../../../solid/construct/planar-sheet.h#L87)
+私有 · [planar-sheet.h L118](../../../solid/construct/planar-sheet.h#L118)
 
 ```cpp
 PlanarSheet() = default;
@@ -186,11 +232,11 @@ Starts an unpublished sheet for transactional construction.
 PlanarSheet instance{};
 ```
 
-<a id="h117"></a>
+<a id="h154"></a>
 
 ### `XOS::TS::Solid::PlanarFaces`
 
-头文件接口 · [planar-sheet.cc L146](../../../solid/construct/planar-sheet.cc#L146) · [planar-sheet.h L82](../../../solid/construct/planar-sheet.h#L82) · [planar-sheet.h L117](../../../solid/construct/planar-sheet.h#L117)
+头文件接口 · [planar-sheet.cc L173](../../../solid/construct/planar-sheet.cc#L173) · [planar-sheet.h L113](../../../solid/construct/planar-sheet.h#L113) · [planar-sheet.h L154](../../../solid/construct/planar-sheet.h#L154)
 
 ```cpp
 std::optional<PlanarSheet> PlanarFaces(std::span<const PlacedSegment> curves);
@@ -200,39 +246,43 @@ Orders coplanar curves and constructs one face for each even nesting level.
 - **参数**　`curves` Unordered lines, circular arcs and clamped positive-weight splines.
 - **返回**　Checked open sheet or no value for ambiguous, crossing or unsupported boundaries.
 
-**测试调用**　[solid-planar-compare.cc L279](../../../../../benchmark/turbo-shape/solid-planar-compare.cc#L279)
+**测试调用**　[solid-planar-compare.cc L441](../../../../../benchmark/turbo-shape/solid-planar-compare.cc#L441)
 
 ```cpp
 PlanarFaces({});
 ```
 
-<a id="cc33"></a>
+<a id="cc37"></a>
 
 ### `XOS::TS::Solid::Project`
 
-文件内部 · [planar-sheet.cc L33](../../../solid/construct/planar-sheet.cc#L33)
+文件内部 · [planar-sheet.cc L37](../../../solid/construct/planar-sheet.cc#L37)
 
 ```cpp
-std::optional<UVSpline> Project(const Curve& curve, bool forward, const PlanarChart& chart);
+std::optional<UVSpline> Project(const Curve& curve,
+    bool forward,
+    const PlanarChart& chart,
+    bool bounded);
 ```
 
 Projects homogeneous poles while retaining weights and the native parameter interval.
 - **参数**　`curve` Spatial edge.
 - **参数**　`forward` Oriented traversal.
 - **参数**　`chart` Shared plane.
+- **参数**　`bounded` Use the single-face drop rules on a newly fitted unit domain.
 - **返回**　Projected spline or no value on an invalid knot reversal.
 
-**内核调用**　[planar-sheet.cc L210](../../../solid/construct/planar-sheet.cc#L210)
+**内核调用**　[planar-sheet.cc L259](../../../solid/construct/planar-sheet.cc#L259)
 
 ```cpp
-Project(sheet.edges_[id], forward, sheet.chart_);
+Project(sheet.edges_[id], forward, sheet.chart_, single && !support);
 ```
 
-<a id="cc59"></a>
+<a id="cc84"></a>
 
 ### `XOS::TS::Solid::Classify`
 
-文件内部 · [planar-sheet.cc L59](../../../solid/construct/planar-sheet.cc#L59)
+文件内部 · [planar-sheet.cc L84](../../../solid/construct/planar-sheet.cc#L84)
 
 ```cpp
 bool Classify(std::span<const Curve> edges,
@@ -248,29 +298,29 @@ Orders outer cycles by decreasing area and verifies nested loop ownership.
 - **参数**　`areas` Signed areas before winding normalization.
 - **返回**　True for disjoint cycles with consistent containment.
 
-**内核调用**　[planar-sheet.cc L166](../../../solid/construct/planar-sheet.cc#L166)
+**内核调用**　[planar-sheet.cc L213](../../../solid/construct/planar-sheet.cc#L213)
 
 ```cpp
 Classify(sheet.edges_, loops, parent, areas);
 ```
 
-<a id="cc128"></a>
+<a id="cc155"></a>
 
 ### `XOS::TS::Solid::Orient`
 
-文件内部 · [planar-sheet.cc L128](../../../solid/construct/planar-sheet.cc#L128)
+文件内部 · [planar-sheet.cc L155](../../../solid/construct/planar-sheet.cc#L155)
 
 ```cpp
-void Orient(Cycle& uses, bool reverse, bool island);
+void Orient(Cycle& uses, bool reverse, bool keepStart);
 ```
 
 Normalizes a directed edge cycle to the material side of a sheet.
 - **参数**　`uses` Edge references to reorient.
 - **参数**　`reverse` Whether to invert traversal.
-- **参数**　`island` Whether the cycle was inserted inside a hole.
+- **参数**　`keepStart` Keep the first edge for single-face construction and islands.
 
-**内核调用**　[planar-sheet.cc L208](../../../solid/construct/planar-sheet.cc#L208)
+**内核调用**　[planar-sheet.cc L257](../../../solid/construct/planar-sheet.cc#L257)
 
 ```cpp
-Orient(cycle, (areas[j] < 0.) != (j != i), depth[i] != 0 && j == i);
+Orient(cycle, (areas[j] < 0.) != (j != i), single || (depth[i] != 0 && j == i));
 ```

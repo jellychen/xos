@@ -10,16 +10,40 @@
 
 ## 函数索引
 
-- [`RecognizeCircle`](#h22) · [`EdgeTangent`](#h32) · [`Magnitude`](#cc29) · [`Dot`](#cc39) · [`Length`](#cc48) · [`Center`](#cc58)
-- [`Sweep`](#cc85)
+- [`CircleAtTolerance`](#h24) · [`RecognizeCircle`](#h35) · [`EdgeTangent`](#h45) · [`Magnitude`](#cc29) · [`Dot`](#cc39) · [`Length`](#cc48)
+- [`Center`](#cc58) · [`Sweep`](#cc85)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h22"></a>
+<a id="h24"></a>
+
+### `XOS::TS::Solid::Detail::CircleAtTolerance`
+
+实现细节 · [recognition.cc L142](../../../solid/curve/recognition.cc#L142) · [recognition.h L24](../../../solid/curve/recognition.h#L24)
+
+```cpp
+std::optional<SpatialArc> CircleAtTolerance(const Curve& curve,
+    double tolerance,
+    double& degrees) noexcept;
+```
+
+Tests an isocurve at the tolerance of its parent surface.
+- **参数**　`curve` Clamped rational quadratic.
+- **参数**　`tolerance` Absolute spatial tolerance in model units.
+- **参数**　`degrees` Original sweep before conversion to radians.
+- **返回**　Circle frame and arc or no value if the samples fail.
+
+**内核调用**　[fillet-roll.cc L86](../../../solid/blend/fillet-roll.cc#L86)
+
+```cpp
+CircleAtTolerance(*curve, tolerance, degrees);
+```
+
+<a id="h35"></a>
 
 ### `XOS::TS::Solid::RecognizeCircle`
 
-头文件接口 · [recognition.cc L118](../../../solid/curve/recognition.cc#L118) · [recognition.h L22](../../../solid/curve/recognition.h#L22)
+头文件接口 · [recognition.cc L118](../../../solid/curve/recognition.cc#L118) · [recognition.h L35](../../../solid/curve/recognition.h#L35)
 
 ```cpp
 std::optional<SpatialArc> RecognizeCircle(const Curve& curve, double scale = 1.) noexcept;
@@ -37,11 +61,11 @@ This is a sampled classification. Keep the original spline for exact evaluation.
 RecognizeCircle(curve);
 ```
 
-<a id="h32"></a>
+<a id="h45"></a>
 
 ### `XOS::TS::Solid::EdgeTangent`
 
-头文件接口 · [recognition.cc L211](../../../solid/curve/recognition.cc#L211) · [recognition.h L32](../../../solid/curve/recognition.h#L32)
+头文件接口 · [recognition.cc L229](../../../solid/curve/recognition.cc#L229) · [recognition.h L45](../../../solid/curve/recognition.h#L45)
 
 ```cpp
 std::optional<glm::dvec3> EdgeTangent(const Curve& curve, double t) noexcept;
@@ -72,7 +96,7 @@ Takes the largest coordinate magnitude for the scaled zero test.
 - **参数**　`v` Vector in model units.
 - **返回**　Absolute coordinate maximum.
 
-**内核调用**　[recognition.cc L151](../../../solid/curve/recognition.cc#L151)
+**内核调用**　[recognition.cc L168](../../../solid/curve/recognition.cc#L168)
 
 ```cpp
 Magnitude(low);
@@ -113,7 +137,7 @@ Evaluates length without changing the sum of squares.
 - **参数**　`v` Cartesian vector.
 - **返回**　Euclidean length.
 
-**内核调用**　[recognition.cc L170](../../../solid/curve/recognition.cc#L170)
+**内核调用**　[recognition.cc L187](../../../solid/curve/recognition.cc#L187)
 
 ```cpp
 Length(ab);
@@ -134,7 +158,7 @@ Applies the three-point planar circumcenter test with the first point at the ori
 - **参数**　`c` Third projected sample.
 - **返回**　Circle center or no value for a nearly collinear or ill-conditioned triple.
 
-**内核调用**　[recognition.cc L164](../../../solid/curve/recognition.cc#L164)
+**内核调用**　[recognition.cc L181](../../../solid/curve/recognition.cc#L181)
 
 ```cpp
 Center({Dot(x, ab), Dot(y, ab)}, {Dot(x, ac), Dot(y, ac)});
@@ -154,9 +178,9 @@ Reproduces CCWAngleBetween including the near-parallel sine branch.
 - **参数**　`x` Initial radial direction.
 - **参数**　`last` Last radial vector.
 - **参数**　`axis` Oriented unit normal.
-- **返回**　Increasing arc angle in radians after the native degree round trip.
+- **返回**　Increasing arc angle in degrees.
 
-**内核调用**　[recognition.cc L197](../../../solid/curve/recognition.cc#L197)
+**内核调用**　[recognition.cc L214](../../../solid/curve/recognition.cc#L214)
 
 ```cpp
 Sweep(x, end, z);

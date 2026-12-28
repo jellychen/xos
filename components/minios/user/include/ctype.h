@@ -7,6 +7,7 @@
 #define MINIOS_USER_CTYPE_H
 
 #include "user/include/features.h"
+#include "user/include/locale-type.h"
 
 MINIOS_POSIX_BEGIN
 
@@ -107,6 +108,120 @@ int tolower(int value) MINIOS_POSIX_NOEXCEPT;
  * @return Mapped letter or the original value if unchanged.
  */
 int toupper(int value) MINIOS_POSIX_NOEXCEPT;
+
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_locale
+/**
+ * @brief Tests for uppercase letters.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int isupper_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests for lowercase letters.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int islower_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests for letters.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int isalpha_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests for decimal digits.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int isdigit_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests for letters and decimal digits.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int isalnum_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests for horizontal blanks.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int isblank_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests for white space.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int isspace_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests for control bytes.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int iscntrl_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests for visible characters.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int isgraph_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests for printable characters.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int isprint_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests for punctuation.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int ispunct_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests for hexadecimal digits.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Nonzero for a match, zero otherwise.
+ */
+int isxdigit_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Converts a letter to lowercase.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Mapped letter or the original value if unchanged.
+ */
+int tolower_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Converts a letter to uppercase.
+ * @param value Unsigned byte or EOF.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Mapped letter or the original value if unchanged.
+ */
+int toupper_l(int value, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+#endif
 
 MINIOS_POSIX_END
 

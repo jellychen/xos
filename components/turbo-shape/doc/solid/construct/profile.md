@@ -31,7 +31,7 @@ Chooses a well-conditioned plane from the longest baseline and greatest altitude
 - **参数**　`epsilon` Receives the coordinate roundoff allowance.
 - **返回**　True only if every control lies in the common plane.
 
-**内核调用**　[extrude.cc L261](../../../solid/construct/extrude.cc#L261)
+**内核调用**　[extrude.cc L274](../../../solid/construct/extrude.cc#L274)
 
 ```cpp
 Detail::Placement(profile, axis, frame, epsilon);
@@ -57,7 +57,7 @@ Separates complete loops without inserting implicit gap-closing edges.
 - **参数**　`offsets` Receives loop starts and one final sentinel.
 - **返回**　True for one exterior and up to 64 subsequent loops.
 
-**内核调用**　[extrude.cc L278](../../../solid/construct/extrude.cc#L278)
+**内核调用**　[extrude.cc L291](../../../solid/construct/extrude.cc#L291)
 
 ```cpp
 Detail::Chains(profile, epsilon, pieces, offsets);

@@ -33,6 +33,7 @@ namespace Detail {
  * @param limit Maximum chord height in model space.
  * @param rings Destination samples.
  * @param error Largest accepted chord error.
+ * @param open One flag per chain, omitted for a set of closed rings.
  * @return True if the chord projections are monotone and the budget was met.
  */
 [[nodiscard]] bool SheetBoundary(
@@ -41,7 +42,8 @@ namespace Detail {
     std::span<const PlaneLoops::Cycle>    cycles,
     double                                limit,
     std::vector<std::vector<glm::dvec2>>& rings,
-    double&                               error);
+    double&                               error,
+    std::span<const unsigned char>        open = {});
 }
 
 }

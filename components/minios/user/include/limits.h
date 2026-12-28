@@ -22,7 +22,11 @@
 #define CHAR_MIN SCHAR_MIN
 #define CHAR_MAX SCHAR_MAX
 #endif
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_utf8
+#define MB_LEN_MAX 4
+#else
 #define MB_LEN_MAX 1
+#endif
 #define SHRT_MAX __SHRT_MAX__
 #define SHRT_MIN (-SHRT_MAX - 1)
 #define USHRT_MAX (2 * SHRT_MAX + 1)
@@ -40,6 +44,7 @@
 /*
  * Minimum guarantees and the limits implemented by the native SDK.
  */
+#define _POSIX_HOST_NAME_MAX 255
 #define _POSIX_MQ_OPEN_MAX 8
 #define _POSIX_MQ_PRIO_MAX 32
 #define _POSIX_SEM_VALUE_MAX 32767
@@ -55,6 +60,7 @@
 #define MQ_PRIO_MAX 32768
 #endif
 
+#define HOST_NAME_MAX 255
 #define NL_ARGMAX 32
 #define IOV_MAX 1024
 #define PTHREAD_DESTRUCTOR_ITERATIONS 4

@@ -1,6 +1,6 @@
 /**
  * @file rigid-body.h
- * @brief Application-facing rigid body handle with private Bullet storage.
+ * @brief Application-facing rigid body handle with private Jolt storage.
  */
 
 #ifndef NXR_PHYSICS_RIGID_BODY_H
@@ -20,13 +20,13 @@ struct RigidBodyState;
 }
 
 /**
- * @brief Access a body's kinematics without exposing Bullet types.
+ * @brief Access a body's kinematics without exposing Jolt types.
  */
 class RigidBody final {
 public:
 
     /**
-     * @brief Destroy the type-erased collision shape and native body after it is detached.
+     * @brief Release the cached pose and node after the native body is detached.
      */
     ~RigidBody();
 
@@ -46,7 +46,7 @@ public:
     [[nodiscard]] const std::shared_ptr<Object3D>& Node() const noexcept;
 
     /**
-     * @brief Query the simulated center position in world units.
+     * @brief Query the simulated node origin in world units.
      */
     [[nodiscard]] Vec3 Position() const noexcept;
 

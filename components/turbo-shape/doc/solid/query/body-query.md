@@ -18,33 +18,35 @@ Indices refer to this snapshot even after editing or undoing the original body.
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
 | `Solid` | `using EdgeSpan = std::pair<std::size_t, glm::dvec2>` | Edge index and interval in the edge's own parameters. |
+| `Solid` | `using OrientedEdge = std::pair<std::size_t, bool>` | Native edge index and whether its curve runs forward along the string. |
 | `Solid` | `using KnownHits = std::pair<std::vector<FaceHit>, std::optional<std::size_t>>` | Ordered intersections and first possibly intersected unresolved face. |
 | `Solid` | `using KnownClosest = std::pair<std::optional<FaceHit>, std::vector<std::size_t>>` | Nearest resolved face meeting and all unresolved candidates. |
 | `BodyQuery` | `std::shared_ptr<const Detail::FaceIndex> index_` | 私有　Owns all geometry referenced by the query and its immutable caches. |
 
 ## 函数索引
 
-- [`BodyQuery`](#h65) · [`operator bool`](#h71) · [`Snapshot`](#h79) · [`LevelsAlong`](#h86) · [`PlanarFacesOn`](#h94) · [`ParallelFaces`](#h103)
-- [`PlaneSectionRegions`](#h111) · [`LevelsAlongDirection`](#h121) · [`BoxLevels`](#h130) · [`ReachesPastPlane`](#h138) · [`ReachPast`](#h147) · [`PullSideFacts`](#h157)
-- [`FacesOnPullPlane`](#h167) · [`EdgeCircle`](#h174) · [`CylinderBetweenRims`](#h181) · [`MeshCylinder`](#h189) · [`CylinderFaceAt`](#h198) · [`CylinderEndAt`](#h207)
-- [`ConeFace`](#h214) · [`MaterialInRing`](#h224) · [`EdgeMiddleOffset`](#h232) · [`PlanarFaceProperties`](#h240) · [`FlushContactPoints`](#h248) · [`MaterialSidesAt`](#h257)
-- [`FireRays`](#h265) · [`Classify`](#h272) · [`PointClasses`](#h279) · [`StoredFace`](#h289) · [`StoredEdge`](#h301) · [`TangentEdge`](#h312)
-- [`EdgesWithin`](#h320) · [`PickEdgeEnd`](#h332) · [`PointOnFace`](#h347) · [`FaceLineHits`](#h361) · [`FaceLineHit`](#h371) · [`FaceSquareLevel`](#h385)
-- [`FaceDistances`](#h393) · [`ClosestToPoint`](#h404) · [`SweepDirection`](#h416) · [`FaceInternalPoint`](#h426) · [`SplitPieceSides`](#h434) · [`FacePlane`](#h443)
-- [`SketchPlane`](#h450) · [`FaceSense`](#h457) · [`VertexPoint`](#h464) · [`EdgeIsLine`](#h471) · [`ZoneTolerance`](#h477) · [`ScanWall`](#h484)
-- [`EdgeInterval`](#h491) · [`EdgeAt`](#h499) · [`EdgePoints`](#h509) · [`EdgeDistance`](#h519) · [`SharpConvexEdges`](#h527) · [`PointNearEdges`](#h537)
-- [`FaceSurface`](#h544) · [`PrepareProjection`](#h551) · [`FaceSurfaceClosest`](#h560) · [`FaceSurfacePoints`](#h571) · [`FaceFormTurns`](#h580) · [`FaceUV`](#h590)
-- [`FaceNormal`](#h598) · [`Contains`](#h608) · [`OutwardNormal`](#h619) · [`FacesAt`](#h627) · [`FacesAgainst`](#h638) · [`RayKnown`](#h651)
-- [`Ray`](#h665) · [`ClosestInBallKnown`](#h679) · [`MaterialAt`](#h688) · [`UVBounds`](#h695) · [`VSpans`](#h704) · [`Sample`](#h712)
-- [`BoundarySamples`](#h719) · [`Locate`](#h735) · [`TraceRay`](#h747) · [`Valid`](#cc91) · [`UV`](#cc101) · [`RoundFoot`](#cc117)
+- [`BodyQuery`](#h71) · [`PickSize`](#h77) · [`operator bool`](#h83) · [`Snapshot`](#h91) · [`LevelsAlong`](#h98) · [`PlanarFacesOn`](#h106)
+- [`ParallelFaces`](#h115) · [`PlaneSectionRegions`](#h123) · [`LevelsAlongDirection`](#h133) · [`BoxLevels`](#h142) · [`ReachesPastPlane`](#h150) · [`ReachPast`](#h159)
+- [`PullSideFacts`](#h169) · [`FacesOnPullPlane`](#h179) · [`EdgeCircle`](#h186) · [`CylinderBetweenRims`](#h193) · [`MeshCylinder`](#h201) · [`CylinderFaceAt`](#h210)
+- [`CylinderEndAt`](#h219) · [`ConeFace`](#h226) · [`MaterialInRing`](#h236) · [`EdgeMiddleOffset`](#h244) · [`PlanarFaceProperties`](#h252) · [`FlushContactPoints`](#h260)
+- [`MaterialSidesAt`](#h269) · [`FireRays`](#h277) · [`Classify`](#h284) · [`PointClasses`](#h291) · [`StoredFace`](#h301) · [`StoredEdge`](#h313)
+- [`TangentEdgeString`](#h324) · [`TangentEdge`](#h334) · [`EdgesWithin`](#h342) · [`PickEdgeEnd`](#h354) · [`PointOnFace`](#h369) · [`FaceLineHits`](#h383)
+- [`FaceLineHit`](#h393) · [`FaceSquareLevel`](#h407) · [`PickFaces`](#h414) · [`FaceDistances`](#h423) · [`ClosestToPoint`](#h434) · [`SweepDirection`](#h446)
+- [`FaceInternalPoint`](#h456) · [`SplitPieceSides`](#h464) · [`FacePlane`](#h473) · [`SketchPlane`](#h480) · [`FaceSense`](#h487) · [`VertexPoint`](#h494)
+- [`EdgeIsLine`](#h501) · [`ZoneTolerance`](#h507) · [`ScanWall`](#h514) · [`OutlineStretches`](#h523) · [`EdgeInterval`](#h532) · [`EdgeAt`](#h540)
+- [`EdgePoints`](#h550) · [`EdgeDistance`](#h560) · [`SharpConvexEdges`](#h568) · [`PointNearEdges`](#h578) · [`FaceSurface`](#h585) · [`PrepareProjection`](#h592)
+- [`FaceSurfaceClosest`](#h601) · [`FaceSurfacePoints`](#h612) · [`FaceFormTurns`](#h621) · [`FaceUV`](#h631) · [`FaceNormal`](#h639) · [`Contains`](#h649)
+- [`OutwardNormal`](#h660) · [`FacesAt`](#h668) · [`FacesAgainst`](#h679) · [`RayKnown`](#h692) · [`Ray`](#h706) · [`ClosestInBallKnown`](#h720)
+- [`MaterialAt`](#h729) · [`UVBounds`](#h736) · [`VSpans`](#h745) · [`Sample`](#h753) · [`BoundarySamples`](#h760) · [`Locate`](#h776)
+- [`TraceRay`](#h788) · [`Valid`](#cc91) · [`UV`](#cc101) · [`RoundFoot`](#cc118)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h65"></a>
+<a id="h71"></a>
 
 ### `XOS::TS::Solid::BodyQuery::BodyQuery`
 
-头文件接口 · [body-query.cc L200](../../../solid/query/body-query.cc#L200) · [body-query.h L65](../../../solid/query/body-query.h#L65)
+头文件接口 · [body-query.cc L202](../../../solid/query/body-query.cc#L202) · [body-query.h L71](../../../solid/query/body-query.h#L71)
 
 ```cpp
 explicit BodyQuery(const Body& body);
@@ -59,11 +61,30 @@ Prepares conservative bounds and native surface evaluators once.
 auto instance = BodyQuery({});
 ```
 
-<a id="h71"></a>
+<a id="h77"></a>
+
+### `XOS::TS::Solid::BodyQuery::PickSize`
+
+头文件接口 · [body-query.h L77](../../../solid/query/body-query.h#L77) · [edge-circle.cc L66](../../../solid/query/edge-circle.cc#L66)
+
+```cpp
+[[nodiscard]] double PickSize() const;
+```
+
+Measures the cached diagonal of the vertex and quarter-edge samples.
+- **返回**　Scale used by the picking tolerances, or zero for an empty query.
+
+**内核调用**　[raise-band.cc L345](../../../solid/held/raise-band.cc#L345)
+
+```cpp
+decltype(auto) result = query.PickSize();
+```
+
+<a id="h83"></a>
 
 ### `XOS::TS::Solid::BodyQuery::operator bool`
 
-头文件接口 · [body-query.h L71](../../../solid/query/body-query.h#L71)
+头文件接口 · [body-query.h L83](../../../solid/query/body-query.h#L83)
 
 ```cpp
 [[nodiscard]] explicit operator bool() const noexcept;
@@ -78,11 +99,11 @@ Checks that the snapshot contains a valid body.
 auto converted = self.operator bool();
 ```
 
-<a id="h79"></a>
+<a id="h91"></a>
 
 ### `XOS::TS::Solid::BodyQuery::Snapshot`
 
-头文件接口 · [body-query.cc L210](../../../solid/query/body-query.cc#L210) · [body-query.h L79](../../../solid/query/body-query.h#L79)
+头文件接口 · [body-query.cc L212](../../../solid/query/body-query.cc#L212) · [body-query.h L91](../../../solid/query/body-query.h#L91)
 
 ```cpp
 [[nodiscard]] Body Snapshot() const noexcept;
@@ -91,17 +112,17 @@ auto converted = self.operator bool();
 Retains the original snapshot and its indexed shell.
 - **返回**　Shared body handle or an empty body.
 
-**测试调用**　[solid-patch-test.cc L1168](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1168)
+**测试调用**　[solid-patch-test.cc L1188](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1188)
 
 ```cpp
 decltype(auto) result = empty.Snapshot();
 ```
 
-<a id="h86"></a>
+<a id="h98"></a>
 
 ### `XOS::TS::Solid::BodyQuery::LevelsAlong`
 
-头文件接口 · [body-query.h L86](../../../solid/query/body-query.h#L86) · [levels.cc L132](../../../solid/query/levels.cc#L132)
+头文件接口 · [body-query.h L98](../../../solid/query/body-query.h#L98) · [levels.cc L132](../../../solid/query/levels.cc#L132)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec2> LevelsAlong(const PlaneForm& plane) const noexcept;
@@ -117,11 +138,11 @@ Measures the least and greatest signed distances from a plane.
 decltype(auto) result = empty.LevelsAlong(plane);
 ```
 
-<a id="h94"></a>
+<a id="h106"></a>
 
 ### `XOS::TS::Solid::BodyQuery::PlanarFacesOn`
 
-头文件接口 · [body-query.h L94](../../../solid/query/body-query.h#L94) · [plane-regions.cc L171](../../../solid/query/plane-regions.cc#L171)
+头文件接口 · [body-query.h L106](../../../solid/query/body-query.h#L106) · [plane-regions.cc L171](../../../solid/query/plane-regions.cc#L171)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<PlanarFaceOn>> PlanarFacesOn(const PlaneForm& plane,
@@ -139,11 +160,11 @@ Reads polyhedral faces with all vertices on a plane within tolerance.
 decltype(auto) result = box.PlanarFacesOn({}, nan);
 ```
 
-<a id="h103"></a>
+<a id="h115"></a>
 
 ### `XOS::TS::Solid::BodyQuery::ParallelFaces`
 
-头文件接口 · [body-query.h L103](../../../solid/query/body-query.h#L103) · [plane-regions.cc L208](../../../solid/query/plane-regions.cc#L208)
+头文件接口 · [body-query.h L115](../../../solid/query/body-query.h#L115) · [plane-regions.cc L208](../../../solid/query/plane-regions.cc#L208)
 
 ```cpp
 [[nodiscard]] std::optional<ParallelFaceSet> ParallelFaces(const PlaneForm& plane) const;
@@ -159,11 +180,11 @@ Groups polyhedral faces by alignment with a reference plane.
 decltype(auto) result = empty.ParallelFaces({});
 ```
 
-<a id="h111"></a>
+<a id="h123"></a>
 
 ### `XOS::TS::Solid::BodyQuery::PlaneSectionRegions`
 
-头文件接口 · [body-query.h L111](../../../solid/query/body-query.h#L111) · [plane-regions.cc L245](../../../solid/query/plane-regions.cc#L245)
+头文件接口 · [body-query.h L123](../../../solid/query/body-query.h#L123) · [plane-regions.cc L245](../../../solid/query/plane-regions.cc#L245)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<Region>> PlaneSectionRegions(const PlaneForm& plane,
@@ -181,11 +202,11 @@ Extracts polygonal cross sections, including holes and flush faces.
 decltype(auto) result = box.PlaneSectionRegions({}, 0.);
 ```
 
-<a id="h121"></a>
+<a id="h133"></a>
 
 ### `XOS::TS::Solid::BodyQuery::LevelsAlongDirection`
 
-头文件接口 · [body-query.h L121](../../../solid/query/body-query.h#L121) · [levels.cc L173](../../../solid/query/levels.cc#L173)
+头文件接口 · [body-query.h L133](../../../solid/query/body-query.h#L133) · [levels.cc L173](../../../solid/query/levels.cc#L173)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec2> LevelsAlongDirection(glm::dvec3 origin,
@@ -203,11 +224,11 @@ Measures the span from an origin along a sketch normal.
 decltype(auto) result = box.LevelsAlongDirection({}, {});
 ```
 
-<a id="h130"></a>
+<a id="h142"></a>
 
 ### `XOS::TS::Solid::BodyQuery::BoxLevels`
 
-头文件接口 · [body-query.h L130](../../../solid/query/body-query.h#L130) · [levels.cc L183](../../../solid/query/levels.cc#L183)
+头文件接口 · [body-query.h L142](../../../solid/query/body-query.h#L142) · [levels.cc L183](../../../solid/query/levels.cc#L183)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec2> BoxLevels(const PlaneForm& plane) const noexcept;
@@ -223,11 +244,11 @@ Reads the eight world-box corner heights in the supplied sketch frame.
 decltype(auto) result = round.BoxLevels(plane);
 ```
 
-<a id="h138"></a>
+<a id="h150"></a>
 
 ### `XOS::TS::Solid::BodyQuery::ReachesPastPlane`
 
-头文件接口 · [body-query.h L138](../../../solid/query/body-query.h#L138) · [levels.cc L210](../../../solid/query/levels.cc#L210)
+头文件接口 · [body-query.h L150](../../../solid/query/body-query.h#L150) · [levels.cc L210](../../../solid/query/levels.cc#L210)
 
 ```cpp
 [[nodiscard]] std::optional<bool> ReachesPastPlane(const PlaneForm& plane,
@@ -245,11 +266,11 @@ Tests whether the body extends strictly above the supplied sketch plane.
 decltype(auto) result = box.ReachesPastPlane(plane, 2.);
 ```
 
-<a id="h147"></a>
+<a id="h159"></a>
 
 ### `XOS::TS::Solid::BodyQuery::ReachPast`
 
-头文件接口 · [body-query.h L147](../../../solid/query/body-query.h#L147) · [levels.cc L238](../../../solid/query/levels.cc#L238)
+头文件接口 · [body-query.h L159](../../../solid/query/body-query.h#L159) · [levels.cc L238](../../../solid/query/levels.cc#L238)
 
 ```cpp
 [[nodiscard]] std::optional<double> ReachPast(glm::dvec3 end, glm::dvec3 toward) const noexcept;
@@ -266,11 +287,11 @@ Measures nonnegative overhang in a section-end frame.
 decltype(auto) result = box.ReachPast({}, {});
 ```
 
-<a id="h157"></a>
+<a id="h169"></a>
 
 ### `XOS::TS::Solid::BodyQuery::PullSideFacts`
 
-头文件接口 · [body-query.h L157](../../../solid/query/body-query.h#L157) · [pull-side.cc L169](../../../solid/query/pull-side.cc#L169)
+头文件接口 · [body-query.h L169](../../../solid/query/body-query.h#L169) · [pull-side.cc L169](../../../solid/query/pull-side.cc#L169)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<PullFace>> PullSideFacts(glm::dvec3 origin,
@@ -290,11 +311,11 @@ Groups planes and evaluates draft angles and overhangs along a pull.
 decltype(auto) result = box.PullSideFacts({}, {}, 1.);
 ```
 
-<a id="h167"></a>
+<a id="h179"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FacesOnPullPlane`
 
-头文件接口 · [body-query.h L167](../../../solid/query/body-query.h#L167) · [pull-side.cc L142](../../../solid/query/pull-side.cc#L142)
+头文件接口 · [body-query.h L179](../../../solid/query/body-query.h#L179) · [pull-side.cc L142](../../../solid/query/pull-side.cc#L142)
 
 ```cpp
 [[nodiscard]] std::optional<PullPlane> FacesOnPullPlane(glm::dvec3 origin,
@@ -314,11 +335,11 @@ Counts coincident planar supports by their orientation to the pull.
 decltype(auto) result = box.FacesOnPullPlane({}, up, -1.);
 ```
 
-<a id="h174"></a>
+<a id="h186"></a>
 
 ### `XOS::TS::Solid::BodyQuery::EdgeCircle`
 
-头文件接口 · [body-query.h L174](../../../solid/query/body-query.h#L174) · [edge-circle.cc L67](../../../solid/query/edge-circle.cc#L67)
+头文件接口 · [body-query.h L186](../../../solid/query/body-query.h#L186) · [edge-circle.cc L75](../../../solid/query/edge-circle.cc#L75)
 
 ```cpp
 [[nodiscard]] std::optional<CirclePick> EdgeCircle(std::size_t edge) const;
@@ -334,11 +355,11 @@ Reads a circular edge with its original direction and endpoints.
 decltype(auto) result = source.EdgeCircle(0);
 ```
 
-<a id="h181"></a>
+<a id="h193"></a>
 
 ### `XOS::TS::Solid::BodyQuery::CylinderBetweenRims`
 
-头文件接口 · [body-query.h L181](../../../solid/query/body-query.h#L181) · [round-wall.cc L100](../../../solid/query/round-wall.cc#L100)
+头文件接口 · [body-query.h L193](../../../solid/query/body-query.h#L193) · [round-wall.cc L100](../../../solid/query/round-wall.cc#L100)
 
 ```cpp
 [[nodiscard]] std::optional<CylinderFace> CylinderBetweenRims(std::size_t face) const;
@@ -354,11 +375,11 @@ Measures a cylinder between circular rims normal to its axis.
 decltype(auto) result = cone.CylinderBetweenRims(2);
 ```
 
-<a id="h189"></a>
+<a id="h201"></a>
 
 ### `XOS::TS::Solid::BodyQuery::MeshCylinder`
 
-头文件接口 · [body-query.h L189](../../../solid/query/body-query.h#L189) · [mesh-cylinder.cc L125](../../../solid/query/mesh-cylinder.cc#L125)
+头文件接口 · [body-query.h L201](../../../solid/query/body-query.h#L201) · [mesh-cylinder.cc L125](../../../solid/query/mesh-cylinder.cc#L125)
 
 ```cpp
 [[nodiscard]] std::optional<CylinderFace> MeshCylinder(const RenderMesh& mesh, std::size_t face) const;
@@ -375,11 +396,11 @@ Reads the axial extent and material side from a labeled display mesh.
 decltype(auto) result = query.MeshCylinder(mesh, 2);
 ```
 
-<a id="h198"></a>
+<a id="h210"></a>
 
 ### `XOS::TS::Solid::BodyQuery::CylinderFaceAt`
 
-头文件接口 · [body-query.h L198](../../../solid/query/body-query.h#L198) · [mesh-cylinder.cc L143](../../../solid/query/mesh-cylinder.cc#L143)
+头文件接口 · [body-query.h L210](../../../solid/query/body-query.h#L210) · [mesh-cylinder.cc L143](../../../solid/query/mesh-cylinder.cc#L143)
 
 ```cpp
 [[nodiscard]] std::optional<CylinderFace> CylinderFaceAt(glm::dvec3 point,
@@ -397,11 +418,11 @@ Selects a cylinder near a display pick with a preference for shared rims.
 decltype(auto) result = source.CylinderFaceAt({});
 ```
 
-<a id="h207"></a>
+<a id="h219"></a>
 
 ### `XOS::TS::Solid::BodyQuery::CylinderEndAt`
 
-头文件接口 · [body-query.h L207](../../../solid/query/body-query.h#L207) · [round-wall.cc L130](../../../solid/query/round-wall.cc#L130)
+头文件接口 · [body-query.h L219](../../../solid/query/body-query.h#L219) · [round-wall.cc L130](../../../solid/query/round-wall.cc#L130)
 
 ```cpp
 [[nodiscard]] std::optional<CylinderFace> CylinderEndAt(glm::dvec3 point) const;
@@ -417,11 +438,11 @@ Selects the nearest axial end center of a cylindrical face.
 decltype(auto) result = source.CylinderEndAt({});
 ```
 
-<a id="h214"></a>
+<a id="h226"></a>
 
 ### `XOS::TS::Solid::BodyQuery::ConeFace`
 
-头文件接口 · [body-query.h L214](../../../solid/query/body-query.h#L214) · [round-wall.cc L175](../../../solid/query/round-wall.cc#L175)
+头文件接口 · [body-query.h L226](../../../solid/query/body-query.h#L226) · [round-wall.cc L175](../../../solid/query/round-wall.cc#L175)
 
 ```cpp
 [[nodiscard]] std::optional<std::pair<CylinderFace, double>> ConeFace(std::size_t face) const;
@@ -437,11 +458,11 @@ Measures a conical wall from its apex toward the wider end.
 decltype(auto) result = cone.ConeFace(2);
 ```
 
-<a id="h224"></a>
+<a id="h236"></a>
 
 ### `XOS::TS::Solid::BodyQuery::MaterialInRing`
 
-头文件接口 · [body-query.h L224](../../../solid/query/body-query.h#L224) · [round-wall.cc L237](../../../solid/query/round-wall.cc#L237)
+头文件接口 · [body-query.h L236](../../../solid/query/body-query.h#L236) · [round-wall.cc L237](../../../solid/query/round-wall.cc#L237)
 
 ```cpp
 [[nodiscard]] std::optional<bool> MaterialInRing(const CylinderFace& wall,
@@ -461,11 +482,11 @@ Intersects the snapshot with a bounded annulus about a picked axis.
 decltype(auto) result = query.MaterialInRing(*end, {2.5, 3.}, {1., 2.});
 ```
 
-<a id="h232"></a>
+<a id="h244"></a>
 
 ### `XOS::TS::Solid::BodyQuery::EdgeMiddleOffset`
 
-头文件接口 · [body-query.h L232](../../../solid/query/body-query.h#L232) · [edge-circle.cc L153](../../../solid/query/edge-circle.cc#L153)
+头文件接口 · [body-query.h L244](../../../solid/query/body-query.h#L244) · [edge-circle.cc L161](../../../solid/query/edge-circle.cc#L161)
 
 ```cpp
 [[nodiscard]] std::optional<double> EdgeMiddleOffset(std::size_t edge,
@@ -483,11 +504,11 @@ Measures the middle of an edge against the trimmed faces of another body.
 decltype(auto) result = source.EdgeMiddleOffset(99, other);
 ```
 
-<a id="h240"></a>
+<a id="h252"></a>
 
 ### `XOS::TS::Solid::BodyQuery::PlanarFaceProperties`
 
-头文件接口 · [body-query.h L240](../../../solid/query/body-query.h#L240) · [face-centroid.cc L303](../../../solid/query/face-centroid.cc#L303)
+头文件接口 · [body-query.h L252](../../../solid/query/body-query.h#L252) · [face-centroid.cc L228](../../../solid/query/face-centroid.cc#L228)
 
 ```cpp
 [[nodiscard]] std::optional<std::pair<double, glm::dvec3>> PlanarFaceProperties(std::size_t face) const;
@@ -503,11 +524,11 @@ Integrates a planar face inside all its oriented trims.
 decltype(auto) result = cone.PlanarFaceProperties(1);
 ```
 
-<a id="h248"></a>
+<a id="h260"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FlushContactPoints`
 
-头文件接口 · [body-query.h L248](../../../solid/query/body-query.h#L248) · [flush-contact.cc L288](../../../solid/query/flush-contact.cc#L288)
+头文件接口 · [body-query.h L260](../../../solid/query/body-query.h#L260) · [flush-contact.cc L288](../../../solid/query/flush-contact.cc#L288)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<glm::dvec3>> FlushContactPoints(const BodyQuery& tool) const;
@@ -523,11 +544,11 @@ Finds tool faces resting back to back against this target.
 decltype(auto) result = plate.FlushContactPoints(plug);
 ```
 
-<a id="h257"></a>
+<a id="h269"></a>
 
 ### `XOS::TS::Solid::BodyQuery::MaterialSidesAt`
 
-头文件接口 · [body-query.h L257](../../../solid/query/body-query.h#L257) · [selection.cc L26](../../../solid/query/selection.cc#L26)
+头文件接口 · [body-query.h L269](../../../solid/query/body-query.h#L269) · [selection.cc L26](../../../solid/query/selection.cc#L26)
 
 ```cpp
 [[nodiscard]] std::optional<MaterialSides> MaterialSidesAt(glm::dvec3 point, glm::dvec3 normal) const;
@@ -538,17 +559,17 @@ Classifies both sides of an oriented local plane against the retained solid.
 - **参数**　`normal` Finite nonzero direction.
 - **返回**　Material on either side, absent if a required classification fails.
 
-**测试调用**　[solid-patch-test.cc L949](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L949)
+**测试调用**　[solid-patch-test.cc L969](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L969)
 
 ```cpp
 decltype(auto) result = q.MaterialSidesAt(p, x);
 ```
 
-<a id="h265"></a>
+<a id="h277"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FireRays`
 
-头文件接口 · [body-query.h L265](../../../solid/query/body-query.h#L265) · [selection.cc L77](../../../solid/query/selection.cc#L77)
+头文件接口 · [body-query.h L277](../../../solid/query/body-query.h#L277) · [selection.cc L77](../../../solid/query/selection.cc#L77)
 
 ```cpp
 [[nodiscard]] std::vector<RayPick> FireRays(std::span<const PickRay> rays) const;
@@ -558,17 +579,17 @@ Fires rays in input order and resolves the first incident topology entity.
 - **参数**　`rays` World-space origins and nonzero directions.
 - **返回**　One hit, miss or failure per ray.
 
-**测试调用**　[solid-patch-test.cc L918](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L918)
+**测试调用**　[solid-patch-test.cc L938](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L938)
 
 ```cpp
 decltype(auto) result = q.FireRays(rays);
 ```
 
-<a id="h272"></a>
+<a id="h284"></a>
 
 ### `XOS::TS::Solid::BodyQuery::Classify`
 
-头文件接口 · [body-query.h L272](../../../solid/query/body-query.h#L272) · [ray.cc L430](../../../solid/query/ray.cc#L430)
+头文件接口 · [body-query.h L284](../../../solid/query/body-query.h#L284) · [ray.cc L431](../../../solid/query/ray.cc#L431)
 
 ```cpp
 [[nodiscard]] std::optional<ClassifiedPoint> Classify(glm::dvec3 point) const;
@@ -578,17 +599,17 @@ Names a point's material region or its nearest boundary face.
 - **参数**　`point` Finite world position.
 - **返回**　Classification, absent on an unresolved or invalid input.
 
-**测试调用**　[solid-patch-test.cc L964](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L964)
+**测试调用**　[solid-patch-test.cc L984](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L984)
 
 ```cpp
 decltype(auto) result = q.Classify(bad.back());
 ```
 
-<a id="h279"></a>
+<a id="h291"></a>
 
 ### `XOS::TS::Solid::BodyQuery::PointClasses`
 
-头文件接口 · [body-query.h L279](../../../solid/query/body-query.h#L279) · [ray.cc L440](../../../solid/query/ray.cc#L440)
+头文件接口 · [body-query.h L291](../../../solid/query/body-query.h#L291) · [ray.cc L441](../../../solid/query/ray.cc#L441)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<PointClass>> PointClasses(std::span<const glm::dvec3> points) const;
@@ -598,17 +619,17 @@ Classifies a batch in order, reusing traversal storage.
 - **参数**　`points` World positions in model units.
 - **返回**　All classes or no result if any point cannot be resolved.
 
-**测试调用**　[solid-patch-test.cc L964](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L964)
+**测试调用**　[solid-patch-test.cc L984](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L984)
 
 ```cpp
 decltype(auto) result = q.PointClasses(bad);
 ```
 
-<a id="h289"></a>
+<a id="h301"></a>
 
 ### `XOS::TS::Solid::BodyQuery::StoredFace`
 
-头文件接口 · [body-query.h L289](../../../solid/query/body-query.h#L289) · [stored-pick.cc L63](../../../solid/query/stored-pick.cc#L63)
+头文件接口 · [body-query.h L301](../../../solid/query/body-query.h#L301) · [stored-pick.cc L63](../../../solid/query/stored-pick.cc#L63)
 
 ```cpp
 [[nodiscard]] std::optional<bool> StoredFace(std::size_t face,
@@ -628,11 +649,11 @@ Checks a saved pick against the named trimmed face in this snapshot.
 decltype(auto) result = held.StoredFace(1, top);
 ```
 
-<a id="h301"></a>
+<a id="h313"></a>
 
 ### `XOS::TS::Solid::BodyQuery::StoredEdge`
 
-头文件接口 · [body-query.h L301](../../../solid/query/body-query.h#L301) · [stored-pick.cc L83](../../../solid/query/stored-pick.cc#L83)
+头文件接口 · [body-query.h L313](../../../solid/query/body-query.h#L313) · [stored-pick.cc L83](../../../solid/query/stored-pick.cc#L83)
 
 ```cpp
 [[nodiscard]] std::optional<bool> StoredEdge(std::size_t edge,
@@ -652,11 +673,33 @@ Checks a saved pick against the named bounded edge in this snapshot.
 decltype(auto) result = held.StoredEdge(999, top);
 ```
 
-<a id="h312"></a>
+<a id="h324"></a>
+
+### `XOS::TS::Solid::BodyQuery::TangentEdgeString`
+
+头文件接口 · [body-query.h L324](../../../solid/query/body-query.h#L324) · [edge-chain.cc L186](../../../solid/query/edge-chain.cc#L186)
+
+```cpp
+[[nodiscard]] std::optional<std::vector<OrientedEdge>> TangentEdgeString(std::size_t edge,
+    double degrees) const;
+```
+
+Follows a contiguous tangent string in both directions from the selected curve.
+- **参数**　`edge` Native seed edge, oriented forward in the result.
+- **参数**　`degrees` Strict angular threshold in degrees between zero and ninety.
+- **返回**　Ordered oriented edges, or no value for an invalid request or unavailable tangent.
+
+**测试调用**　[solid-operation-compare.cc L565](../../../../../benchmark/turbo-shape/solid-operation-compare.cc#L565)
+
+```cpp
+decltype(auto) result = query.TangentEdgeString(i, .5);
+```
+
+<a id="h334"></a>
 
 ### `XOS::TS::Solid::BodyQuery::TangentEdge`
 
-头文件接口 · [body-query.h L312](../../../solid/query/body-query.h#L312) · [tangent-edge.cc L24](../../../solid/query/tangent-edge.cc#L24)
+头文件接口 · [body-query.h L334](../../../solid/query/body-query.h#L334) · [tangent-edge.cc L24](../../../solid/query/tangent-edge.cc#L24)
 
 ```cpp
 [[nodiscard]] std::optional<bool> TangentEdge(std::size_t edge, double angle) const;
@@ -673,11 +716,11 @@ Tests one manifold edge with the SMLib five-parameter sector test.
 decltype(auto) result = round.TangentEdge(0, std::numbers::pi / 2.);
 ```
 
-<a id="h320"></a>
+<a id="h342"></a>
 
 ### `XOS::TS::Solid::BodyQuery::EdgesWithin`
 
-头文件接口 · [body-query.h L320](../../../solid/query/body-query.h#L320) · [tangent-edge.cc L67](../../../solid/query/tangent-edge.cc#L67)
+头文件接口 · [body-query.h L342](../../../solid/query/body-query.h#L342) · [tangent-edge.cc L67](../../../solid/query/tangent-edge.cc#L67)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<std::optional<bool>>> EdgesWithin(std::span<const std::size_t> edges,
@@ -695,11 +738,11 @@ Tests the supplied edges in order, preserving repeats and unresolved results.
 decltype(auto) result = round.EdgesWithin({}, 0.);
 ```
 
-<a id="h332"></a>
+<a id="h354"></a>
 
 ### `XOS::TS::Solid::BodyQuery::PickEdgeEnd`
 
-头文件接口 · [body-query.h L332](../../../solid/query/body-query.h#L332) · [edge-end.cc L49](../../../solid/query/edge-end.cc#L49)
+头文件接口 · [body-query.h L354](../../../solid/query/body-query.h#L354) · [edge-end.cc L49](../../../solid/query/edge-end.cc#L49)
 
 ```cpp
 [[nodiscard]] std::optional<EdgeEnd> PickEdgeEnd(glm::dvec3 point,
@@ -722,11 +765,11 @@ Resolves a near-edge extrusion pick on a polygonal or round solid.
 decltype(auto) result = held.PickEdgeEnd(top, up, .1);
 ```
 
-<a id="h347"></a>
+<a id="h369"></a>
 
 ### `XOS::TS::Solid::BodyQuery::PointOnFace`
 
-头文件接口 · [body-query.h L347](../../../solid/query/body-query.h#L347) · [selection.cc L156](../../../solid/query/selection.cc#L156)
+头文件接口 · [body-query.h L369](../../../solid/query/body-query.h#L369) · [selection.cc L156](../../../solid/query/selection.cc#L156)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> PointOnFace(std::size_t face,
@@ -742,17 +785,17 @@ Finds a surface point within the tolerance of the selected trim.
 - **参数**　`outlineOnly` Ignore holes when testing the outer outline.
 - **返回**　Position on the support, absent on a miss or unsupported face.
 
-**测试调用**　[solid-patch-test.cc L945](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L945)
+**测试调用**　[solid-patch-test.cc L965](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L965)
 
 ```cpp
 decltype(auto) result = q.PointOnFace(face, p, -1.);
 ```
 
-<a id="h361"></a>
+<a id="h383"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceLineHits`
 
-头文件接口 · [body-query.h L361](../../../solid/query/body-query.h#L361) · [ray.cc L279](../../../solid/query/ray.cc#L279)
+头文件接口 · [body-query.h L383](../../../solid/query/body-query.h#L383) · [ray.cc L280](../../../solid/query/ray.cc#L280)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<LineHit>> FaceLineHits(std::size_t face,
@@ -766,17 +809,17 @@ Returns every isolated meeting with a supported face in signed distance order.
 - **参数**　`direction` Finite nonzero vector.
 - **返回**　Ordered meetings or no value for unsupported trims or unresolved intersections.
 
-**测试调用**　[solid-patch-test.cc L5257](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5257)
+**测试调用**　[solid-patch-test.cc L5283](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5283)
 
 ```cpp
 decltype(auto) result = q.FaceLineHits(6, o, x);
 ```
 
-<a id="h371"></a>
+<a id="h393"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceLineHit`
 
-头文件接口 · [body-query.h L371](../../../solid/query/body-query.h#L371) · [ray.cc L326](../../../solid/query/ray.cc#L326)
+头文件接口 · [body-query.h L393](../../../solid/query/body-query.h#L393) · [ray.cc L327](../../../solid/query/ray.cc#L327)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> FaceLineHit(std::size_t face,
@@ -792,17 +835,17 @@ Finds the nearest intersection on either side of a point along a line.
 - **参数**　`tie` Distance within which a forward hit takes priority.
 - **返回**　Closest meeting, absent for coincident, missing or unresolved lines.
 
-**测试调用**　[solid-patch-test.cc L946](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L946)
+**测试调用**　[solid-patch-test.cc L966](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L966)
 
 ```cpp
 decltype(auto) result = q.FaceLineHit(face, p, x);
 ```
 
-<a id="h385"></a>
+<a id="h407"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceSquareLevel`
 
-头文件接口 · [body-query.h L385](../../../solid/query/body-query.h#L385) · [selection.cc L183](../../../solid/query/selection.cc#L183)
+头文件接口 · [body-query.h L407](../../../solid/query/body-query.h#L407) · [selection.cc L183](../../../solid/query/selection.cc#L183)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec2> FaceSquareLevel(std::size_t face,
@@ -816,17 +859,37 @@ Reads a signed plane level along an axis normal to the selected face.
 - **参数**　`origin` Reference position.
 - **返回**　Signed level and nominal tolerance, absent for tilted or unsupported faces.
 
-**测试调用**　[solid-patch-test.cc L938](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L938)
+**测试调用**　[solid-patch-test.cc L958](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L958)
 
 ```cpp
 decltype(auto) result = q.FaceSquareLevel(face, x, {});
 ```
 
-<a id="h393"></a>
+<a id="h414"></a>
+
+### `XOS::TS::Solid::BodyQuery::PickFaces`
+
+头文件接口 · [body-query.h L414](../../../solid/query/body-query.h#L414) · [selection.cc L232](../../../solid/query/selection.cc#L232)
+
+```cpp
+[[nodiscard]] std::optional<std::vector<std::size_t>> PickFaces(std::span<const glm::dvec3> points) const;
+```
+
+Resolves a complete edit selection against bounded faces without display sampling.
+- **参数**　`points` Model-space picks inside the scale-dependent reach.
+- **返回**　Distinct face ids in first-pick order, or no value for any unresolved pick.
+
+**测试调用**　[solid-face-edit-test.cc L66](../../../../../benchmark/turbo-shape/solid-face-edit-test.cc#L66)
+
+```cpp
+decltype(auto) result = query.PickFaces(picks);
+```
+
+<a id="h423"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceDistances`
 
-头文件接口 · [body-query.h L393](../../../solid/query/body-query.h#L393) · [selection.cc L233](../../../solid/query/selection.cc#L233)
+头文件接口 · [body-query.h L423](../../../solid/query/body-query.h#L423) · [selection.cc L281](../../../solid/query/selection.cc#L281)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<double>> FaceDistances(std::size_t face,
@@ -838,17 +901,17 @@ Measures distances to one trimmed face, including its hole boundaries.
 - **参数**　`points` Finite world positions.
 - **返回**　Distances in order or no result on invalid or unresolved input.
 
-**测试调用**　[solid-patch-test.cc L964](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L964)
+**测试调用**　[solid-patch-test.cc L984](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L984)
 
 ```cpp
 decltype(auto) result = q.FaceDistances(face, bad);
 ```
 
-<a id="h404"></a>
+<a id="h434"></a>
 
 ### `XOS::TS::Solid::BodyQuery::ClosestToPoint`
 
-头文件接口 · [body-query.h L404](../../../solid/query/body-query.h#L404) · [selection.cc L258](../../../solid/query/selection.cc#L258)
+头文件接口 · [body-query.h L434](../../../solid/query/body-query.h#L434) · [selection.cc L306](../../../solid/query/selection.cc#L306)
 
 ```cpp
 [[nodiscard]] std::optional<std::pair<glm::dvec3, double>> ClosestToPoint(glm::dvec3 point,
@@ -862,17 +925,17 @@ Projects onto selected bounded faces or edges.
 - **参数**　`edges` Edge selection, empty for a face measurement.
 - **返回**　Closest point and distance, absent for invalid or unresolved selections.
 
-**测试调用**　[solid-patch-test.cc L944](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L944)
+**测试调用**　[solid-patch-test.cc L964](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L964)
 
 ```cpp
 decltype(auto) result = q.ClosestToPoint(p, {});
 ```
 
-<a id="h416"></a>
+<a id="h446"></a>
 
 ### `XOS::TS::Solid::BodyQuery::SweepDirection`
 
-头文件接口 · [body-query.h L416](../../../solid/query/body-query.h#L416) · [sweep-direction.cc L31](../../../solid/query/sweep-direction.cc#L31)
+头文件接口 · [body-query.h L446](../../../solid/query/body-query.h#L446) · [sweep-direction.cc L31](../../../solid/query/sweep-direction.cc#L31)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> SweepDirection(std::span<const std::size_t> faces,
@@ -892,11 +955,11 @@ Infers the wire sweep from sampled face normals or checks a proposed direction.
 decltype(auto) result = query.SweepDirection(std::array{top}, line);
 ```
 
-<a id="h426"></a>
+<a id="h456"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceInternalPoint`
 
-头文件接口 · [body-query.h L426](../../../solid/query/body-query.h#L426) · [internal-point.cc L24](../../../solid/query/internal-point.cc#L24)
+头文件接口 · [body-query.h L456](../../../solid/query/body-query.h#L456) · [internal-point.cc L24](../../../solid/query/internal-point.cc#L24)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> FaceInternalPoint(std::size_t face) const;
@@ -912,11 +975,11 @@ Finds a point strictly inside a planar trim or a full tensor patch.
 decltype(auto) result = query.FaceInternalPoint(j);
 ```
 
-<a id="h434"></a>
+<a id="h464"></a>
 
 ### `XOS::TS::Solid::BodyQuery::SplitPieceSides`
 
-头文件接口 · [body-query.h L434](../../../solid/query/body-query.h#L434) · [piece-sides.cc L81](../../../solid/query/piece-sides.cc#L81)
+头文件接口 · [body-query.h L464](../../../solid/query/body-query.h#L464) · [piece-sides.cc L81](../../../solid/query/piece-sides.cc#L81)
 
 ```cpp
 [[nodiscard]] std::optional<PieceSides> SplitPieceSides(std::span<const std::size_t> faces,
@@ -934,11 +997,11 @@ Classifies pieces already split along every field of the tool.
 decltype(auto) result = query.SplitPieceSides(ids, a);
 ```
 
-<a id="h443"></a>
+<a id="h473"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FacePlane`
 
-头文件接口 · [body-query.h L443](../../../solid/query/body-query.h#L443) · [selection.cc L296](../../../solid/query/selection.cc#L296)
+头文件接口 · [body-query.h L473](../../../solid/query/body-query.h#L473) · [selection.cc L355](../../../solid/query/selection.cc#L355)
 
 ```cpp
 [[nodiscard]] std::optional<PlaneForm> FacePlane(std::size_t face) const noexcept;
@@ -948,17 +1011,17 @@ Reads an explicit plane or a planar tensor verified across all controls.
 - **参数**　`face` Native face index.
 - **返回**　Outward orthonormal frame or no value.
 
-**测试调用**　[solid-patch-test.cc L932](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L932)
+**测试调用**　[solid-patch-test.cc L952](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L952)
 
 ```cpp
 decltype(auto) result = q.FacePlane(999);
 ```
 
-<a id="h450"></a>
+<a id="h480"></a>
 
 ### `XOS::TS::Solid::BodyQuery::SketchPlane`
 
-头文件接口 · [body-query.h L450](../../../solid/query/body-query.h#L450) · [selection.cc L320](../../../solid/query/selection.cc#L320)
+头文件接口 · [body-query.h L480](../../../solid/query/body-query.h#L480) · [selection.cc L379](../../../solid/query/selection.cc#L379)
 
 ```cpp
 [[nodiscard]] std::optional<PlaneForm> SketchPlane(std::size_t face) const;
@@ -974,11 +1037,11 @@ Selects a sketch frame on a planar face, including flat revolutions.
 decltype(auto) result = scan.SketchPlane(f);
 ```
 
-<a id="h457"></a>
+<a id="h487"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceSense`
 
-头文件接口 · [body-query.h L457](../../../solid/query/body-query.h#L457) · [selection.cc L341](../../../solid/query/selection.cc#L341)
+头文件接口 · [body-query.h L487](../../../solid/query/body-query.h#L487) · [selection.cc L400](../../../solid/query/selection.cc#L400)
 
 ```cpp
 [[nodiscard]] std::optional<bool> FaceSense(std::size_t face) const noexcept;
@@ -988,17 +1051,17 @@ Reads the shell's orientation relative to the native surface.
 - **参数**　`face` Native face index.
 - **返回**　True for forward, false for reversed, absent for a missing face.
 
-**测试调用**　[solid-patch-test.cc L933](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L933)
+**测试调用**　[solid-patch-test.cc L953](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L953)
 
 ```cpp
 decltype(auto) result = q.FaceSense(999);
 ```
 
-<a id="h464"></a>
+<a id="h494"></a>
 
 ### `XOS::TS::Solid::BodyQuery::VertexPoint`
 
-头文件接口 · [body-query.h L464](../../../solid/query/body-query.h#L464) · [selection.cc L354](../../../solid/query/selection.cc#L354)
+头文件接口 · [body-query.h L494](../../../solid/query/body-query.h#L494) · [selection.cc L413](../../../solid/query/selection.cc#L413)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> VertexPoint(std::size_t vertex) const noexcept;
@@ -1008,17 +1071,17 @@ Looks up a vertex in this retained topology.
 - **参数**　`vertex` Native vertex index.
 - **返回**　World position, absent for a missing vertex.
 
-**测试调用**　[solid-patch-test.cc L933](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L933)
+**测试调用**　[solid-patch-test.cc L953](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L953)
 
 ```cpp
 decltype(auto) result = q.VertexPoint(999);
 ```
 
-<a id="h471"></a>
+<a id="h501"></a>
 
 ### `XOS::TS::Solid::BodyQuery::EdgeIsLine`
 
-头文件接口 · [body-query.h L471](../../../solid/query/body-query.h#L471) · [selection.cc L366](../../../solid/query/selection.cc#L366)
+头文件接口 · [body-query.h L501](../../../solid/query/body-query.h#L501) · [selection.cc L425](../../../solid/query/selection.cc#L425)
 
 ```cpp
 [[nodiscard]] bool EdgeIsLine(std::size_t edge) const noexcept;
@@ -1028,36 +1091,36 @@ Checks for a native line or a linear two-control spline.
 - **参数**　`edge` Native edge index.
 - **返回**　True for a segment and false for a curved or missing edge.
 
-**测试调用**　[solid-patch-test.cc L933](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L933)
+**测试调用**　[solid-patch-test.cc L953](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L953)
 
 ```cpp
 decltype(auto) result = q.EdgeIsLine(999);
 ```
 
-<a id="h477"></a>
+<a id="h507"></a>
 
 ### `XOS::TS::Solid::BodyQuery::ZoneTolerance`
 
-头文件接口 · [body-query.h L477](../../../solid/query/body-query.h#L477) · [wall-scanner.cc L674](../../../solid/query/wall-scanner.cc#L674)
+头文件接口 · [body-query.h L507](../../../solid/query/body-query.h#L507) · [wall-scanner.cc L676](../../../solid/query/wall-scanner.cc#L676)
 
 ```cpp
 [[nodiscard]] double ZoneTolerance() const noexcept;
 ```
 
-Reads the default model tolerance used by this snapshot's probe.
+Reads the model zone after placement or the default zone of an original snapshot.
 - **返回**　Zone tolerance in model units or zero on an empty query.
 
-**测试调用**　[solid-patch-test.cc L937](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L937)
+**测试调用**　[solid-patch-test.cc L957](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L957)
 
 ```cpp
 decltype(auto) result = q.ZoneTolerance();
 ```
 
-<a id="h484"></a>
+<a id="h514"></a>
 
 ### `XOS::TS::Solid::BodyQuery::ScanWall`
 
-头文件接口 · [body-query.h L484](../../../solid/query/body-query.h#L484) · [wall-scanner.cc L683](../../../solid/query/wall-scanner.cc#L683)
+头文件接口 · [body-query.h L514](../../../solid/query/body-query.h#L514) · [wall-scanner.cc L689](../../../solid/query/wall-scanner.cc#L689)
 
 ```cpp
 [[nodiscard]] std::optional<WallScan> ScanWall(const WallQuery& query) const;
@@ -1067,17 +1130,39 @@ Scans wall passages and obstructions along the inward plane normal.
 - **参数**　`query` Borrowed face indices, frame, depths and sampling pattern.
 - **返回**　Sampled measurements, absent on invalid input or an unresolved ray.
 
-**测试调用**　[solid-patch-test.cc L1061](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1061)
+**测试调用**　[solid-patch-test.cc L1081](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1081)
 
 ```cpp
 decltype(auto) result = tube.ScanWall(q);
 ```
 
-<a id="h491"></a>
+<a id="h523"></a>
+
+### `XOS::TS::Solid::BodyQuery::OutlineStretches`
+
+头文件接口 · [body-query.h L523](../../../solid/query/body-query.h#L523) · [outline-stretch.cc L29](../../../solid/query/outline-stretch.cc#L29)
+
+```cpp
+[[nodiscard]] std::optional<std::vector<OutlineStretch>> OutlineStretches(glm::dvec3 view,
+    double size) const;
+```
+
+Finds edge intervals separating front-facing and back-facing incident surfaces.
+- **参数**　`view` Unit direction toward the viewer.
+- **参数**　`size` Positive model scale used for edge-on probes and endpoint filtering.
+- **返回**　Ordered intervals before occlusion, or no value on invalid input or evaluation failure.
+
+**测试调用**　[solid-outline-compare.cc L25](../../../../../benchmark/turbo-shape/solid-outline-compare.cc#L25)
+
+```cpp
+decltype(auto) result = q.OutlineStretches(z, 0.);
+```
+
+<a id="h532"></a>
 
 ### `XOS::TS::Solid::BodyQuery::EdgeInterval`
 
-头文件接口 · [body-query.h L491](../../../solid/query/body-query.h#L491) · [edge.cc L28](../../../solid/query/edge.cc#L28)
+头文件接口 · [body-query.h L532](../../../solid/query/body-query.h#L532) · [edge.cc L28](../../../solid/query/edge.cc#L28)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec2> EdgeInterval(std::size_t edge) const noexcept;
@@ -1093,11 +1178,11 @@ Reads the edge's native parameter limits.
 decltype(auto) result = query.EdgeInterval(e);
 ```
 
-<a id="h499"></a>
+<a id="h540"></a>
 
 ### `XOS::TS::Solid::BodyQuery::EdgeAt`
 
-头文件接口 · [body-query.h L499](../../../solid/query/body-query.h#L499) · [edge.cc L45](../../../solid/query/edge.cc#L45)
+头文件接口 · [body-query.h L540](../../../solid/query/body-query.h#L540) · [edge.cc L45](../../../solid/query/edge.cc#L45)
 
 ```cpp
 [[nodiscard]] std::optional<std::pair<glm::dvec3, glm::dvec3>> EdgeAt(std::size_t edge,
@@ -1115,11 +1200,11 @@ Evaluates position and tangent with respect to the native parameter.
 decltype(auto) result = query.EdgeAt(e, t);
 ```
 
-<a id="h509"></a>
+<a id="h550"></a>
 
 ### `XOS::TS::Solid::BodyQuery::EdgePoints`
 
-头文件接口 · [body-query.h L509](../../../solid/query/body-query.h#L509) · [edge.cc L70](../../../solid/query/edge.cc#L70)
+头文件接口 · [body-query.h L550](../../../solid/query/body-query.h#L550) · [edge.cc L70](../../../solid/query/edge.cc#L70)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<std::pair<double, glm::dvec3>>> EdgePoints(std::size_t edge,
@@ -1131,17 +1216,17 @@ Samples edges by midpoint sag and endpoint tangent turn.
 - **参数**　`sag` Requested chord sag in model units.
 - **返回**　Ordered samples or no value on failure. The sag test is not an enclosure.
 
-**测试调用**　[solid-patch-test.cc L1222](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1222)
+**测试调用**　[solid-patch-test.cc L1242](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1242)
 
 ```cpp
 decltype(auto) result = query.EdgePoints(2, -.1);
 ```
 
-<a id="h519"></a>
+<a id="h560"></a>
 
 ### `XOS::TS::Solid::BodyQuery::EdgeDistance`
 
-头文件接口 · [body-query.h L519](../../../solid/query/body-query.h#L519) · [edge.cc L138](../../../solid/query/edge.cc#L138)
+头文件接口 · [body-query.h L560](../../../solid/query/body-query.h#L560) · [edge.cc L138](../../../solid/query/edge.cc#L138)
 
 ```cpp
 [[nodiscard]] std::optional<double> EdgeDistance(std::size_t edge, glm::dvec3 point) const;
@@ -1152,17 +1237,17 @@ Finds the closest point on the bounded edge.
 - **参数**　`point` Finite world position.
 - **返回**　Distance in model units or no value when unresolved.
 
-**内核调用**　[edge-end.cc L94](../../../solid/query/edge-end.cc#L94)
+**内核调用**　[edge-end.cc L95](../../../solid/query/edge-end.cc#L95)
 
 ```cpp
 decltype(auto) result = EdgeDistance(e, point);
 ```
 
-<a id="h527"></a>
+<a id="h568"></a>
 
 ### `XOS::TS::Solid::BodyQuery::SharpConvexEdges`
 
-头文件接口 · [body-query.h L527](../../../solid/query/body-query.h#L527) · [edge.cc L155](../../../solid/query/edge.cc#L155)
+头文件接口 · [body-query.h L568](../../../solid/query/body-query.h#L568) · [edge.cc L155](../../../solid/query/edge.cc#L155)
 
 ```cpp
 [[nodiscard]] std::vector<EdgeSpan> SharpConvexEdges(double angle, double accept) const;
@@ -1173,17 +1258,17 @@ Selects outward convex spans by the dihedral angle.
 - **参数**　`accept` Nonnegative distance tolerance in model units.
 - **返回**　Sampled intervals above the threshold in edge order.
 
-**测试调用**　[solid-patch-test.cc L1226](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1226)
+**测试调用**　[solid-patch-test.cc L1246](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1246)
 
 ```cpp
 decltype(auto) result = query.SharpConvexEdges(.2, kTol);
 ```
 
-<a id="h537"></a>
+<a id="h578"></a>
 
 ### `XOS::TS::Solid::BodyQuery::PointNearEdges`
 
-头文件接口 · [body-query.h L537](../../../solid/query/body-query.h#L537) · [edge.cc L221](../../../solid/query/edge.cc#L221)
+头文件接口 · [body-query.h L578](../../../solid/query/body-query.h#L578) · [edge.cc L221](../../../solid/query/edge.cc#L221)
 
 ```cpp
 [[nodiscard]] bool PointNearEdges(std::span<const EdgeSpan> spans,
@@ -1197,17 +1282,17 @@ Tests proximity to a subset of bounded edge intervals.
 - **参数**　`margin` Positive distance in model units.
 - **返回**　True when a resolved interval is within the positive margin.
 
-**测试调用**　[solid-patch-test.cc L1302](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1302)
+**测试调用**　[solid-patch-test.cc L1322](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1322)
 
 ```cpp
 decltype(auto) result = simple.PointNearEdges(sub, simple.EdgeAt(0, .5)->first, .01);
 ```
 
-<a id="h544"></a>
+<a id="h585"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceSurface`
 
-头文件接口 · [body-query.cc L219](../../../solid/query/body-query.cc#L219) · [body-query.h L544](../../../solid/query/body-query.h#L544)
+头文件接口 · [body-query.cc L221](../../../solid/query/body-query.cc#L221) · [body-query.h L585](../../../solid/query/body-query.h#L585)
 
 ```cpp
 [[nodiscard]] Surface FaceSurface(std::size_t face) const;
@@ -1223,11 +1308,11 @@ Reads the native support independently of its trims.
 decltype(auto) result = query.FaceSurface(5);
 ```
 
-<a id="h551"></a>
+<a id="h592"></a>
 
 ### `XOS::TS::Solid::BodyQuery::PrepareProjection`
 
-头文件接口 · [body-query.cc L25](../../../solid/query/body-query.cc#L25) · [body-query.h L551](../../../solid/query/body-query.h#L551)
+头文件接口 · [body-query.cc L25](../../../solid/query/body-query.cc#L25) · [body-query.h L592](../../../solid/query/body-query.h#L592)
 
 ```cpp
 [[nodiscard]] std::optional<FaceProjection> PrepareProjection(std::size_t face) const;
@@ -1243,11 +1328,11 @@ Retains a bounded projection query independent of the body's lifetime.
 decltype(auto) result = query.PrepareProjection(6);
 ```
 
-<a id="h560"></a>
+<a id="h601"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceSurfaceClosest`
 
-头文件接口 · [body-query.cc L37](../../../solid/query/body-query.cc#L37) · [body-query.h L560](../../../solid/query/body-query.h#L560)
+头文件接口 · [body-query.cc L37](../../../solid/query/body-query.cc#L37) · [body-query.h L601](../../../solid/query/body-query.h#L601)
 
 ```cpp
 [[nodiscard]] SurfacePoint FaceSurfaceClosest(std::size_t face,
@@ -1267,11 +1352,11 @@ Projects onto the face support without enforcing its trims.
 decltype(auto) result = query.FaceSurfaceClosest(6, {});
 ```
 
-<a id="h571"></a>
+<a id="h612"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceSurfacePoints`
 
-头文件接口 · [body-query.cc L51](../../../solid/query/body-query.cc#L51) · [body-query.h L571](../../../solid/query/body-query.h#L571)
+头文件接口 · [body-query.cc L51](../../../solid/query/body-query.cc#L51) · [body-query.h L612](../../../solid/query/body-query.h#L612)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<std::optional<glm::dvec3>>> FaceSurfacePoints(std::size_t face,
@@ -1289,11 +1374,11 @@ Projects points from a common midpoint on the face support.
 decltype(auto) result = query.FaceSurfacePoints(6, {});
 ```
 
-<a id="h580"></a>
+<a id="h621"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceFormTurns`
 
-头文件接口 · [body-query.cc L70](../../../solid/query/body-query.cc#L70) · [body-query.h L580](../../../solid/query/body-query.h#L580)
+头文件接口 · [body-query.cc L70](../../../solid/query/body-query.cc#L70) · [body-query.h L621](../../../solid/query/body-query.h#L621)
 
 ```cpp
 [[nodiscard]] std::optional<bool> FaceFormTurns(std::size_t face) const noexcept;
@@ -1309,11 +1394,11 @@ Compares a face's parameter normal with its independent analytic label.
 decltype(auto) result = query.FaceFormTurns(6);
 ```
 
-<a id="h590"></a>
+<a id="h631"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceUV`
 
-头文件接口 · [body-query.cc L238](../../../solid/query/body-query.cc#L238) · [body-query.h L590](../../../solid/query/body-query.h#L590)
+头文件接口 · [body-query.cc L240](../../../solid/query/body-query.cc#L240) · [body-query.h L631](../../../solid/query/body-query.h#L631)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec2> FaceUV(std::size_t face,
@@ -1327,17 +1412,17 @@ Projects onto the supporting surface before testing the trims.
 - **参数**　`accept` Nonnegative distance tolerance in model units.
 - **返回**　Native parameters within the distance limit, otherwise no value.
 
-**测试调用**　[solid-patch-test.cc L985](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L985)
+**测试调用**　[solid-patch-test.cc L1005](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1005)
 
 ```cpp
 decltype(auto) result = round.FaceUV(f, *pos, 1.e-6);
 ```
 
-<a id="h598"></a>
+<a id="h639"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FaceNormal`
 
-头文件接口 · [body-query.cc L277](../../../solid/query/body-query.cc#L277) · [body-query.h L598](../../../solid/query/body-query.h#L598)
+头文件接口 · [body-query.cc L279](../../../solid/query/body-query.cc#L279) · [body-query.h L639](../../../solid/query/body-query.h#L639)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> FaceNormal(std::size_t face, glm::dvec2 uv) const noexcept;
@@ -1348,17 +1433,17 @@ Reads the outward unit normal in the sense of the shell.
 - **参数**　`uv` Native surface parameters.
 - **返回**　Oriented normal or no value at a singular or absent face.
 
-**测试调用**　[solid-patch-test.cc L1169](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1169)
+**测试调用**　[solid-patch-test.cc L1189](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1189)
 
 ```cpp
 decltype(auto) result = empty.FaceNormal(0, {});
 ```
 
-<a id="h608"></a>
+<a id="h649"></a>
 
 ### `XOS::TS::Solid::BodyQuery::Contains`
 
-头文件接口 · [body-query.cc L304](../../../solid/query/body-query.cc#L304) · [body-query.h L608](../../../solid/query/body-query.h#L608)
+头文件接口 · [body-query.cc L306](../../../solid/query/body-query.cc#L306) · [body-query.h L649](../../../solid/query/body-query.h#L649)
 
 ```cpp
 [[nodiscard]] std::optional<bool> Contains(std::size_t face,
@@ -1372,17 +1457,17 @@ Tests the bounded face including all hole boundaries.
 - **参数**　`accept` Nonnegative distance tolerance in model units.
 - **返回**　Membership or no value for an invalid or unresolved trim.
 
-**测试调用**　[solid-patch-test.cc L897](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L897)
+**测试调用**　[solid-patch-test.cc L917](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L917)
 
 ```cpp
 decltype(auto) result = q.Contains(0, p, kTol);
 ```
 
-<a id="h619"></a>
+<a id="h660"></a>
 
 ### `XOS::TS::Solid::BodyQuery::OutwardNormal`
 
-头文件接口 · [body-query.cc L336](../../../solid/query/body-query.cc#L336) · [body-query.h L619](../../../solid/query/body-query.h#L619)
+头文件接口 · [body-query.cc L338](../../../solid/query/body-query.cc#L338) · [body-query.h L660](../../../solid/query/body-query.h#L660)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> OutwardNormal(std::size_t face,
@@ -1396,17 +1481,17 @@ Evaluates an oriented normal only on the trimmed face.
 - **参数**　`accept` Nonnegative distance tolerance in model units.
 - **返回**　Unit normal or no value outside the face.
 
-**测试调用**　[solid-patch-test.cc L1272](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1272)
+**测试调用**　[solid-patch-test.cc L1292](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1292)
 
 ```cpp
 decltype(auto) result = round.OutwardNormal(h.face_, h.point_, kTol);
 ```
 
-<a id="h627"></a>
+<a id="h668"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FacesAt`
 
-头文件接口 · [body-query.cc L355](../../../solid/query/body-query.cc#L355) · [body-query.h L627](../../../solid/query/body-query.h#L627)
+头文件接口 · [body-query.cc L357](../../../solid/query/body-query.cc#L357) · [body-query.h L668](../../../solid/query/body-query.h#L668)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<std::pair<double, std::size_t>>> FacesAt(glm::dvec3 point,
@@ -1418,17 +1503,17 @@ Collects every trimmed face containing the location.
 - **参数**　`accept` Nonnegative distance tolerance in model units.
 - **返回**　Distance and face pairs sorted by distance then index, absent if incomplete.
 
-**测试调用**　[solid-patch-test.cc L1222](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1222)
+**测试调用**　[solid-patch-test.cc L1242](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1242)
 
 ```cpp
 decltype(auto) result = query.FacesAt({}, -1.);
 ```
 
-<a id="h638"></a>
+<a id="h679"></a>
 
 ### `XOS::TS::Solid::BodyQuery::FacesAgainst`
 
-头文件接口 · [body-query.cc L393](../../../solid/query/body-query.cc#L393) · [body-query.h L638](../../../solid/query/body-query.h#L638)
+头文件接口 · [body-query.cc L395](../../../solid/query/body-query.cc#L395) · [body-query.h L679](../../../solid/query/body-query.h#L679)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<std::size_t>> FacesAgainst(glm::dvec3 normal,
@@ -1448,11 +1533,11 @@ Accumulates signed face votes against a set of directed samples.
 decltype(auto) result = self.FacesAgainst(normal, samples, accept);
 ```
 
-<a id="h651"></a>
+<a id="h692"></a>
 
 ### `XOS::TS::Solid::BodyQuery::RayKnown`
 
-头文件接口 · [body-query.h L651](../../../solid/query/body-query.h#L651) · [ray.cc L138](../../../solid/query/ray.cc#L138)
+头文件接口 · [body-query.h L692](../../../solid/query/body-query.h#L692) · [ray.cc L138](../../../solid/query/ray.cc#L138)
 
 ```cpp
 [[nodiscard]] std::optional<KnownHits> RayKnown(glm::dvec3 origin,
@@ -1468,17 +1553,17 @@ Intersects a ray against all supported exact faces in reach.
 - **参数**　`reach` Inclusive maximum distance beyond the tolerance, possibly infinite.
 - **返回**　Sorted hits and first unresolved candidate or no value for invalid input.
 
-**测试调用**　[solid-patch-test.cc L5216](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5216)
+**测试调用**　[solid-patch-test.cc L5242](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5242)
 
 ```cpp
 decltype(auto) result = q.RayKnown(above, -z, 1.e-8);
 ```
 
-<a id="h665"></a>
+<a id="h706"></a>
 
 ### `XOS::TS::Solid::BodyQuery::Ray`
 
-头文件接口 · [body-query.h L665](../../../solid/query/body-query.h#L665) · [ray.cc L263](../../../solid/query/ray.cc#L263)
+头文件接口 · [body-query.h L706](../../../solid/query/body-query.h#L706) · [ray.cc L264](../../../solid/query/ray.cc#L264)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<FaceHit>> Ray(glm::dvec3 origin,
@@ -1494,17 +1579,17 @@ Requires a complete ray result with no unknown candidates.
 - **参数**　`reach` Inclusive maximum distance beyond the tolerance, possibly infinite.
 - **返回**　All hits by distance or no value on any failure.
 
-**测试调用**　[solid-patch-test.cc L1218](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1218)
+**测试调用**　[solid-patch-test.cc L1238](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1238)
 
 ```cpp
 decltype(auto) result = query.Ray({}, x, -1.);
 ```
 
-<a id="h679"></a>
+<a id="h720"></a>
 
 ### `XOS::TS::Solid::BodyQuery::ClosestInBallKnown`
 
-头文件接口 · [body-query.h L679](../../../solid/query/body-query.h#L679) · [ray.cc L381](../../../solid/query/ray.cc#L381)
+头文件接口 · [body-query.h L720](../../../solid/query/body-query.h#L720) · [ray.cc L382](../../../solid/query/ray.cc#L382)
 
 ```cpp
 [[nodiscard]] std::optional<KnownClosest> ClosestInBallKnown(glm::dvec3 point,
@@ -1518,17 +1603,17 @@ Finds the nearest bounded face strictly inside a ball.
 - **参数**　`accept` Nonnegative distance tolerance in model units.
 - **返回**　Best resolved hit and sorted unresolved candidates, absent for invalid input.
 
-**测试调用**　[solid-patch-test.cc L1223](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1223)
+**测试调用**　[solid-patch-test.cc L1243](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1243)
 
 ```cpp
 decltype(auto) result = query.ClosestInBallKnown({}, 0., kTol);
 ```
 
-<a id="h688"></a>
+<a id="h729"></a>
 
 ### `XOS::TS::Solid::BodyQuery::MaterialAt`
 
-头文件接口 · [body-query.h L688](../../../solid/query/body-query.h#L688) · [ray.cc L416](../../../solid/query/ray.cc#L416)
+头文件接口 · [body-query.h L729](../../../solid/query/body-query.h#L729) · [ray.cc L417](../../../solid/query/ray.cc#L417)
 
 ```cpp
 [[nodiscard]] std::optional<bool> MaterialAt(glm::dvec3 point, double accept) const;
@@ -1539,17 +1624,17 @@ Classifies a point using the oriented shell and boundary distance.
 - **参数**　`accept` Nonnegative distance tolerance in model units.
 - **返回**　True inside material, false in a void or outside, absent on the boundary or on failure.
 
-**测试调用**　[solid-patch-test.cc L1323](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1323)
+**测试调用**　[solid-patch-test.cc L1343](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1343)
 
 ```cpp
 decltype(auto) result = rotated.MaterialAt(center, 0.);
 ```
 
-<a id="h695"></a>
+<a id="h736"></a>
 
 ### `XOS::TS::Solid::BodyQuery::UVBounds`
 
-头文件接口 · [body-query.h L695](../../../solid/query/body-query.h#L695) · [trim.cc L71](../../../solid/query/trim.cc#L71)
+头文件接口 · [body-query.h L736](../../../solid/query/body-query.h#L736) · [trim.cc L71](../../../solid/query/trim.cc#L71)
 
 ```cpp
 [[nodiscard]] std::optional<std::array<glm::dvec2, 2>> UVBounds(std::size_t face) const noexcept;
@@ -1565,11 +1650,11 @@ Reads the trim domain along U and V.
 decltype(auto) result = query.UVBounds(f);
 ```
 
-<a id="h704"></a>
+<a id="h745"></a>
 
 ### `XOS::TS::Solid::BodyQuery::VSpans`
 
-头文件接口 · [body-query.h L704](../../../solid/query/body-query.h#L704) · [trim.cc L112](../../../solid/query/trim.cc#L112)
+头文件接口 · [body-query.h L745](../../../solid/query/body-query.h#L745) · [trim.cc L112](../../../solid/query/trim.cc#L112)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<glm::dvec2>> VSpans(std::size_t face, double u) const;
@@ -1580,17 +1665,17 @@ Slices all trim loops by a constant U line.
 - **参数**　`u` Finite coordinate in the native U space.
 - **返回**　Sorted interior V intervals or no value on failure.
 
-**测试调用**　[solid-patch-test.cc L1233](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1233)
+**测试调用**　[solid-patch-test.cc L1253](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1253)
 
 ```cpp
 decltype(auto) result = query.VSpans(1, 2.);
 ```
 
-<a id="h712"></a>
+<a id="h753"></a>
 
 ### `XOS::TS::Solid::BodyQuery::Sample`
 
-头文件接口 · [body-query.h L712](../../../solid/query/body-query.h#L712) · [trim.cc L170](../../../solid/query/trim.cc#L170)
+头文件接口 · [body-query.h L753](../../../solid/query/body-query.h#L753) · [trim.cc L170](../../../solid/query/trim.cc#L170)
 
 ```cpp
 [[nodiscard]] std::optional<FaceSample> Sample(std::size_t face, glm::dvec2 uv) const noexcept;
@@ -1601,17 +1686,17 @@ Samples the support within the face parameter box without testing its loops.
 - **参数**　`uv` Native surface parameters.
 - **返回**　Position, outward normal and area scale or no value on failure.
 
-**测试调用**　[solid-patch-test.cc L1261](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1261)
+**测试调用**　[solid-patch-test.cc L1281](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1281)
 
 ```cpp
 decltype(auto) result = round.Sample(4, {.5, 2.});
 ```
 
-<a id="h719"></a>
+<a id="h760"></a>
 
 ### `XOS::TS::Solid::BodyQuery::BoundarySamples`
 
-头文件接口 · [body-query.h L719](../../../solid/query/body-query.h#L719) · [trim.cc L206](../../../solid/query/trim.cc#L206)
+头文件接口 · [body-query.h L760](../../../solid/query/body-query.h#L760) · [trim.cc L206](../../../solid/query/trim.cc#L206)
 
 ```cpp
 [[nodiscard]] std::optional<std::vector<glm::dvec2>> BoundarySamples(std::size_t face,
@@ -1622,17 +1707,17 @@ Samples every directed trim at equally spaced fractions including endpoints.
 - **参数**　`count` Samples per trim from two to 257.
 - **返回**　Native UV samples in boundary order or no value on failure.
 
-**测试调用**　[solid-patch-test.cc L1247](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1247)
+**测试调用**　[solid-patch-test.cc L1267](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1267)
 
 ```cpp
 decltype(auto) result = query.BoundarySamples(1, 3);
 ```
 
-<a id="h735"></a>
+<a id="h776"></a>
 
 ### `XOS::TS::Solid::BodyQuery::Locate`
 
-私有 · [body-query.h L735](../../../solid/query/body-query.h#L735) · [ray.cc L465](../../../solid/query/ray.cc#L465)
+私有 · [body-query.h L776](../../../solid/query/body-query.h#L776) · [ray.cc L466](../../../solid/query/ray.cc#L466)
 
 ```cpp
 [[nodiscard]] std::optional<ClassifiedPoint> Locate(glm::dvec3 point,
@@ -1646,17 +1731,17 @@ Resolves a single point against the indexed shell.
 - **参数**　`ray` Reusable traversal scratch.
 - **返回**　Region or boundary, absent on ambiguous or unsupported geometry.
 
-**内核调用**　[ray.cc L418](../../../solid/query/ray.cc#L418)
+**内核调用**　[ray.cc L419](../../../solid/query/ray.cc#L419)
 
 ```cpp
 decltype(auto) result = Locate(point, accept, ray);
 ```
 
-<a id="h747"></a>
+<a id="h788"></a>
 
 ### `XOS::TS::Solid::BodyQuery::TraceRay`
 
-私有 · [body-query.h L747](../../../solid/query/body-query.h#L747) · [ray.cc L156](../../../solid/query/ray.cc#L156)
+私有 · [body-query.h L788](../../../solid/query/body-query.h#L788) · [ray.cc L156](../../../solid/query/ray.cc#L156)
 
 ```cpp
 [[nodiscard]] bool TraceRay(glm::dvec3 origin,
@@ -1697,7 +1782,7 @@ Validates distance and point inputs before traversing any boxes.
 - **参数**　`accept` Maximum accepted distance.
 - **返回**　True for finite data and nonnegative slack.
 
-**内核调用**　[body-query.cc L240](../../../solid/query/body-query.cc#L240)
+**内核调用**　[body-query.cc L242](../../../solid/query/body-query.cc#L242)
 
 ```cpp
 Valid(point, accept);
@@ -1718,34 +1803,36 @@ Inverts the basis of a planar face, including scaled prism walls.
 - **参数**　`point` Location relative to the frame origin.
 - **返回**　Coordinates on the support.
 
-**内核调用**　[body-query.cc L248](../../../solid/query/body-query.cc#L248)
+**内核调用**　[body-query.cc L250](../../../solid/query/body-query.cc#L250)
 
 ```cpp
 UV(*plane, d);
 ```
 
-<a id="cc117"></a>
+<a id="cc118"></a>
 
 ### `XOS::TS::Solid::RoundFoot`
 
-文件内部 · [body-query.cc L117](../../../solid/query/body-query.cc#L117)
+文件内部 · [body-query.cc L118](../../../solid/query/body-query.cc#L118)
 
 ```cpp
 Point RoundFoot(const Detail::RoundProfile& profile,
     std::size_t face,
     Point point,
-    bool outlineOnly) noexcept;
+    bool outlineOnly,
+    bool periodic) noexcept;
 ```
 
-Clamps a meridional projection to a disk, annulus or half wall.
+Clamps a meridional projection to a disk, annulus or bounded round wall.
 - **参数**　`profile` Recognized pair of concentric supports.
 - **参数**　`face` Face number in the split round body.
 - **参数**　`point` World location.
 - **参数**　`outlineOnly` Ignore the bore of an annular cap.
+- **参数**　`periodic` True for a complete wall without half-turn restrictions.
 - **返回**　Nearest point on this bounded face in model coordinates.
 
-**内核调用**　[body-query.cc L160](../../../solid/query/body-query.cc#L160)
+**内核调用**　[body-query.cc L162](../../../solid/query/body-query.cc#L162)
 
 ```cpp
-RoundFoot(*round_, face, point, outlineOnly);
+RoundFoot(*round_, RoundSlot(face), point, outlineOnly, PeriodicRound());
 ```

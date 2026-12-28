@@ -6,15 +6,9 @@
 
 本页记录实现文件中的局部类型和辅助函数。它们只能在原作用域中调用。
 
-## 字段、枚举与别名
-
-| 所属类型或作用域 | 声明 | 用途 |
-| --- | --- | --- |
-| `Solid` | `using Index = std::uint32_t` |  |
-
 ## 函数索引
 
-- [`Frame`](#cc31) · [`Project`](#cc87) · [`AddFace`](#cc119) · [`Measure`](#cc173)
+- [`Frame`](#cc31) · [`Project`](#cc90) · [`AddFace`](#cc126) · [`Measure`](#cc203)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -34,21 +28,24 @@ Derives a unit face frame from an oriented outer loop or an explicit support.
 - **参数**　`plane` Orthonormal outward frame to populate.
 - **返回**　True on finite, independent tangent directions.
 
-**内核调用**　[planar-shell.cc L122](../../../solid/topo/planar-shell.cc#L122)
+**内核调用**　[planar-shell.cc L133](../../../solid/topo/planar-shell.cc#L133)
 
 ```cpp
 Frame(shell.vertices_, face, region.frame_);
 ```
 
-<a id="cc87"></a>
+<a id="cc90"></a>
 
 ### `XOS::TS::Solid::Project`
 
-文件内部 · [planar-shell.cc L87](../../../solid/topo/planar-shell.cc#L87)
+文件内部 · [planar-shell.cc L90](../../../solid/topo/planar-shell.cc#L90)
 
 ```cpp
 bool Project(std::span<const Point> vertices,
     std::span<const Index> ring,
+    std::span<const Point> original,
+    const Detail::PlanarSeams* seams,
+    std::size_t first,
     const PlaneForm& plane,
     bool hole,
     double tolerance,
@@ -58,23 +55,26 @@ bool Project(std::span<const Point> vertices,
 Projects a ring without accepting missing points, repeated closure or wrong winding.
 - **参数**　`vertices` Validated world positions.
 - **参数**　`ring` Oriented vertex indices.
+- **参数**　`original` Optional original trim points beginning at the ring.
+- **参数**　`seams` Optional retained source UV values.
+- **参数**　`first` First use of the ring.
 - **参数**　`plane` Outward unit support.
 - **参数**　`hole` Whether clockwise orientation is required.
 - **参数**　`tolerance` Maximum plane residual.
 - **参数**　`uv` Empty ring receiving the projected coordinates.
 - **返回**　True for a nondegenerate ring with correct orientation.
 
-**内核调用**　[planar-shell.cc L123](../../../solid/topo/planar-shell.cc#L123)
+**内核调用**　[planar-shell.cc L151](../../../solid/topo/planar-shell.cc#L151)
 
 ```cpp
-Project(shell.vertices_, face.outer_, region.frame_, false, tolerance, region.outer_);
+Project( shell.vertices_, face.holes_[i], original, shell.seams_.get(), offset, region.frame_, true, tolerance, region.holes_[i]);
 ```
 
-<a id="cc119"></a>
+<a id="cc126"></a>
 
 ### `XOS::TS::Solid::AddFace`
 
-文件内部 · [planar-shell.cc L119](../../../solid/topo/planar-shell.cc#L119)
+文件内部 · [planar-shell.cc L126](../../../solid/topo/planar-shell.cc#L126)
 
 ```cpp
 BodyStatus AddFace(Detail::BodyData& data, const PlanarFace& face, Edges& edges, double tolerance);
@@ -87,17 +87,17 @@ Converts one oriented face to trim loops and an independently verified cap fill.
 - **参数**　`tolerance` Spatial resolution.
 - **返回**　First construction diagnostic.
 
-**内核调用**　[planar-shell.cc L273](../../../solid/topo/planar-shell.cc#L273)
+**内核调用**　[planar-shell.cc L323](../../../solid/topo/planar-shell.cc#L323)
 
 ```cpp
 AddFace(*data, face, edges, tolerance);
 ```
 
-<a id="cc173"></a>
+<a id="cc203"></a>
 
 ### `XOS::TS::Solid::Measure`
 
-文件内部 · [planar-shell.cc L173](../../../solid/topo/planar-shell.cc#L173)
+文件内部 · [planar-shell.cc L203](../../../solid/topo/planar-shell.cc#L203)
 
 ```cpp
 bool Measure(Detail::BodyData& data, double tolerance) noexcept;
@@ -108,7 +108,7 @@ Computes moments around a local origin and verifies each triangle's outward wind
 - **参数**　`tolerance` Spatial resolution.
 - **返回**　True for a finite positive-volume component with resolvable thickness.
 
-**内核调用**　[planar-shell.cc L284](../../../solid/topo/planar-shell.cc#L284)
+**内核调用**　[planar-shell.cc L353](../../../solid/topo/planar-shell.cc#L353)
 
 ```cpp
 Measure(*data, tolerance);

@@ -39,7 +39,7 @@ Scales before normalization so even subnormal directions are usable.
 - **参数**　`v` World direction.
 - **返回**　Unit vector or no value for zero or nonfinite input.
 
-**测试调用**　[solid-patch-test.cc L2890](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2890)
+**测试调用**　[solid-patch-test.cc L2910](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2910)
 
 ```cpp
 UnitDirection(Point(inf));
@@ -60,7 +60,7 @@ Bounds each subtraction, square, sum and square root by outward rounding.
 - **参数**　`b` Second point.
 - **返回**　Distance and error bound or no value on overflow.
 
-**测试调用**　[solid-patch-test.cc L2880](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2880)
+**测试调用**　[solid-patch-test.cc L2900](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2900)
 
 ```cpp
 PointDistance(a, b);
@@ -82,7 +82,7 @@ Compares rounded point distance with the inclusive tolerance.
 - **参数**　`tolerance` Largest accepted distance.
 - **返回**　Comparison result or no value on invalid distances.
 
-**测试调用**　[solid-patch-test.cc L2884](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2884)
+**测试调用**　[solid-patch-test.cc L2904](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2904)
 
 ```cpp
 PointsMeet(a, b, 5.);
@@ -102,7 +102,7 @@ Computes the midpoint of the coordinate bounds, skipping nonfinite points.
 - **参数**　`points` World samples.
 - **返回**　Bounding box centre if any point is finite.
 
-**测试调用**　[solid-patch-test.cc L2890](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2890)
+**测试调用**　[solid-patch-test.cc L2910](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2910)
 
 ```cpp
 PointBoundsCenter({});
@@ -122,7 +122,7 @@ Averages two or more model points.
 - **参数**　`points` Equally weighted points.
 - **返回**　Mean world position or no value on invalid data.
 
-**测试调用**　[solid-patch-test.cc L2874](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2874)
+**测试调用**　[solid-patch-test.cc L2894](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2894)
 
 ```cpp
 Centroid(std::array{ a });

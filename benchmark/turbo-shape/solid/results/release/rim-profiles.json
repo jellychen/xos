@@ -1,0 +1,464 @@
+{
+  "cases": 100,
+  "grid": [
+    129,
+    9
+  ],
+  "input_sha256": "c0127f1fdfd6660a12ea5a0dabffe680964d7b2a996794d6340f5301df75e181",
+  "local": {
+    "faces": 126,
+    "max_radial_error": 3.827462799943504e-05,
+    "outside_1e_7": 126,
+    "points": 146286,
+    "worst_case": 357
+  },
+  "paired": {
+    "bits": 515,
+    "max_distance": 2.149806463610651e-12,
+    "outside_1e_7": 0,
+    "points": 146286,
+    "worst_case": 577
+  },
+  "replays": 2,
+  "smlib": {
+    "faces": 126,
+    "max_radial_error": 3.827462799943504e-05,
+    "outside_1e_7": 126,
+    "points": 146286,
+    "surfaces": [
+      {
+        "controls": [
+          178,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 1,
+        "rational": false
+      },
+      {
+        "controls": [
+          181,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 1,
+        "rational": false
+      },
+      {
+        "controls": [
+          184,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 1,
+        "rational": false
+      },
+      {
+        "controls": [
+          187,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 1,
+        "rational": false
+      },
+      {
+        "controls": [
+          193,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 3,
+        "rational": false
+      },
+      {
+        "controls": [
+          196,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 1,
+        "rational": false
+      },
+      {
+        "controls": [
+          205,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 3,
+        "rational": false
+      },
+      {
+        "controls": [
+          208,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 3,
+        "rational": false
+      },
+      {
+        "controls": [
+          211,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 2,
+        "rational": false
+      },
+      {
+        "controls": [
+          214,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 3,
+        "rational": false
+      },
+      {
+        "controls": [
+          217,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 3,
+        "rational": false
+      },
+      {
+        "controls": [
+          220,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 11,
+        "rational": false
+      },
+      {
+        "controls": [
+          223,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 4,
+        "rational": false
+      },
+      {
+        "controls": [
+          226,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 6,
+        "rational": false
+      },
+      {
+        "controls": [
+          229,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 3,
+        "rational": false
+      },
+      {
+        "controls": [
+          232,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 2,
+        "rational": false
+      },
+      {
+        "controls": [
+          235,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 4,
+        "rational": false
+      },
+      {
+        "controls": [
+          238,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 6,
+        "rational": false
+      },
+      {
+        "controls": [
+          241,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 4,
+        "rational": false
+      },
+      {
+        "controls": [
+          244,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 6,
+        "rational": false
+      },
+      {
+        "controls": [
+          247,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 8,
+        "rational": false
+      },
+      {
+        "controls": [
+          250,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 3,
+        "rational": false
+      },
+      {
+        "controls": [
+          253,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 7,
+        "rational": false
+      },
+      {
+        "controls": [
+          256,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 2,
+        "rational": false
+      },
+      {
+        "controls": [
+          259,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 2,
+        "rational": false
+      },
+      {
+        "controls": [
+          262,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 2,
+        "rational": false
+      },
+      {
+        "controls": [
+          265,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 4,
+        "rational": false
+      },
+      {
+        "controls": [
+          268,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 7,
+        "rational": false
+      },
+      {
+        "controls": [
+          271,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 3,
+        "rational": false
+      },
+      {
+        "controls": [
+          274,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 2,
+        "rational": false
+      },
+      {
+        "controls": [
+          277,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 6,
+        "rational": false
+      },
+      {
+        "controls": [
+          280,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 4,
+        "rational": false
+      },
+      {
+        "controls": [
+          283,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 3,
+        "rational": false
+      },
+      {
+        "controls": [
+          286,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 2,
+        "rational": false
+      },
+      {
+        "controls": [
+          289,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 2,
+        "rational": false
+      },
+      {
+        "controls": [
+          298,
+          2
+        ],
+        "degree": [
+          3,
+          1
+        ],
+        "faces": 1,
+        "rational": false
+      }
+    ],
+    "worst_case": 357
+  }
+}

@@ -1,6 +1,6 @@
 /**
  * @file pointer-event.h
- * @brief Portable desktop primary-pointer input.
+ * @brief Portable desktop pointer input.
  */
 
 #ifndef NXR_UI_BACKEND_POINTER_EVENT_H
@@ -24,11 +24,11 @@ struct PointerEvent {
          */
         MOVE,
         /**
-         * @brief Press the primary button.
+         * @brief Press a pointer button.
          */
         DOWN,
         /**
-         * @brief Release the primary button.
+         * @brief Release a pointer button.
          */
         UP,
         /**
@@ -214,6 +214,20 @@ struct PointerEvent {
      * @brief The desktop selection modifier was held, Command on macOS and Control elsewhere.
      */
     bool toggle_selection_ = false;
+
+    /**
+     * @brief Physical Control, independent of the platform's selection modifier.
+     */
+    bool control_ = false;
+
+    /**
+     * @brief Identify the button that owns a press, captured motion or release.
+     */
+    enum class Button : std::uint8_t { PRIMARY, SECONDARY, MIDDLE };
+    Button button_ = Button::PRIMARY;
+
+    /** @brief Normalized tablet pressure. Ordinary pointers retain full influence. */
+    float pressure_ = 1.f;
 
     /** A queued gesture can outlive the pointer crossing that started it. */
     [[nodiscard]] bool UpdatesPointerPosition() const noexcept {

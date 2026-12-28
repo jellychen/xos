@@ -12,50 +12,77 @@
 
 Query-local cache of Cartesian poles and original weights, with V varying fastest.
 
+## `XOS::TS::Solid::Detail::TensorEvaluator::Form`
+
+Native representation, independent of whether all weights happen to be one.
+
 ## 字段、枚举与别名
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
+| `Form` | `Rational` |  |
+| `Form` | `Polynomial` |  |
 | `TensorEvaluator` | `const Tensor& tensor_` | 私有　 |
 | `TensorEvaluator` | `std::size_t u_span_ = 0, v_span_ = 0` | 私有　 |
 | `TensorEvaluator` | `std::optional<SurfaceJet> last_` | 私有　 |
 | `TensorEvaluator` | `double last_u_ = 0., last_v_ = 0.` | 私有　 |
-| `TensorEvaluator` | `bool second_ = false` | 私有　 |
+| `TensorEvaluator` | `bool second_ = false, polynomial_ = false` | 私有　 |
+| `TensorEvaluator` | `glm::bvec2 last_lower_{false}` | 私有　 |
 | `TensorEvaluator` | `std::array<glm::dvec4, 17 * 17> poles_` | 私有　 |
 | `Detail` | `using Derivatives = std::array<Row, 3>` |  |
 
 ## 函数索引
 
-- [`TensorEvaluator`](#h26) · [`Position` 1](#h37) · [`Position` 2](#h45) · [`Positions`](#h58) · [`Partials`](#h71) · [`IsoJet`](#h79)
-- [`Extrapolate`](#h88) · [`Evaluate`](#h98) · [`NonzeroTangents`](#h105) · [`Grid`](#h116) · [`Load`](#h130) · [`FourthRows`](#cc32)
-- [`Denominator`](#cc48) · [`Reduce`](#cc82)
+- [`TensorEvaluator`](#h35) · [`Net`](#h41) · [`Position` 1](#h53) · [`Position` 2](#h61) · [`Polynomial`](#h67) · [`Positions`](#h80)
+- [`Partials`](#h93) · [`IsoJet`](#h101) · [`Column`](#h111) · [`Extrapolate`](#h122) · [`Evaluate`](#h132) · [`NonzeroTangents`](#h140)
+- [`Grid`](#h153) · [`Load`](#h167) · [`FourthRows`](#cc32) · [`Denominator`](#cc48) · [`PolynomialJet`](#cc82) · [`Reduce`](#cc119)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h26"></a>
+<a id="h35"></a>
 
 ### `XOS::TS::Solid::Detail::TensorEvaluator::TensorEvaluator`
 
-实现细节 · [tensor-evaluator.h L26](../../../solid/surface/tensor-evaluator.h#L26)
+实现细节 · [tensor-evaluator.cc L167](../../../solid/surface/tensor-evaluator.cc#L167) · [tensor-evaluator.h L35](../../../solid/surface/tensor-evaluator.h#L35)
 
 ```cpp
-explicit TensorEvaluator(const Tensor& tensor) noexcept;
+explicit TensorEvaluator(const Tensor& tensor, Form form = Form::Rational) noexcept;
 ```
 
 Borrows an immutable weighted control net for the duration of the search.
 - **参数**　`tensor` Source tensor.
+- **参数**　`form` Request direct basis products only for an explicitly unweighted source.
 
-**测试调用**　[solid-patch-test.cc L6058](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6058)
+**测试调用**　[solid-patch-test.cc L6084](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6084)
 
 ```cpp
 auto instance = Detail::TensorEvaluator(*surface.ControlNet());
 ```
 
-<a id="h37"></a>
+<a id="h41"></a>
+
+### `XOS::TS::Solid::Detail::TensorEvaluator::Net`
+
+实现细节 · [tensor-evaluator.h L41](../../../solid/surface/tensor-evaluator.h#L41)
+
+```cpp
+[[nodiscard]] const Tensor& Net() const noexcept;
+```
+
+Identifies the source control net for analytic position evaluation.
+- **返回**　Borrowed tensor used by the derivative cache.
+
+**内核调用**　[drop-frame.cc L64](../../../solid/query/drop-frame.cc#L64)
+
+```cpp
+decltype(auto) result = patch.Net();
+```
+
+<a id="h53"></a>
 
 ### `XOS::TS::Solid::Detail::TensorEvaluator::Position`
 
-实现细节 · [tensor-evaluator.h L37](../../../solid/surface/tensor-evaluator.h#L37) · [tensor-point.cc L146](../../../solid/surface/tensor-point.cc#L146)
+实现细节 · [tensor-evaluator.h L53](../../../solid/surface/tensor-evaluator.h#L53) · [tensor-point.cc L171](../../../solid/surface/tensor-point.cc#L171)
 
 ```cpp
 [[nodiscard]] static bool Position(const Tensor& net, glm::dvec2 uv, glm::dvec3& result) noexcept;
@@ -73,11 +100,11 @@ Computes a homogeneous tensor point with the N_SrfEvalPt basis recurrence.
 decltype(auto) result = Detail::TensorEvaluator::Position(net, {uv[k * 2], uv[k * 2 + 1]}, value);
 ```
 
-<a id="h45"></a>
+<a id="h61"></a>
 
 ### `XOS::TS::Solid::Detail::TensorEvaluator::Position`
 
-实现细节 · [tensor-evaluator.h L45](../../../solid/surface/tensor-evaluator.h#L45)
+实现细节 · [tensor-evaluator.h L61](../../../solid/surface/tensor-evaluator.h#L61) · [tensor-point.cc L145](../../../solid/surface/tensor-point.cc#L145)
 
 ```cpp
 [[nodiscard]] bool Position(glm::dvec2 uv, glm::dvec3& result) const noexcept;
@@ -88,17 +115,36 @@ Evaluates a point on the borrowed tensor independently of cached derivatives.
 - **参数**　`result` Cartesian position.
 - **返回**　True on success.
 
-**内核调用**　[surface-line.cc L849](../../../solid/query/surface-line.cc#L849)
+**内核调用**　[surface-line.cc L855](../../../solid/query/surface-line.cc#L855)
 
 ```cpp
 decltype(auto) result = patch_.Position(a, p);
 ```
 
-<a id="h58"></a>
+<a id="h67"></a>
+
+### `XOS::TS::Solid::Detail::TensorEvaluator::Polynomial`
+
+实现细节 · [tensor-evaluator.h L67](../../../solid/surface/tensor-evaluator.h#L67)
+
+```cpp
+[[nodiscard]] bool Polynomial() const noexcept;
+```
+
+Reports whether this evaluator uses native unweighted basis products.
+- **返回**　True for an explicitly polynomial support with unit weights.
+
+**内核调用**　[drop-iso.cc L157](../../../solid/query/drop-iso.cc#L157)
+
+```cpp
+decltype(auto) result = patch.Polynomial();
+```
+
+<a id="h80"></a>
 
 ### `XOS::TS::Solid::Detail::TensorEvaluator::Positions`
 
-实现细节 · [tensor-evaluator.h L58](../../../solid/surface/tensor-evaluator.h#L58) · [tensor-point.cc L183](../../../solid/surface/tensor-point.cc#L183)
+实现细节 · [tensor-evaluator.h L80](../../../solid/surface/tensor-evaluator.h#L80) · [tensor-point.cc L208](../../../solid/surface/tensor-point.cc#L208)
 
 ```cpp
 [[nodiscard]] static bool Positions(const Tensor& net,
@@ -122,11 +168,11 @@ Reuses homogeneous columns when evaluating a grid of positions.
 decltype(auto) result = Detail::TensorEvaluator::Positions( *net, Domain(), u, rows, destination);
 ```
 
-<a id="h71"></a>
+<a id="h93"></a>
 
 ### `XOS::TS::Solid::Detail::TensorEvaluator::Partials`
 
-实现细节 · [tensor-evaluator.cc L131](../../../solid/surface/tensor-evaluator.cc#L131) · [tensor-evaluator.h L71](../../../solid/surface/tensor-evaluator.h#L71)
+实现细节 · [tensor-evaluator.cc L180](../../../solid/surface/tensor-evaluator.cc#L180) · [tensor-evaluator.h L93](../../../solid/surface/tensor-evaluator.h#L93)
 
 ```cpp
 [[nodiscard]] bool Partials(glm::dvec2 uv, SurfacePartials& result) noexcept;
@@ -137,17 +183,17 @@ Computes the triangular SMLib derivative matrix through fourth order.
 - **参数**　`result` Zero-initialized output table.
 - **返回**　False on a singular denominator or overflow.
 
-**内核调用**　[evaluation.cc L112](../../../solid/surface/evaluation.cc#L112)
+**测试调用**　[variable-next.cc L54](../../../../../benchmark/turbo-shape/solid/variable-next.cc#L54)
 
 ```cpp
-decltype(auto) valueFromCall = Detail::TensorEvaluator(*net).Partials(uv, result);
+decltype(auto) result = patch.Partials(uv, partials);
 ```
 
-<a id="h79"></a>
+<a id="h101"></a>
 
 ### `XOS::TS::Solid::Detail::TensorEvaluator::IsoJet`
 
-实现细节 · [tensor-evaluator.cc L222](../../../solid/surface/tensor-evaluator.cc#L222) · [tensor-evaluator.h L79](../../../solid/surface/tensor-evaluator.h#L79)
+实现细节 · [tensor-evaluator.cc L326](../../../solid/surface/tensor-evaluator.cc#L326) · [tensor-evaluator.h L101](../../../solid/surface/tensor-evaluator.h#L101)
 
 ```cpp
 [[nodiscard]] std::optional<std::array<glm::dvec3, 3>> IsoJet(int axis, glm::dvec2 uv) noexcept;
@@ -158,26 +204,54 @@ Evaluates only the point and derivatives along an isoparametric curve.
 - **参数**　`uv` Native surface coordinates, clamped to the support.
 - **返回**　Position, first and second derivatives or no value on numerical failure.
 
-**测试调用**　[solid-patch-test.cc L6061](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L6061)
+**测试调用**　[variable-next.cc L48](../../../../../benchmark/turbo-shape/solid/variable-next.cc#L48)
 
 ```cpp
-decltype(auto) result = evaluator.IsoJet(fixed, {u, v});
+decltype(auto) result = patch.IsoJet(0, uv);
 ```
 
-<a id="h88"></a>
+<a id="h111"></a>
+
+### `XOS::TS::Solid::Detail::TensorEvaluator::Column`
+
+实现细节 · [tensor-evaluator.cc L282](../../../solid/surface/tensor-evaluator.cc#L282) · [tensor-evaluator.h L111](../../../solid/surface/tensor-evaluator.h#L111)
+
+```cpp
+[[nodiscard]] std::optional<SurfaceJet> Column(std::size_t span,
+    const std::array<std::array<double, 17>, 3>& rows,
+    double v) noexcept;
+```
+
+Reduces first derivatives for a fixed U basis along a tensor column.
+- **参数**　`span` Active U span of the borrowed tensor.
+- **参数**　`rows` U basis values and first derivatives at this column.
+- **参数**　`v` Generator coordinate, clamped to the native domain.
+- **返回**　Jet in tensor reduction order, or no value for a nonfinite result.
+
+**测试调用**　[variable-next.cc L53](../../../../../benchmark/turbo-shape/solid/variable-next.cc#L53)
+
+```cpp
+decltype(auto) result = patch.Column(1, rows, uv.y);
+```
+
+<a id="h122"></a>
 
 ### `XOS::TS::Solid::Detail::TensorEvaluator::Extrapolate`
 
-实现细节 · [tensor-evaluator.cc L291](../../../solid/surface/tensor-evaluator.cc#L291) · [tensor-evaluator.h L88](../../../solid/surface/tensor-evaluator.h#L88)
+实现细节 · [tensor-evaluator.cc L397](../../../solid/surface/tensor-evaluator.cc#L397) · [tensor-evaluator.h L122](../../../solid/surface/tensor-evaluator.h#L122)
 
 ```cpp
-[[nodiscard]] std::optional<SurfaceJet> Extrapolate(double u, double v, bool second) noexcept;
+[[nodiscard]] std::optional<SurfaceJet> Extrapolate(double u,
+    double v,
+    bool second,
+    glm::bvec2 lower = glm::bvec2(false)) noexcept;
 ```
 
 Evaluates the end polynomial outside the domain during local point iteration.
 - **参数**　`u` Native first coordinate.
 - **参数**　`v` Native second coordinate.
 - **参数**　`second` Include the second derivatives.
+- **参数**　`lower` Select the lower parameter interval independently at U and V knots.
 - **返回**　Point and derivatives on the selected polynomial.
 
 **内核调用**　[point-solve.cc L117](../../../solid/query/point-solve.cc#L117)
@@ -186,17 +260,17 @@ Evaluates the end polynomial outside the domain during local point iteration.
 decltype(auto) result = patch_.Extrapolate(uv.x, uv.y, true);
 ```
 
-<a id="h98"></a>
+<a id="h132"></a>
 
 ### `XOS::TS::Solid::Detail::TensorEvaluator::Evaluate`
 
-实现细节 · [tensor-evaluator.cc L206](../../../solid/surface/tensor-evaluator.cc#L206) · [tensor-evaluator.h L98](../../../solid/surface/tensor-evaluator.h#L98)
+实现细节 · [tensor-evaluator.cc L271](../../../solid/surface/tensor-evaluator.cc#L271) · [tensor-evaluator.h L132](../../../solid/surface/tensor-evaluator.h#L132)
 
 ```cpp
 [[nodiscard]] std::optional<SurfaceJet> Evaluate(double u, double v, bool second) noexcept;
 ```
 
-Evaluates the upper triangle of the rational derivative matrix using the SMLib NL_LEFT knot convention.
+Evaluates the upper triangle of the derivative matrix using the SMLib NL_LEFT knot convention.
 - **参数**　`u` Native first coordinate.
 - **参数**　`v` Native second coordinate.
 - **参数**　`second` Include the second derivatives.
@@ -208,31 +282,33 @@ Evaluates the upper triangle of the rational derivative matrix using the SMLib N
 decltype(auto) result = patch.Evaluate(0., 0., true);
 ```
 
-<a id="h105"></a>
+<a id="h140"></a>
 
 ### `XOS::TS::Solid::Detail::TensorEvaluator::NonzeroTangents`
 
-实现细节 · [tensor-evaluator.h L105](../../../solid/surface/tensor-evaluator.h#L105) · [tensor-tangents.cc L24](../../../solid/surface/tensor-tangents.cc#L24)
+实现细节 · [tensor-evaluator.h L140](../../../solid/surface/tensor-evaluator.h#L140) · [tensor-tangents.cc L26](../../../solid/surface/tensor-tangents.cc#L26)
 
 ```cpp
-[[nodiscard]] std::optional<SurfaceJet> NonzeroTangents(glm::dvec2 uv) noexcept;
+[[nodiscard]] std::optional<SurfaceJet> NonzeroTangents(glm::dvec2 uv,
+    glm::bvec2 lower = glm::bvec2(false)) noexcept;
 ```
 
 Evaluates the SMLib second-order path with nonzero tangent recovery.
 - **参数**　`uv` Parameters inside the natural domain.
+- **参数**　`lower` Select the lower parameter interval on either knot line.
 - **返回**　Repaired jet or no value when nearby tangents also vanish.
 
-**内核调用**　[face-projection.cc L131](../../../solid/query/face-projection.cc#L131)
+**测试调用**　[variable-frame.cc L41](../../../../../benchmark/turbo-shape/solid/variable-frame.cc#L41)
 
 ```cpp
-decltype(auto) result = tensor_->NonzeroTangents(uv);
+decltype(auto) result = patch.NonzeroTangents(knot, {lower, false});
 ```
 
-<a id="h116"></a>
+<a id="h153"></a>
 
 ### `XOS::TS::Solid::Detail::TensorEvaluator::Grid`
 
-实现细节 · [tensor-evaluator.cc L337](../../../solid/surface/tensor-evaluator.cc#L337) · [tensor-evaluator.h L116](../../../solid/surface/tensor-evaluator.h#L116)
+实现细节 · [tensor-evaluator.cc L447](../../../solid/surface/tensor-evaluator.cc#L447) · [tensor-evaluator.h L153](../../../solid/surface/tensor-evaluator.h#L153)
 
 ```cpp
 [[nodiscard]] bool Grid(const ParameterDomain& domain,
@@ -250,17 +326,17 @@ Reuses identical parameter rows across a tile without regrouping pole sums.
 - **参数**　`second` Include the second derivatives.
 - **返回**　False on invalid coordinates or an unevaluable sample.
 
-**内核调用**　[evaluation.cc L282](../../../solid/surface/evaluation.cc#L282)
+**测试调用**　[variable-next.cc L39](../../../../../benchmark/turbo-shape/solid/variable-next.cc#L39)
 
 ```cpp
-decltype(auto) result = Detail::TensorEvaluator(*net).Grid( Domain(), u, rows, destination, order == 2);
+decltype(auto) result = patch.Grid({}, nodes, nodes, grid, true);
 ```
 
-<a id="h130"></a>
+<a id="h167"></a>
 
 ### `XOS::TS::Solid::Detail::TensorEvaluator::Load`
 
-私有 · [tensor-evaluator.cc L185](../../../solid/surface/tensor-evaluator.cc#L185) · [tensor-evaluator.h L130](../../../solid/surface/tensor-evaluator.h#L130)
+私有 · [tensor-evaluator.cc L250](../../../solid/surface/tensor-evaluator.cc#L250) · [tensor-evaluator.h L167](../../../solid/surface/tensor-evaluator.h#L167)
 
 ```cpp
 void Load(std::size_t us, std::size_t vs) noexcept;
@@ -270,7 +346,7 @@ Reorders only the support touched by the current parameter pair.
 - **参数**　`us` Active U span.
 - **参数**　`vs` Active V span.
 
-**内核调用**　[tensor-evaluator.cc L313](../../../solid/surface/tensor-evaluator.cc#L313)
+**内核调用**　[tensor-evaluator.cc L419](../../../solid/surface/tensor-evaluator.cc#L419)
 
 ```cpp
 Load(us, vs);
@@ -292,7 +368,7 @@ Computes derivatives through order four using the triangular SMLib basis table.
 - **参数**　`t` Native parameter.
 - **返回**　Basis derivatives in increasing order with zero rows above the degree.
 
-**内核调用**　[tensor-evaluator.cc L139](../../../solid/surface/tensor-evaluator.cc#L139)
+**内核调用**　[tensor-evaluator.cc L188](../../../solid/surface/tensor-evaluator.cc#L188)
 
 ```cpp
 FourthRows(a, u_span_, uv.x);
@@ -320,7 +396,7 @@ Evaluates denominator derivatives in V then U, retaining the upstream sum order.
 - **参数**　`v` V basis rows.
 - **返回**　Derivatives of the rational denominator.
 
-**内核调用**　[tensor-evaluator.cc L141](../../../solid/surface/tensor-evaluator.cc#L141)
+**内核调用**　[tensor-evaluator.cc L206](../../../solid/surface/tensor-evaluator.cc#L206)
 
 ```cpp
 Denominator<4>(poles_.data(), width, height, u, v);
@@ -328,9 +404,37 @@ Denominator<4>(poles_.data(), width, height, u, v);
 
 <a id="cc82"></a>
 
-### `XOS::TS::Solid::Detail::Reduce`
+### `XOS::TS::Solid::Detail::PolynomialJet`
 
 文件内部 · [tensor-evaluator.cc L82](../../../solid/surface/tensor-evaluator.cc#L82)
+
+```cpp
+template <bool Second> std::optional<SurfaceJet> PolynomialJet(const glm::dvec4* poles,
+    unsigned width,
+    unsigned height,
+    const Derivatives& u,
+    const Derivatives& v) noexcept;
+```
+
+Accumulates unweighted tensor products in native U-major order.
+- **参数**　`poles` Active support with unit weights.
+- **参数**　`width` Active U count.
+- **参数**　`height` Active V count.
+- **参数**　`u` U basis derivatives.
+- **参数**　`v` V basis derivatives.
+- **返回**　A Cartesian jet or no value on overflow.
+
+**内核调用**　[tensor-evaluator.cc L426](../../../solid/surface/tensor-evaluator.cc#L426)
+
+```cpp
+PolynomialJet<Second>(poles_.data(), a.Degree() + 1, b.Degree() + 1, du, dv);
+```
+
+<a id="cc119"></a>
+
+### `XOS::TS::Solid::Detail::Reduce`
+
+文件内部 · [tensor-evaluator.cc L119](../../../solid/surface/tensor-evaluator.cc#L119)
 
 ```cpp
 template <bool Second> std::optional<SurfaceJet> Reduce(const glm::dvec4* poles,
@@ -348,8 +452,8 @@ Forms one rational basis jet at a time and immediately accumulates its Cartesian
 - **参数**　`v` V basis rows.
 - **返回**　Surface jet or no value if the weights or the derivatives overflow.
 
-**内核调用**　[tensor-evaluator.cc L319](../../../solid/surface/tensor-evaluator.cc#L319)
+**内核调用**　[tensor-evaluator.cc L305](../../../solid/surface/tensor-evaluator.cc#L305)
 
 ```cpp
-Reduce<Second>(poles_.data(), a.Degree() + 1, b.Degree() + 1, du, dv);
+Reduce<false>(poles_.data(), 3, 2, rows, column);
 ```

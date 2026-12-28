@@ -1,0 +1,26 @@
+{
+  "count": 1000,
+  "input_sha256": "f62373bef7871e47882ba01aff731a463c921bd85724dafe303d25b5a71e987c",
+  "operation_ns": {
+    "before": [
+      2024165424,
+      1895188785,
+      1893387344,
+      1902029924,
+      1882831220
+    ],
+    "serial": [
+      1945514552,
+      1818503665,
+      1817595526,
+      1816341666,
+      1814888306
+    ]
+  },
+  "outputs": {
+    "before": "07c7d915c5a0645598c384a7ef97ec69d5cca57bc5484bad0039a9fb2e00f510",
+    "serial": "05bc2c6fedbf7bc230f427bd61d0cecc3aca293f2f1aedbee51e4027148421fd"
+  },
+  "platform": "Darwin arm64",
+  "speedup": 1.0426900583160876
+}

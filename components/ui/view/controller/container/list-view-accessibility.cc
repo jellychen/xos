@@ -4,6 +4,7 @@
  */
 
 #include "list-view.h"
+#include "list-grid.h"
 
 #include "view/controller/basic/scroll-bar.h"
 
@@ -52,7 +53,11 @@ void ListView::DescribeAccessibility(AccessibilityNode& node) const {
             const auto  rowsEnd = GetRowTop(*model_, list.count_);
             const auto  top     = std::min(rowsEnd, offset_);
             const auto  bottom  = std::min(rowsEnd, offset_ + viewport);
-            if (heights.IsEmpty()) {
+            if (grid_) {
+                const auto range = grid_->Range(offset_, viewport, list.count_);
+                list.visible_begin_ = range.first;
+                list.visible_end_ = range.second;
+            } else if (heights.IsEmpty()) {
                 list.visible_begin_ = static_cast<std::size_t>(std::floor(top / row_height_));
                 list.visible_end_   = std::min(
                     list.count_, static_cast<std::size_t>(std::ceil(bottom / row_height_)));
@@ -86,6 +91,11 @@ std::optional<AccessibilityRowId> ListView::HitTestAccessibilityRow(SkPoint poin
              .contains(point.x(), point.y())) {
         return {};
     }
+    if (grid_) {
+        const auto index = grid_->Hit(point, offset_, model_->count_);
+        if (!index) return {};
+        return AccessibilityRowId{accessibility_generation_, *index};
+    }
     const auto offset = offset_ + point.y();
     if (offset >= GetRowTop(*model_, model_->count_)) {
         return {};
@@ -102,6 +112,7 @@ std::optional<AccessibilityRowId> ListView::HitTestAccessibilityRow(SkPoint poin
  * @return Current list width minus the reserved scrollbar region.
  */
 float ListView::GetAccessibilityRowWidth() const noexcept {
+    if (grid_) return static_cast<float>(grid_->width_);
     return reserved_scrollbar_ ? scrollbar_->GetBounds().left() : GetBounds().width();
 }
 
@@ -125,12 +136,16 @@ std::optional<AccessibilityNode> ListView::DescribeAccessibilityRow(Accessibilit
     const auto top    = GetRowTop(*model_, row.index_) - offset_;
     const auto bottom = GetRowTop(*model_, row.index_ + 1) - offset_;
     const auto width  = GetAccessibilityRowWidth();
-    return AccessibilityNode{
+    AccessibilityNode node{
         .role_    = AccessibilityRole::ROW,
-        .bounds_  = SkRect::MakeLTRB(0, static_cast<float>(top), width, static_cast<float>(bottom)),
+        .bounds_  = grid_ ? grid_->Cell(row.index_, offset_) : SkRect::MakeLTRB(0, static_cast<float>(top), width, static_cast<float>(bottom)),
         .name_    = std::move(name),
         .enabled_ = enabled,
         .row_pressable_ = enabled && static_cast<bool>(activate_accessible_row_)};
+    if (const auto data = GetDataModel()) {
+        if (auto id = data->IdAt(row.index_)) node.value_ = data->Selection().Contains(*id);
+    }
+    return node;
 }
 
 /**
@@ -158,14 +173,7 @@ bool ListView::PerformAccessibilityRowAction(AccessibilityRowId row, Accessibili
         return false;
     }
 
-    const auto top      = GetRowTop(*model_, row.index_);
-    const auto bottom   = GetRowTop(*model_, row.index_ + 1);
-    const auto viewport = static_cast<double>(GetBounds().height());
-    if (top < offset_ || bottom - top >= viewport) {
-        ScrollTo(top);
-    } else if (bottom > offset_ + viewport) {
-        ScrollTo(bottom - viewport);
-    }
+    RevealIndex(row.index_);
     return HasAccessibilityRow(row);
 }
 

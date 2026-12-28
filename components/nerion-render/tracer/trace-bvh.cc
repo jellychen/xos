@@ -4,6 +4,7 @@
  */
 
 #include "trace-bvh.h"
+#include "trace-scene.h"
 #include "../core/parallel-work.h"
 
 #include <glm/geometric.hpp>
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #if defined(__aarch64__) && defined(__ARM_NEON)
 #include <arm_neon.h>
@@ -240,7 +242,7 @@ float FiniteEntry(
 /**
  * @brief Intersect an axis-aligned box, including exactly parallel rays on its boundary.
  * @param node Bounds of the current subtree.
- * @param ray Normalized query with the current lower bound.
+ * @param ray Parametric query with the current lower bound.
  * @param inverse Inverse direction computed once per ray.
  * @param limit Current best distance.
  * @return True when the box overlaps the remaining ray interval.
@@ -273,12 +275,51 @@ bool IntersectsBounds(
 }
 
 /**
+ * @brief Recheck a grazing barycentric rejection with symmetric Pluecker edge tests.
+ * @param triangle Original world-space endpoints, including the shared diagonal.
+ * @param origin World position of the ray.
+ * @param direction Ray heading in the same parameterization as the intersection test.
+ * @param u Receives the weight of the second vertex on acceptance.
+ * @param v Receives the weight of the third vertex on acceptance.
+ * @return True when the ray lies inside all three directed half spaces.
+ */
+bool AcceptSharedEdge(
+    const TracePrimitive& triangle,
+    glm::vec3             origin,
+    glm::vec3             direction,
+    float&                u,
+    float&                v) noexcept {
+    /*
+     * Reversing an edge negates its difference while preserving its sum.
+     * Adjacent triangles therefore agree on which side contains the ray.
+     */
+    const auto a    = glm::vec3{triangle.positions_[0]} - origin;
+    const auto b    = glm::vec3{triangle.positions_[1]} - origin;
+    const auto c    = glm::vec3{triangle.positions_[2]} - origin;
+    const auto edge = [&](glm::vec3 p, glm::vec3 q) {
+        return glm::dot(glm::cross(p - q, p + q), direction);
+    };
+    const auto x     = edge(c, a);
+    const auto y     = edge(a, b);
+    const auto z     = edge(b, c);
+    const auto sum   = x + y + z;
+    const auto slack = std::abs(sum) * std::numeric_limits<float>::epsilon();
+    if (sum == 0.f || !std::isfinite(sum) ||
+        (std::min({x, y, z}) < -slack && std::max({x, y, z}) > slack)) {
+        return false;
+    }
+    u = std::clamp(x / sum, 0.f, 1.f);
+    v = std::clamp(y / sum, 0.f, 1.f - u);
+    return true;
+}
+
+/**
  * @brief Test a triangle without face culling, leaving surface policy to the integrator.
  * @param triangle Triangle in world space.
  * @param ray Ray with its lower bound.
  * @param index Triangle index returned to shading.
  * @param hit Current closest crossing, or a miss with an open upper bound.
- * @param earlier Prefer this leaf for an exact tie with a later preorder leaf.
+ * @param includeLimit Accept an inclusive ray endpoint or prefer an earlier leaf on an exact tie.
  * @return True when this triangle replaced the previous hit.
  */
 bool IntersectPrimitive(
@@ -286,7 +327,7 @@ bool IntersectPrimitive(
     const TraceRay&       ray,
     std::uint32_t         index,
     TraceHit&             hit,
-    bool                  earlier = false) noexcept {
+    bool                  includeLimit = false) noexcept {
     const auto  origin      = glm::vec3{ray.origin_};
     const auto  direction   = glm::vec3{ray.direction_};
     const auto  a           = glm::vec3{triangle.positions_[0]};
@@ -299,15 +340,25 @@ bool IntersectPrimitive(
     }
     const auto  delta = origin - a;
     const auto  q     = glm::cross(delta, ab);
-    const float u     = glm::dot(delta, p) / determinant;
-    const float v     = glm::dot(direction, q) / determinant;
+    float       u     = glm::dot(delta, p) / determinant;
+    float       v     = glm::dot(direction, q) / determinant;
     const float t     = glm::dot(ac, q) / determinant;
-    if (u >= 0 && v >= 0 && u + v <= 1 && t >= ray.origin_.w &&
-        (t < hit.distance_ || (earlier && t == hit.distance_))) {
-        hit = {t, u, v, index};
-        return true;
+    if (!(t >= ray.origin_.w && (t < hit.distance_ || (includeLimit && t == hit.distance_)))) {
+        return false;
     }
-    return false;
+    if (!(u >= 0.f && v >= 0.f && u + v <= 1.f)) {
+        /*
+         * The broad bound selects a more precise predicate, it never
+         * widens the triangle. Keep the common interior hit unchanged.
+         */
+        constexpr float kCheck = 32.f * std::numeric_limits<float>::epsilon();
+        if (!(std::min({u, v, 1.f - (u + v)}) >= -kCheck) ||
+            !AcceptSharedEdge(triangle, origin, direction, u, v)) {
+            return false;
+        }
+    }
+    hit = {t, u, v, index};
+    return true;
 }
 
 /**
@@ -371,7 +422,190 @@ TraceHit TraceNearFirst(
     }
 }
 
+/**
+ * @brief Traverse threaded nodes with a compile-time choice of slab test.
+ * @param nodes Immutable acceleration structure in depth-first order.
+ * @param ray Query interval in ray parameters.
+ * @param inverse Reciprocal direction, possibly infinite.
+ * @param regular All three reciprocals are finite.
+ * @param visit Leaf operation updating the hit and returning true for immediate termination.
+ * @return The accumulated nearest hit, an early blocker or a miss.
+ */
+TraceHit TraceThreaded(
+    std::span<const TraceNode> nodes,
+    const TraceRay&            ray,
+    glm::vec3                  inverse,
+    bool                       regular,
+    auto&&                     visit) noexcept {
+    /*
+     * Resolve the slab test before the loop. Exactly parallel rays on a
+     * face and reciprocal overflows require the explicit scalar interval.
+     */
+    const auto traverse = [&]<bool Regular>() {
+        TraceHit hit{ray.direction_.w};
+        for (std::size_t index = 0; index < nodes.size();) {
+            const auto& node = nodes[index];
+            const bool  intersects =
+                Regular ? std::isfinite(FiniteEntry(node, ray, inverse, hit.distance_))
+                         : IntersectsBounds(node, ray, inverse, hit.distance_);
+            if (!intersects) {
+                index = node.escape_;
+                continue;
+            }
+            if (node.primitive_ != TraceHit::miss_ && visit(node.primitive_, hit)) {
+                break;
+            }
+            ++index;
+        }
+        return hit;
+    };
+    return regular ? traverse.template operator()<true>() : traverse.template operator()<false>();
+}
+
+/**
+ * @brief Compare two triangles by the object placement that submitted them.
+ * @param scene Immutable geometry and per-placement identifiers.
+ * @param source Triangle at the shading point.
+ * @param candidate Potential blocker or nearest crossing.
+ * @return True across material groups of the same instance, even when draw indices differ.
+ */
+[[nodiscard]] bool
+SamePlacement(const TraceScene& scene, std::uint32_t source, std::uint32_t candidate) noexcept {
+    /*
+     * One object may emit several material ranges. Coincident instances
+     * share geometry and materials but have separate placement identifiers.
+     */
+    const auto a = scene.faces_[source].draw_;
+    const auto b = scene.faces_[candidate].draw_;
+    if (a == b) {
+        return true;
+    }
+    const auto& first = scene.draws_[a];
+    const auto& other = scene.draws_[b];
+    return first.sort_id_ == other.sort_id_ && first.object_instance_ == other.object_instance_;
+}
+
+/**
+ * @brief Traverse geometry without evaluating shaders or recursing into transparency.
+ * @tparam AnyHit Stop at the first blocker for ambient probes, otherwise retain the nearest hit.
+ * @param nodes Camera and shading hierarchy in depth-first order.
+ * @param scene Immutable world-space geometry.
+ * @param ray World-space ray with a parametric interval.
+ * @param source Triangle at the original shading point.
+ * @param onlyLocal Ignore other object placements.
+ * @param excludeSource Skip the original primitive when starting at the same point.
+ * @return First blocker or closest eligible surface, or a miss record.
+ */
+template <bool AnyHit>
+[[nodiscard]] TraceHit TraceMaterialRay(
+    std::span<const TraceNode> nodes,
+    const TraceScene&          scene,
+    const TraceRay&            ray,
+    std::uint32_t              source,
+    bool                       onlyLocal,
+    bool                       excludeSource) noexcept {
+    /*
+     * Exactly parallel directions take the scalar slab path. Preserve the
+     * supplied magnitude so the returned parameter also reconstructs position.
+     */
+    const auto inverse = 1.f / glm::vec3{ray.direction_};
+    const bool regular =
+        std::isfinite(inverse.x) && std::isfinite(inverse.y) && std::isfinite(inverse.z);
+    return TraceThreaded(nodes, ray, inverse, regular, [&](std::uint32_t id, TraceHit& hit) {
+        if ((excludeSource && id == source) || (onlyLocal && !SamePlacement(scene, source, id))) {
+            return false;
+        }
+
+        /*
+         * A raycast includes its authored endpoint, then preserves the first
+         * leaf at an equal depth. Ambient probes keep their open upper bound.
+         */
+        const bool inclusive =
+            !AnyHit && hit.triangle_ == TraceHit::miss_ && std::isfinite(hit.distance_);
+        const bool found = IntersectPrimitive(scene.primitives_[id], ray, id, hit, inclusive);
+        return AnyHit && found;
+    });
+}
+
 }  // namespace
+
+/**
+ * @brief Traverse the entire chord and retain a uniform subset of its local crossings.
+ * @param nodes Preorder hierarchy shared with camera and visibility queries.
+ * @param scene Captured scene providing geometry and stable placement identities.
+ * @param ray Sphere chord with both ends included.
+ * @param source Index of the original triangle, included in the sample population.
+ * @param state Independent random state consumed only on reservoir overflow.
+ * @param retained Caller-owned records, valid through the smaller of count and capacity.
+ * @return Population for correcting the weight of each retained crossing.
+ */
+unsigned TraceBevelHits(
+    std::span<const TraceNode>               nodes,
+    const TraceScene&                        scene,
+    const TraceRay&                          ray,
+    std::uint32_t                            source,
+    std::uint32_t&                           state,
+    std::span<TraceHit, kTraceBevelCapacity> retained) noexcept {
+    /*
+     * Each candidate gets the full interval. Tightening the traversal bound
+     * after a hit would discard the far side of a thin or concave object.
+     */
+    const auto inverse = 1.f / glm::vec3{ray.direction_};
+    const bool regular =
+        std::isfinite(inverse.x) && std::isfinite(inverse.y) && std::isfinite(inverse.z);
+    unsigned total = 0;
+    TraceThreaded(nodes, ray, inverse, regular, [&](std::uint32_t id, const TraceHit& interval) {
+        if (!SamePlacement(scene, source, id)) {
+            return false;
+        }
+        TraceHit candidate{interval.distance_};
+        if (!IntersectPrimitive(scene.primitives_[id], ray, id, candidate, true)) {
+            return false;
+        }
+
+        /*
+         * Coincident faces and triangles sharing an edge can report the same
+         * parameter. Reject an exact repeat without merging nearby layers.
+         */
+        const auto used = std::min(total, kTraceBevelCapacity);
+        for (unsigned i = 0; i < used; ++i) {
+            if (retained[i].distance_ == candidate.distance_) {
+                return false;
+            }
+        }
+
+        /*
+         * After the initial fill, each new crossing enters with probability
+         * capacity / total. No sample or path random dimensions are consumed.
+         */
+        unsigned slot = total++;
+        if (slot >= kTraceBevelCapacity) {
+            state = 1664525u * state + 1013904223u;
+            slot  = state % total;
+        }
+        if (slot < kTraceBevelCapacity) {
+            retained[slot] = candidate;
+        }
+        return false;
+    });
+    return total;
+}
+
+/**
+ * @brief Refine barycentrics without searching the hierarchy a second time.
+ * @param triangle Selected primitive, retaining ownership of shared edges.
+ * @param ray Original camera ray before the coverage adjustment.
+ * @param hit Replaced only when the original ray intersects this triangle.
+ * @return True when both ray and hit can use the original sample.
+ */
+bool RefineTraceHit(const TracePrimitive& triangle, const TraceRay& ray, TraceHit& hit) noexcept {
+    TraceHit refined{ray.direction_.w};
+    if (!IntersectPrimitive(triangle, ray, hit.triangle_, refined)) {
+        return false;
+    }
+    hit = refined;
+    return true;
+}
 
 /**
  * @brief Build an immutable BVH in preorder with skip links.
@@ -444,29 +678,54 @@ TraceHit TraceClosest(
         return TraceNearFirst(nodes, primitives, ray, inverse);
     }
 
-    /*
-     * Resolve the slab test before the loop. Exactly parallel rays on a
-     * face and reciprocal overflows require the explicit scalar interval.
-     */
-    const auto traverse = [&]<bool Regular>() {
-        TraceHit hit{ray.direction_.w};
-        for (std::size_t index = 0; index < nodes.size();) {
-            const auto& node = nodes[index];
-            const bool  intersects =
-                Regular ? std::isfinite(FiniteEntry(node, ray, inverse, hit.distance_))
-                         : IntersectsBounds(node, ray, inverse, hit.distance_);
-            if (!intersects) {
-                index = node.escape_;
-                continue;
-            }
-            if (node.primitive_ != TraceHit::miss_) {
-                IntersectPrimitive(primitives[node.primitive_], ray, node.primitive_, hit);
-            }
-            ++index;
-        }
-        return hit;
-    };
-    return regular ? traverse.operator()<true>() : traverse.operator()<false>();
+    return TraceThreaded(nodes, ray, inverse, regular, [&](std::uint32_t id, TraceHit& hit) {
+        IntersectPrimitive(primitives[id], ray, id, hit);
+        return false;
+    });
+}
+
+/**
+ * @brief Stop at the first overlapping primitive without evaluating its material.
+ * @param nodes Frozen BVH shared with primary and shadow queries.
+ * @param scene Captured geometry with per-face draw indices.
+ * @param ray Probe starting at the shading point.
+ * @param source Primitive skipped even when its computed distance is positive.
+ * @param local Require the same authored object and placement.
+ * @return Whether a triangle blocks the requested interval.
+ */
+bool TraceOccluded(
+    std::span<const TraceNode> nodes,
+    const TraceScene&          scene,
+    const TraceRay&            ray,
+    std::uint32_t              source,
+    bool                       local) noexcept {
+    const auto blocker = TraceMaterialRay<true>(nodes, scene, ray, source, local, true);
+    return blocker.triangle_ != TraceHit::miss_;
+}
+
+/**
+ * @brief Resolve the closest geometric crossing and whether it belongs to the receiver.
+ * @param nodes Hierarchy borrowed from the current worker.
+ * @param scene Captured primitive and draw identity streams.
+ * @param ray Material ray retaining its authored direction and inclusive range.
+ * @param source Primitive that owns the graph evaluation.
+ * @param onlyLocal Search only the corresponding object instance.
+ * @param excludeSource Reject the receiver triangle when starting at the shading point.
+ * @param selfHit Receives false on a miss or a hit on a different instance.
+ * @return Closest hit without a material evaluation, or a miss.
+ */
+TraceHit TraceRaycastHit(
+    std::span<const TraceNode> nodes,
+    const TraceScene&          scene,
+    const TraceRay&            ray,
+    std::uint32_t              source,
+    bool                       onlyLocal,
+    bool                       excludeSource,
+    bool&                      selfHit) noexcept {
+    const auto hit = TraceMaterialRay<false>(nodes, scene, ray, source, onlyLocal, excludeSource);
+    selfHit        = hit.triangle_ != TraceHit::miss_ &&
+              (onlyLocal || SamePlacement(scene, source, hit.triangle_));
+    return hit;
 }
 
 }  // namespace XOS::Nerion::Detail

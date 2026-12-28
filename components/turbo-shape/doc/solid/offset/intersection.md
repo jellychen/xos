@@ -10,21 +10,22 @@
 
 ## 函数索引
 
-- [`RebuildPlanes`](#h22) · [`Corner`](#cc30) · [`CopyFace`](#cc75) · [`Wall`](#cc110)
+- [`RebuildPlanes`](#h23) · [`OffsetShell`](#h38) · [`ThickenPlanes`](#h53) · [`Corner`](#cc30) · [`CopyFace`](#cc75) · [`Wall`](#cc111)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h22"></a>
+<a id="h23"></a>
 
 ### `XOS::TS::Solid::Detail::RebuildPlanes`
 
-实现细节 · [intersection.cc L213](../../../solid/offset/intersection.cc#L213) · [intersection.h L22](../../../solid/offset/intersection.h#L22)
+实现细节 · [intersection.cc L225](../../../solid/offset/intersection.cc#L225) · [intersection.h L23](../../../solid/offset/intersection.h#L23)
 
 ```cpp
 Body RebuildPlanes(const Body& body,
     std::span<const PlaneForm> planes,
     std::span<const std::uint8_t> open,
-    bool inward);
+    bool inward,
+    std::vector<std::uint32_t>* sources = nullptr);
 ```
 
 Intersects all changed planes at shared corners and optionally stitches an open wall.
@@ -32,12 +33,67 @@ Intersects all changed planes at shared corners and optionally stitches an open 
 - **参数**　`planes` New oriented supports in original face order.
 - **参数**　`open` Empty for a face edit or one flag per source face.
 - **参数**　`inward` Use the moved shell as the inner layer.
+- **参数**　`sources` Optional scratch storage for wall origins.
 - **返回**　A validated solid or an invalid candidate.
 
-**内核调用**　[offset.cc L291](../../../solid/offset/offset.cc#L291)
+**内核调用**　[offset.cc L319](../../../solid/offset/offset.cc#L319)
 
 ```cpp
 Detail::RebuildPlanes(body, planes, {}, false);
+```
+
+<a id="h38"></a>
+
+### `XOS::TS::Solid::Detail::OffsetShell`
+
+实现细节 · [intersection.h L38](../../../solid/offset/intersection.h#L38) · [offset.cc L406](../../../solid/offset/offset.cc#L406)
+
+```cpp
+Body OffsetShell(const Body& body,
+    std::span<const std::size_t> open,
+    double distance,
+    std::vector<std::uint32_t>* sources);
+```
+
+Creates a shell with the generating face id of each planar output.
+- **参数**　`body` Source solid.
+- **参数**　`open` Removed face indices.
+- **参数**　`distance` Signed displacement.
+- **参数**　`sources` Optional temporary list of original face ids in output order.
+- **返回**　Validated wall or an invalid body.
+
+**内核调用**　[offset.cc L395](../../../solid/offset/offset.cc#L395)
+
+```cpp
+Detail::OffsetShell(body, open, thickness, nullptr);
+```
+
+<a id="h53"></a>
+
+### `XOS::TS::Solid::Detail::ThickenPlanes`
+
+实现细节 · [intersection.cc L284](../../../solid/offset/intersection.cc#L284) · [intersection.h L53](../../../solid/offset/intersection.h#L53)
+
+```cpp
+Body ThickenPlanes(const Body& body,
+    std::span<const std::uint32_t> selected,
+    std::span<const std::uint32_t> rim,
+    double low,
+    double high);
+```
+
+Intersects the supports of a connected sheet and joins its free edges.
+- **参数**　`body` Original solid retaining the sheet.
+- **参数**　`selected` Original face indices in sheet order.
+- **参数**　`rim` Original free edge indices in wall order.
+- **参数**　`low` Inner signed offset.
+- **参数**　`high` Outer signed offset.
+- **返回**　Validated wall, with pairs of skins followed by one face per rim edge.
+
+**内核调用**　[face-edit.cc L322](../../../solid/held/face-edit.cc#L322)
+
+```cpp
+Detail::ThickenPlanes(body, selected, rim, low, high);
 ```
 
 <a id="cc30"></a>
@@ -62,7 +118,7 @@ Finds the minimum displacement satisfying the entire vertex fan.
 - **参数**　`out` New vertex in model space.
 - **返回**　True for a finite solution of the independent constraints.
 
-**内核调用**　[intersection.cc L233](../../../solid/offset/intersection.cc#L233)
+**内核调用**　[intersection.cc L246](../../../solid/offset/intersection.cc#L246)
 
 ```cpp
 Corner(s, planes, normals, i, moved[v]);
@@ -90,24 +146,25 @@ Collects one source face in shell order with optional reverse winding.
 - **参数**　`plane` Outward support on this layer.
 - **返回**　One face ready for planar certification.
 
-**内核调用**　[intersection.cc L253](../../../solid/offset/intersection.cc#L253)
+**内核调用**　[intersection.cc L266](../../../solid/offset/intersection.cc#L266)
 
 ```cpp
 CopyFace(s, i, {}, false, planes[i]);
 ```
 
-<a id="cc110"></a>
+<a id="cc111"></a>
 
 ### `XOS::TS::Solid::Detail::Wall`
 
-文件内部 · [intersection.cc L110](../../../solid/offset/intersection.cc#L110)
+文件内部 · [intersection.cc L111](../../../solid/offset/intersection.cc#L111)
 
 ```cpp
 Body Wall(const Boundary& s,
     std::span<const Point> moved,
     std::span<const PlaneForm> planes,
     std::span<const std::uint8_t> open,
-    bool inward);
+    bool inward,
+    std::vector<Index>* sources);
 ```
 
 Joins only the frontiers separating removed and retained faces.
@@ -115,11 +172,12 @@ Joins only the frontiers separating removed and retained faces.
 - **参数**　`moved` Vertex positions on offset planes.
 - **参数**　`planes` Offset supports.
 - **参数**　`open` Flags for removed faces.
+- **参数**　`sources` Optional scratch storage for wall origins.
 - **参数**　`inward` Reverse the moved layer.
 - **返回**　A single manifold wall or an invalid body.
 
-**内核调用**　[intersection.cc L259](../../../solid/offset/intersection.cc#L259)
+**内核调用**　[intersection.cc L272](../../../solid/offset/intersection.cc#L272)
 
 ```cpp
-Wall(s, moved, planes, open, inward);
+Wall(s, moved, planes, open, inward, sources);
 ```

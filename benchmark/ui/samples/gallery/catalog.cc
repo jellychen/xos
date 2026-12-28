@@ -14,29 +14,29 @@ namespace {
 constexpr GallerySpecimen kCatalog[]{
     {"Box Shadow", "Appearance materials glass window elevation inset blur", R"xml(
       <Flex id="sample" width="100%" gap="22" padding="22" max-width="640"
-            background="#D8E0E5" corner-radius="14" hover-background="#E4EDF4"
-            pressed-background="#C5CFD6" disabled-opacity="0.55">
-        <Label text="Box shadow" font-size="23" font-weight="650" text-color="#1B2830" />
+            background="@color/hover" corner-radius="14" hover-background="@color/hover"
+            pressed-background="@color/pressed" disabled-opacity="0.55">
+        <Label text="Box shadow" font-size="23" font-weight="650" text-color="@color/ink" />
         <Flex flex-direction="row" gap="22" flex-wrap="wrap" padding="10" padding-bottom="30">
-          <Flex width="172" height="144" background="#F7FAFB" corner-radius="12"
+          <Flex width="160" height="140" background="@color/panel" corner-radius="12"
                 justify-content="center" align-items="center" gap="5" border-width="hairline"
-                border-color="#CCD7DD"
-                box-shadow="0 10px 20px -4px rgba(16,34,45,.36)">
-            <Label text="Outer" style="Heading" text-color="#1B2830" />
-            <Label text="Soft elevation" style="Caption" text-color="#465C67" />
+                border-color="@color/field-line"
+                box-shadow="0 10px 20px -4px rgba(0,0,0,.36)">
+            <Label text="Outer" style="Heading" text-color="@color/ink" />
+            <Label text="Soft elevation" style="Caption" text-color="@color/muted" />
           </Flex>
-          <Flex width="172" height="144" background="#F7FAFB" corner-radius="12"
+          <Flex width="160" height="140" background="@color/panel" corner-radius="12"
                 justify-content="center" align-items="center" gap="5" border-width="hairline"
-                border-color="#CCD7DD"
-                box-shadow="0 2px 5px rgba(16,34,45,.25), 0 18px 27px -7px rgba(16,34,45,.48)">
-            <Label text="Layered" style="Heading" text-color="#1B2830" />
-            <Label text="Two outer shadows" style="Caption" text-color="#465C67" />
+                border-color="@color/field-line"
+                box-shadow="0 2px 5px rgba(0,0,0,.25), 0 18px 27px -7px rgba(0,0,0,.48)">
+            <Label text="Layered" style="Heading" text-color="@color/ink" />
+            <Label text="Two outer shadows" style="Caption" text-color="@color/muted" />
           </Flex>
-          <Flex width="172" height="144" background="#D8E0E5" corner-radius="12"
+          <Flex width="160" height="140" background="@color/hover" corner-radius="12"
                 justify-content="center" align-items="center" gap="5"
-                box-shadow="inset 0 5px 12px 1px rgba(16,34,45,.40), 0 1px 0 rgba(255,255,255,.65)">
-            <Label text="Inset" style="Heading" text-color="#1B2830" />
-            <Label text="Inner shading" style="Caption" text-color="#465C67" />
+                box-shadow="inset 0 5px 12px 1px rgba(0,0,0,.40), 0 1px 0 rgba(255,255,255,.18)">
+            <Label text="Inset" style="Heading" text-color="@color/ink" />
+            <Label text="Inner shading" style="Caption" text-color="@color/muted" />
           </Flex>
         </Flex>
       </Flex>)xml"},
@@ -87,13 +87,13 @@ constexpr GallerySpecimen kCatalog[]{
           <Flex style="FormRow" min-height="66" background="@color/shell" flex-wrap="wrap" align-content="center" padding-vertical="10">
             <CheckBox id="workspace-export" text="Include in export" on-checked-changed="workspace-edit" />
             <Flex flex-direction="row" gap="9" padding="4">
-              <Button id="workspace-cancel" height="31" width="78" text="Cancel" on-click="workspace-cancel" />
-              <Button id="sample" height="31" width="112" style="DesktopPrimary" text="Save changes" on-click="workspace-save" />
+              <Button id="workspace-cancel" height="31" width="82" text="Cancel" icon="close" icon-gap="5" on-click="workspace-cancel" />
+              <Button id="sample" height="31" width="124" style="DesktopPrimary" icon="check" icon-gap="5" text="Save changes" on-click="workspace-save" />
             </Flex>
           </Flex>
       </Flex>)xml"},
-    {"Control states", "Design interaction hover pressed disabled icons", R"xml(
-      <Flex id="sample" style="Inset" flex-direction="row" padding="16" gap="14" />
+    {"Control states", "Design interaction hover pressed focus disabled icons", R"xml(
+      <Flex id="sample" style="Inset" flex-direction="row" padding="14" gap="8" />
     )xml"},
     {           "Button",                 "Inputs ImageButton Borderless icons toolbar", R"xml(
       <Flex style="Inset" gap="10" padding="16" max-width="620">
@@ -102,7 +102,7 @@ constexpr GallerySpecimen kCatalog[]{
           <Button icon="back" accessibility-label="Back" borderless="true" width="30" height="30" padding="5" icon-size="16" on-click="log"/>
           <Button icon="forward" accessibility-label="Forward" borderless="true" width="30" height="30" padding="5" icon-size="16" on-click="log"/>
           <Button icon="search" accessibility-label="Search" borderless="true" width="30" height="30" padding="5" icon-size="16" on-click="log"/>
-          <Button icon="share" text="Share" borderless="true" height="30" padding-horizontal="9" font-size="13" icon-size="16" icon-gap="6" on-click="log"/>
+          <Button icon="share" text="Share" borderless="true" height="30" padding-horizontal="9" font-size="13" icon-gap="6" on-click="log"/>
           <Button icon="more" accessibility-label="More" borderless="true" width="30" height="30" padding="5" icon-size="16" on-click="log"/>
         </Flex>
         <Flex flex-direction="row" flex-wrap="wrap" gap="8">
@@ -125,9 +125,9 @@ constexpr GallerySpecimen kCatalog[]{
         <Flex id="borderless-states" flex-direction="row" gap="8" />
         <Divider/>
         <Flex flex-direction="row" align-items="center" gap="8" flex-wrap="wrap">
-          <Button borderless="true" icon="share" text="Share" font-size="11" icon-size="13" icon-gap="4" padding-horizontal="6" padding-vertical="3" on-click="log"/>
-          <Button borderless="true" icon="share" text="Share" font-size="13" icon-size="16" icon-gap="6" padding-horizontal="10" padding-vertical="5" on-click="log"/>
-          <Button borderless="true" icon="share" text="Share" font-size="15" icon-size="19" icon-gap="8" padding-horizontal="14" padding-vertical="7" on-click="log"/>
+          <Button borderless="true" icon="share" text="Share" font-size="11" icon-gap="4" padding-horizontal="6" padding-vertical="3" on-click="log"/>
+          <Button borderless="true" icon="share" text="Share" font-size="13" icon-gap="6" padding-horizontal="10" padding-vertical="5" on-click="log"/>
+          <Button borderless="true" icon="share" text="Share" font-size="15" icon-gap="8" padding-horizontal="14" padding-vertical="7" on-click="log"/>
           <Button borderless="true" text="Edit" font-size="13" text-color="@color/accent" on-click="log"/>
         </Flex>
       </Flex>)xml"},
@@ -176,9 +176,15 @@ constexpr GallerySpecimen kCatalog[]{
     {   "sublime-editor",         "Text source code editing line numbers syntax", R"xml(
       <sublime-editor id="sample" accessibility-label="Source code" width="100%" height="210" line-numbers="true" language="cpp"
                       text="int main() {&#10;    return 0;&#10;}&#10;" />)xml"},
+    {"SegmentedControl", "Inputs selection view switch tabs", R"xml(
+      <SegmentedControl id="sample" items="Overview|Activity|Files" width="296" max-width="100%"
+                        selected-index="1" on-selection-changed="log" />)xml"},
+    {"Breadcrumb", "Navigation paths folders ancestors overflow", R"xml(
+      <Breadcrumb id="sample" items="Workspace|Design|2026|Desktop|Coastline"
+                  max-visible="4" max-width="100%" on-navigate="log" />)xml"},
     {         "ComboBox",                               "Inputs select dropdown", R"xml(
       <ComboBox id="sample" accessibility-label="Renderer" width="172" selected-index="1"
-                items="Automatic (use the system's recommended renderer)|CPU|GPU" popup-max-height="160"
+                items="Automatic (recommended)|CPU|GPU" popup-width="214" popup-max-height="160"
                 on-selection-changed="log" />)xml"},
     {         "CheckBox",                                               "Inputs", R"xml(
       <Flex gap="12">
@@ -282,6 +288,93 @@ constexpr GallerySpecimen kCatalog[]{
     {"Charts Sankey", "Data visualization sankey flows", R"xml(
       <Charts id="sample" width="100%" height="316" style="Inset" title="Customer journey"
               on-item-activated="log" />)xml"},
+    {"Models", "DataModel SelectionModel command drag drop undo redo virtual million", R"xml(
+      <Flex width="100%" max-width="458" gap="12" padding="16" background="@color/panel"
+            corner-radius="13" border-width="hairline" border-color="@color/field-line">
+        <Flex flex-direction="row" gap="7" align-items="center">
+          <Flex flex-grow="1" gap="2">
+            <Label id="collection" text="Coastline" font-size="16" font-weight="650" text-color="@color/ink" />
+            <Label id="hint" text="Drag photos to reorder" font-size="12" text-color="@color/muted" />
+          </Flex>
+          <Button bind-command="up" icon="up" font-size="13" icon-size="12" icon-gap="5" height="30" padding-horizontal="10" />
+          <Button bind-command="down" icon="down" font-size="13" icon-size="12" icon-gap="5" height="30" padding-horizontal="10" />
+        </Flex>
+        <ListView id="sample" accessibility-label="Coastline photo order" height="238" row-height="34"
+                  style="Inset" bind-drag="order" bind-model="photos" on-selection-changed="log" />
+        <Flex flex-direction="row" gap="6" align-items="center">
+          <Label id="position" text-color="@color/muted" flex-grow="1" font-size="12" />
+          <Button bind-command="undo" font-size="13" icon="back" icon-size="11" icon-gap="4" height="28" padding-horizontal="9" />
+          <Button bind-command="redo" font-size="13" icon="forward" icon-size="11" icon-gap="4" height="28" padding-horizontal="9" />
+        </Flex>
+      </Flex>)xml"},
+    {"ToolBar", "Commands actions menu shortcuts undo redo tools", R"xml(
+      <Flex width="100%" max-width="592" gap="7" padding="14" background="@color/panel"
+            corner-radius="13" border-width="hairline" border-color="@color/field-line">
+        <Flex flex-direction="row" gap="6" align-items="center">
+          <MenuBar id="editor-menu" flex-grow="1" flex-shrink="1" bind-menus="art|edit|view" on-command="log"/>
+          <Label id="caption" font-size="12" text-color="@color/muted" padding-horizontal="6"/>
+        </Flex>
+        <ToolBar id="sample" bind-commands="undo|redo|-|add|palette|-|guides"
+                 show-labels="true" on-command="log"/>
+        <CanvasView id="poster" height="200" layer-cache="false"/>
+      </Flex>)xml"},
+    {"MenuBar", "Commands actions menu shortcuts undo redo tools", R"xml(
+      <Flex width="100%" max-width="592" gap="7" padding="14" background="@color/panel"
+            corner-radius="13" border-width="hairline" border-color="@color/field-line">
+        <Flex flex-direction="row" gap="6" align-items="center">
+          <MenuBar id="sample" flex-grow="1" flex-shrink="1" bind-menus="art|edit|view" on-command="log"/>
+          <Label id="caption" font-size="12" text-color="@color/muted" padding-horizontal="6"/>
+        </Flex>
+        <ToolBar id="editor-tools" bind-commands="undo|redo|-|add|palette|-|guides"
+                 show-labels="false" on-command="log"/>
+        <CanvasView id="poster" height="200" layer-cache="false"/>
+      </Flex>)xml"},
+    {"GridView", "Data virtual thumbnails assets gallery grid selection", R"xml(
+      <Flex width="100%" max-width="592" gap="10" padding="15" background="@color/panel"
+            corner-radius="13" border-width="hairline" border-color="@color/field-line">
+        <Flex flex-direction="row" align-items="center" gap="10" padding-horizontal="3">
+          <Label id="art-title" text="Landscapes" font-size="17" font-weight="650" text-color="@color/ink"/>
+          <Label id="art-count" flex-grow="1" font-size="12" text-color="@color/muted"/>
+          <SegmentedControl id="density" width="148" height="28" items="Compact|Large" selected-index="0"
+                            accessibility-label="Thumbnail size"/>
+        </Flex>
+        <GridView id="sample" accessibility-label="Landscapes" height="282" item-width="116" item-height="90"
+                  item-gap="6" multi-select="true" bind-model="art" item-template="landscape"
+                  on-selection-changed="log" on-item-activated="log"/>
+      </Flex>)xml"},
+    {"TreeTableView", "Data outline virtual folders files columns sort edit", R"xml(
+      <Flex width="100%" max-width="592" gap="12" padding="16" background="@color/panel"
+            corner-radius="13" border-width="hairline" border-color="@color/field-line">
+        <Flex flex-direction="row" align-items="center" gap="9">
+          <Label id="project" text="Project files" font-size="17" font-weight="650" text-color="@color/ink"/>
+          <Label id="count" flex-grow="1" font-size="12" text-color="@color/muted"/>
+          <Button id="fold" text="Collapse all" icon="up" icon-size="11" icon-gap="5" font-size="13"
+                  padding-horizontal="10" height="28"/>
+        </Flex>
+        <TreeTableView id="sample" accessibility-label="Project files" height="316" row-height="35"
+          header-height="35" columns="Name|Kind|Size|Modified" column-widths="248|103|91|104"
+          indent="17" show-icons="true" frozen-columns="1" bind-model="project-files" column-editable="true|false|false|false"
+          editable="true" sortable="true" empty-text="No files"
+          border-width="hairline" border-color="@color/field-line" corner-radius="8"
+          on-cell-edited="log" on-node-expanded="log" on-node-collapsed="log"/>
+        <Label id="hint" text-color="@color/muted" font-size="12"/>
+      </Flex>)xml"},
+    {"TableView", "Data virtual spreadsheet columns freeze sort filter edit cells", R"xml(
+      <Flex width="100%" max-width="592" gap="14" padding="16" background="@color/panel"
+            corner-radius="13" border-width="hairline" border-color="@color/field-line">
+        <Flex flex-direction="row" align-items="center" gap="10">
+          <Label id="album" text="Coastline" font-size="17" font-weight="650" text-color="@color/ink"/>
+          <Label id="table-status" flex-grow="1" font-size="12" text-color="@color/muted"/>
+          <TextField id="find-file" accessibility-label="Filter photos" placeholder="Filter photos"
+                     width="162" height="31" font-size="13"/>
+        </Flex>
+        <TableView id="sample" accessibility-label="Coastline photos" height="292" row-height="36"
+          columns="Name|Format|Resolution|Modified" column-widths="192|94|144|115" frozen-columns="1"
+          bind-model="assets" editable="true" sortable="true" empty-text="No matching photos"
+          border-width="hairline" border-color="@color/field-line" corner-radius="8"
+          on-cell-edited="log" on-cells-pasted="log"/>
+        <Label id="table-hint" text-color="@color/muted" font-size="12"/>
+      </Flex>)xml"},
     {         "ListView",                    "Layout RecyclerView virtual 50000", R"xml(
       <ListView id="sample" accessibility-label="Records" style="Inset" height="315"
                 scrollbar-thumb-color="@color/scroll-thumb" />)xml"},
@@ -349,9 +442,37 @@ constexpr GallerySpecimen kCatalog[]{
                border-width="1px" border-color="@color/accent" hover-background="@color/hover"
                pressed-background="@color/pressed" disabled-opacity="0.45" corner-radius="10"
                on-pointer-down="log" />)xml"},
+    {"Tooltip", "Overlays help hover keyboard shortcut", R"xml(
+      <Button id="sample" icon="share" text="Export" icon-size="12" icon-gap="6" font-size="13"
+              raised="true" width="105" height="32" tooltip="Export selected images" on-click="toast" />)xml"},
+    {"Toast", "Overlays banner progress invite actions", R"xml(
+      <Flex gap="15" padding="16" align-items="center" width="406" max-width="100%">
+        <Toast id="sample" kind="success" title="Export complete" message="12 images saved to Coastline"
+               meta="Just now" on-dismissed="log"/>
+        <Toast id="backup" kind="backup" title="Backing up workspace" message="Design files · 136 MB / 200 MB"
+               meta="68%" progress="0.68" on-dismissed="log"/>
+        <Toast id="invite" kind="invite" title="Project invitation" message="Lin invited you to Product Design."
+               meta="2m ago" secondary="Ignore" action="Accept" on-action="log" on-dismissed="log"/>
+        <Button id="show-toast" icon="share" text="Export" icon-size="12" icon-gap="5" font-size="13"
+                raised="true" width="106" height="30" on-click="toast"/>
+      </Flex>)xml"},
+    {"Notification", "Overlays desktop system banner", R"xml(
+      <Button id="sample" style="DesktopPrimary" text="Send notification" raised="true" font-size="13"
+              width="160" height="32" on-click="notify"/>)xml"},
     {"ColorPickerWindow",                           "Overlays color picker well", R"xml(
-      <Button id="sample" style="DesktopPrimary" text="Choose color" width="146"
-              height="28" on-click="color-picker" />)xml"},
+      <Flex width="100%" max-width="394" gap="14" padding="16" background="@color/panel"
+            corner-radius="12" border-width="hairline" border-color="@color/field-line">
+        <Flex flex-direction="row" align-items="center" gap="10">
+          <Element id="color-well" width="36" height="36" corner-radius="9" background="#ED623F"/>
+          <Flex flex-grow="1" gap="3">
+            <Label id="color-title" text="Fill color" font-weight="600" font-size="14"/>
+            <Label id="color-value" text="#ED623F" text-color="@color/muted" font-size="12"/>
+          </Flex>
+          <Button id="edit-color" text="Edit color" height="30" padding-horizontal="12" on-click="color-picker"/>
+        </Flex>
+        <Button id="sample" style="DesktopPrimary" text="New color" height="32"
+                icon="plus" icon-size="12" icon-gap="5" on-click="color-picker"/>
+      </Flex>)xml"},
     {"FilePickerWindow", "Overlays files folders open save", R"xml(
       <Button id="sample" style="DesktopPrimary" text="Browse files" width="146"
               height="28" on-click="file-picker" />)xml"},

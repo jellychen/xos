@@ -48,6 +48,39 @@ std::optional<Curve> Curve::Create(const Basis& basis, std::span<const glm::dvec
 }
 
 /**
+ * @brief Creates a clamped curve from Euclidean controls, dropping exactly constant weights.
+ * @param basis Full parameter space with no internal breaks.
+ * @param controls Unweighted XYZ and weight W, each weight in [0.001, 100].
+ * @return Owned curve or no value for unsupported input.
+ */
+std::optional<Curve> Curve::FromEuclidean(Basis basis, std::vector<glm::dvec4> controls) {
+    if (controls.empty() || controls.size() != basis.Count() || !basis.IsClamped()) {
+        return {};
+    }
+    const auto knots = basis.Knots();
+    for (std::size_t i = basis.Degree() + 1; i < basis.Count(); ++i) {
+        if (knots[i] == knots[i + basis.Degree()]) {
+            return {};
+        }
+    }
+    bool rational = false;
+    for (const auto& p : controls) {
+        if (!(p.w >= .001 && p.w <= 100.)) {
+            return {};
+        }
+        rational |= p.w != controls.front().w;
+    }
+    for (auto& p : controls) {
+        if (rational) {
+            p = glm::dvec4(glm::dvec3(p) * p.w, p.w);
+        } else {
+            p.w = 1.;
+        }
+    }
+    return Adopt(std::move(basis), std::move(controls));
+}
+
+/**
  * @brief Transfers existing spline storage after checking the full polygon.
  * @param basis Owned knot space.
  * @param controls Owned homogeneous polygon.

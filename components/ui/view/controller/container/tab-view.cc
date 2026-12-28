@@ -6,7 +6,7 @@
 #include "tab-view.h"
 
 #include "tab-page.h"
-#include "view/controller/basic/button.h"
+#include "view/controller/basic/choice-button.h"
 #include "view/attr/attributes.h"
 
 #include <algorithm>
@@ -42,6 +42,19 @@ constexpr char kFocusRingColorAttribute[]       = "focus-ring-color";
  */
 constexpr char kTransparent[] = "transparent";
 
+class TabSelector final : public Detail::ChoiceButton {
+public:
+    using ChoiceButton::ChoiceButton;
+
+private:
+    void Choose(std::size_t index) override {
+        auto* bar = GetParent();
+        if (auto* tabs = bar ? dynamic_cast<TabView*>(bar->GetParent()) : nullptr) {
+            tabs->Select(index);
+        }
+    }
+};
+
 }
 
 /**
@@ -61,16 +74,7 @@ TabView::TabView() : bar_(std::make_shared<ElementGroup>()) {
         kTitleChangedEvent, EventPhase::BUBBLE, [this](ViewEvent&) { RefreshSelection(); });
 }
 
-/**
- * @brief Clear callbacks on selector buttons which may outlive the tab view.
- */
-TabView::~TabView() {
-    for (const auto& child : bar_->GetChildren()) {
-        if (auto button = std::dynamic_pointer_cast<Button>(child)) {
-            button->SetOnClick({});
-        }
-    }
-}
+TabView::~TabView() = default;
 
 /**
  * @brief Accept the initial or current tab index.
@@ -253,11 +257,13 @@ bool TabView::Select(std::size_t index) {
  * @brief Emit the same selection event regardless of input or assignment origin.
  */
 void TabView::NotifySelectionChanged() {
+    const auto selected = GetSelectedIndex();
+    const auto bar = bar_;
     if (HasEventSubscriber(kSelectionChangedEvent)) {
-        const auto selected = GetSelectedIndex();
         static_cast<void>(
             EmitEvent(kSelectionChangedEvent, selected ? std::to_string(*selected) : k1Event));
     }
+    if (selected) Detail::ChoiceButton::FollowSelection(*bar, *selected);
 }
 
 /**
@@ -276,10 +282,7 @@ void TabView::RefreshSelection() {
     const auto pages    = GetChildren().subspan(1);
     const auto selected = GetSelectedIndex();
     while (bar_->GetChildren().size() > pages.size()) {
-        auto child = bar_->RemoveChild(*bar_->GetChildren().back());
-        if (auto button = std::dynamic_pointer_cast<Button>(child)) {
-            button->SetOnClick({});
-        }
+        static_cast<void>(bar_->RemoveChild(*bar_->GetChildren().back()));
     }
     for (std::size_t index = 0; index < pages.size(); ++index) {
         auto& page = static_cast<TabPage&>(*pages[index]);
@@ -292,14 +295,14 @@ void TabView::RefreshSelection() {
             if (index < bar_->GetChildren().size()) {
                 static_cast<void>(bar_->RemoveChild(*bar_->GetChildren()[index]));
             }
-            button = std::make_shared<Button>();
+            button = std::make_shared<TabSelector>(index);
             bar_->InsertChild(index, button);
         }
-        button->SetOnClick([this, index] { static_cast<void>(Select(index)); });
         button->SetText(page.GetTitle());
         button->SetFontSize(tab_font_size_);
         const bool active = index == selected;
         button->SetVisualState(ElementState::SELECTED, active);
+        button->SetBorderless(!active);
         button->SetAttribute(
             kButtonColorAttribute, active ? std::string_view(tab_color_) : kTransparent);
         button->SetAttribute(kFocusRingColorAttribute, tab_focus_color_);

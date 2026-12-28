@@ -93,6 +93,9 @@ struct BevelOptions {
     bool mark_seam_  = false;
     bool mark_sharp_ = false;
 
+    /** @brief Blend orthogonal three-edge corners while keeping quadratic strips fixed. */
+    bool smooth_junctions_ = false;
+
     /**
      * @brief Starts a superellipse bevel without changing the legacy aggregate defaults.
      * @param amount Desired measure in model units, or percent in percentage mode.

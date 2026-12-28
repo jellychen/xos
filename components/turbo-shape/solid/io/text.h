@@ -100,12 +100,24 @@ private:
 };
 
 /**
+ * @brief Emits independent geometry in the caller's STEP numbering space.
+ * @param out Transactional document buffer.
+ * @param next Next unassigned identifier.
+ * @param data Source of standalone curves and surfaces.
+ * @param members Optional list of emitted geometry identifiers.
+ * @return True after all supported entities have been written.
+ */
+[[nodiscard]] bool
+StepEntities(Text& out, std::size_t& next, const Geometry& data, std::vector<unsigned>* members);
+
+/**
  * @brief Writes exact STEP spline geometry into a shared numbering space.
  * @param out Document under construction.
  * @param next Next free positive identifier, updated past the spline.
  * @param u Curve or primary surface space.
  * @param v Secondary surface space, null for a curve.
  * @param controls Homogeneous controls in U-fastest order.
+ * @param parameter Write a two-dimensional parameter curve.
  * @return True after writing all points and the spline.
  */
 [[nodiscard]] bool StepSpline(
@@ -113,7 +125,8 @@ private:
     std::size_t&                next,
     const Basis&                u,
     const Basis*                v,
-    std::span<const glm::dvec4> controls);
+    std::span<const glm::dvec4> controls,
+    bool                        parameter = false);
 
 }
 

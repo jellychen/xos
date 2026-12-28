@@ -50,7 +50,7 @@ Proves separation of synchronized meridian sections from their bound tensor wall
 - **参数**　`epsilon` Spatial uncertainty of the candidate.
 - **返回**　True only if the entire screw parameterization is injective within resolution.
 
-**内核调用**　[patch-audit.cc L673](../../../solid/topo/patch-audit.cc#L673)
+**内核调用**　[patch-audit.cc L715](../../../solid/topo/patch-audit.cc#L715)
 
 ```cpp
 IsSeparatedHelix(shell, epsilon);

@@ -4,11 +4,14 @@
  */
 
 #include "expression.h"
+#include "checker.h"
+#include "curve-table.h"
 #include "gabor.h"
 #include "math.h"
 #include "spectrum.h"
 #include "noise.h"
 #include "pattern.h"
+#include "preetham-sky.h"
 #include "../../scene/ies-profile.h"
 #include "../../scene/image-sampler.h"
 
@@ -102,7 +105,7 @@ glm::vec3 ToHsv(glm::vec3 c) noexcept {
               : high == c.g ? 2 + (c.b - c.r) / range
                             : 4 + (c.r - c.g) / range;
     }
-    return {glm::fract(hue / 6), high > 0 ? range / high : 0, high};
+    return {glm::fract(hue / 6), high != 0 ? range / high : 0, high};
 }
 
 /**
@@ -271,24 +274,26 @@ Color Ramp(const Inputs& inputs) {
 }
 
 /**
- * @brief Evaluate the relevant linear segment, including both unbounded tails.
- * @param node Curve node with optional immutable mappings.
- * @param channel Ordered channel index, including the combined RGB channel.
- * @param x Incoming coordinate in the curve domain.
- * @return Remapped coordinate or the input for an unconfigured channel.
+ * @brief Evaluate a folded control or a varying map in its material domain.
+ * @param node Frozen curve mapping and its prepared forward view.
+ * @param channel Component index including the combined RGB channel.
+ * @param x Coordinate in the original input domain.
+ * @param forward Apply the sampled transfer when baking varying forward inputs.
+ * @return Adjusted channel or the original value for an identity curve.
  */
-float Curve(const ShaderNode& node, unsigned channel, float x) {
-    if (!node.curves_ || (*node.curves_)[channel].empty()) {
+float Curve(const ShaderNode& node, unsigned channel, float x, bool forward) noexcept {
+    if (!node.curves_) {
         return x;
     }
-    const auto& points = (*node.curves_)[channel];
-    const auto  next =
-        std::upper_bound(points.begin(), points.end(), x, [](float value, const glm::vec2& point) {
-            return value < point.x;
-        });
-    const auto i = std::clamp<std::size_t>(next - points.begin(), 1, points.size() - 1);
-    const auto a = points[i - 1], b = points[i];
-    return a.y + (x - a.x) * (b.y - a.y) / (b.x - a.x);
+    const auto& mapping = *node.curves_;
+    if (forward && node.spatial_ && mapping.table_) {
+        return mapping.Maps(channel) ? mapping.table_->Sample(channel, x) : x;
+    }
+    if (mapping.table_ && mapping.table_->trace_image_) {
+        return CurveTable::MapsTraceLane(mapping, channel) ? mapping.table_->SampleTrace(channel, x)
+                                                           : x;
+    }
+    return EvaluateCurve((*node.curves_)[channel], x);
 }
 
 /**
@@ -302,7 +307,8 @@ Color AdjustHue(const Inputs& inputs) {
     hsv.x += inputs.Scalar("hue", 0.5f) - 0.5f;
     hsv.y = std::clamp(hsv.y * inputs.Scalar("saturation", 1), 0.f, 1.f);
     hsv.z *= inputs.Scalar("value", 1);
-    return AsColor(glm::mix(c, FromHsv(hsv), std::clamp(inputs.Scalar("factor", 1), 0.f, 1.f)));
+    const auto adjusted = glm::mix(c, FromHsv(hsv), inputs.Scalar("factor", 1));
+    return AsColor(glm::max(adjusted, glm::vec3{0.f}));
 }
 }
 
@@ -323,8 +329,8 @@ bool ReadsCoordinates(const ShaderNode& node) noexcept {
     return type == "coordinates" || type == "uvMap" || type == "image" ||
            ((type == "checker" || type == "noise" || type == "wave" || type == "gradient" ||
              type == "voronoi" || type == "gabor" || type == "brick" || type == "magic" ||
-             (type == "environmentTexture" && node.image_) || (type == "iesTexture" && node.ies_) ||
-             type == "whiteNoise") &&
+             type == "skyTexture" || (type == "environmentTexture" && node.image_) ||
+             (type == "iesTexture" && node.ies_) || type == "whiteNoise") &&
             !node.inputs_.contains("vector") && !node.links_.contains("vector"));
 }
 
@@ -398,8 +404,11 @@ EvaluateExpression(const Inputs& inputs, glm::vec2 uv, bool forward, const glm::
         return AsColor(glm::mix(c, 1.f - c, std::clamp(inputs.Scalar("factor", 1), 0.f, 1.f)));
     }
     if (type == "gamma") {
-        const auto c        = Rgb(inputs, "color");
-        const auto gamma    = inputs.Scalar("gamma", 1);
+        const auto c     = Rgb(inputs, "color");
+        const auto gamma = inputs.Scalar("gamma", 1);
+        if (gamma == 0.f) {
+            return Color{1, 1, 1};
+        }
         const auto evaluate = [gamma](float x) { return x > 0 ? std::pow(x, gamma) : x; };
         return Color{evaluate(c.r), evaluate(c.g), evaluate(c.b)};
     }
@@ -424,14 +433,14 @@ EvaluateExpression(const Inputs& inputs, glm::vec2 uv, bool forward, const glm::
     }
     if (type == "floatCurve") {
         const float x = inputs.Scalar("value", 0);
-        return glm::mix(x, Curve(node, 0, x), inputs.Scalar("factor", 1));
+        return glm::mix(x, Curve(node, 0, x, forward), inputs.Scalar("factor", 1));
     }
     if (type == "colorCurve" || type == "vectorCurve") {
         const bool rgb      = type == "colorCurve";
         const auto v        = rgb ? Rgb(inputs, "color") : inputs.Vector("vector", glm::vec3{0});
         auto       adjusted = v;
         for (int i = 0; i < 3; ++i) {
-            adjusted[i] = Curve(node, i, rgb ? Curve(node, 3, v[i]) : v[i]);
+            adjusted[i] = Curve(node, i, rgb ? Curve(node, 3, v[i], forward) : v[i], forward);
         }
         adjusted = glm::mix(v, adjusted, inputs.Scalar("factor", 1));
         if (rgb) {
@@ -457,6 +466,9 @@ EvaluateExpression(const Inputs& inputs, glm::vec2 uv, bool forward, const glm::
         }
         return glm::vec4{n, glm::dot(n, incoming)};
     }
+    if (type == "coordinates" && direction) {
+        return WorldCoordinates{uv, WorldCoordinates::Generated(*direction)};
+    }
     if (type == "coordinates" || type == "uvMap") {
         return glm::vec3{uv, 0};
     }
@@ -478,6 +490,13 @@ EvaluateExpression(const Inputs& inputs, glm::vec2 uv, bool forward, const glm::
         return gain *
                node.ies_->Sample(inputs.Vector("vector", direction ? *direction : glm::vec3{0}));
     }
+    if (type == "skyTexture") {
+        if (!direction && !node.links_.contains("vector") && !node.inputs_.contains("vector")) {
+            throw std::domain_error("Generated sky directions need a surface hit or world ray");
+        }
+        const auto fallback = direction ? WorldCoordinates::Generated(*direction) : glm::vec3{0.f};
+        return AsColor(node.sky_->Evaluate(inputs.Vector("vector", fallback), forward));
+    }
     if (type == "environmentTexture") {
         if (!node.image_) {
             return Color{1, 0, 1};
@@ -498,9 +517,9 @@ EvaluateExpression(const Inputs& inputs, glm::vec2 uv, bool forward, const glm::
     }
     auto p = inputs.Vector(
         "vector",
-        type == "radialTiling" ? glm::vec3{0}
-        : direction            ? *direction
-                               : glm::vec3{uv, 0});
+        type == "radialTiling" || type == "mapping" || type == "vectorRotate" ? glm::vec3{0}
+        : direction                                                           ? *direction
+                                                                              : glm::vec3{uv, 0});
     if (type == "magic") {
         return MagicPattern(inputs, p);
     }
@@ -559,7 +578,13 @@ EvaluateExpression(const Inputs& inputs, glm::vec2 uv, bool forward, const glm::
         return mode == "VECTOR" ? transformed : transformed + inputs.Vector("offset", glm::vec3{0});
     }
     if (type == "image" && node.image_) {
-        const auto texel = SampleMaterialTexture(*node.image_, glm::vec2{p});
+        /*
+         * An explicit Vector replaces the texture view's transform, just as
+         * it does for native bindings. Its coordinates are already in image space.
+         */
+        const bool  hasVector = node.links_.contains("vector") || node.inputs_.contains("vector");
+        const auto& image     = hasVector ? Texture::ImageSource(node.image_) : node.image_;
+        const auto  texel     = SampleMaterialTexture(*image, glm::vec2{p});
         return Color{texel.r, texel.g, texel.b, texel.a};
     }
     if (type == "whiteNoise") {
@@ -589,7 +614,7 @@ EvaluateExpression(const Inputs& inputs, glm::vec2 uv, bool forward, const glm::
         return BrickPattern(inputs, p);
     }
     if (type == "checker") {
-        const auto cells = glm::floor(p);
+        const auto cells = glm::floor((p + kCheckerBias) * kCheckerShrink);
         const bool odd   = std::fmod(std::abs(cells.x + cells.y + cells.z), 2.f) > 0;
         const auto rgb   = !odd ? Rgb(inputs, "colorB", {0.2f, 0.2f, 0.2f})
                                 : Rgb(inputs, "colorA", {0.8f, 0.8f, 0.8f});

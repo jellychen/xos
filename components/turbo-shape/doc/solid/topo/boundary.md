@@ -23,18 +23,19 @@ Edge endpoints are the start vertices of the two opposite uses. No triangulation
 | `Boundary` | `std::vector<Loop> loops_` |  |
 | `Boundary` | `std::vector<Face> faces_` |  |
 | `Boundary` | `std::shared_ptr<const TrimGeometry> geometry_` | Native supports and spatial curves shared between snapshot copies when present. |
+| `Boundary` | `std::shared_ptr<const Detail::PlanarSeams> seams_` | Optional original planar trims and the tolerance of each sewn vertex. |
 
 ## 函数索引
 
-- [`EdgePoint`](#h51) · [`TrimPoint`](#h60) · [`FacePoint`](#h69) · [`IsClosedManifold`](#h76) · [`Check`](#h85)
+- [`EdgePoint`](#h60) · [`TrimPoint`](#h69) · [`FacePoint`](#h78) · [`IsClosedManifold`](#h85) · [`Check`](#h94) · [`Inspect`](#h111)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h51"></a>
+<a id="h60"></a>
 
 ### `XOS::TS::Solid::Boundary::EdgePoint`
 
-头文件接口 · [boundary.h L51](../../../solid/topo/boundary.h#L51) · [trim-geometry.cc L24](../../../solid/topo/trim-geometry.cc#L24)
+头文件接口 · [boundary.h L60](../../../solid/topo/boundary.h#L60) · [trim-geometry.cc L25](../../../solid/topo/trim-geometry.cc#L25)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> EdgePoint(std::size_t edge, double fraction) const noexcept;
@@ -45,17 +46,17 @@ Evaluates the shared spatial edge in its stored positive direction.
 - **参数**　`fraction` Normalized parameter in [0,1], independent of face winding.
 - **返回**　World position, empty on invalid input.
 
-**测试调用**　[solid-ball-compare.cc L272](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L272)
+**测试调用**　[solid-operation-compare.cc L133](../../../../../benchmark/turbo-shape/solid-operation-compare.cc#L133)
 
 ```cpp
-decltype(auto) result = shell.EdgePoint(0, t);
+decltype(auto) result = s.EdgePoint(i, x);
 ```
 
-<a id="h60"></a>
+<a id="h69"></a>
 
 ### `XOS::TS::Solid::Boundary::TrimPoint`
 
-头文件接口 · [boundary.h L60](../../../solid/topo/boundary.h#L60) · [trim-geometry.cc L54](../../../solid/topo/trim-geometry.cc#L54)
+头文件接口 · [boundary.h L69](../../../solid/topo/boundary.h#L69) · [trim-geometry.cc L66](../../../solid/topo/trim-geometry.cc#L66)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec2> TrimPoint(std::size_t use, double fraction) const noexcept;
@@ -66,17 +67,17 @@ Evaluates an oriented trim in its supporting surface's own parameters.
 - **参数**　`fraction` Fraction of the native edge parameter along this use.
 - **返回**　Native UV on success. Two sides at a collapsed pole can have different UVs.
 
-**测试调用**　[solid-patch-test.cc L5362](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5362)
+**测试调用**　[solid-partition-test.cc L175](../../../../../benchmark/turbo-shape/solid-partition-test.cc#L175)
 
 ```cpp
-decltype(auto) result = shell.TrimPoint(0, -1.);
+decltype(auto) result = s.TrimPoint(i, t);
 ```
 
-<a id="h69"></a>
+<a id="h78"></a>
 
 ### `XOS::TS::Solid::Boundary::FacePoint`
 
-头文件接口 · [boundary.h L69](../../../solid/topo/boundary.h#L69) · [trim-geometry.cc L117](../../../solid/topo/trim-geometry.cc#L117)
+头文件接口 · [boundary.h L78](../../../solid/topo/boundary.h#L78) · [trim-geometry.cc L140](../../../solid/topo/trim-geometry.cc#L140)
 
 ```cpp
 [[nodiscard]] std::optional<glm::dvec3> FacePoint(std::size_t face, glm::dvec2 uv) const noexcept;
@@ -87,17 +88,17 @@ Lifts surface coordinates to the exact native support.
 - **参数**　`uv` Parameter pair, without clipping to the face loops.
 - **返回**　World position on success.
 
-**测试调用**　[solid-ball-compare.cc L284](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L284)
+**测试调用**　[solid-ball-compare.cc L288](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L288)
 
 ```cpp
 decltype(auto) result = shell.FacePoint(0, *uv);
 ```
 
-<a id="h76"></a>
+<a id="h85"></a>
 
 ### `XOS::TS::Solid::Boundary::IsClosedManifold`
 
-头文件接口 · [boundary.cc L19](../../../solid/topo/boundary.cc#L19) · [boundary.h L76](../../../solid/topo/boundary.h#L76)
+头文件接口 · [boundary.cc L20](../../../solid/topo/boundary.cc#L20) · [boundary.h L85](../../../solid/topo/boundary.h#L85)
 
 ```cpp
 [[nodiscard]] bool IsClosedManifold() const;
@@ -106,17 +107,17 @@ decltype(auto) result = shell.FacePoint(0, *uv);
 Checks closed cycles, reciprocal edge pairs, one vertex fan and shell connectivity.
 - **返回**　True for a connected oriented topological two-manifold. Does not test geometry.
 
-**测试调用**　[solid-ball-compare.cc L198](../../../../../benchmark/turbo-shape/solid-ball-compare.cc#L198)
+**测试调用**　[solid-contact-compare.cc L125](../../../../../benchmark/turbo-shape/solid-contact-compare.cc#L125)
 
 ```cpp
-decltype(auto) result = shell.IsClosedManifold();
+decltype(auto) result = x.IsClosedManifold();
 ```
 
-<a id="h85"></a>
+<a id="h94"></a>
 
 ### `XOS::TS::Solid::Boundary::Check`
 
-头文件接口 · [boundary.h L85](../../../solid/topo/boundary.h#L85) · [inspection.cc L125](../../../solid/topo/inspection.cc#L125)
+头文件接口 · [boundary.h L94](../../../solid/topo/boundary.h#L94) · [inspection.cc L151](../../../solid/topo/inspection.cc#L151)
 
 ```cpp
 [[nodiscard]] Inspection Check(CheckLevel level = CheckLevel::ALL,
@@ -130,8 +131,34 @@ Locates short edges and measures the three-dimensional residual of face trims.
 - **参数**　`tolerance` Maximum trim gap. Defaults to the stored edge tolerance or 1e-7.
 - **返回**　Report whose indices refer to this boundary.
 
-**测试调用**　[solid-patch-test.cc L5357](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5357)
+**测试调用**　[solid-patch-test.cc L5383](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5383)
 
 ```cpp
 decltype(auto) result = copy.Check();
+```
+
+<a id="h111"></a>
+
+### `XOS::TS::Solid::Boundary::Inspect`
+
+私有 · [boundary.h L111](../../../solid/topo/boundary.h#L111) · [inspection.cc L164](../../../solid/topo/inspection.cc#L164)
+
+```cpp
+[[nodiscard]] Inspection Inspect(CheckLevel level,
+    double shortEdge,
+    std::optional<double> tolerance,
+    Body* rebuilt) const;
+```
+
+Retains the independently rebuilt body when importing a boundary.
+- **参数**　`level` Requested inspection depth.
+- **参数**　`shortEdge` Advisory length threshold.
+- **参数**　`tolerance` Optional trim agreement limit.
+- **参数**　`rebuilt` Optional full reconstruction destination, untouched on failure.
+- **返回**　Inspection with indices in this boundary.
+
+**内核调用**　[held-kernel.cc L129](../../../solid/held/held-kernel.cc#L129)
+
+```cpp
+decltype(auto) result = shell.Inspect(CheckLevel::ALL, 0., {}, &rebuilt);
 ```

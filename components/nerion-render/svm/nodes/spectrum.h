@@ -19,6 +19,13 @@ namespace XOS::Nerion::Detail {
 [[nodiscard]] glm::vec3 BlackbodyColor(float kelvin, bool forward) noexcept;
 
 /**
+ * @brief Evaluate the unclipped spectral color of a thermal volume source.
+ * @param kelvin Temperature before endpoint handling.
+ * @return Signed linear RGB excluding the fourth-power intensity.
+ */
+[[nodiscard]] glm::vec3 VolumeBlackbodyColor(float kelvin) noexcept;
+
+/**
  * @brief Convert a wavelength to its scene color.
  * @param nanometers Wavelength of monochromatic light.
  * @param forward Use filtered lookup values for rasterization.

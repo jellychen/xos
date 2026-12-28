@@ -5,6 +5,7 @@
  */
 
 #include "wall-trim.h"
+#include "solid/query/roll-chart.h"
 
 #include <algorithm>
 #include <array>
@@ -272,7 +273,8 @@ bool BindProfile(Boundary& shell, TrimGeometry& g, unsigned face, double resolut
     wall.x_ = -std::cos(.5 * sweep) * x - std::sin(.5 * sweep) * glm::cross(wall.z_, x);
     if (glm::distance(wall.x_, source.LinearSupport()->x_) > 1e-14 ||
         glm::dot(wall.z_, source.LinearSupport()->z_) < 0.) {
-        g.surfaces_[face] = Surface::Axial(wall);
+        const auto* roll  = flip ? nullptr : RollChart::Find(source);
+        g.surfaces_[face] = roll ? roll->Bind(wall) : Surface::Axial(wall);
         if (!g.surfaces_[face]) {
             return false;
         }
@@ -317,12 +319,22 @@ bool BindProfile(Boundary& shell, TrimGeometry& g, unsigned face, double resolut
         auto&      gap = g.maps_[id].gap_;
         const bool forward =
             (vertical ? delta.y > 0. : delta.x > 0.) == (shell.edges_[use.edge_].x == id);
-        const auto  pair  = shell.edges_[use.edge_];
-        const auto  mate  = pair.x == id ? pair.y : pair.x;
-        const auto* band  = g.Band(shell.loops_[shell.uses_[mate].loop_].face_);
-        const auto  limit = band && g.sides_[mate] >= 2 && role == kProfileArc
-                                ? std::min(.005, g.tolerances_[use.edge_])
-                                : .001;
+        const auto  pair     = shell.edges_[use.edge_];
+        const auto  mate     = pair.x == id ? pair.y : pair.x;
+        const auto  neighbor = shell.loops_[shell.uses_[mate].loop_].face_;
+        const auto* band     = g.Band(neighbor);
+        double      limit    = .001;
+        if (role == kProfileArc) {
+            if (band && g.sides_[mate] >= 2) {
+                limit = std::min(.005, g.tolerances_[use.edge_]);
+            } else if (std::get_if<AxialForm>(g.surfaces_[neighbor].Form())) {
+                /*
+                 * An intersector cubic is shared by both cylinders. Certify its complete
+                 * Bernstein hull on each wall within the original fillet zone.
+                 */
+                limit = 4.e-5;
+            }
+        }
         for (const auto& span : spans) {
             if (!ProfileSpan(span, placed, role, forward, resolution, gap, 6, limit)) {
                 return false;
@@ -488,8 +500,21 @@ bool BindWall(Boundary& shell, TrimGeometry& geometry, unsigned face, double res
             lower = k;
         }
     }
+    /*
+     * A small fillet can have a single curved upper trim and two generators.
+     * Its four edges still form a profile when the upper ends differ in height.
+     * The ordinary two-rim branch requires two complete constant-height arcs.
+     */
     if (loop.size_ > 4) {
         return BindProfile(shell, geometry, face, resolution);
+    }
+    if (lower != 4) {
+        const auto  opposite = loop.first_ + (lower + 2) % 4;
+        const auto& use      = shell.uses_[opposite];
+        if (std::abs(height(opposite) - height(use.next_)) > resolution &&
+            geometry.curves_[use.edge_]->Space().Degree() == 3) {
+            return BindProfile(shell, geometry, face, resolution);
+        }
     }
     if (lower == 4) {
         return false;

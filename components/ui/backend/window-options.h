@@ -158,14 +158,24 @@ struct WindowOptions {
      */
     bool show_in_background_ = false;
 
+    /** @brief Show above the current window without interrupting an active pointer grab. */
+    bool show_without_activation_ = false;
+
     /**
      * @brief Preferred AppKit control center measured in points from the client top.
-     * @details Zero preserves system placement. Only applies to extended main windows.
+     * @details Zero preserves system placement. Applies to extended windows with native controls.
      */
     float titlebar_button_center_ = 0;
 
     /** @brief Extend the native Mac title bar or supply a client frame on Windows and Linux. */
     bool custom_title_bar_ = false;
+
+    /**
+     * @brief Reserve the custom title bar for client input until an explicit BeginMove.
+     * @details Win32, X11 and Wayland already use client decorations in this mode.
+     * On AppKit an extended title bar otherwise permits server-side window dragging.
+     */
+    bool client_drag_regions_only_ = false;
 
     /** Initial position of the outer frame, excluding taskbars and docks. */
     std::optional<WindowAnchor> anchor_;
@@ -177,6 +187,12 @@ struct WindowOptions {
      * @details An unavailable selection falls back to CPU. Other platforms ignore this field.
      */
     std::optional<Win32GpuBackend> win32_gpu_;
+
+    /**
+     * @brief Match AppKit and Win32 decorations to a fixed client palette.
+     * @details Empty follows the desktop. Server decorations on Linux belong to the compositor.
+     */
+    std::optional<bool> frame_dark_;
 
     /**
      * @brief Choose the desktop role before opening a native window.

@@ -21,7 +21,7 @@ Immutable grouping of already separate closed bodies, without cutting or welding
 
 ## 函数索引
 
-- [`JoinPieces`](#h27) · [`Parts`](#h34) · [`Pieces`](#h41) · [`Sources`](#h49) · [`Numbered`](#h58) · [`BodyCompound`](#h65)
+- [`JoinPieces`](#h27) · [`Parts`](#h34) · [`Pieces`](#h41) · [`Sources`](#h49) · [`Numbered`](#h58) · [`BodyCompound`](#h67)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -123,11 +123,11 @@ Builds a numbered record on demand, retaining original input identity.
 decltype(auto) result = grid.Numbered();
 ```
 
-<a id="h65"></a>
+<a id="h67"></a>
 
 ### `XOS::TS::Solid::BodyCompound::BodyCompound`
 
-私有 · [body-compound.h L65](../../../solid/topo/body-compound.h#L65)
+私有 · [body-compound.h L67](../../../solid/topo/body-compound.h#L67)
 
 ```cpp
 BodyCompound() = default;

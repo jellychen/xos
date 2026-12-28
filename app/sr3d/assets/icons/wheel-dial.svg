@@ -1,0 +1,19 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320" fill="none">
+  <defs>
+    <linearGradient id="surface" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop stop-color="#414144" stop-opacity=".78"/>
+      <stop offset="1" stop-color="#303033" stop-opacity=".77"/>
+    </linearGradient>
+    <path id="sector" d="M92.86,24.75 A151 151 0 0 1 227.14,24.75
+ Q234.03,28.39 230.11,35.37 L189.53,105.48
+ Q186.67,110.76 181.70,108.38 A56 56 0 0 0 138.30,108.38
+ Q133.33,110.76 130.47,105.48 L89.89,35.37
+ Q85.97,28.39 92.86,24.75 Z" fill="url(#surface)" stroke="#ffffff" stroke-opacity=".075" stroke-width=".8"/>
+  </defs>
+  <use xlink:href="#sector" transform="rotate(0 160 160)"/>
+  <use xlink:href="#sector" transform="rotate(60 160 160)"/>
+  <use xlink:href="#sector" transform="rotate(120 160 160)"/>
+  <use xlink:href="#sector" transform="rotate(180 160 160)"/>
+  <use xlink:href="#sector" transform="rotate(240 160 160)"/>
+  <use xlink:href="#sector" transform="rotate(300 160 160)"/>
+</svg>

@@ -7,6 +7,7 @@
 #include "extrude.h"
 #include "linear-sweep.h"
 #include "profile.h"
+#include "sweep-order.h"
 
 #include "solid/surface/revolved-patch.h"
 
@@ -110,6 +111,8 @@ std::optional<Body> RoundProfile(
  * @param frame Common sketch frame.
  * @param travel Translation of the terminal cap.
  * @param offset Signed inward displacement at the terminal cap.
+ * @param direction Original directed wire sweep axis.
+ * @param distance Original requested distance.
  * @return Independently validated boundary or failure.
  */
 Body Sweep(
@@ -117,7 +120,9 @@ Body Sweep(
     std::span<const unsigned> offsets,
     const PlaneForm&          frame,
     Point                     travel,
-    double                    offset) {
+    double                    offset,
+    Point                     direction,
+    double                    distance) {
     Region region;
     region.frame_ = frame;
     bool linear   = true;
@@ -131,6 +136,14 @@ Body Sweep(
         }
     }
     if (linear && offset == 0.) {
+        const auto normal = glm::cross(frame.du_, frame.dv_);
+        const auto height = glm::dot(normal, travel);
+        if (std::isfinite(height) && height > 0. &&
+            glm::length(glm::cross(normal, travel)) <=
+                64. * std::numeric_limits<double>::epsilon() * glm::length(travel)) {
+            return Detail::SweepOrder::Make(
+                region, height / glm::length(normal), pieces, direction, distance);
+        }
         return Extrude(region, travel);
     }
     Detail::Section section;
@@ -278,7 +291,7 @@ Body Extrude(
     if (!Detail::Chains(profile, epsilon, pieces, offsets)) {
         return {};
     }
-    return Sweep(pieces, offsets, frame, distance * axis, offset);
+    return Sweep(pieces, offsets, frame, distance * axis, offset, direction, distance);
 }
 
 /**

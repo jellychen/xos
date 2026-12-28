@@ -13,7 +13,8 @@ namespace XOS::TS::Sculpter::Detail {
  * @return Displacement in local model units before reflection.
  */
 glm::dvec3 Inflate(const Input& input) noexcept {
-    return input.vertex_normal_ * (0.25 * input.radius_ * input.strength_);
+    const double gain = input.strength_ < 0.0 && input.tool_ == Tool::INFLATE ? 0.125 : 0.25;
+    return input.vertex_normal_ * (gain * input.radius_ * input.strength_);
 }
 
 }

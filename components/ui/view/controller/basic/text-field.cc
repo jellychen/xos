@@ -18,6 +18,7 @@
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkTypeface.h"
 #include "modules/skparagraph/include/FontCollection.h"
 #include "modules/skparagraph/include/Paragraph.h"
 #include "modules/skparagraph/include/ParagraphBuilder.h"
@@ -505,6 +506,15 @@ bool TextField::SetMultiline(bool multiline) {
     InvalidateText();
     InvalidateMeasurement();
     return true;
+}
+
+void TextField::SetSingleLineFont(sk_sp<SkTypeface> face, bool centered) {
+    if (single_line_face_ == face && center_line_ == centered) return;
+    single_line_face_ = std::move(face);
+    center_line_ = centered;
+    cap_height_.reset();
+    InvalidateText();
+    InvalidateMeasurement();
 }
 
 /**
@@ -1977,15 +1987,18 @@ void TextField::LayoutText(float width) const {
         paragraph_direction_ == direction) {
         return;
     }
+    const auto lineOffset = [&] {
+        if (multiline_ || (!center_line_ && direction != YGDirectionRTL)) return 0.f;
+        const float spare = std::max(0.f, width - paragraph_.Get()->getLongestLine() - 1);
+        return center_line_ ? spare * .5f : spare;
+    };
     constexpr float kSingleLineWidth = 1048576.f;
     const float layoutWidth = multiline_ ? width : std::max(width, kSingleLineWidth);
     if (paragraph_.Get() && paragraph_direction_ == direction) {
         if (multiline_ || layoutWidth != std::max(text_width_, kSingleLineWidth)) {
             paragraph_.Layout(layoutWidth);
         }
-        alignment_x_ = direction == YGDirectionRTL && !multiline_
-                           ? std::max(0.f, width - paragraph_.Get()->getLongestLine() - 1)
-                           : 0;
+        alignment_x_ = lineOffset();
         text_width_ = width;
         return;
     }
@@ -2017,6 +2030,10 @@ void TextField::LayoutText(float width) const {
     textStyle.setColor(
         placeholder ? placeholder_color_.value_or(SkColorSetA(text_color_, 110)) : text_color_);
     Detail::ApplyTextAppearance(textStyle, appearance_.get());
+    sk_sp<FontCollection> explicitFonts;
+    if (!multiline_ && single_line_face_ && !placeholder) {
+        explicitFonts = Detail::MakeFaceFonts(textStyle, single_line_face_);
+    }
     if (!multiline_ && !cap_height_) {
         cap_height_ = Detail::GetTextCapHeight(textStyle);
     }
@@ -2064,7 +2081,7 @@ void TextField::LayoutText(float width) const {
     block_layout_.reset();
     auto builder = ParagraphBuilder::make(
         style,
-        Detail::GetTextFonts(display->size() < Detail::kLargeEditorTextLength),
+        explicitFonts ? explicitFonts : Detail::GetTextFonts(display->size() < Detail::kLargeEditorTextLength),
         Detail::GetTextUnicode());
     if (!builder) {
         return;
@@ -2076,8 +2093,7 @@ void TextField::LayoutText(float width) const {
     }
     paragraph_.Reset(builder->Build());
     paragraph_.Layout(layoutWidth);
-    alignment_x_ =
-        rtl && !multiline_ ? std::max(0.f, width - paragraph_.Get()->getLongestLine() - 1) : 0;
+    alignment_x_ = lineOffset();
 }
 
 /**

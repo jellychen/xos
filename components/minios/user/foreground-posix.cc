@@ -343,14 +343,18 @@ extern "C" int clock_getres(clockid_t clock, timespec* output) noexcept {
  * @param clock Clock identifier.
  * @param flags Zero or TIMER_ABSTIME.
  * @param request Requested duration or absolute timestamp.
- * @param remaining Reserved for interrupted relative sleeps.
+ * @param remaining Optional remainder on interruption of a relative sleep.
  * @return Zero or a positive error number without changing errno.
  */
-extern "C" int clock_nanosleep(
-    clockid_t                  clock,
-    int                        flags,
-    const timespec*            request,
-    [[maybe_unused]] timespec* remaining) noexcept {
+extern "C" int
+clock_nanosleep(clockid_t clock, int flags, const timespec* request, timespec* remaining) noexcept {
+    if (!flags && remaining) {
+        return static_cast<int>(-InvokeForeground(
+            Syscall::FOREGROUND_RELATIVE_SLEEP,
+            clock,
+            reinterpret_cast<uintptr_t>(request),
+            reinterpret_cast<uintptr_t>(remaining)));
+    }
     return static_cast<int>(-InvokeForeground(
         Syscall::CLOCK_NANOSLEEP, clock, flags, reinterpret_cast<uintptr_t>(request)));
 }
@@ -372,6 +376,11 @@ extern "C" int nanosleep(const timespec* request, timespec* remaining) noexcept 
  */
 extern "C" long sysconf(int name) noexcept {
     switch (name) {
+#if MINIOS_MODULE_identity
+    case _SC_HOST_NAME_MAX: return HOST_NAME_MAX;
+#else
+    case _SC_HOST_NAME_MAX: return -1;
+#endif
 #if MINIOS_MODULE_mqueue
     case _SC_MQ_PRIO_MAX: return MQ_PRIO_MAX;
     case _SC_MQ_OPEN_MAX:

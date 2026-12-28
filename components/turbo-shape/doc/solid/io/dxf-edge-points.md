@@ -59,5 +59,7 @@ Disallows a borrowed span on a temporary.
 **编译期约束**
 
 ```cpp
-static_assert(!std::is_move_constructible_v<DxfEdgePoints>);
+static_assert(![]<class T>() {
+    return requires { std::declval<const T&&>().Points(); };
+}.operator()<DxfEdgePoints>());
 ```

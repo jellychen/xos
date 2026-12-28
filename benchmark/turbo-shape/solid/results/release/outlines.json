@@ -1,0 +1,15 @@
+{
+  "count": 3072,
+  "inputs": "ff7c7235e06c03d39be397ea820000cc0dfeb5aad6331cc15121c9307092f291",
+  "max_error": [
+    0.0,
+    1.0000014150080005e-09,
+    5.344390263672949e-09
+  ],
+  "native": "3def28e9c349f6c3f15071a7b1819c5f1dbf9707e8e4e1efce2b19c54f3f3679",
+  "native_parts": 12344,
+  "replays": 2,
+  "rim_probes_per_kernel": 524288,
+  "rust": "5aec2378817c934f218def5c51a7227102570a26aca016b124ab99e3c7ee7dbd",
+  "rust_parts": 10546
+}

@@ -1,0 +1,20 @@
+{
+  "catalogue_names": 2234,
+  "read_write": 10039,
+  "builds": 3,
+  "catalogue": {
+    "numeric_fields": 290911,
+    "queries": 15397,
+    "limits": 15295,
+    "cutters": 15295,
+    "drill_intervals": 6005
+  },
+  "extended": {
+    "numeric_fields": 1342718,
+    "queries": 84910,
+    "limits": 68162,
+    "cutters": 67511,
+    "drill_intervals": 27225
+  },
+  "reference_sha256": "46e1522badc1f0682357f28db7f5874c833238fbf4c84cceb7a69b755752096c"
+}

@@ -16,7 +16,7 @@ namespace XOS::TS::Solid::Detail {
  * @param target World position.
  * @return Analytic projection if available.
  */
-[[nodiscard]] std::optional<CurvePoint> DropArc(const Curve& curve, glm::dvec3 target);
+[[nodiscard]] std::optional<XOS::TS::Solid::CurvePoint> DropArc(const Curve& curve, glm::dvec3 target);
 
 }
 #endif

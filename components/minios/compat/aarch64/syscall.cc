@@ -8,6 +8,7 @@
 #include "compat/aarch64/call.h"
 
 #include "abi/compat-stat.h"
+#include "abi/identity.h"
 #include "abi/time.h"
 #include "fs/file-system.h"
 #include "process/entropy.h"
@@ -186,6 +187,7 @@ int64_t Protect(Process& process, const uint64_t* args) noexcept {
     return process.space_.Protect(args[0], pages, access);
 }
 
+#if MINIOS_MODULE_identity
 /**
  * @brief Reports MiniOS and the current user architecture.
  * @param space Calling address space.
@@ -193,9 +195,9 @@ int64_t Protect(Process& process, const uint64_t* args) noexcept {
  * @return Zero or EFAULT.
  */
 int64_t Uname(AddressSpace& space, uintptr_t output) noexcept {
-    constexpr char identity[6][65] = {"MiniOS", "minios", "0.1", "MiniOS", "aarch64", ""};
-    return space.Write(output, identity, sizeof(identity)) ? 0 : -kFault;
+    return space.Write(output, &kSystemIdentity, sizeof(kSystemIdentity)) ? 0 : -kFault;
 }
+#endif
 
 }  // namespace
 
@@ -404,7 +406,9 @@ int64_t DispatchCompatSyscall(Process& process, uint64_t number, const uint64_t*
         return status == 0 ? WriteCompatStat(process.space_, args[number == 79 ? 2 : 1], info)
                            : status;
     }
+#if MINIOS_MODULE_identity
     case 160: return Uname(process.space_, args[0]);
+#endif
     case 173: return process.ParentId();
     case 174:
     case 175:

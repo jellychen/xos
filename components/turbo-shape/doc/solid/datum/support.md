@@ -29,7 +29,7 @@ Finds the oriented axis of a cylinder, cone or torus.
 - **参数**　`surface` Analytic support or tagged linear-radius chart.
 - **返回**　Axis pointing away from the apex for a cone, otherwise the native axis.
 
-**测试调用**　[solid-patch-test.cc L2920](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2920)
+**测试调用**　[solid-patch-test.cc L2940](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2940)
 
 ```cpp
 SurfaceAxis({});
@@ -49,7 +49,7 @@ Queries the unique centre of a sphere or ring torus.
 - **参数**　`surface` Analytic support or tagged linear-radius chart.
 - **返回**　Centre when defined.
 
-**测试调用**　[solid-patch-test.cc L2919](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2919)
+**测试调用**　[solid-patch-test.cc L2939](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2939)
 
 ```cpp
 SurfaceCentre(cone);
@@ -70,7 +70,7 @@ Projects onto the full analytic support, independently of face trims.
 - **参数**　`point` World query point.
 - **返回**　Foot with its outward normal, or no value for ambiguous feet.
 
-**测试调用**　[solid-patch-test.cc L2921](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2921)
+**测试调用**　[solid-patch-test.cc L2941](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2941)
 
 ```cpp
 SurfaceFootAndNormal({}, a);
@@ -96,7 +96,7 @@ Finds the position facing a reference direction on the side of the pick.
 - **参数**　`angle` Signed angular offset in radians.
 - **返回**　Point on the selected generator, outer torus equator or sphere. A plane retains the pick.
 
-**测试调用**　[solid-patch-test.cc L2920](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2920)
+**测试调用**　[solid-patch-test.cc L2940](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2940)
 
 ```cpp
 FacingPoint(torus, a, {0., 0., 1.}, .5);

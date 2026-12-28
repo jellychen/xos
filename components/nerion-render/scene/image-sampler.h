@@ -18,9 +18,11 @@ namespace XOS::Nerion::Detail {
  * @brief Sample a material texture, applying its channel transform and sampler settings.
  * @param texture Immutable texture.
  * @param uv Interpolated coordinates in the map's selected channel.
+ * @param path Use the signed nearest-texel convention for traced material samples.
  * @return Linear RGBA, with straight alpha and a white fallback for empty storage.
  */
-[[nodiscard]] glm::vec4 SampleMaterialTexture(const Texture& texture, glm::vec2 uv) noexcept;
+[[nodiscard]] glm::vec4
+SampleMaterialTexture(const Texture& texture, glm::vec2 uv, bool path = false) noexcept;
 
 /**
  * @brief Sample a projected environment image without a mesh UV transform.

@@ -44,6 +44,10 @@ struct PathMaterial {
     float4 coverageFlagsModel;
     float4 transmissionIorThin;
     float4 absorption;
+#if NXR_PATH_EXTENDED
+    float4 lobes;
+    float4 coatAndTangent;
+#endif
 };
 
 struct PathLight {
@@ -90,6 +94,20 @@ struct PathSurface {
     bool front;
     float3 glossScale;
     float4 emission;
+    float2 coat;
+#if NXR_PATH_STANDARD_MAPS
+    float ambientOcclusion;
+#endif
+#if NXR_PATH_LAYERED_COAT
+    float3 coatNormal;
+#endif
+#if NXR_PATH_ROUGH_DIFFUSE
+    float diffuseRoughness;
+#endif
+#if NXR_PATH_ANISOTROPY
+    float anisotropy;
+    float3 tangent;
+#endif
 };
 
 struct PathScatter {
@@ -179,22 +197,35 @@ float PathCoordinate(float value, uint wrap) {
     return fmod(value, period);
 }
 
-/**
- * Interpolate the draw's selected UV set and sample at texel centers.
+/*
+ * Height samples share the same interpolated UV before applying their texel offsets.
  */
-float4 PathBaseMap(const device float4* vertices, uint block, uint3 indices, float3 weights) {
+float2 PathMapUv(const device float4* vertices, uint block, uint3 indices, float3 weights) {
+    uint uvBase = uint(vertices[block].z);
+    return vertices[uvBase + indices.x].xy * weights.x +
+           vertices[uvBase + indices.y].xy * weights.y +
+           vertices[uvBase + indices.z].xy * weights.z;
+}
+
+/*
+ * Transform the authored UV before wrapping and filtering each map at texel centers.
+ */
+float4 PathSampleMap(const device float4* vertices, uint block, float2 uv) {
     float4 header = vertices[block];
     int2 size = int2(header.xy);
-    uint uvBase = uint(header.z);
     uint flags = uint(header.w);
-    float2 uv = vertices[uvBase + indices.x].xy * weights.x +
-              vertices[uvBase + indices.y].xy * weights.y +
-              vertices[uvBase + indices.z].xy * weights.z;
     float u = dot(vertices[block + 1u].xyz, float3(uv, 1));
     float v = dot(vertices[block + 2u].xyz, float3(uv, 1));
     float2 st = float2(PathCoordinate(u, flags & 3u), PathCoordinate(v, (flags >> 2u) & 3u));
     float2 point = st * float2(size) - 0.5f;
-    uint base = block + 3u;
+    /*
+     * Metal stores image payloads after the attribute planes. Five-vector
+     * captures with inline texels leave the optional offset at zero.
+     */
+    uint base = as_type<uint>(vertices[block + 1u].w);
+    if (base == 0u) {
+        base = block + 3u;
+    }
     if ((flags & 16u) == 0u) {
         return PathTexelColor(vertices, base, int2(floor(point + 0.5f)), size, flags);
     }
@@ -205,6 +236,13 @@ float4 PathBaseMap(const device float4* vertices, uint block, uint3 indices, flo
     float4 c = PathTexelColor(vertices, base, lo + int2(0, 1), size, flags);
     float4 d = PathTexelColor(vertices, base, lo + int2(1, 1), size, flags);
     return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+/*
+ * Sample ordinary material maps directly at the triangle hit.
+ */
+float4 PathBaseMap(const device float4* vertices, uint block, uint3 indices, float3 weights) {
+    return PathSampleMap(vertices, block, PathMapUv(vertices, block, indices, weights));
 }
 
 /**
@@ -230,6 +268,15 @@ TraceHit PathIntersect(
     const device PathMaterial* materials,
     thread uint& rng,
     PATH_ACCELERATION) {
+#if NXR_PATH_OPAQUE_BOTH_SIDES
+    /*
+     * No triangle can be rejected by orientation or alpha. Keep the interval
+     * check for finite shadow rays shorter than the surface offset.
+     */
+    if (ray.origin.w < ray.direction.w) {
+        return PATH_QUERY(ray);
+    }
+#else
     while (ray.origin.w < ray.direction.w) {
         TraceHit hit = PATH_QUERY(ray);
         if (hit.primitiveIndex == kPathMiss) {
@@ -258,6 +305,7 @@ TraceHit PathIntersect(
         uint nearBits = as_type<uint>(max(ray.origin.w, hit.distance)) & 0x7fffffffu;
         ray.origin.w = as_type<float>(max(nearBits + 1u, 0x00800000u));
     }
+#endif
     return {ray.direction.w, 0, 0, kPathMiss};
 }
 
@@ -265,17 +313,25 @@ TraceHit PathIntersect(
  * Tangents are interpolated after deformation. When absent, derive the frame from
  * the selected UV plane and world edges. Degenerate UVs retain the smooth normal.
  */
-float3 PathMappedNormal(const device float4* vertices, uint extra, uint3 ids, float3 weights, float3 normal, bool front) {
+float3 PathMappedNormal(
+    const device float4* vertices,
+    uint extra,
+    uint3 ids,
+    float3 weights,
+    float3 normal,
+    bool front) {
     float4 maps = vertices[extra];
     uint image = uint(maps.x);
     float4 frame = vertices[extra + 1u];
-    float3 mapped = PathBaseMap(vertices, image, ids, weights).xyz * 2.0f - 1.0f;
     float3 result;
-    if (frame.z != 0.0f) {
+    if (frame.z > 0.0f) {
+        float3 mapped = PathBaseMap(vertices, image, ids, weights).xyz * 2.0f - 1.0f;
         result = vertices[extra + 3u].xyz * mapped.x +
                  vertices[extra + 4u].xyz * mapped.y +
                  vertices[extra + 5u].xyz * mapped.z;
-        if (!front) result = -result;
+        if (!front) {
+            result = -result;
+        }
     } else {
         uint base = uint(frame.x);
         float4 tangent = float4(0);
@@ -289,7 +345,9 @@ float3 PathMappedNormal(const device float4* vertices, uint extra, uint3 ids, fl
             float2 b = vertices[uv + ids.y].xy - a;
             float2 c = vertices[uv + ids.z].xy - a;
             float det = b.x * c.y - c.x * b.y;
-            if (abs(det) <= 1e-12f) return normal;
+            if (abs(det) <= 1e-12f) {
+                return normal;
+            }
             uint start = uint(frame.y);
             float3 p = vertices[start + ids.x].xyz;
             float3 e1 = vertices[start + ids.y].xyz - p;
@@ -299,10 +357,29 @@ float3 PathMappedNormal(const device float4* vertices, uint extra, uint3 ids, fl
             tangent.w = dot(cross(normal, tangent.xyz), second) < 0.0f ? -1.0f : 1.0f;
         }
         float3 axis = tangent.xyz - normal * dot(normal, tangent.xyz);
-        if (dot(axis, axis) <= 0.0f) return normal;
+        if (dot(axis, axis) <= 0.0f) {
+            return normal;
+        }
         axis = normalize(axis);
         float3 second = cross(normal, axis) * (tangent.w < 0.0f ? -1.0f : 1.0f);
-        result = axis * (mapped.x * maps.z) + second * (mapped.y * maps.w) + normal * mapped.z;
+
+        /*
+         * Sample only after resolving a usable tangent frame. Like the CPU, offset the
+         * original UV by one texel before each map transform, including rotated maps.
+         */
+        float3 mapped;
+        if (frame.z < 0.0f) {
+            float2 uv = PathMapUv(vertices, image, ids, weights);
+            float2 texel = 1.0f / vertices[image].xy;
+            float height = PathSampleMap(vertices, image, uv).r;
+            float right = PathSampleMap(vertices, image, uv + float2(texel.x, 0)).r;
+            float down = PathSampleMap(vertices, image, uv + float2(0, texel.y)).r;
+            mapped = float3((height - float2(right, down)) * maps.z, 1.0f);
+        } else {
+            mapped = PathBaseMap(vertices, image, ids, weights).xyz * 2.0f - 1.0f;
+            mapped.xy *= maps.zw;
+        }
+        result = axis * mapped.x + second * mapped.y + normal * mapped.z;
     }
     float norm2 = dot(result, result);
     return norm2 > 0.0f && isfinite(norm2) ? result * rsqrt(norm2) : normal;
@@ -318,6 +395,65 @@ float4 PathEmission(const device float4* vertices, uint extra, uint3 ids, float3
     }
     return float4(light.xyz, vertices[extra + 1u].w);
 }
+
+#if NXR_PATH_STANDARD_MAPS
+/*
+ * Apply channel multipliers before clamping, using each texture's own UV plane.
+ * Metalness modulates transmission after sampling the combined G/B mask.
+ */
+float PathStandardMaps(
+    const device float4* vertices,
+    uint extra,
+    uint3 ids,
+    float3 weights,
+    thread PathMaterial& material) {
+    uint4 base = uint4(vertices[extra + 6u]);
+    uint4 layer = uint4(vertices[extra + 7u]);
+    if (base.x != 0u) {
+        float2 masks = PathBaseMap(vertices, base.x, ids, weights).gb;
+        material.colorRoughness.w = clamp(material.colorRoughness.w * masks.x, 0.015f, 1.0f);
+        material.specularMetalness.w = saturate(material.specularMetalness.w * masks.y);
+    }
+    float occlusion = 1;
+    if (base.y != 0u) {
+        float ao = PathBaseMap(vertices, base.y, ids, weights).r;
+        occlusion = saturate(mix(1.0f, ao, material.coatAndTangent.w));
+    }
+#if NXR_PATH_ANISOTROPY
+    if (base.z != 0u && material.lobes.y > 0) {
+        float3 anisotropy = PathBaseMap(vertices, base.z, ids, weights).rgb;
+        material.lobes.y = saturate(material.lobes.y * anisotropy.b);
+        float angle = material.lobes.z + atan2(2 * anisotropy.g - 1, 2 * anisotropy.r - 1);
+        material.lobes.zw = float2(cos(angle), sin(angle));
+    }
+#endif
+#if NXR_PATH_ROUGH_DIFFUSE
+    if (base.w != 0u) {
+        material.lobes.x = saturate(material.lobes.x * PathBaseMap(vertices, base.w, ids, weights).r);
+    }
+#endif
+    if (layer.x != 0u) {
+        float coverage = PathBaseMap(vertices, layer.x, ids, weights).r;
+        material.coatAndTangent.x = saturate(material.coatAndTangent.x * coverage);
+    }
+    if (layer.y != 0u) {
+        float roughness = PathBaseMap(vertices, layer.y, ids, weights).g;
+        material.coatAndTangent.y = clamp(material.coatAndTangent.y * roughness, 0.015f, 1.0f);
+    }
+#if NXR_PATH_TRANSMISSION
+    if (base.x != 0u || layer.z != 0u) {
+        float mask = layer.z != 0u ? PathBaseMap(vertices, layer.z, ids, weights).r : 1.0f;
+        material.transmissionIorThin.x = (1 - material.specularMetalness.w) *
+            saturate(material.transmissionIorThin.x * mask);
+    }
+    if (layer.w != 0u && material.transmissionIorThin.x > 0 &&
+        !(PathBaseMap(vertices, layer.w, ids, weights).g > 0)) {
+        material.transmissionIorThin.z = 1;
+    }
+#endif
+    return occlusion;
+}
+#endif
 
 PathSurface PathReadSurface(
     TraceRay ray,
@@ -339,27 +475,61 @@ PathSurface PathReadSurface(
                               vertices[indices.z].xyz * weights.z;
         float norm2 = dot(interpolated, interpolated);
         if (norm2 > 0 && isfinite(norm2)) {
-            float3 candidate = (front ? interpolated : -interpolated) * rsqrt(norm2);
-            if (dot(candidate, geometric) > 0 && dot(candidate, ray.direction.xyz) < 0) {
-                normal = candidate;
-            }
+            normal = (front ? interpolated : -interpolated) * rsqrt(norm2);
         }
     }
+#if NXR_PATH_LAYERED_COAT
+    /*
+     * The smooth coating remains unperturbed by a normal or bump map on the substrate.
+     */
+    float3 coatNormal = dot(normal, geometric) > 0 && dot(normal, ray.direction.xyz) < 0
+        ? normal : geometric;
+#endif
     float4 emission = float4(0);
     uint extra = uint(material.absorption.w);
+#if NXR_PATH_STANDARD_MAPS
+    float ambientOcclusion = 1;
+    if (extra != 0u) {
+        ambientOcclusion = PathStandardMaps(vertices, extra, indices, weights, material);
+    }
+#endif
     if (NXR_PATH_COLOR_MAP != 0 && extra != 0u) {
         float4 maps = vertices[extra];
         if (maps.x != 0.0f) {
             normal = PathMappedNormal(vertices, extra, indices, weights, normal, front);
-            if (!(dot(normal, geometric) > 0.0f && dot(normal, ray.direction.xyz) < 0.0f)) {
-                normal = geometric;
-            }
         }
         if (maps.y != 0.0f) {
             material.specularMetalness.xyz *= PathBaseMap(vertices, uint(maps.y), indices, weights).r;
         }
-        emission = PathEmission(vertices, extra, indices, weights);
+        if (NXR_PATH_MESH_EMITTERS != 0) {
+            emission = PathEmission(vertices, extra, indices, weights);
+        }
     }
+    if (!(dot(normal, geometric) > 0.0f && dot(normal, ray.direction.xyz) < 0.0f)) {
+        normal = geometric;
+    }
+#if NXR_PATH_ANISOTROPY
+    /*
+     * Anisotropy follows the deformed vertex tangent projected onto the final normal.
+     * A zero offset denotes a mesh with no authored tangents.
+     */
+    float3 tangent = float3(0);
+    if (material.lobes.y > 0.0f) {
+        uint base = as_type<uint>(material.coatAndTangent.z);
+        float3 authored = float3(0);
+        if (base != 0u) {
+            authored = vertices[base + indices.x].xyz * weights.x +
+                       vertices[base + indices.y].xyz * weights.y +
+                       vertices[base + indices.z].xyz * weights.z;
+        }
+        float3 projected = authored - normal * dot(authored, normal);
+        float norm2 = dot(projected, projected);
+        float3 axis = abs(normal.z) < 0.99f ? float3(0, 0, 1) : float3(1, 0, 0);
+        float3 baseTangent = norm2 > 0 && isfinite(norm2)
+            ? projected / sqrt(norm2) : normalize(cross(axis, normal));
+        tangent = material.lobes.z * baseTangent + material.lobes.w * cross(normal, baseTangent);
+    }
+#endif
     return {
         ray.origin.xyz + hit.distance * ray.direction.xyz,
         normal,
@@ -376,7 +546,25 @@ PathSurface PathReadSurface(
         material.transmissionIorThin.z != 0,
         front,
         float3(1),
-        emission
+        emission,
+#if NXR_PATH_EXTENDED
+        material.coatAndTangent.xy,
+#else
+        material.transmissionIorThin.x == 0 ? material.absorption.xy : float2(0),
+#endif
+#if NXR_PATH_STANDARD_MAPS
+        ambientOcclusion,
+#endif
+#if NXR_PATH_LAYERED_COAT
+        coatNormal,
+#endif
+#if NXR_PATH_ROUGH_DIFFUSE
+        material.lobes.x,
+#endif
+#if NXR_PATH_ANISOTROPY
+        material.lobes.y,
+        tangent,
+#endif
     };
 }
 
@@ -398,7 +586,7 @@ float3 PathMetalScale(constant PathView& view, PathSurface surface, float cosine
 
 /*
  * Match the sampling probabilities to the diffuse, base GGX and coat mixture.
- * A transmitting surface uses the same lanes for its actual extinction coefficient.
+ * The coating strength stays independent of the participating medium.
  */
 float3 PathLobeWeights(PathSurface surface) {
     if (NXR_PATH_DIFFUSE != 0 || surface.model != 2) {
@@ -407,7 +595,7 @@ float3 PathLobeWeights(PathSurface surface) {
     float3 luminance = float3(0.2126f, 0.7152f, 0.0722f);
     float diffuse = dot((1 - surface.metalness) * surface.color, luminance);
     float gloss = 2 * dot(mix(surface.specular, surface.color, surface.metalness), luminance);
-    float coat = surface.transmission == 0 ? 0.15f * surface.absorption.x : 0.0f;
+    float coat = 0.15f * surface.coat.x;
     float total = diffuse + gloss + coat;
     return total > 0 ? float3(diffuse, gloss, coat) / total : float3(1, 0, 0);
 }
@@ -425,11 +613,61 @@ float3 PathGgx(float roughness, float nv, float nl, float3 normal, float3 halfVe
     return float3(distribution, visibility, distribution / (2 * (nv + viewMask)));
 }
 
+#if NXR_PATH_ANISOTROPY
+/*
+ * Stretch the tangent axis only. The visibility and PDF use the same projected
+ * lengths as the visible-normal sampler for reflection and transmission.
+ */
+float3 PathAnisotropicGgx(PathSurface surface, float3 view, float3 light, float3 halfVector) {
+    float3 n = surface.normal;
+    float3 t = surface.tangent;
+    float3 b = cross(n, t);
+    float alpha = surface.roughness * surface.roughness;
+    float ax = mix(alpha, 1.0f, surface.anisotropy * surface.anisotropy);
+    float3 h = float3(dot(halfVector, t) / ax, dot(halfVector, b) / alpha, dot(halfVector, n));
+    float d = dot(h, h);
+    float distribution = 1 / (kPathPi * ax * alpha * d * d);
+    float nv = dot(n, view);
+    float nl = dot(n, light);
+    float sv = length(float3(ax * dot(t, view), alpha * dot(b, view), nv));
+    float sl = length(float3(ax * dot(t, light), alpha * dot(b, light), nl));
+    return float3(distribution, 0.5f / (nl * sv + nv * sl), distribution / (2 * (nv + sv)));
+}
+#endif
+
+#if NXR_PATH_ROUGH_DIFFUSE
+/*
+ * Directional albedo and multiple scattering for the energy-preserving rough
+ * diffuse lobe. Integrate the same fitted curve used by the host BSDF.
+ */
+float PathDiffuseAlbedo(float cosine, float normalization, float roughness) {
+    float m = 1 - cosine;
+    float fit = m * (0.05710853f + m * (0.49188187f + m * (-0.33218144f + m * 0.071442995f)));
+    return normalization * (1 + roughness * fit);
+}
+
+float3 PathRoughDiffuse(PathSurface surface, float nv, float nl, float alignment) {
+    float roughness = surface.diffuseRoughness;
+    float normalization = 1 / (1 + (0.5f - 2 / (3 * kPathPi)) * roughness);
+    float average = normalization * (1 + (2.0f / 3 - 28 / (15 * kPathPi)) * roughness);
+    float3 color = saturate(surface.color);
+    float3 trapped = color * color * average / max(float3(1e-7f), 1 - color * (1 - average));
+    float tangentAlignment = alignment - nl * nv;
+    if (tangentAlignment > 0) {
+        tangentAlignment /= max(1e-7f, max(nl, nv));
+    }
+    float3 single = color * normalization * (1 + roughness * tangentAlignment);
+    float3 multiple = trapped * max(1e-7f, 1 - PathDiffuseAlbedo(nl, normalization, roughness)) *
+        (max(1e-7f, 1 - PathDiffuseAlbedo(nv, normalization, roughness)) / max(1e-7f, 1 - average));
+    return (single + multiple) / kPathPi;
+}
+#endif
+
 float3 PathEvaluateReflection(PathSurface surface, float3 view, float3 light, thread float& pdf) {
     pdf = 0;
     float nv = dot(surface.normal, view);
     float nl = dot(surface.normal, light);
-    if (nv <= 0 || nl <= 0 || dot(surface.geometric, light) <= 0) {
+    if (nv <= 0 || (nl <= 0 && surface.coat.x == 0) || dot(surface.geometric, light) <= 0) {
         return float3(0);
     }
     float diffusePdf = nl / kPathPi;
@@ -441,25 +679,45 @@ float3 PathEvaluateReflection(PathSurface surface, float3 view, float3 light, th
     float vh = clamp(dot(view, halfVector), 0.0f, 1.0f);
     float grazing = 1 - vh;
     float grazing2 = grazing * grazing;
-    float3 f0 = mix(surface.specular, surface.color, surface.metalness);
-    float3 fresnel = f0 + (1 - f0) * (grazing2 * grazing2 * grazing);
-    float3 terms = PathGgx(surface.roughness, nv, nl, surface.normal, halfVector);
+    float schlick = grazing2 * grazing2 * grazing;
+    float strength = surface.coat.x * (0.04f + 0.96f * schlick);
     float3 weights = PathLobeWeights(surface);
-    pdf = weights.x * diffusePdf + weights.y * terms.z;
-    float grazingView = (1 - min(nv, 1.0f)) * (1 - surface.roughness * surface.roughness);
-    float grazingView2 = grazingView * grazingView;
-    float3 diffuse = (1 - surface.metalness) * (1 - surface.specular) * surface.color *
-                     ((1 - grazingView2 * grazingView2 * grazingView) / kPathPi);
-    float3 response = (diffuse + surface.glossScale * fresnel * terms.x * terms.y) * nl;
-    if (weights.z > 0) {
-        /*
-         * The outer interface reflects part of the light before it reaches the base.
-         * Both lobes contribute to the density used for environment MIS.
-         */
-        float3 coat = PathGgx(surface.absorption.y, nv, nl, surface.normal, halfVector);
-        float strength = surface.absorption.x * (0.04f + 0.96f * grazing2 * grazing2 * grazing);
-        pdf += weights.z * coat.z;
-        response = response * (1 - strength) + strength * coat.x * coat.y * nl;
+    float3 response = float3(0);
+    if (nl > 0) {
+        float3 f0 = mix(surface.specular, surface.color, surface.metalness);
+        float3 fresnel = f0 + (1 - f0) * schlick;
+        float3 terms =
+#if NXR_PATH_ANISOTROPY
+            surface.anisotropy > 0 ? PathAnisotropicGgx(surface, view, light, halfVector) :
+#endif
+            PathGgx(surface.roughness, nv, nl, surface.normal, halfVector);
+        pdf = weights.x * diffusePdf + weights.y * terms.z;
+        float grazingView = (1 - min(nv, 1.0f)) * (1 - surface.roughness * surface.roughness);
+        float grazingView2 = grazingView * grazingView;
+        float3 diffuse = (1 - surface.metalness) * (1 - surface.specular) * surface.color *
+                         ((1 - grazingView2 * grazingView2 * grazingView) / kPathPi);
+#if NXR_PATH_ROUGH_DIFFUSE
+        if (surface.diffuseRoughness > 1e-7f) {
+            float3 layer = (1 - surface.specular) * (1 - grazingView2 * grazingView2 * grazingView);
+            diffuse = (1 - surface.metalness) * layer * PathRoughDiffuse(surface, nv, nl, dot(view, light));
+        }
+#endif
+        response = (diffuse + surface.glossScale * fresnel * terms.x * terms.y) * nl;
+        response *= 1 - strength;
+    }
+    if (surface.coat.x > 0) {
+#if NXR_PATH_LAYERED_COAT
+        float3 coatNormal = surface.coatNormal;
+#else
+        float3 coatNormal = surface.normal;
+#endif
+        float coatNv = dot(coatNormal, view);
+        float coatNl = dot(coatNormal, light);
+        if (coatNv > 0 && coatNl > 0) {
+            float3 coat = PathGgx(surface.coat.y, coatNv, coatNl, coatNormal, halfVector);
+            pdf += weights.z * coat.z;
+            response += strength * coat.x * coat.y * coatNl;
+        }
     }
     return response;
 }
@@ -468,8 +726,16 @@ float3 PathVisibleMicrofacet(
     PathSurface surface, float3 view, float3 tangent, float3 bitangent, float2 disk) {
     float3 n = surface.normal;
     float alpha = surface.roughness * surface.roughness;
+    float ax = alpha;
+#if NXR_PATH_ANISOTROPY
+    if (surface.anisotropy > 0) {
+        tangent = surface.tangent;
+        bitangent = cross(n, tangent);
+        ax = mix(alpha, 1.0f, surface.anisotropy * surface.anisotropy);
+    }
+#endif
     float3 stretched = normalize(
-        float3(alpha * dot(view, tangent), alpha * dot(view, bitangent), dot(view, n)));
+        float3(ax * dot(view, tangent), alpha * dot(view, bitangent), dot(view, n)));
     float radial2 = dot(stretched.xy, stretched.xy);
     float3 first = radial2 > 0
         ? float3(-stretched.y, stretched.x, 0) * rsqrt(radial2)
@@ -478,7 +744,7 @@ float3 PathVisibleMicrofacet(
     disk.y = mix(sqrt(max(0.0f, 1 - disk.x * disk.x)), disk.y, 0.5f * (1 + stretched.z));
     float3 projected = disk.x * first + disk.y * second +
                        sqrt(max(0.0f, 1 - dot(disk, disk))) * stretched;
-    float3 microfacet = normalize(float3(alpha * projected.xy, max(0.0f, projected.z)));
+    float3 microfacet = normalize(float3(ax * projected.x, alpha * projected.y, max(0.0f, projected.z)));
     return tangent * microfacet.x + bitangent * microfacet.y + n * microfacet.z;
 }
 
@@ -496,7 +762,16 @@ float3 PathSampleReflection(PathSurface surface, float3 view, float3 variates) {
         return tangent * disk.x + bitangent * disk.y + n * sqrt(1 - elevation);
     }
     if (weights.z > 0 && selector >= weights.x + weights.y) {
-        surface.roughness = surface.absorption.y;
+        surface.roughness = surface.coat.y;
+#if NXR_PATH_ANISOTROPY
+        surface.anisotropy = 0;
+#endif
+#if NXR_PATH_LAYERED_COAT
+        surface.normal = surface.coatNormal;
+        axis = abs(surface.normal.z) < 0.99f ? float3(0, 0, 1) : float3(1, 0, 0);
+        tangent = normalize(cross(axis, surface.normal));
+        bitangent = cross(surface.normal, tangent);
+#endif
     }
     return reflect(-view, PathVisibleMicrofacet(surface, view, tangent, bitangent, disk));
 }
@@ -506,7 +781,11 @@ float PathRelativeIor(PathSurface surface) {
 }
 
 bool PathRoughDielectric(PathSurface surface) {
-    return surface.ior > 1 && surface.roughness > 0.015f;
+    bool rough = surface.roughness > 0.015f;
+#if NXR_PATH_ANISOTROPY
+    rough = rough || surface.anisotropy > 0;
+#endif
+    return surface.ior > 1 && rough;
 }
 
 float PathFresnel(float cosine, float eta, bool thinWalled) {
@@ -551,7 +830,11 @@ float3 PathEvaluateDielectric(
         return float3(0);
     }
     float cosine = abs(nl);
-    float3 terms = PathGgx(surface.roughness, nv, cosine, normal, halfVector);
+    float3 terms =
+#if NXR_PATH_ANISOTROPY
+        surface.anisotropy > 0 ? PathAnisotropicGgx(surface, view, visible, halfVector) :
+#endif
+        PathGgx(surface.roughness, nv, cosine, normal, halfVector);
     float fresnel = PathFresnel(vh, eta, surface.thinWalled);
     float response = terms.x * terms.y * cosine;
     if (reflected) {
@@ -917,7 +1200,7 @@ kernel void IntegratePaths(
     bool hasEnvironment = NXR_PATH_ENVIRONMENT != 0;
     bool uniformEnvironment = hasEnvironment && (NXR_PATH_DISTANT != 0 || (environment.get_width() == 1 && environment.get_height() == 1));
     uint previousLightChoices = 0u;
-    uint emitterCount = NXR_PATH_COLOR_MAP != 0 ? uint(view.gradient[2].w) : 0u;
+    uint emitterCount = NXR_PATH_MESH_EMITTERS != 0 ? uint(view.gradient[2].w) : 0u;
     uint previousEnvironmentChoices = 0;
     const uint sampleCount = split ? 1u : dispatch.sampling.y;
     const uint firstSample = dispatch.sampling.x + (split ? lane : 0u);
@@ -973,8 +1256,8 @@ kernel void IntegratePaths(
                 if (NXR_PATH_DIFFUSE == 0 && surface.model == 2 && minimumPdf < view.gradient[0].w) {
                     float roughnessFloor = sqrt(0.5f * sqrt(1 - minimumPdf / view.gradient[0].w));
                     surface.roughness = max(surface.roughness, roughnessFloor);
-                    if (surface.transmission == 0 && surface.absorption.x > 0) {
-                        surface.absorption.y = max(surface.absorption.y, roughnessFloor);
+                    if (surface.coat.x > 0) {
+                        surface.coat.y = max(surface.coat.y, roughnessFloor);
                     }
                 }
                 bool sampleEnvironment = hasEnvironment && (!uniformEnvironment || bounce == maxBounces);
@@ -983,8 +1266,12 @@ kernel void IntegratePaths(
                 uint lightTriangle = kPathMiss;
                 previousEnvironmentChoices = sampleEnvironment ? lightChoices : 0;
                 float3 viewDirection = -ray.direction.xyz;
+                float ambientWeight = 1 - surface.transmission;
+#if NXR_PATH_STANDARD_MAPS
+                ambientWeight *= surface.ambientOcclusion;
+#endif
                 radiance += throughput * surface.color * PathAmbient(view, surface.normal) *
-                            ((1 - surface.metalness) * (1 - surface.transmission) / kPathPi);
+                            ((1 - surface.metalness) * ambientWeight / kPathPi);
                 TraceRay shadow{};
                 float3 direct = float3(0);
                 if (lightChoices > 0) {

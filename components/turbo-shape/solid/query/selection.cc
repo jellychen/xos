@@ -225,6 +225,54 @@ std::optional<glm::dvec2> BodyQuery::FaceSquareLevel(
 }
 
 /**
+ * @brief Resolves edit picks against exact trims, breaking ties in native face order.
+ * @param points Model-space picks inside the scale-dependent reach.
+ * @return Distinct face ids in first-pick order or no value for an unresolved selection.
+ */
+std::optional<std::vector<std::size_t>> BodyQuery::PickFaces(
+    std::span<const glm::dvec3> points) const {
+    if (!index_ || points.empty()) {
+        return {};
+    }
+    const auto                 count = index_->normals_.size();
+    const double               reach = 2. * (index_->PickSize() * 1.e-3 + 1.e-6);
+    std::vector<unsigned char> seen(count);
+    std::vector<std::size_t>   picked;
+    picked.reserve(std::min(points.size(), count));
+    for (const auto p : points) {
+        if (!Detail::Finite(p)) {
+            return {};
+        }
+        std::size_t best       = count;
+        double      limit      = reach;
+        bool        unresolved = false;
+        index_->Walk(
+            [&](const auto& box) { return box.Near(p, limit); },
+            [&](std::size_t face) {
+                if (!index_->Exact(face)) {
+                    unresolved = true;
+                    return;
+                }
+                const double d = glm::distance(p, index_->Foot(face, p));
+                if (!std::isfinite(d)) {
+                    unresolved = true;
+                } else if (d < limit || (d == limit && face < best)) {
+                    best  = face;
+                    limit = d;
+                }
+            });
+        if (unresolved || best == count) {
+            return {};
+        }
+        if (!seen[best]) {
+            seen[best] = 1;
+            picked.push_back(best);
+        }
+    }
+    return picked;
+}
+
+/**
  * @brief Projects a point batch onto a single trimmed face.
  * @param face Native face index.
  * @param points Finite model-space locations.
@@ -264,10 +312,21 @@ std::optional<std::pair<glm::dvec3, double>> BodyQuery::ClosestToPoint(
     }
     std::optional<std::pair<glm::dvec3, double>> best;
     for (const auto f : faces) {
-        if (f >= index_->normals_.size() || !index_->Exact(f)) {
+        if (f >= index_->normals_.size()) {
             return {};
         }
-        const auto   foot     = index_->Foot(f, point);
+        glm::dvec3 foot{};
+        if (index_->Exact(f)) {
+            foot = index_->Foot(f, point);
+        } else if (const auto* sweep = index_->Sweep()) {
+            const auto nearest = sweep->Foot(f, point);
+            if (!nearest) {
+                return {};
+            }
+            foot = *nearest;
+        } else {
+            return {};
+        }
         const double distance = glm::distance(foot, point);
         if (!std::isfinite(distance)) {
             return {};

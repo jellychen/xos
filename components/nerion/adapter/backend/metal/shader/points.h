@@ -99,6 +99,37 @@ vertex NxrPointVarying UnitPointVertex(
                        controls, pointUvs);
 }
 
+// Test the projected center before expanding the point. A sloping triangle can
+// cover one side of a disk, but must never cut a visible marker or its rim in half.
+vertex NxrPointVarying SurfacePointVertex(
+    uint id [[vertex_id]], device const NxrPointInstance* points [[buffer(0)]],
+    constant NxrPointControls& controls [[buffer(1)]],
+    device const packed_float2* pointUvs [[buffer(2)]],
+    depth2d<float, access::read> sceneDepth [[texture(0)]]) {
+    NxrPointVarying result = RasterPoint(0, id, true, float3(points[id].position),
+                                        float4(points[id].tint), controls, pointUvs);
+    float4 clip = result.center;
+    if (clip.w > 0.0 && clip.z >= 0.0 && clip.z <= clip.w && all(abs(clip.xy) <= clip.w)) {
+        float3 ndc = clip.xyz / clip.w;
+        float2 pixel = (0.5 + float2(0.5, -0.5) * ndc.xy) / controls.raster.xy;
+        int2 limit = int2(sceneDepth.get_width(), sceneDepth.get_height()) - 1;
+        int2 base = int2(floor(pixel - 0.5));
+        // Conservatively accept a center on a shared triangle boundary. Clamp each
+        // tap separately at viewport edges and support both directions of depth.
+        bool reversed = (int(controls.uvY.w) & 128) != 0;
+        float sign = reversed ? -1.0 : 1.0;
+        float farthest = -1.0;
+        for (int i = 0; i < 4; ++i) {
+            int2 tap = clamp(base + int2(i & 1, i >> 1), int2(0), limit);
+            farthest = max(farthest, sign * sceneDepth.read(uint2(tap)));
+        }
+        if (sign * ndc.z > farthest + max(ndc.z, 1e-5) * 4.8e-7) {
+            result.position = float4(0.0, 0.0, 2.0, 1.0);
+        }
+    }
+    return result;
+}
+
 vertex NxrPointVarying MorphPointVertex(
     uint id [[vertex_id]], uint instance [[instance_id]],
     device const NxrPointInstance* points [[buffer(0)]],
@@ -132,6 +163,12 @@ float4 SamplePoint(
     }
     const int flags = int(controls.uvY.w);
     float4 color = in.color;
+    if ((flags & 64) != 0) {
+        float2 center = (0.5 + float2(0.5, -0.5) * in.center.xy / in.center.w) / controls.raster.xy;
+        float scale = controls.raster.z > 0.0 ? controls.raster.z / in.center.w : 1.0;
+        float radius = 0.5 * max(1.0, controls.raster.w * scale);
+        color.a *= saturate((radius - length(in.position.xy - center)) / min(0.8, radius * 0.25));
+    }
     if ((flags & 4) != 0) {
         float2 localUv = in.uv;
         if ((flags & 32) != 0) {

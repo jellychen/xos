@@ -62,7 +62,7 @@ Measures all placements using the exact local integrals of each body once.
 - **参数**　`densities` Optional positive densities in g/cm³, one per body. Empty means 1 g/cm³.
 - **返回**　Total measurements or no value on invalid input, overflow or incomplete moments.
 
-**内核调用**　[geometry.h L177](../../../solid/io/geometry.h#L177)
+**内核调用**　[geometry.h L181](../../../solid/io/geometry.h#L181)
 
 ```cpp
 decltype(auto) result = assembly_.Measure(bodies_, densities);

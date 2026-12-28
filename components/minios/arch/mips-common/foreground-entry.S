@@ -22,48 +22,16 @@ MiniOSEnterForeground:
     lui $k0, %hi(.Lkernel_sp)
     sw $sp, %lo(.Lkernel_sp)($k0)
 
-    mtc0 $a0, $14
-    /* Leave the O32 caller's mandatory outgoing argument area. */
-    addiu $sp, $a1, -16
+    /* The common restore path starts 16 bytes below the saved registers. */
+    addiu $sp, $a0, -16
     mfc0 $k0, $12
     addiu $k1, $zero, -32
     and $k0, $k0, $k1
     ori $k0, $k0, 0x13
     mtc0 $k0, $12
     ehb
-    mthi $zero
-    mtlo $zero
-    move $1, $zero
-    move $v0, $zero
-    move $v1, $zero
-    move $a0, $zero
-    move $a1, $zero
-    move $a2, $zero
-    move $a3, $zero
-    move $t0, $zero
-    move $t1, $zero
-    move $t2, $zero
-    move $t3, $zero
-    move $t4, $zero
-    move $t5, $zero
-    move $t6, $zero
-    move $t7, $zero
-    move $t8, $zero
-    move $t9, $zero
-    move $s0, $zero
-    move $s1, $zero
-    move $s2, $zero
-    move $s3, $zero
-    move $s4, $zero
-    move $s5, $zero
-    move $s6, $zero
-    move $s7, $zero
-    move $gp, $zero
-    move $fp, $zero
-    move $ra, $zero
-    move $k0, $zero
-    move $k1, $zero
-    eret
+    b .Lrestore
+    nop
 
 .global MiniOSLeaveForeground
 .type MiniOSLeaveForeground, @function

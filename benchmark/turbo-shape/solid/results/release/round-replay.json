@@ -1,0 +1,37 @@
+{
+  "corner": {
+    "rows": 60,
+    "inputs": "c21be8c1272fcbd638242ff81ef5a31456641e289bb480b11b0648232326f01f",
+    "outputs": "535298e58b805669b9b5c909472e9e47f63a8937819531e1aec52b97bb4e8bbd"
+  },
+  "setback": {
+    "rows": 50,
+    "inputs": "8af2fd6a8fd2858e2e796a6725a521b6daebd1f304e45f0a08887b7e4d533979",
+    "outputs": "433abe735538dcf50787026edc6e8c2cd0f9a7649f765b9650ed6c24eb7e09c9"
+  },
+  "traced": {
+    "rows": 576,
+    "inputs": "95a9735e2b7191c12c40beaeffc1049c2d0d3664d95032ace3166821983249b1",
+    "outputs": "c4c71a19edf49d9509b0128c56756d7866db909e9e2272d74ea503cd55ac76c5"
+  },
+  "curvature": {
+    "rows": 448,
+    "inputs": "16eff8da988fcf0fb22fdb3bb64e88eacdb8ece2f853f670aa9e190dc80ee4fa",
+    "outputs": "9a9c587b4f33a66ab584ddb9f6d05bb53ae72678bc59afd18fb328bd5b2a2ca3"
+  },
+  "variable": {
+    "rows": 7812,
+    "inputs": "45453eeac47629be229edeb88eb914bd4d4a0d1b5e458153f0405f81d4cafc6c",
+    "outputs": "73a139b26ab64359370cc02980b7cd27f1d0c092c3656bc643f2da05ccebc31a"
+  },
+  "removing": {
+    "rows": 434,
+    "inputs": "46f361cd733ae39596c3d09b3ae8ca97a83830310051ec04eb0c2d3bcb2763cf",
+    "outputs": "384e93baf41eff8be70d8e8d9c0113d5cdea00f274b0b5920ad24c39b1358e64"
+  },
+  "lip": {
+    "rows": 96,
+    "inputs": "cdf28f104e2bf1e28b6957d181cf2eb7ba7f9b0efdcba5221dea247acb08d48e",
+    "outputs": "68b41c4881f0a0ed2de843ee37f6d02fcc747ce30f65f0d8f37c4a1912881f24"
+  }
+}

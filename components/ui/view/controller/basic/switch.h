@@ -43,6 +43,12 @@ public:
      */
     void SetToggleAnimationEnabled(bool enabled) noexcept;
 
+    /**
+     * @brief Continue a rebuilt control from its last painted thumb without dispatching a change.
+     * @param previous Outgoing switch representing the same setting.
+     */
+    void TransitionFrom(const Switch& previous);
+
 private:
 
     /**
@@ -54,6 +60,12 @@ private:
      * @brief Commit activation immediately and retarget the thumb from its current position.
      */
     void Activate() override;
+
+    /**
+     * @brief Ease the indicator towards the committed value on the display clock.
+     * @param from Last visible position, between zero and one.
+     */
+    void AnimateThumb(float from);
 
     /**
      * @brief Read the displayed fraction in logical start-to-end order.
@@ -83,6 +95,11 @@ private:
      * @brief Last displayed fraction while the thumb is moving.
      */
     float thumb_position_ = 0;
+
+    /**
+     * @brief Presentation before a synchronous action replaces the control's view.
+     */
+    mutable std::optional<float> displayed_;
 
     /**
      * @brief Committed value toward which the animation is running.

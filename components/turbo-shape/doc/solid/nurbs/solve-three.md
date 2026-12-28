@@ -10,15 +10,15 @@
 
 ## 函数索引
 
-- [`SolveThree`](#h27)
+- [`SolveThree`](#h22)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h27"></a>
+<a id="h22"></a>
 
 ### `XOS::TS::Solid::Detail::SolveThree`
 
-实现细节 · [solve-three.h L27](../../../solid/nurbs/solve-three.h#L27)
+实现细节 · [solve-three.h L22](../../../solid/nurbs/solve-three.h#L22)
 
 ```cpp
 inline std::optional<glm::dvec3> SolveThree(std::array<glm::dvec3, 3> a,
@@ -32,8 +32,8 @@ Applies the scaled row pivots of SmMatrix to a fixed three-by-three system.
 - **参数**　`adjusted` Optional warning flag set when LU replaces a pivot below the tolerance.
 - **返回**　Solution or no value on a missing equation or overflow.
 
-**测试调用**　[solid-system-test.cc L110](../../../../../benchmark/turbo-shape/solid-system-test.cc#L110)
+**测试调用**　[solid-system-test.cc L141](../../../../../benchmark/turbo-shape/solid-system-test.cc#L141)
 
 ```cpp
-XOS::TS::Solid::Detail::SolveThree( {point(a[0]), point(a[1]), point(a[2])}, point(rhs), &adjusted);
+SolveThree({point(a[0]), point(a[1]), point(a[2])}, point(rhs), &adjusted);
 ```

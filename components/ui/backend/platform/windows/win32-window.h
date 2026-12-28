@@ -87,6 +87,7 @@ public:
      * @brief Move the window in the desktop coordinates exposed by GetScreens().
      */
     bool SetDesktopPosition(int x, int y) override;
+    [[nodiscard]] std::optional<SkRect> GetDesktopClientBounds() const override;
     bool PlaceNative(WindowAnchor anchor) override;
 
 private:
@@ -191,6 +192,9 @@ private:
      * @param displayChanged True when Win32 reports a display reconfiguration.
      */
     void UpdateMetrics(bool displayChanged = false) noexcept;
+
+    /** DPI for native hit tests and logical sizes, including a proposed WM_DPICHANGED extent. */
+    [[nodiscard]] UINT LayoutDpi() const noexcept;
 
     /**
      * @brief Draw into an offscreen backing before the desktop expands the HWND.
@@ -331,6 +335,9 @@ private:
      */
     bool borderless_ = false;
 
+    /** @brief Retain the caller's frame palette across desktop preference changes. */
+    std::optional<bool> frame_dark_;
+
     /**
      * @brief Client decoration and independent shadow strips, if requested.
      */
@@ -401,6 +408,9 @@ private:
      * @brief True while calculating a new extent with the old client still on screen.
      */
     bool preparing_resize_ = false;
+
+    // WM_DPICHANGED can reenter size calculation and painting before it returns.
+    UINT pending_dpi_ = 0;
 
     /**
      * @brief Temporary backing for a CPU or DirectComposition resize.
@@ -515,6 +525,8 @@ private:
      * @brief True during a primary-button capture.
      */
     bool pressed_ = false;
+    /** @brief Last primary pen sample for the corresponding promoted mouse event. */
+    float pen_pressure_ = 1.f;
 
     // Only interpret a double-click as a caption action after view hit testing.
     bool double_click_press_ = false;

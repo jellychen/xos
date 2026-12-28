@@ -5,9 +5,9 @@ end
 
 local glm_root = get_config("glm_root")
 local glfw_root = get_config("glfw_root")
-local bullet_root = get_config("bullet_root")
-local has_bullet = (not NXR_FEATURES or NXR_FEATURES.bullet) and
-    (has_config("bullet") or (bullet_root and bullet_root ~= ""))
+local jolt_root = get_config("jolt_root")
+local has_jolt = (not NXR_FEATURES or NXR_FEATURES.jolt) and
+    (has_config("jolt") or (jolt_root and jolt_root ~= ""))
 local desktop_viewer = has_config("viewer") and is_plat("macosx")
 local desktop_assets = path.join(os.scriptdir(), "samples", "desktop", "assets"):gsub("\\", "/")
 
@@ -148,7 +148,7 @@ if is_plat("macosx", "windows", "mingw", "linux") then
         add_deps("nerion")
         add_files("tests/headless-smoke.cc")
     target_end()
-    if has_bullet then
+    if has_jolt then
         target("physics_tests")
             set_kind("binary")
             set_default(false)
@@ -189,6 +189,34 @@ if is_plat("macosx", "windows", "mingw", "linux") then
         add_deps("nerion")
         add_files("tests/volume-projection.cc")
         add_tests("nerion-volume")
+    target_end()
+    target("nerion_coordinate_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/coordinate.cc")
+        if glm_root and glm_root ~= "" then
+            add_includedirs(path.join(glm_root, "include"))
+        else
+            add_packages("glm")
+        end
+    target_end()
+    target("nerion_inspect_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/inspect.cc")
+    target_end()
+    target("nerion_transformer_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/transformer.cc")
+        if glm_root and glm_root ~= "" then
+            add_includedirs(path.join(glm_root, "include"))
+        else
+            add_packages("glm")
+        end
     target_end()
     target("nerion_environment_tests")
         set_kind("binary")

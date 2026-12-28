@@ -1,0 +1,65 @@
+{
+  "cases": 51667,
+  "checksums": [
+    "0e997ac0b516e4480d6c6dd716d0154da9db9467dccfbd7a3b6c0e1934c63a02",
+    "fdabb85710eb8cceeb350e7343ba0b7fc5c5af85985b3e974fd56c0ff72f880a",
+    "fdabb85710eb8cceeb350e7343ba0b7fc5c5af85985b3e974fd56c0ff72f880a",
+    "fdabb85710eb8cceeb350e7343ba0b7fc5c5af85985b3e974fd56c0ff72f880a",
+    "fdabb85710eb8cceeb350e7343ba0b7fc5c5af85985b3e974fd56c0ff72f880a"
+  ],
+  "count": 10000,
+  "methods": {
+    "clearance": {
+      "accepted": 9022,
+      "bit_equal": 9022,
+      "both_refused": 980,
+      "calls": 10002,
+      "max_error": 0.0
+    },
+    "junction": {
+      "accepted": 378,
+      "bit_equal": 378,
+      "both_refused": 25,
+      "cages_checked": 378,
+      "calls": 403,
+      "max_error": 0.0
+    },
+    "outward_port": {
+      "accepted": 6438,
+      "bit_equal": 6438,
+      "both_refused": 3563,
+      "calls": 10001,
+      "max_error": 0.0
+    },
+    "prepare_network": {
+      "accepted": 9411,
+      "bit_equal": 9411,
+      "both_refused": 591,
+      "calls": 10002,
+      "max_error": 0.0
+    },
+    "sample": {
+      "accepted": 9091,
+      "bit_equal": 9091,
+      "both_refused": 910,
+      "calls": 10001,
+      "max_error": 0.0
+    },
+    "sweep": {
+      "accepted": 1250,
+      "bit_equal": 1250,
+      "both_refused": 6,
+      "cages_checked": 1250,
+      "calls": 1256,
+      "max_error": 0.0
+    },
+    "trim": {
+      "accepted": 7273,
+      "bit_equal": 7273,
+      "both_refused": 2729,
+      "calls": 10002,
+      "max_error": 0.0
+    }
+  },
+  "revision": "2e34587e1c246dbce92b509ae07a7022344798c8"
+}

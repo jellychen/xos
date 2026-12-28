@@ -13,7 +13,6 @@
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
 | `Detail` | `using UVBounds = std::array<std::array<RimInterval, 2>, 5>` | Stores both components from position through the fourth derivative. |
-| `Detail` | `using Row = std::array<I, 3>` |  |
 | `Detail` | `using Table = std::array<Row, 17>` |  |
 
 ## 函数索引

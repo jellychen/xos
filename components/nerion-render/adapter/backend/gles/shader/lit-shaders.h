@@ -27,7 +27,9 @@
 #include "toon-shading.h"
 #include "transmission-shading.h"
 #include "lit-shading.h"
+#include "closure-occlusion.h"
 #include "closure-program.h"
+#include "closure-raycast.h"
 #include "deformation-shader.h"
 #include "mesh-instances.h"
 #include "shadow-shading.h"
@@ -316,6 +318,9 @@ layout(location=2) out uvec4 guideResponse;
 )glsl")
         .append(kGlesTextureUv)
         .append(kGlesLitNormalFunctions)
+        .append(kGlesClosureImages)
+        .append(kGlesClosureOcclusion)
+        .append(kGlesClosureRaycast)
         .append(kGlesClosureProgram)
         .append(kGlesMaterialDataSampling)
         .append(kGlesPbrShadingFunctions)

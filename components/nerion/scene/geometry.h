@@ -623,10 +623,33 @@ public:
     }
 
     /**
+     * @brief Publish new positions and optional colors on prevalidated connectivity.
+     * @param layout Fixed triangles shared with other revisions.
+     * @param vertices Current interleaved attributes in layout order.
+     * @param colors One color per vertex, or empty when omitted.
+     * @throws std::invalid_argument If the layout or stream sizes are incompatible.
+     */
+    Geometry(
+        std::shared_ptr<const TriangleLayout> layout,
+        std::vector<Vertex>&&                vertices,
+        std::vector<Color>&&                 colors);
+
+    /**
+     * @brief Retain the shared connectivity of an explicitly fixed triangle mesh.
+     * @return Empty for ordinary geometries and independently edited revisions.
+     */
+    [[nodiscard]] std::shared_ptr<const TriangleLayout> FixedTriangles() const noexcept {
+        return attributes_ ? attributes_->layout_ : nullptr;
+    }
+
+    /**
      * @brief Borrow GPU draw indices, including the implicit closing index of a line loop.
      * @return Empty span when the geometry uses the vertex order directly.
      */
     [[nodiscard]] std::span<const std::uint32_t> Indices() const noexcept {
+        if (attributes_ && attributes_->layout_) {
+            return attributes_->layout_->Indices();
+        }
         return attributes_ ? std::span<const std::uint32_t>{attributes_->indices_}
                            : std::span<const std::uint32_t>{};
     }

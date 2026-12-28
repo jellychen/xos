@@ -295,6 +295,14 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
     vec3 glowTotal = vec3(0.0);
     float threshold = 0.0;
     if (layered) {
+        /*
+         * Table addresses are absolute in the instruction image. Evaluate
+         * all shared lanes in the unperturbed frame before the branch loop.
+         */
+        vec4 root = VkRecord(0);
+        if (root.z > 0.0) {
+            VkSignal(int(root.y), int(root.z), geometricNormal, view, sourceNormals);
+        }
         int height = int(round(2.0 / abs(lighting.raster.clipping.viewport.y)));
         ivec2 pixel = ivec2(gl_FragCoord.xy);
         ivec2 tile = ivec2(pixel.x, height - pixel.y - 1) & 63;
@@ -306,6 +314,8 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
     VkScattering coat = substrate;
     bool onCoat = false;
     float loss = 0.0;
+    float portalTransmission = 0.0;
+    float holdout = 0.0;
     float opacity = 1.0;
     float coverageAlpha = 1.0;
 #ifdef NXR_RENDER_AMBIENT_GUIDES
@@ -330,7 +340,9 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
         if (layered) {
             vec4 entry = VkRecord(1 + branch);
             branchWeight = entry.x;
-            if (entry.z > 0.0) {
+            if (entry.z == -1.0) {
+                branchWeight = vkSignalSlots[int(entry.y)];
+            } else if (entry.z > 0.0) {
                 branchWeight *= VkSignal(int(entry.y), int(entry.z), geometricNormal, view, sourceNormals).r;
             }
             int leaf = int(entry.w);
@@ -356,7 +368,12 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
                 finish.zw = vec2(fresnel * fresnel, -1.0 - reflectance.w);
                 medium = vec4(optics.y, 0.0, optics.x, 0.0);
                 highlights = vec4(reflectance.xyz, optics.z);
-                response = optics.w != 0.0 ? response + 2 : -1;
+                /*
+                 * A volume tint can follow the optical controls with or
+                 * without an angular response. Its presence is bit one.
+                 */
+                int flags = int(optics.w);
+                response = (flags & 1) != 0 ? response + 2 + (flags >> 1) : -1;
             }
         }
         float3 normal = geometricNormal;
@@ -451,6 +468,7 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
             emissionScale = VkResponse(response, 1, normal, view, sourceNormals);
             channels.g *= VkResponse(response, 2, normal, view, sourceNormals).x;
             channels.b *= VkResponse(response, 3, normal, view, sourceNormals).x;
+            normal = VkLinkedNormal(response, normal, view, sourceNormals);
         } else if (standard && !layered && (materialMaps & 2097152) != 0) {
             base.rgb *= NxrSurfaceAngle(material[64], material[65], material[66].xyz, normal, view);
             emissionScale = NxrSurfaceAngle(material[67], material[68], material[69].xyz, normal, view);
@@ -463,10 +481,15 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
             transmission *= NXR_RENDER_SAMPLE(transmissionMap, NXR_RENDER_MAP_UV(6)).r;
         }
         transmission = NxrSaturate(transmission);
+        float thickness = medium.y;
+        if (transmission > 0.0 && (materialMaps & 32) != 0) {
+            thickness *= NXR_RENDER_SAMPLE(thicknessMap, NXR_RENDER_MAP_UV(7)).g;
+        }
         float diffuseWeight = 1.0 - transmission;
         float opticalAlpha = 1.0;
 #else
         const float transmission = 0.0;
+        const float thickness = 0.0;
         const float diffuseWeight = 1.0;
         const float opticalAlpha = 1.0;
 #endif
@@ -474,6 +497,10 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
         // The graph model is draw data. Changing the GGX distribution never changes the PSO.
         int closureCode = standard && (materialMaps & 32768) == 0 ? int(-finish.w) - 1 : 0;
         bool spherical = closureCode == 8;
+        if (closureCode == 13) {
+            holdout += branchWeight;
+            closureCode = 4;
+        }
         if (spherical) closureCode = 4;
         bool graph = closureCode > 0;
         NxrGraphLight weights = NxrEmptyGraphLight();
@@ -481,22 +508,55 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
         float depthLimit = lighting.refractionMax[1].w;
         bool throughSky = graphTransmission && depthLimit >= 0.0 &&
             -(lighting.worldToView * float4(worldPosition, 1.0)).z >= depthLimit;
-        float surfaceIor = closureCode == 9 ? max(1e-5, medium.z * channels.b) : medium.z;
+        bool glass = closureCode == 3 || closureCode == 7;
+        /*
+         * Preserve the blue metalness multiplier on Principled. A solid
+         * surface still uses the same deferred exit as a glass closure.
+         * Graph table entries carry the default spherical thickness.
+         */
+        bool optical = glass || closureCode == 9;
+        bool solid = graphTransmission && (closureCode == 2 || closureCode == 6) &&
+                     (layered || thickness > 0.0);
+        bool boundary = optical || solid;
+        float surfaceIor = optical ? max(1e-5, medium.z * channels.b) : medium.z;
         float eta = graphTransmission ? 1.0 / max(1e-5, surfaceIor) : 1.0;
         float mediumIndex = surfaceIor;
-        if (closureCode == 9) {
+        if (boundary) {
             float packedIndex = surfaceIor <= 1.0 ? surfaceIor * 0.5 : 1.0 - eta * 0.5;
             packedIndex = roundEven(packedIndex * 1023.0) / 1023.0;
             mediumIndex = packedIndex <= 0.5 ? 2.0 * packedIndex : 0.5 / max(1.0 - packedIndex, 1e-6);
             eta = 1.0 / max(1e-5, mediumIndex);
         }
         float blurVariance = eta > 1.0 ? 0.64 * (1.0 - mediumIndex) : 1.0 - eta;
-        float transmittedWidth = closureCode == 9 ?
+        float transmittedWidth = boundary ?
             uintBitsToFloat((floatBitsToUint(blurVariance) >> 1u) + 0x1fbd1df5u) : sqrt(blurVariance);
         bool lambert = !standard && finish.w == 0.0;
         bool toon = !standard && (materialMaps & 4194304) != 0;
         if (!alphaHash && !standard && (materialMaps & 8) != 0) {
             base.a *= NXR_RENDER_SAMPLE(aoMap, NXR_RENDER_MAP_UV(4)).g;
+        }
+
+        /*
+         * Resolve raster coverage before a portal skips the lighting stages.
+         * The uniform fade leaves the threshold of a cutout unchanged.
+         */
+        opacity = material[7].w * (material[5].x > 0.0 ? NxrSaturate(base.a) : 1.0);
+        float cutoffAlpha = toon ? base.a * material[7].w : base.a;
+        coverageAlpha = alphaToCoverage
+            ? NxrAlphaCoverage(base.a * material[7].w * clipCoverage, material[3].z) : 1.0;
+        bool masked = !alphaHash && (alphaToCoverage ? coverageAlpha == 0.0
+                                         : NXR_RENDER_ALPHA_TEST && cutoffAlpha < material[3].z);
+        if (closureCode == 17) {
+            /*
+             * Rasterization transmits a scalar fraction of the backdrop.
+             * Sum the mapped RGB means before saturation so Add and Mix
+             * keep their original weights, including HDR tints.
+             */
+            if (masked) {
+                NXR_RENDER_DISCARD();
+            }
+            portalTransmission += branchWeight * dot(max(base.rgb, vec3(0)), vec3(1.0 / 3.0));
+            continue;
         }
         float3 diffuse = base.rgb * nxrInvPi;
         float diffuseRoughness = 0.0;
@@ -588,7 +648,7 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
             float variance = max(max(derivative.x, derivative.y), derivative.z);
             bool highQuality = lighting.diffuseGradient[0].w > 0.0;
             float width = finish.x * channels.g;
-            roughness = closureCode == 9 ? roundEven(1023.0 * clamp(width, 0.0, 1.0)) / 1023.0 :
+            roughness = glass ? clamp(width, 0.0, 1.0) : closureCode == 9 ? roundEven(1023.0 * clamp(width, 0.0, 1.0)) / 1023.0 :
                 NxrFilteredRoughness(width, variance, highQuality);
 #ifdef NXR_RENDER_TRANSMISSION
             /*
@@ -598,15 +658,7 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
             float3 transmitted = float3(0.0);
             if (transmission > 0.0 && !throughSky) {
                 /*
-                 * Follow the ray through the thickness map and project its exit into opaque scene color.
-                 */
-                float thickness = medium.y;
-                if ((materialMaps & 32) != 0) {
-                    thickness *= NXR_RENDER_SAMPLE(thicknessMap, NXR_RENDER_MAP_UV(7)).g;
-                }
-                /*
-                 * Ordinary zero opacity leaves no premultiplied color or alpha. Keep the
-                 * thickness lookup above this divergent branch so its implicit LOD is valid.
+                 * Fully transparent fragments have no premultiplied backdrop contribution.
                  */
                 bool invisible = !alphaHash && !alphaToCoverage &&
                     (material[7].w == 0.0 || (material[5].x > 0.0 && base.a <= 0.0));
@@ -614,7 +666,7 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
                     float spread = nxrExtendedPbr && (materialMaps & 32768) != 0 ? -finish.w : 0.0;
                     NxrTransmittedLight volume = NxrTransmitBackdrop(
                         worldPosition, view, normal, NXR_RENDER_GLASS_VIEW_ARGUMENT lighting.worldToClip, lighting.backdropUV,
-                        material[8].xyz, thickness, surfaceIor, roughness, spread, medium.w,
+                        material[8].xyz, thickness, surfaceIor, roughness, spread, max(medium.w, 0.0),
                         material[7].rgb, graph ? float3(1.0) : base.rgb * (1.0 - metal));
                     transmitted = volume.attenuation * volume.incident.rgb * transmission;
                     opticalAlpha -= (1.0 - volume.incident.a) *
@@ -772,8 +824,17 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
              * Reuse the environment split sum. GI and area lights integrate the
              * broad residual over the cosine hemisphere. SSR samples the first bounce.
              */
+            bool grid = layered || ((closureCode == 2 || closureCode == 6) && (materialMaps & 128) == 0);
             weights = NxrGraphWeights(NXR_RENDER_AREA_ARGUMENTS closureCode, base.rgb, metal,
-                roughness, nv, finish.z, dielectricF90, specularTint, transmission, layered);
+                roughness, nv, finish.z, dielectricF90, specularTint, transmission, grid, surfaceIor);
+            /*
+             * The root medium is shared by the transmitted leaves. Apply half
+             * the optical depth to each side of a solid boundary.
+             */
+            if (graphTransmission && material[6].w < 0.0) {
+                vec3 filterColor = material[7].rgb;
+                weights.transmission *= boundary ? sqrt(filterColor) : filterColor;
+            }
             if (graph) {
                 diffuseEnergy = float3(weights.diffuse);
             }
@@ -918,7 +979,7 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
                     float3 behind = uniformEnvironment ? irradiance : NxrEnvironmentRadiance(
                         environmentMap, incoming, blur, envRotation, atlas);
                     float3 tint = weights.transmission;
-                    if (closureCode == 9) tint *= weights.transmission;
+                    if (boundary) tint *= weights.transmission;
                     skyResponse += tint * transmission * behind;
                 }
                 indirect += skyGain * skyResponse;
@@ -929,19 +990,14 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
 #ifdef NXR_RENDER_TRANSMISSION
             float3 reflection = f0 * dfg.x + f90 * dfg.y;
             float3 passColor = graph ? weights.transmission : 1.0 - reflection;
-            if (closureCode == 9) passColor *= weights.transmission;
+            if (boundary) passColor *= weights.transmission;
             indirect += passColor * transmitted;
 #endif
         }
 
-        // Toon still needs light derivatives at the edge of an alpha cutout.
-        float cutoffAlpha = toon ? base.a * material[7].w : base.a;
-        coverageAlpha = 1.0;
-        if (alphaToCoverage) {
-            coverageAlpha = NxrAlphaCoverage(base.a * material[7].w * clipCoverage, material[3].z);
-        }
-        bool masked = !alphaHash && (alphaToCoverage ? coverageAlpha == 0.0
-                                                     : NXR_RENDER_ALPHA_TEST && cutoffAlpha < material[3].z);
+        /*
+         * Toon still needs light derivatives at the edge of an alpha cutout.
+         */
         if (!toon && masked) {
             NXR_RENDER_DISCARD();
         }
@@ -962,6 +1018,17 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
         }
         float3 glossyLight = float3(0.0);
         float3 throughLight = float3(0.0);
+        vec3 exitNormal = -normal;
+        vec3 exitAxis = vec3(0);
+        /*
+         * Keep the reflection matrix intact when the glass node also transmits.
+         */
+        vec4 exitFit = vec4(0.0);
+        if (graphTransmission && boundary && lighting.camera.w > 0.0) {
+            float transmissionRoughness = roundEven(1023.0 * roughness) / 1023.0;
+            exitFit = VkTransmissionFit(normal, view, mediumIndex,
+                transmissionRoughness * transmittedWidth, exitNormal, exitAxis);
+        }
         for (int index = 0; index < int(lighting.camera.w); ++index) {
             float4 light = lighting.lights[index];
             NxrPunctualSample directLight = NxrEvaluatePunctualLight(
@@ -998,9 +1065,12 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
                 /* Integrate two Lambertian scattering events for spherical thickness. */
                 matteLight += flux * (spherical ? nxrInvPi * nxrInvPi : nl * nxrInvPi);
                 if (closureCode != 4 && closureCode != 9) {
-                    glossyLight += flux * NxrDiskResponse(weights.transform, x, alignment);
+                    glossyLight += flux * VkVisibleLight(weights.transform, x, alignment);
                 }
-                if (graphTransmission && alignment < 0.0) {
+                if (graphTransmission && boundary) {
+                    throughLight += flux * VkVisibleLight(exitFit, dot(exitAxis, direction),
+                                                          dot(exitNormal, direction));
+                } else if (graphTransmission && alignment < 0.0) {
                     float inside = sqrt(max(0.0, 1.0 - eta * eta * (1.0 - nv * nv)));
                     float4 back = NxrSampleAreaFit(NXR_RENDER_AREA_ARGUMENTS
                         roughness * transmittedWidth, inside).transform;
@@ -1063,22 +1133,42 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
         }
         if (graph && (spherical || lighting.camera.w > 0.0)) {
             vec3 matte = diffuse * (weights.diffuse * diffuseWeight / nxrInvPi);
-            if (layered) {
+            /*
+             * Allocate transmission first so the subsequent diffuse lobe
+             * owns the lower rank interval. A single transmitting Principled
+             * leaf uses the same sampler as a branch in a closure table.
+             */
+            bool mixed = graphTransmission && (closureCode == 2 || closureCode == 6) &&
+                         (materialMaps & 128) == 0;
+            if (layered || mixed) {
+                if (!layered) {
+                    int height = int(round(2.0 / abs(lighting.raster.clipping.viewport.y)));
+                    ivec2 pixel = ivec2(gl_FragCoord.xy);
+                    ivec2 tile = ivec2(pixel.x, height - pixel.y - 1) & 63;
+                    substrate.threshold = fract(texelFetch(specularColorMap, tile, 0).a + 1.0 / 3.0);
+                }
+                if (graphTransmission) {
+                    VkConsider(substrate, weights.transmission * transmission, throughLight,
+                               branchWeight, boundary);
+                }
                 if (spherical) VkConsider(backscatter, matte, matteLight, branchWeight, false);
                 else if ((closureCode & 1) == 0) VkConsider(substrate, matte, matteLight, branchWeight, false);
+                if (!layered && substrate.mass > 0.0) {
+                    reflected += VkResolveLighting(substrate.chroma * substrate.mass,
+                                                   substrate.direct, substrate.twoInterfaces);
+                }
+            } else {
+                if ((closureCode & 1) == 0) reflected += VkResolveLighting(matte, matteLight, spherical);
+                if (graphTransmission) reflected += VkResolveLighting(weights.transmission * transmission, throughLight, boundary);
+            }
+            if (layered) {
                 if (closureCode != 4 && closureCode != 9) {
                     if (onCoat) VkConsider(coat, weights.reflection, glossyLight, branchWeight, false);
                     else VkConsider(shine, weights.reflection, glossyLight, branchWeight, false);
                     onCoat = !onCoat;
                 }
-                if (graphTransmission) {
-                    VkConsider(substrate, weights.transmission * transmission, throughLight,
-                               branchWeight, closureCode == 9);
-                }
-            } else {
-                if ((closureCode & 1) == 0) reflected += VkResolveLighting(matte, matteLight, spherical);
-                if (closureCode != 4 && closureCode != 9) reflected += NxrResolveDirect(weights.reflection, glossyLight);
-                if (graphTransmission) reflected += VkResolveLighting(weights.transmission * transmission, throughLight, closureCode == 9);
+            } else if (closureCode != 4 && closureCode != 9) {
+                reflected += NxrResolveDirect(weights.reflection, glossyLight);
             }
         }
         if (toon && masked) {
@@ -1089,8 +1179,6 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
             emission *= NXR_RENDER_SAMPLE(emissiveMap, NXR_RENDER_MAP_UV(3)).rgb;
         }
         // The compositor and the Vulkan color pipeline blend in premultiplied linear color.
-        // Apply the uniform fade after the cutout test so the coverage boundary stays fixed.
-        opacity = material[7].w * (material[5].x > 0.0 ? NxrSaturate(base.a) : 1.0);
         if (layered) {
             glowTotal += branchWeight * emission;
             emission = vec3(0.0);
@@ -1100,8 +1188,11 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
         const uvec3 mantissaMask = uvec3(0xffffe000u);
         vec3 additive = uintBitsToFloat(lightBits & mantissaMask);
         float3 outgoing = reflected + additive;
-        // Resolve an active emission layer before the rest of the material passes.
-        if (graph && any(notEqual(additive, vec3(0)))) {
+        /*
+         * Diffuse and refraction cross the same half-float color boundary as
+         * emission. Layered draws perform this store after lobe selection.
+         */
+        if (graph && ((!layered && (closureCode == 4 || graphTransmission || boundary)) || any(notEqual(additive, vec3(0))))) {
             outgoing = uintBitsToFloat(floatBitsToUint(outgoing) & mantissaMask);
         }
         if (cubeBlend > 0.0 && material[10].x != 0.0) {
@@ -1161,10 +1252,16 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
         if (shine.mass > 0.0) outgoing += NxrResolveDirect(shine.chroma * shine.mass, shine.direct);
         if (coat.mass > 0.0) outgoing += NxrResolveDirect(coat.chroma * coat.mass, coat.direct);
         const uvec3 keep = uvec3(0xffffe000u);
-        outgoing += uintBitsToFloat(floatBitsToUint(glowTotal) & keep);
+        outgoing += uintBitsToFloat(floatBitsToUint(glowTotal * clamp(1.0 - holdout, 0.0, 1.0)) & keep);
         outgoing = uintBitsToFloat(floatBitsToUint(outgoing) & keep);
     }
-    float opticalAlpha = clamp(1.0 - loss, 0.0, 1.0);
+    float opticalAlpha = clamp(1.0 - loss - portalTransmission, 0.0, 1.0);
+
+    /*
+     * The matte modulates emission before storage. Scattering already
+     * contains the branch weights, including for Add Shader.
+     */
+    opticalAlpha *= clamp(1.0 - holdout, 0.0, 1.0);
 #ifdef NXR_RENDER_AMBIENT_GUIDES
     vec3 normal = mainNormal;
     float roughness = mainRoughness;
@@ -1186,6 +1283,13 @@ inline constexpr auto kVulkanLitShadingBody = R"shader(
         float alpha = blend ? (alphaToCoverage ? coverageAlpha : base.a * material[7].w) : 1.0;
         NXR_RENDER_OUTPUT(NxrFogged(float4(outgoing * alpha, alpha * opticalAlpha),
                             lighting.raster.fog, fogVisibility));
+    } else if (alphaToCoverage && portalTransmission > 0.0 && rasterCoverage.y > 0.0) {
+        /*
+         * Only geometric coverage scales the accumulated light. Portal
+         * transmission attenuates the destination through the alpha channel.
+         */
+        NXR_RENDER_OUTPUT(NxrFogged(vec4(outgoing * coverageAlpha, coverageAlpha * opticalAlpha),
+                                   lighting.raster.fog, fogVisibility));
     } else if (alphaToCoverage) {
         NXR_RENDER_OUTPUT(NxrCoverageColor(float4(outgoing, coverageAlpha * opticalAlpha),
                                     lighting.raster.fog, fogVisibility, rasterCoverage.y > 0.0));

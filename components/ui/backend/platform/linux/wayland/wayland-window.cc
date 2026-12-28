@@ -296,12 +296,28 @@ void WaylandWindow::OnPopupDone(void* data, wl_proxy* popup) {
  * @param serial Compositor serial for the primary press.
  */
 void WaylandWindow::ForwardPointer(PointerEvent event, std::uint32_t serial) {
+    event.control_ = event.toggle_selection_;
+    if (event.button_ != PointerEvent::Button::PRIMARY) {
+        if (DispatchAuxiliaryButton(event) || event.type_ == PointerEvent::Type::UP ||
+            event.button_ == PointerEvent::Button::MIDDLE) {
+            return;
+        }
+        event.type_ = PointerEvent::Type::CONTEXT_MENU;
+    }
     if (serial && !IsClosed() && !IsInputBlocked()) {
         backend_.RecordActivationInput(surface_, serial);
     }
     if (event.type_ == PointerEvent::Type::DOWN && !IsClosed() && !IsInputBlocked() &&
         ResizeFromEdge(event, serial)) {
         return;
+    }
+    /*
+     * Only a live primary button can authorize a later compositor handoff.
+     */
+    if (event.type_ == PointerEvent::Type::DOWN) {
+        drag_serial_ = serial;
+    } else if (event.type_ == PointerEvent::Type::UP || event.type_ == PointerEvent::Type::CANCEL) {
+        drag_serial_ = 0;
     }
     const auto        previous = std::exchange(move_serial_, serial);
     XOS::Common::ScopeExit restore([&]() noexcept { move_serial_ = previous; });
@@ -356,6 +372,35 @@ void WaylandWindow::ForwardPointerLeave() {
  */
 void WaylandWindow::SetNativeCursor(const Cursor& cursor) {
     backend_.SetPointerCursor(this, cursor);
+}
+
+/**
+ * @brief Query toplevel dragging independently of normal xdg move support.
+ * @return Whether the seat can keep a top-level window beneath a drag.
+ */
+bool WaylandWindow::SupportsSurfaceDrag() const noexcept {
+    return toplevel_ && backend_.Clipboard().CanCarryWindow();
+}
+
+/**
+ * @brief Pass the original surface and press to the shared seat data device.
+ * @param moving Optional application window attached to the local drag source.
+ * @param grip Pointer hotspot in surface points.
+ * @param handler Observer retained only for this drag.
+ * @return True if the press was consumed.
+ */
+bool WaylandWindow::BeginSurfaceDrag(Window* moving, SkPoint grip, SurfaceDragHandler handler) {
+    auto* other = dynamic_cast<WaylandWindow*>(moving);
+    if (!surface_ || !drag_serial_ || IsInputBlocked() ||
+        (moving && (!other || !other->toplevel_ || &other->backend_ != &backend_))) {
+        return false;
+    }
+    if (!backend_.Clipboard().BeginDrag(
+            surface_, drag_serial_, other ? other->toplevel_ : nullptr, grip, std::move(handler))) {
+        return false;
+    }
+    drag_serial_ = 0;
+    return true;
 }
 
 /**

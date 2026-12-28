@@ -74,6 +74,11 @@ public:
         BOKEH,
 
         /**
+         * @brief Composite analytic grid coverage using the centered camera depth.
+         */
+        COORDINATE,
+
+        /**
          * @brief Gather mesh-based occlusion or display the guide's linear depth.
          */
         OCCLUSION,

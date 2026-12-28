@@ -69,7 +69,13 @@ inline void Enter(Buffer& out) noexcept {
     out.Bytes({0xa7, 0xfb, 0xfc, 0x50});
     Slot(out, 14, 768, true);
     for (unsigned i = 0; i < 32; i += 8) {
+        if (!out.Used(i / 8)) {
+            continue;
+        }
         Slot(out, 2 + i / 8, i, true);
+    }
+    if (!out.NeedsZero()) {
+        return;
     }
     out.Bytes({0xa7, 0x09, 0, 0});
     for (unsigned i = 32; i < 768; i += 8) {

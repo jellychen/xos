@@ -22,7 +22,7 @@ A forward-only scanner over borrowed STEP text with explicit syntax checks.
 ## 函数索引
 
 - [`StepCursor`](#h25) · [`Next`](#h32) · [`Take`](#h67) · [`Reference`](#h81) · [`Label`](#h90) · [`Flag`](#h99)
-- [`Link`](#h110) · [`Group`](#h119) · [`Done`](#h163) · [`Space`](#h173)
+- [`Link`](#h110) · [`Group`](#h119) · [`Done`](#h163) · [`Remaining`](#h171) · [`Space`](#h181)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -39,7 +39,7 @@ explicit StepCursor(std::string_view input) noexcept;
 Attaches to a record or list.
 - **参数**　`input` Text to consume without owning it.
 
-**内核调用**　[step-model.cc L112](../../../solid/io/step-model.cc#L112)
+**内核调用**　[step-model.cc L114](../../../solid/io/step-model.cc#L114)
 
 ```cpp
 auto instance = StepCursor(fields);
@@ -98,7 +98,7 @@ Reads a positive entity reference.
 - **参数**　`id` Parsed identifier.
 - **返回**　False on a missing marker or invalid number.
 
-**内核调用**　[step-shell-reader.cc L1042](../../../solid/io/step-shell-reader.cc#L1042)
+**内核调用**　[step-shell-reader.cc L1054](../../../solid/io/step-shell-reader.cc#L1054)
 
 ```cpp
 decltype(auto) result = row.Reference(a);
@@ -117,10 +117,10 @@ decltype(auto) result = row.Reference(a);
 Consumes an entity's quoted label and the following comma.
 - **返回**　True when another attribute follows a complete label.
 
-**内核调用**　[step-space.cc L93](../../../solid/io/step-space.cc#L93)
+**内核调用**　[step-contact.cc L291](../../../solid/io/step-contact.cc#L291)
 
 ```cpp
-decltype(auto) result = v.Label();
+decltype(auto) result = p.Label();
 ```
 
 <a id="h99"></a>
@@ -137,7 +137,7 @@ Reads a STEP boolean without accepting an unknown logical value.
 - **参数**　`value` Parsed boolean.
 - **返回**　True for .T. or .F.
 
-**内核调用**　[step-shell-reader.cc L486](../../../solid/io/step-shell-reader.cc#L486)
+**内核调用**　[step-shell-reader.cc L498](../../../solid/io/step-shell-reader.cc#L498)
 
 ```cpp
 decltype(auto) result = args.Flag(same);
@@ -157,7 +157,7 @@ Consumes a required reference after a comma.
 - **参数**　`id` Positive reference.
 - **返回**　True on a complete attribute.
 
-**内核调用**　[step-shell-reader.cc L1042](../../../solid/io/step-shell-reader.cc#L1042)
+**内核调用**　[step-shell-reader.cc L1054](../../../solid/io/step-shell-reader.cc#L1054)
 
 ```cpp
 decltype(auto) result = row.Link(b);
@@ -177,7 +177,7 @@ Reads the interior of one balanced list, respecting comments and strings.
 - **参数**　`content` Text between the matching parentheses.
 - **返回**　False if the nesting budget or the available text is exhausted.
 
-**内核调用**　[step-reader.cc L253](../../../solid/io/step-reader.cc#L253)
+**内核调用**　[step-reader.cc L255](../../../solid/io/step-reader.cc#L255)
 
 ```cpp
 decltype(auto) result = body.Group(refs);
@@ -196,17 +196,36 @@ decltype(auto) result = body.Group(refs);
 Checks whether all non-comment content was consumed.
 - **返回**　True on clean end of input.
 
-**内核调用**　[step-space.cc L94](../../../solid/io/step-space.cc#L94)
+**内核调用**　[step-contact.cc L292](../../../solid/io/step-contact.cc#L292)
 
 ```cpp
-decltype(auto) result = v.Done();
+decltype(auto) result = p.Done();
 ```
 
-<a id="h173"></a>
+<a id="h171"></a>
+
+### `XOS::TS::Solid::Detail::StepCursor::Remaining`
+
+实现细节 · [step-cursor.h L171](../../../solid/io/step-cursor.h#L171)
+
+```cpp
+[[nodiscard]] std::size_t Remaining() const noexcept;
+```
+
+Measures parse progress without rescanning the borrowed text.
+- **返回**　Number of unconsumed bytes.
+
+**内核调用**　[step-model.cc L361](../../../solid/io/step-model.cc#L361)
+
+```cpp
+decltype(auto) result = input.Remaining();
+```
+
+<a id="h181"></a>
 
 ### `XOS::TS::Solid::Detail::StepCursor::Space`
 
-私有 · [step-cursor.h L173](../../../solid/io/step-cursor.h#L173)
+私有 · [step-cursor.h L181](../../../solid/io/step-cursor.h#L181)
 
 ```cpp
 [[nodiscard]] bool Space() noexcept;

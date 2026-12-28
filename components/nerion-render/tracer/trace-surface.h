@@ -36,6 +36,8 @@ struct TraceSurface {
     /**
      * @brief Linear base reflectance, dielectric Fresnel color and emitted radiance.
      * @details Toon reuses specular for its core angle, fade width and cone cap height.
+     * Microfiber stores inverse scale, shear and albedo. Velvet stores inverse variance.
+     * A portal stores the world destination in specular, matching its device record.
      */
     glm::vec3 color_{1}, specular_{}, emission_{};
 
@@ -56,6 +58,12 @@ struct TraceSurface {
      * @brief Energy multiplier for the dielectric lobe and the metallic F82 tint coefficient.
      */
     glm::vec3 dielectric_scale_{1}, f82_{};
+
+    /**
+     * @brief Principled glass recovery and tinted reflectance at normal incidence.
+     * @details Glass uses the physical IOR before the artist's specular adjustment.
+     */
+    glm::vec3 glass_scale_{1}, glass_f0_{};
 
     /**
      * @brief Optical constants borrowed from the captured scene for this hit.
@@ -85,6 +93,7 @@ struct TraceSurface {
 
     /**
      * @brief Transmission fraction, material IOR and Beer-Lambert absorption per scene unit.
+     * @details A portal has no extinction. Its absorption lanes contain the outgoing direction.
      */
     float     transmission_{}, ior_{1.5f};
     glm::vec3 absorption_{};
@@ -103,6 +112,11 @@ struct TraceSurface {
      * @brief Front-face orientation and terminal unlit shading.
      */
     bool front_{}, unlit_{}, diffuse_only_{}, toon_{}, shadow_catcher_{};
+
+    /**
+     * @brief Total camera matte weight. Independent of stochastic surface visibility.
+     */
+    float holdout_{};
 };
 
 /**

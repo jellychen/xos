@@ -14,7 +14,7 @@
 | [banded](banded.md) | `BandedFactor` | 5 |
 | [basis-extrema](basis-extrema.md) | `BasisExtrema` | 5 |
 | [basis-rows](basis-rows.md) | `SupportSpan`、`MatchingEndSpans`、`CurveWeights`、`FillKnotRows` | 6 |
-| [basis](basis.md) | `BasisValues`、`Basis` | 14 |
+| [basis](basis.md) | `BasisValues`、`Basis` | 15 |
 | [bezier-span](bezier-span.md) | `BlendSpanPair`、`BezierSpan` | 3 |
 | [binomial](binomial.md) | 类型、依赖与常量 | 0 |
 | [degree-span](degree-span.md) | `DegreeSpanCount`、`SeparateDegreeSpan`、`DegreeWeights` | 3 |
@@ -36,7 +36,8 @@
 | [removal-stencil](removal-stencil.md) | `RemovalStencil` | 6 |
 | [reverse-knots](reverse-knots.md) | `ReverseKnots`、`ReverseBasis` | 2 |
 | [screw](screw.md) | `ScrewLiftError` | 1 |
+| [solve-small](solve-small.md) | `SolveRows`、`SolveSmall` | 2 |
 | [solve-three](solve-three.md) | `SolveThree` | 1 |
 | [tensor-budget](tensor-budget.md) | `TensorBudget` | 1 |
 | [tensor-reduction](tensor-reduction.md) | `Junction` | 4 |
-| [tensor-removal](tensor-removal.md) | `Rank`、`Sweep` | 11 |
+| [tensor-removal](tensor-removal.md) | `Rank`、`Sweep` | 12 |

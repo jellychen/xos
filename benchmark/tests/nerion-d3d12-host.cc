@@ -708,7 +708,7 @@ void VerifyPipelineCache() {
 }
 
 /**
- * @brief Ensure changing a Matcap disk or Toon ramp reuses the material's native program.
+ * @brief Check PSO reuse across the two view-space models and independent Toon ramp changes.
  */
 void VerifyStylizedPipelineCache() {
     const auto device =
@@ -739,6 +739,17 @@ void VerifyStylizedPipelineCache() {
     draw();
     mesh->material_.Matcap()->matcap_ = image;
     draw();
+
+    /*
+     * Match the Matcap cull state. Only the uniform data changes when the same
+     * forward program selects Inspect or disables its studio highlights.
+     */
+    Inspect solid;
+    solid.double_sided_ = false;
+    mesh->material_     = solid;
+    draw();
+    mesh->material_.Inspect()->specular_highlights_ = false;
+    draw();
     mesh->material_ = MeshToonMaterial{};
     draw();
     mesh->material_.Toon()->gradient_map_ = image;
@@ -746,9 +757,9 @@ void VerifyStylizedPipelineCache() {
     mesh->material_ = MeshMatcapMaterial{};
     draw();
     if (device->ForwardPipelineBuildCount() != 2 || device->ForwardPipelineCacheSize() != 2) {
-        throw std::runtime_error("D3D12 rebuilt a Matcap or Toon PSO after a texture edit");
+        throw std::runtime_error("D3D12 rebuilt a view-space or Toon PSO after a material edit");
     }
-    std::cout << "D3D12 Matcap and Toon texture changes reused two PSOs\n";
+    std::cout << "D3D12 Matcap, Inspect and Toon changes reused two PSOs\n";
 }
 
 /**

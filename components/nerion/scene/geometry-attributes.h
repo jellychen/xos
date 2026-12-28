@@ -10,11 +10,13 @@
 #include "morph-target.h"
 #include "morph-weights.h"
 #include "skin-vertex.h"
+#include "triangle-layout.h"
 #include "vertex.h"
 
 #include <array>
 #include <bitset>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -35,6 +37,11 @@ struct GeometryAttributes {
      * @brief Native draw indices, with the closing entry added for line loops.
      */
     std::vector<std::uint32_t> indices_;
+
+    /**
+     * @brief Fixed triangles replace the owned index stream for deforming revisions.
+     */
+    std::shared_ptr<const TriangleLayout> layout_;
 
     /**
      * @brief Joint influences in vertex order and the minimum required palette length.

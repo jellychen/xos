@@ -1,0 +1,4 @@
+stress_build,regular_cases,regular_faces,octahedron_accepted,octahedron_isolated_rejected,octahedron_crossing_rejected,collision_rebuilt,invalid_or_budget_rejected,concurrent_builds,large_grid_faces,large_grid_cycles,large_grid_first_build_ms,stress_process_peak_rss_bytes,geometry_checksum
+serial,100000,11369896,12553,5319,14896,2000,1000000,2000,1093108,25281,935.619,375062528,83597706f35efd1e
+parallel,100000,11369896,12553,5319,14896,2000,1000000,2000,1093108,25281,406.301,375554048,83597706f35efd1e
+sanitized,100000,11369896,12553,5319,14896,2000,1000000,2000,1093108,25281,4010.303,,83597706f35efd1e

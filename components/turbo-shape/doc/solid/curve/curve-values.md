@@ -60,10 +60,10 @@ Accumulates weighted coordinates with the sm_BasisEval and sm_CrvEval order.
 - **参数**　`rational` Whether to divide the homogeneous position by its weight.
 - **返回**　Cartesian point or an empty result at a pole.
 
-**内核调用**　[round-trim.cc L200](../../../solid/query/round-trim.cc#L200)
+**内核调用**　[drop-iso.cc L206](../../../solid/query/drop-iso.cc#L206)
 
 ```cpp
-CurvePoint<glm::dvec3>(basis, poles, .3 * end, false, true);
+CurvePoint<Point>(basis, controls, t, false, weighted);
 ```
 
 <a id="h82"></a>
@@ -120,8 +120,8 @@ Forms rational basis derivatives before accumulating Cartesian control points.
 - **参数**　`rational` Apply the denominator derivative recurrence for weighted poles.
 - **返回**　Position and derivative rows or failure on singular data.
 
-**内核调用**　[curve.cc L191](../../../solid/curve/curve.cc#L191)
+**测试调用**　[variable-next.cc L179](../../../../../benchmark/turbo-shape/solid/variable-next.cc#L179)
 
 ```cpp
-Detail::CurveDerivatives<glm::dvec3>(basis_, controls_, t, order, left, true);
+Detail::CurveDerivatives<glm::dvec3>(*edge, controls, end, 2, false, weighted);
 ```

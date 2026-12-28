@@ -27,6 +27,10 @@ _Static_assert(_Generic(tcgetsid(0), pid_t: 1, default: 0), "session type");
 _Static_assert(_Generic(((struct termios*)0)->c_cc[0], cc_t: 1, default: 0), "control bytes");
 _Static_assert(_Generic(((struct termios*)0)->c_cflag, tcflag_t: 1, default: 0), "control flags");
 
+#include "user/include/endian.h"
+#include "user/include/inttypes.h"
+#include "user/include/libgen.h"
+#include "user/include/sys/utsname.h"
 #include "user/include/limits.h"
 
 _Static_assert(SEM_VALUE_MAX >= _POSIX_SEM_VALUE_MAX, "semaphore range");
@@ -46,6 +50,8 @@ _Static_assert(
 #include "user/include/glob.h"
 #include "user/include/mqueue.h"
 #include "user/include/netdb.h"
+#include "user/include/assert.h"
+#include "user/include/threads.h"
 #include "user/include/pthread.h"
 #include "user/include/poll.h"
 #include "user/include/semaphore.h"
@@ -60,6 +66,13 @@ _Static_assert(
 #include "user/include/sys/un.h"
 #include "user/include/sys/wait.h"
 #include "user/include/sys/ioctl.h"
+#include "user/include/ctype.h"
+#include "user/include/langinfo.h"
+#include "user/include/locale.h"
+#include "user/include/strings.h"
+#include "user/include/uchar.h"
+#include "user/include/wchar.h"
+#include "user/include/wctype.h"
 #include "user/include/unistd.h"
 
 _Static_assert(sizeof(sem_t) == 8, "native semaphore storage");
@@ -67,6 +80,278 @@ _Static_assert((ssize_t)SSIZE_MAX > 0 && (size_t)SSIZE_MAX == (size_t)-1 / 2, "s
 
 #define MINIOS_SIGNATURE(function, type) \
     _Static_assert(_Generic(&(function), type: 1, default: 0), #function)
+
+_Static_assert(sizeof(wint_t) <= sizeof(long), "wide character promotion");
+_Static_assert(WCHAR_MAX >= 0x10ffff && WCHAR_MIN <= 0, "wide character range");
+#if MINIOS_MODULE_utf8
+_Static_assert(MB_LEN_MAX == 4, "UTF-8 upper bound");
+#else
+_Static_assert(MB_LEN_MAX == 1, "single-byte upper bound");
+#endif
+
+#if MINIOS_MODULE_c_threads == defined(__STDC_NO_THREADS__)
+#error C thread availability must be known before including the SDK headers
+#endif
+#if MINIOS_MODULE_c_threads
+#if defined(MINIOS_C_THREAD_PROBE)
+/**
+ * @brief Resolves the actual C17 spelling in a translation unit separate from its C++ caller.
+ * @return The calling thread's initialized integer.
+ */
+int* MiniOSCThreadCell(void) {
+    static thread_local int cell = 29;
+    return &cell;
+}
+#endif
+
+_Static_assert(TIME_UTC > 0 && PTHREAD_NULL == 0, "C thread constants");
+_Static_assert(_Generic((thrd_t)0, pthread_t: 1, default: 0), "thread identity");
+_Static_assert(_Generic((thrd_start_t)0, int (*)(void*): 1, default: 0), "C entry point");
+_Static_assert(_Generic((tss_dtor_t)0, void (*)(void*): 1, default: 0), "C destructor");
+#if TSS_DTOR_ITERATIONS != PTHREAD_DESTRUCTOR_ITERATIONS
+#error "Inconsistent destructor iteration limits"
+#endif
+MINIOS_SIGNATURE(timespec_get, int (*)(struct timespec*, int));
+MINIOS_SIGNATURE(thrd_create, int (*)(thrd_t*, thrd_start_t, void*));
+MINIOS_SIGNATURE(thrd_current, thrd_t (*)(void));
+MINIOS_SIGNATURE(thrd_equal, int (*)(thrd_t, thrd_t));
+MINIOS_SIGNATURE(thrd_detach, int (*)(thrd_t));
+MINIOS_SIGNATURE(thrd_exit, void (*)(int));
+MINIOS_SIGNATURE(thrd_join, int (*)(thrd_t, int*));
+MINIOS_SIGNATURE(thrd_sleep, int (*)(const struct timespec*, struct timespec*));
+MINIOS_SIGNATURE(thrd_yield, void (*)(void));
+MINIOS_SIGNATURE(call_once, void (*)(once_flag*, void (*)(void)));
+MINIOS_SIGNATURE(mtx_init, int (*)(mtx_t*, int));
+MINIOS_SIGNATURE(mtx_destroy, void (*)(mtx_t*));
+MINIOS_SIGNATURE(mtx_lock, int (*)(mtx_t*));
+MINIOS_SIGNATURE(mtx_unlock, int (*)(mtx_t*));
+MINIOS_SIGNATURE(mtx_trylock, int (*)(mtx_t*));
+MINIOS_SIGNATURE(mtx_timedlock, int (*)(mtx_t*, const struct timespec*));
+MINIOS_SIGNATURE(cnd_init, int (*)(cnd_t*));
+MINIOS_SIGNATURE(cnd_destroy, void (*)(cnd_t*));
+MINIOS_SIGNATURE(cnd_signal, int (*)(cnd_t*));
+MINIOS_SIGNATURE(cnd_broadcast, int (*)(cnd_t*));
+MINIOS_SIGNATURE(cnd_wait, int (*)(cnd_t*, mtx_t*));
+MINIOS_SIGNATURE(cnd_timedwait, int (*)(cnd_t*, mtx_t*, const struct timespec*));
+MINIOS_SIGNATURE(tss_create, int (*)(tss_t*, tss_dtor_t));
+MINIOS_SIGNATURE(tss_delete, void (*)(tss_t));
+MINIOS_SIGNATURE(tss_get, void* (*)(tss_t));
+MINIOS_SIGNATURE(tss_set, int (*)(tss_t, void*));
+#endif
+
+#if MINIOS_MODULE_assertions
+MINIOS_SIGNATURE(abort, void (*)(void));
+#endif
+
+#if MINIOS_MODULE_locale
+MINIOS_SIGNATURE(isupper_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(islower_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(isalpha_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(isdigit_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(isalnum_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(isblank_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(isspace_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(iscntrl_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(isgraph_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(isprint_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(ispunct_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(isxdigit_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(tolower_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(toupper_l, int (*)(int, locale_t));
+MINIOS_SIGNATURE(strncasecmp_l, int (*)(const char*, const char*, size_t, locale_t));
+MINIOS_SIGNATURE(strcasecmp_l, int (*)(const char*, const char*, locale_t));
+MINIOS_SIGNATURE(strcoll_l, int (*)(const char*, const char*, locale_t));
+MINIOS_SIGNATURE(strxfrm_l, size_t (*)(char*, const char*, size_t, locale_t));
+MINIOS_SIGNATURE(strerror_l, char* (*)(int, locale_t));
+MINIOS_SIGNATURE(setlocale, char* (*)(int, const char*));
+MINIOS_SIGNATURE(localeconv, struct lconv* (*)(void));
+MINIOS_SIGNATURE(newlocale, locale_t (*)(int, const char*, locale_t));
+MINIOS_SIGNATURE(duplocale, locale_t (*)(locale_t));
+MINIOS_SIGNATURE(freelocale, void (*)(locale_t));
+MINIOS_SIGNATURE(uselocale, locale_t (*)(locale_t));
+MINIOS_SIGNATURE(getlocalename_l, const char* (*)(int, locale_t));
+#endif
+
+#if MINIOS_MODULE_langinfo
+MINIOS_SIGNATURE(nl_langinfo, char* (*)(nl_item));
+MINIOS_SIGNATURE(nl_langinfo_l, char* (*)(nl_item, locale_t));
+#endif
+
+#if MINIOS_MODULE_multibyte
+MINIOS_SIGNATURE(c16rtomb, size_t (*)(char*, char16_t, mbstate_t*));
+MINIOS_SIGNATURE(c32rtomb, size_t (*)(char*, char32_t, mbstate_t*));
+MINIOS_SIGNATURE(mbrtoc16, size_t (*)(char16_t*, const char*, size_t, mbstate_t*));
+MINIOS_SIGNATURE(mbrtoc32, size_t (*)(char32_t*, const char*, size_t, mbstate_t*));
+MINIOS_SIGNATURE(mbsinit, int (*)(const mbstate_t*));
+MINIOS_SIGNATURE(btowc, wint_t (*)(int));
+MINIOS_SIGNATURE(wctob, int (*)(wint_t));
+MINIOS_SIGNATURE(mbrlen, size_t (*)(const char*, size_t, mbstate_t*));
+MINIOS_SIGNATURE(mbrtowc, size_t (*)(wchar_t*, const char*, size_t, mbstate_t*));
+MINIOS_SIGNATURE(wcrtomb, size_t (*)(char*, wchar_t, mbstate_t*));
+MINIOS_SIGNATURE(mbsrtowcs, size_t (*)(wchar_t*, const char**, size_t, mbstate_t*));
+MINIOS_SIGNATURE(mbsnrtowcs, size_t (*)(wchar_t*, const char**, size_t, size_t, mbstate_t*));
+MINIOS_SIGNATURE(wcsrtombs, size_t (*)(char*, const wchar_t**, size_t, mbstate_t*));
+MINIOS_SIGNATURE(wcsnrtombs, size_t (*)(char*, const wchar_t**, size_t, size_t, mbstate_t*));
+MINIOS_SIGNATURE(mblen, int (*)(const char*, size_t));
+MINIOS_SIGNATURE(mbtowc, int (*)(wchar_t*, const char*, size_t));
+MINIOS_SIGNATURE(wctomb, int (*)(char*, wchar_t));
+MINIOS_SIGNATURE(mbstowcs, size_t (*)(wchar_t*, const char*, size_t));
+MINIOS_SIGNATURE(wcstombs, size_t (*)(char*, const wchar_t*, size_t));
+#endif
+
+#if MINIOS_MODULE_wide
+MINIOS_SIGNATURE(wmemcpy, wchar_t* (*)(wchar_t*, const wchar_t*, size_t));
+MINIOS_SIGNATURE(wmemmove, wchar_t* (*)(wchar_t*, const wchar_t*, size_t));
+MINIOS_SIGNATURE(wmemset, wchar_t* (*)(wchar_t*, wchar_t, size_t));
+MINIOS_SIGNATURE(wmemchr, wchar_t* (*)(const wchar_t*, wchar_t, size_t));
+MINIOS_SIGNATURE(wcslen, size_t (*)(const wchar_t*));
+MINIOS_SIGNATURE(wcsnlen, size_t (*)(const wchar_t*, size_t));
+MINIOS_SIGNATURE(wcscmp, int (*)(const wchar_t*, const wchar_t*));
+MINIOS_SIGNATURE(wcsncmp, int (*)(const wchar_t*, const wchar_t*, size_t));
+MINIOS_SIGNATURE(wmemcmp, int (*)(const wchar_t*, const wchar_t*, size_t));
+MINIOS_SIGNATURE(wcscasecmp, int (*)(const wchar_t*, const wchar_t*));
+MINIOS_SIGNATURE(wcsncasecmp, int (*)(const wchar_t*, const wchar_t*, size_t));
+MINIOS_SIGNATURE(wcscoll, int (*)(const wchar_t*, const wchar_t*));
+MINIOS_SIGNATURE(wcpcpy, wchar_t* (*)(wchar_t*, const wchar_t*));
+MINIOS_SIGNATURE(wcpncpy, wchar_t* (*)(wchar_t*, const wchar_t*, size_t));
+MINIOS_SIGNATURE(wcscpy, wchar_t* (*)(wchar_t*, const wchar_t*));
+MINIOS_SIGNATURE(wcsncpy, wchar_t* (*)(wchar_t*, const wchar_t*, size_t));
+MINIOS_SIGNATURE(wcscat, wchar_t* (*)(wchar_t*, const wchar_t*));
+MINIOS_SIGNATURE(wcsncat, wchar_t* (*)(wchar_t*, const wchar_t*, size_t));
+MINIOS_SIGNATURE(wcslcpy, size_t (*)(wchar_t*, const wchar_t*, size_t));
+MINIOS_SIGNATURE(wcslcat, size_t (*)(wchar_t*, const wchar_t*, size_t));
+MINIOS_SIGNATURE(wcsdup, wchar_t* (*)(const wchar_t*));
+MINIOS_SIGNATURE(wcsxfrm, size_t (*)(wchar_t*, const wchar_t*, size_t));
+MINIOS_SIGNATURE(wcschr, wchar_t* (*)(const wchar_t*, wchar_t));
+MINIOS_SIGNATURE(wcsrchr, wchar_t* (*)(const wchar_t*, wchar_t));
+MINIOS_SIGNATURE(wcsspn, size_t (*)(const wchar_t*, const wchar_t*));
+MINIOS_SIGNATURE(wcscspn, size_t (*)(const wchar_t*, const wchar_t*));
+MINIOS_SIGNATURE(wcspbrk, wchar_t* (*)(const wchar_t*, const wchar_t*));
+MINIOS_SIGNATURE(wcsstr, wchar_t* (*)(const wchar_t*, const wchar_t*));
+MINIOS_SIGNATURE(wcstok, wchar_t* (*)(wchar_t*, const wchar_t*, wchar_t**));
+MINIOS_SIGNATURE(wcstol, long (*)(const wchar_t*, wchar_t**, int));
+MINIOS_SIGNATURE(wcstoul, unsigned long (*)(const wchar_t*, wchar_t**, int));
+MINIOS_SIGNATURE(wcstoll, long long (*)(const wchar_t*, wchar_t**, int));
+MINIOS_SIGNATURE(wcstoull, unsigned long long (*)(const wchar_t*, wchar_t**, int));
+MINIOS_SIGNATURE(wcwidth, int (*)(wchar_t));
+MINIOS_SIGNATURE(wcswidth, int (*)(const wchar_t*, size_t));
+MINIOS_SIGNATURE(iswalnum, int (*)(wint_t));
+MINIOS_SIGNATURE(iswalpha, int (*)(wint_t));
+MINIOS_SIGNATURE(iswblank, int (*)(wint_t));
+MINIOS_SIGNATURE(iswcntrl, int (*)(wint_t));
+MINIOS_SIGNATURE(iswdigit, int (*)(wint_t));
+MINIOS_SIGNATURE(iswgraph, int (*)(wint_t));
+MINIOS_SIGNATURE(iswlower, int (*)(wint_t));
+MINIOS_SIGNATURE(iswprint, int (*)(wint_t));
+MINIOS_SIGNATURE(iswpunct, int (*)(wint_t));
+MINIOS_SIGNATURE(iswspace, int (*)(wint_t));
+MINIOS_SIGNATURE(iswupper, int (*)(wint_t));
+MINIOS_SIGNATURE(iswxdigit, int (*)(wint_t));
+MINIOS_SIGNATURE(towlower, wint_t (*)(wint_t));
+MINIOS_SIGNATURE(towupper, wint_t (*)(wint_t));
+MINIOS_SIGNATURE(wctype, wctype_t (*)(const char*));
+MINIOS_SIGNATURE(wctrans, wctrans_t (*)(const char*));
+MINIOS_SIGNATURE(iswctype, int (*)(wint_t, wctype_t));
+MINIOS_SIGNATURE(towctrans, wint_t (*)(wint_t, wctrans_t));
+#endif
+
+#if MINIOS_MODULE_wide && MINIOS_MODULE_locale
+MINIOS_SIGNATURE(wcscasecmp_l, int (*)(const wchar_t*, const wchar_t*, locale_t));
+MINIOS_SIGNATURE(wcsncasecmp_l, int (*)(const wchar_t*, const wchar_t*, size_t, locale_t));
+MINIOS_SIGNATURE(wcscoll_l, int (*)(const wchar_t*, const wchar_t*, locale_t));
+MINIOS_SIGNATURE(wcsxfrm_l, size_t (*)(wchar_t*, const wchar_t*, size_t, locale_t));
+MINIOS_SIGNATURE(iswalnum_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(iswalpha_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(iswblank_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(iswcntrl_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(iswdigit_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(iswgraph_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(iswlower_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(iswprint_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(iswpunct_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(iswspace_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(iswupper_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(iswxdigit_l, int (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(towlower_l, wint_t (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(towupper_l, wint_t (*)(wint_t, locale_t));
+MINIOS_SIGNATURE(wctype_l, wctype_t (*)(const char*, locale_t));
+MINIOS_SIGNATURE(wctrans_l, wctrans_t (*)(const char*, locale_t));
+MINIOS_SIGNATURE(iswctype_l, int (*)(wint_t, wctype_t, locale_t));
+MINIOS_SIGNATURE(towctrans_l, wint_t (*)(wint_t, wctrans_t, locale_t));
+#endif
+
+#if MINIOS_MODULE_wide_io
+MINIOS_SIGNATURE(fwide, int (*)(FILE*, int));
+MINIOS_SIGNATURE(fgetwc, wint_t (*)(FILE*));
+MINIOS_SIGNATURE(getwc, wint_t (*)(FILE*));
+MINIOS_SIGNATURE(getwchar, wint_t (*)(void));
+MINIOS_SIGNATURE(fputwc, wint_t (*)(wchar_t, FILE*));
+MINIOS_SIGNATURE(putwc, wint_t (*)(wchar_t, FILE*));
+MINIOS_SIGNATURE(putwchar, wint_t (*)(wchar_t));
+MINIOS_SIGNATURE(fgetws, wchar_t* (*)(wchar_t*, int, FILE*));
+MINIOS_SIGNATURE(fputws, int (*)(const wchar_t*, FILE*));
+MINIOS_SIGNATURE(ungetwc, wint_t (*)(wint_t, FILE*));
+#endif
+
+#if MINIOS_MODULE_memstream
+MINIOS_SIGNATURE(fmemopen, FILE* (*)(void*, size_t, const char*));
+MINIOS_SIGNATURE(open_memstream, FILE* (*)(char**, size_t*));
+#endif
+
+#if MINIOS_MODULE_wide_io && MINIOS_MODULE_memstream
+MINIOS_SIGNATURE(open_wmemstream, FILE* (*)(wchar_t**, size_t*));
+#endif
+
+#if MINIOS_MODULE_arithmetic
+MINIOS_SIGNATURE(abs, int (*)(int));
+MINIOS_SIGNATURE(labs, long (*)(long));
+MINIOS_SIGNATURE(llabs, long long (*)(long long));
+MINIOS_SIGNATURE(div, div_t (*)(int, int));
+MINIOS_SIGNATURE(ldiv, ldiv_t (*)(long, long));
+MINIOS_SIGNATURE(lldiv, lldiv_t (*)(long long, long long));
+#endif
+
+#if MINIOS_MODULE_inttypes
+MINIOS_SIGNATURE(imaxabs, intmax_t (*)(intmax_t));
+MINIOS_SIGNATURE(imaxdiv, imaxdiv_t (*)(intmax_t, intmax_t));
+MINIOS_SIGNATURE(strtoimax, intmax_t (*)(const char*, char**, int));
+MINIOS_SIGNATURE(strtoumax, uintmax_t (*)(const char*, char**, int));
+MINIOS_SIGNATURE(wcstoimax, intmax_t (*)(const wchar_t*, wchar_t**, int));
+MINIOS_SIGNATURE(wcstoumax, uintmax_t (*)(const wchar_t*, wchar_t**, int));
+#endif
+
+#if MINIOS_MODULE_scanf
+MINIOS_SIGNATURE(scanf, int (*)(const char*, ...));
+MINIOS_SIGNATURE(vscanf, int (*)(const char*, va_list));
+MINIOS_SIGNATURE(fscanf, int (*)(FILE*, const char*, ...));
+MINIOS_SIGNATURE(vfscanf, int (*)(FILE*, const char*, va_list));
+MINIOS_SIGNATURE(sscanf, int (*)(const char*, const char*, ...));
+MINIOS_SIGNATURE(vsscanf, int (*)(const char*, const char*, va_list));
+#endif
+
+#if BIG_ENDIAN == LITTLE_ENDIAN || BYTE_ORDER != __BYTE_ORDER__ || \
+    (BYTE_ORDER != BIG_ENDIAN && BYTE_ORDER != LITTLE_ENDIAN)
+#error Unexpected native byte order
+#endif
+
+_Static_assert(HOST_NAME_MAX >= _POSIX_HOST_NAME_MAX && _POSIX_HOST_NAME_MAX == 255, "host names");
+_Static_assert(_Generic(((struct utsname*)0)->machine[0], char: 1, default: 0), "machine field");
+MINIOS_SIGNATURE(uname, int (*)(struct utsname*));
+MINIOS_SIGNATURE(gethostname, int (*)(char*, size_t));
+MINIOS_SIGNATURE(basename, char* (*)(char*));
+MINIOS_SIGNATURE(dirname, char* (*)(char*));
+MINIOS_SIGNATURE(htobe16, uint16_t (*)(uint16_t));
+MINIOS_SIGNATURE(be16toh, uint16_t (*)(uint16_t));
+MINIOS_SIGNATURE(htole16, uint16_t (*)(uint16_t));
+MINIOS_SIGNATURE(le16toh, uint16_t (*)(uint16_t));
+MINIOS_SIGNATURE(htobe32, uint32_t (*)(uint32_t));
+MINIOS_SIGNATURE(be32toh, uint32_t (*)(uint32_t));
+MINIOS_SIGNATURE(htole32, uint32_t (*)(uint32_t));
+MINIOS_SIGNATURE(le32toh, uint32_t (*)(uint32_t));
+MINIOS_SIGNATURE(htobe64, uint64_t (*)(uint64_t));
+MINIOS_SIGNATURE(be64toh, uint64_t (*)(uint64_t));
+MINIOS_SIGNATURE(htole64, uint64_t (*)(uint64_t));
+MINIOS_SIGNATURE(le64toh, uint64_t (*)(uint64_t));
 
 _Static_assert((rlim_t)-1 > 0 && sizeof(rlim_t) == 8, "unsigned native limits");
 _Static_assert(sizeof(struct rlimit) == 2 * sizeof(rlim_t), "soft and hard pair");

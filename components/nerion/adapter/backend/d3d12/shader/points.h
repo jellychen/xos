@@ -107,6 +107,13 @@ float4 PointColor(PointVarying input, float4 color, float mappedCoverage) {
     if (clipViewport.z > 0.0 || localClipViewport.z > 0.0)
         ClipSceneProjected(input.center);
     const uint flags = uint(pointUvY.w);
+    if (flags & 64u) {
+        float2 center = (0.5 + float2(0.5, -0.5) * input.center.xy / input.center.w) / pointRaster.xy;
+        float scale = pointRaster.z > 0.0 ? pointRaster.z / input.center.w : 1.0;
+        float radius = 0.5 * max(1.0, pointRaster.w * scale);
+        color.a *= saturate((radius - length(input.position.xy - center)) / min(0.8, radius * 0.25));
+        mappedCoverage = -1.0;
+    }
     /*
      * Shape coverage comes from the sampled alpha map. Scene clipping still
      * evaluates the original point center so both point topologies agree.

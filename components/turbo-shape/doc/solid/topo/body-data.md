@@ -49,7 +49,7 @@ Packs imported face corners, preserving welded indices across sharp boundaries.
 - **参数**　`origin` Local render origin.
 - **返回**　Mesh or a diagnostic on a precision or topology failure.
 
-**内核调用**　[body-mesh.cc L58](../../../solid/tessellation/body-mesh.cc#L58)
+**内核调用**　[body-mesh.cc L66](../../../solid/tessellation/body-mesh.cc#L66)
 
 ```cpp
 Detail::PackShell(*data_, tolerance, origin);
@@ -70,7 +70,7 @@ Recovers height editing only when every wall joins translated copies of a cap.
 - **参数**　`faces` Original support senses.
 - **参数**　`tolerance` Spatial matching tolerance.
 
-**内核调用**　[planar-shell.cc L287](../../../solid/topo/planar-shell.cc#L287)
+**内核调用**　[planar-shell.cc L357](../../../solid/topo/planar-shell.cc#L357)
 
 ```cpp
 Detail::RecognizePrism(*data, faces, tolerance);
@@ -91,8 +91,8 @@ Places a prepared section at its two levels and checks the completed shell.
 - **参数**　`height` Signed displacement in model units.
 - **返回**　Success only for a closed shell with representable dimensions.
 
-**内核调用**　[prism.cc L214](../../../solid/construct/prism.cc#L214)
+**内核调用**　[sweep-order.cc L172](../../../solid/construct/sweep-order.cc#L172)
 
 ```cpp
-Detail::SweepSection(*body, height);
+SweepSection(*data, height);
 ```

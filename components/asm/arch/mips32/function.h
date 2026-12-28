@@ -65,6 +65,9 @@ inline void Enter(Buffer& out) noexcept {
     out.Put(kWidth == 8 ? 0x67bdfcd0u : 0x27bdfcd0u);
     Slot(out, 31, 768, true);
     for (unsigned i = 0; i < 32; i += kWidth) {
+        if (!out.Used(i / 8)) {
+            continue;
+        }
         if (i < 4 * kWidth) {
             Slot(out, 4 + i / kWidth, i, true);
         } else {

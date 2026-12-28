@@ -9,9 +9,13 @@
 #include "group-builder.h"
 #include "scalar-math.h"
 #include "nodes/bake.h"
+#include "nodes/curve-table.h"
 #include "nodes/expression.h"
+#include "nodes/preetham-sky.h"
 
 #include "../../../common/json/nlohmann/json.hpp"
+
+#include <glm/geometric.hpp>
 
 #include <algorithm>
 #include <array>
@@ -30,6 +34,28 @@ namespace {
  * @brief Catalog metadata is parsed once. It is never copied into individual graphs.
  */
 using Json = nlohmann::json;
+
+/**
+ * @brief Determine the editable channel count without exposing inactive lanes.
+ * @param node Candidate node from the authoring pool.
+ * @return One, three or four, or zero for operators without a curve mapping.
+ */
+unsigned CurveChannels(const ShaderNode& node) noexcept {
+    return node.type_ == "floatCurve"    ? 1u
+           : node.type_ == "vectorCurve" ? 3u
+           : node.type_ == "colorCurve"  ? 4u
+                                         : 0u;
+}
+
+/**
+ * @brief Validate a point mode even for enumerations decoded from user data.
+ * @param handle Candidate curve tangent mode.
+ * @return True for supported material curve handle types.
+ */
+bool ValidHandle(CurveHandle handle) noexcept {
+    return handle == CurveHandle::VECTOR || handle == CurveHandle::AUTO ||
+           handle == CurveHandle::AUTO_CLAMPED;
+}
 
 /**
  * @brief Borrow the immutable schema compiled into this build.
@@ -101,6 +127,38 @@ std::string_view Choice(const ShaderNode& node, std::string_view key, std::strin
  * @return Whether the socket participates in evaluation.
  */
 bool ActiveInput(const ShaderNode& node, std::string_view socket) {
+    /*
+     * Mode switches retain the dormant wires in the editor. A hidden
+     * texture must not invalidate the register path of an active angle.
+     */
+    if (node.type_ == "volumeScatter" || node.type_ == "volumeCoefficients") {
+        const auto phase = Choice(node, "phase", "HENYEY_GREENSTEIN");
+        if (socket == "anisotropy") {
+            return phase == "HENYEY_GREENSTEIN" || phase == "DRAINE";
+        }
+        if (socket == "ior" || socket == "backscatter") {
+            return phase == "FOURNIER_FORAND";
+        }
+        if (socket == "alpha") {
+            return phase == "DRAINE";
+        }
+        if (socket == "diameter") {
+            return phase == "MIE";
+        }
+    }
+    if (node.type_ == "vectorRotate") {
+        const auto mode = Choice(node, "rotationType", "AXIS_ANGLE");
+        if (socket == "axis") {
+            return mode == "AXIS_ANGLE";
+        }
+        if (socket == "rotation" || socket == "angle") {
+            return (socket == "rotation") == (mode == "EULER_XYZ");
+        }
+    }
+    if (node.type_ == "mapping" && socket == "offset") {
+        const auto mode = Choice(node, "transform", "POINT");
+        return mode == "POINT" || mode == "TEXTURE";
+    }
     if (node.type_ == "metallic") {
         /*
          * Keep both sets of wires in the pool. A mode edit selects the live
@@ -307,32 +365,93 @@ std::string_view ShaderGraph::Catalog() noexcept {
  * @throws std::invalid_argument For an invalid operator or a second root.
  */
 ShaderNodeId ShaderGraph::Add(NodeKind kind) {
-    static constexpr std::array kNames{"output",          "principled",   "diffuse",
-                                       "glass",           "glossy",       "transparent",
-                                       "emission",        "mixSurface",   "addSurface",
-                                       "color",           "number",       "math",
-                                       "vectorMath",      "clamp",        "mixColor",
-                                       "combine",         "separate",     "coordinates",
-                                       "mapping",         "image",        "normalMap",
-                                       "checker",         "noise",        "whiteNoise",
-                                       "voronoi",         "wave",         "gradient",
-                                       "colorRamp",       "mapRange",     "invert",
-                                       "gamma",           "luminance",    "brightnessContrast",
-                                       "hueSaturation",   "combineColor", "separateColor",
-                                       "vectorRotate",    "bump",         "uvMap",
-                                       "brick",           "magic",        "normal",
-                                       "squeeze",         "mix",          "floatCurve",
-                                       "colorCurve",      "vectorCurve",  "fresnel",
-                                       "layerWeight",     "blackbody",    "wavelength",
-                                       "gabor",           "radialTiling", "environmentTexture",
-                                       "background",      "iesTexture",   "lightFalloff",
-                                       "lightPath",       "translucent",  "metallic",
-                                       "cameraData",      "group",        "refraction",
-                                       "geometry",        "vertexColor",  "objectInfo",
-                                       "vectorTransform", "displacement", "vectorDisplacement",
-                                       "tangent",         "attribute",    "outputWorld",
-                                       "wireframe",       "toon"};
-    const auto                  index = static_cast<std::size_t>(kind);
+    static constexpr std::array kNames{
+        "output",
+        "principled",
+        "diffuse",
+        "glass",
+        "glossy",
+        "transparent",
+        "emission",
+        "mixSurface",
+        "addSurface",
+        "color",
+        "number",
+        "math",
+        "vectorMath",
+        "clamp",
+        "mixColor",
+        "combine",
+        "separate",
+        "coordinates",
+        "mapping",
+        "image",
+        "normalMap",
+        "checker",
+        "noise",
+        "whiteNoise",
+        "voronoi",
+        "wave",
+        "gradient",
+        "colorRamp",
+        "mapRange",
+        "invert",
+        "gamma",
+        "luminance",
+        "brightnessContrast",
+        "hueSaturation",
+        "combineColor",
+        "separateColor",
+        "vectorRotate",
+        "bump",
+        "uvMap",
+        "brick",
+        "magic",
+        "normal",
+        "squeeze",
+        "mix",
+        "floatCurve",
+        "colorCurve",
+        "vectorCurve",
+        "fresnel",
+        "layerWeight",
+        "blackbody",
+        "wavelength",
+        "gabor",
+        "radialTiling",
+        "environmentTexture",
+        "background",
+        "iesTexture",
+        "lightFalloff",
+        "lightPath",
+        "translucent",
+        "metallic",
+        "cameraData",
+        "group",
+        "refraction",
+        "geometry",
+        "vertexColor",
+        "objectInfo",
+        "vectorTransform",
+        "displacement",
+        "vectorDisplacement",
+        "tangent",
+        "attribute",
+        "outputWorld",
+        "wireframe",
+        "toon",
+        "holdout",
+        "sheen",
+        "volumeAbsorption",
+        "skyTexture",
+        "volumeScatter",
+        "volumeCoefficients",
+        "principledVolume",
+        "rayPortal",
+        "ambientOcclusion",
+        "raycast",
+        "bevel"};
+    const auto index = static_cast<std::size_t>(kind);
     if (index >= kNames.size()) {
         throw std::invalid_argument("Unknown shader operation");
     }
@@ -612,7 +731,7 @@ void ShaderGraph::SetProperty(
              : Matches(options.get_ref<const std::string&>(), value);
     if (valid && text &&
         (target.type_ == "vertexColor" || target.type_ == "tangent" ||
-         target.type_ == "attribute") &&
+         target.type_ == "attribute" || target.type_ == "principledVolume") &&
         text->find('\0') != std::string::npos) {
         throw std::invalid_argument("Mesh attribute names cannot contain a null byte");
     }
@@ -622,8 +741,24 @@ void ShaderGraph::SetProperty(
             throw std::invalid_argument("Magic depth must be between 0 and 10");
         }
     }
+    if (valid && target.type_ == "ambientOcclusion" && property == "samples") {
+        const auto count = std::get<int>(value);
+        if (count < 1 || count > 128) {
+            throw std::invalid_argument("Ambient occlusion requires 1 to 128 samples");
+        }
+    }
+    if (valid && target.type_ == "bevel" && property == "samples") {
+        const auto count = std::get<int>(value);
+        if (count < 2 || count > 128) {
+            throw std::invalid_argument("Bevel requires 2 to 128 samples");
+        }
+    }
     if (!valid || node == output_) {
         throw std::invalid_argument("Invalid shader property " + std::string{property});
+    }
+    if (target.type_ == "skyTexture" && property == "sunDirection" &&
+        std::get<glm::vec3>(value) == glm::vec3{0.f}) {
+        throw std::invalid_argument("Sky Texture requires a nonzero sun direction");
     }
     if (const auto current = target.properties_.find(property);
         current != target.properties_.end() && SameValue(current->second, value)) {
@@ -753,9 +888,12 @@ bool ShaderGraph::RequireConnection(
      * Background closures flow through shader combiners and group inputs.
      * A mesh terminal still cannot consume a Background directly.
      */
-    if (from == to || (from == "world" && to == "surface" &&
-                       (consumer == "mixSurface" || consumer == "addSurface" ||
-                        consumer == "outputWorld" || consumer == "group"))) {
+    if (from == to ||
+        (from == "volume" && to == "surface" &&
+         (consumer == "mixSurface" || consumer == "addSurface" || consumer == "group")) ||
+        (from == "world" && to == "surface" &&
+         (consumer == "mixSurface" || consumer == "addSurface" || consumer == "outputWorld" ||
+          consumer == "group"))) {
         return false;
     }
 
@@ -792,7 +930,15 @@ void ShaderGraph::Connect(
     const auto& to       = SocketType(consumer, false, input);
     RequireOutput(Get(source), output);
 
-    RequireConnection(from, to, consumer.type_);
+    /*
+     * Combiners carry either kind of closure. Validate their final domain when
+     * all children have been lowered, including those in nested groups.
+     */
+    const auto& producer = Get(source).type_;
+    if (!(to == "volume" && from == "surface" &&
+          (producer == "mixSurface" || producer == "addSurface" || producer == "group"))) {
+        RequireConnection(from, to, consumer.type_);
+    }
     /*
      * Changing sockets on the same producer cannot introduce a cycle.
      * Preserve fan-out counts and skip a walk over the entire upstream graph.
@@ -854,6 +1000,59 @@ void ShaderGraph::Disconnect(ShaderNodeId node, std::string_view input) {
 }
 
 /**
+ * @brief Select a surface or volume, including nested Mix Shader and Add Shader combinations.
+ * @param root Node supplying the material closure.
+ * @return Material retaining the immutable compiled program.
+ * @throws std::logic_error For a stale handle or an incompatible closure.
+ */
+MeshMaterial ShaderGraph::Compile(ShaderNodeId root) {
+    /*
+     * A valid combination has one domain across all of its leaves. Follow
+     * one branch to select the output without traversing the entire DAG.
+     * Lowering validates the other branches before publishing a snapshot.
+     */
+    const auto* leaf = &Get(root);
+    while (leaf->type_ == "mixSurface" || leaf->type_ == "addSurface") {
+        const auto first = leaf->links_.find("first");
+        if (first == leaf->links_.end()) {
+            break;
+        }
+        leaf = &Get(first->second.first);
+    }
+    const bool             volume   = ClosureLink(leaf->id_).second == "volume";
+    const std::string_view input    = volume ? "volume" : "surface";
+    const std::string_view output   = volume && leaf->id_ == root ? "volume" : "surface";
+    auto&                  terminal = nodes_.at(output_);
+    const auto             prior    = terminal.links_.find(input);
+    if (prior != terminal.links_.end() && prior->second.first == root &&
+        prior->second.second == output) {
+        return Compile();
+    }
+    auto saved = prior == terminal.links_.end() ? ShaderLink{} : prior->second;
+    Connect(root, output, output_, input);
+    try {
+        return Compile();
+    } catch (...) {
+        /*
+         * Keep Compile(root) transactional. A mixed-domain branch can fail
+         * after connecting the new terminal. Restore the previous edge and
+         * its fan-out without allocating or revalidating unrelated inputs.
+         */
+        --nodes_.at(root).consumers_;
+        const auto changed = terminal.links_.find(input);
+        if (saved.first) {
+            ++nodes_.at(saved.first).consumers_;
+            changed->second = std::move(saved);
+        } else {
+            terminal.links_.erase(changed);
+        }
+        terminal.revision_ = ++revision_;
+        compiled_.reset();
+        throw;
+    }
+}
+
+/**
  * @brief Compact live dependencies and freeze all authored values and texture owners.
  * @return Surface retaining the compiled graph independently of the pool.
  * @throws std::invalid_argument For a disconnected output.
@@ -865,8 +1064,8 @@ MeshMaterial ShaderGraph::Compile() const {
         return *compiled_;
     }
     const auto& links = Get(output_).links_;
-    if (!links.contains("surface")) {
-        throw std::invalid_argument("Connect a surface before compiling a material");
+    if (!links.contains("surface") && !links.contains("volume")) {
+        throw std::invalid_argument("Connect a surface or volume before compiling a material");
     }
 
     ++publication_;
@@ -887,8 +1086,17 @@ MeshMaterial ShaderGraph::Compile() const {
  * @brief Exclude disabled sockets without modifying their editable connections.
  * @param node Entry selected for the new publication.
  * @return Active local copy before index remapping.
+ * @throws std::domain_error For curve samples outside the finite float range.
  */
 ShaderNode ShaderGraph::Snapshot(const ShaderNode& node) {
+    /*
+     * Several channels may be edited between frames. Prepare the active
+     * mapping once and retain it across unrelated parameter changes.
+     */
+    if (node.curves_ && !node.curves_->table_) {
+        node.curves_->table_ = std::make_shared<const Detail::CurveTable>(
+            *node.curves_, node.type_ == "vectorCurve", node.type_ == "colorCurve");
+    }
     ShaderNode copy     = node;
     const auto disabled = [&](const auto& item) { return !ActiveInput(node, item.first); };
     std::erase_if(copy.links_, disabled);
@@ -937,15 +1145,29 @@ std::shared_ptr<Detail::CompiledGraph> ShaderGraph::Freeze(
      * can change from a constant to a camera program or UV texture at any edit.
      */
     for (auto& copy : program->nodes_) {
+        if (copy.type_ == "skyTexture") {
+            /*
+             * Normalize once in double precision so the full finite float range
+             * is safe. World texels and both surface variants share the fit.
+             */
+            const Detail::Inputs inputs{copy, {}};
+            const auto           sun  = inputs.Property("sunDirection", glm::vec3{0.f, 0.f, 1.f});
+            const float          haze = std::clamp(inputs.Property("turbidity", 2.2f), 1.f, 10.f);
+            copy.sky_                 = std::make_shared<const Detail::PreethamSky>(
+                glm::vec3{glm::normalize(glm::dvec3{sun})}, haze);
+        }
         copy.spatial_ = Detail::ReadsCoordinates(copy);
         copy.extended_range_ =
+            (copy.type_ == "image" && copy.image_ && copy.image_->IsRgba16f()) ||
             copy.type_ == "wavelength" || copy.type_ == "blackbody" ||
-            copy.type_ == "environmentTexture" || copy.type_ == "iesTexture" ||
-            copy.type_ == "lightFalloff" || copy.type_ == "lightPath" ||
-            copy.type_ == "cameraData" || copy.type_ == "geometry" || copy.type_ == "vertexColor" ||
-            copy.type_ == "objectInfo" || copy.type_ == "vectorTransform" ||
-            copy.type_ == "displacement" || copy.type_ == "vectorDisplacement" ||
-            copy.type_ == "wireframe" || copy.type_ == "tangent" || copy.type_ == "attribute" ||
+            copy.type_ == "environmentTexture" || copy.type_ == "skyTexture" ||
+            copy.type_ == "iesTexture" || copy.type_ == "lightFalloff" ||
+            copy.type_ == "lightPath" || copy.type_ == "cameraData" || copy.type_ == "geometry" ||
+            copy.type_ == "vertexColor" || copy.type_ == "objectInfo" ||
+            copy.type_ == "vectorTransform" || copy.type_ == "displacement" ||
+            copy.type_ == "vectorDisplacement" || copy.type_ == "wireframe" ||
+            copy.type_ == "tangent" || copy.type_ == "attribute" ||
+            copy.type_ == "ambientOcclusion" || copy.type_ == "raycast" || copy.type_ == "bevel" ||
             (copy.type_ == "noise" && (Choice(copy, "fractal", "FBM") != "FBM" ||
                                        (copy.properties_.contains("normalize") &&
                                         !std::get<bool>(copy.properties_.at("normalize")))));
@@ -965,16 +1187,34 @@ std::shared_ptr<Detail::CompiledGraph> ShaderGraph::Freeze(
          */
         program->has_squeeze_ |= copy.type_ == "squeeze";
         copy.filtered_ |= copy.type_ == "squeeze";
+
+        /*
+         * Dynamic curves use filtered half-float samples for the forward
+         * material. Keep uniform curves shared across both modes.
+         */
+        copy.filtered_ |= copy.curves_ && !copy.links_.empty();
+
         /*
          * EEVEE includes the edge at exactly the requested width.
          * Cycles tests the open interval, even for a zero width.
          */
-        copy.filtered_ |= copy.type_ == "wireframe";
+        copy.filtered_ |= copy.type_ == "wireframe" || copy.type_ == "ambientOcclusion" ||
+                          copy.type_ == "raycast" || copy.type_ == "bevel";
         /*
-         * EEVEE evaluates Toon as a diffuse closure. Keep the cone parameters
+         * Toon and Sheen use diffuse viewport shading. Keep their angular parameters
          * exclusively in the path variant, including when used by a group.
          */
-        copy.filtered_ |= copy.type_ == "toon";
+        copy.filtered_ |= copy.type_ == "toon" || copy.type_ == "sheen";
+        /*
+         * EEVEE's Diffuse BSDF consumes only tint and normal. The traced
+         * graph retains its Fujii roughness, including connected fields.
+         */
+        if (copy.type_ == "diffuse" || copy.type_ == "principled") {
+            const auto* port  = copy.type_ == "diffuse" ? "roughness" : "diffuseRoughness";
+            const auto  width = copy.inputs_.find(port);
+            copy.filtered_ |= copy.links_.contains(port) || (width != copy.inputs_.end() &&
+                                                             std::get<float>(width->second) != 0.f);
+        }
 
         /*
          * Forward normals use the direction transform with normalization.
@@ -992,8 +1232,19 @@ std::shared_ptr<Detail::CompiledGraph> ShaderGraph::Freeze(
          */
         copy.filtered_ |=
             copy.type_ == "attribute" && Choice(copy, "attributeType", "GEOMETRY") == "GEOMETRY";
+        /*
+         * Thermal volumes use different spectrum filtering and missing
+         * temperature-field defaults in the two shading modes.
+         */
+        copy.filtered_ |= copy.type_ == "principledVolume";
+
+        /*
+         * Portals redirect transport rays, but are blended as transparent
+         * fragments on a forward draw. Only that snapshot needs blending.
+         */
+        copy.filtered_ |= copy.type_ == "rayPortal";
         copy.filtered_ |= copy.type_ == "lightFalloff" || copy.type_ == "wavelength" ||
-                          copy.type_ == "environmentTexture" ||
+                          copy.type_ == "environmentTexture" || copy.type_ == "skyTexture" ||
                           (copy.type_ == "blackbody" && copy.spatial_);
     }
 
@@ -1004,21 +1255,24 @@ std::shared_ptr<Detail::CompiledGraph> ShaderGraph::Freeze(
 }
 
 /**
- * @brief Set piecewise linear control points for a shader curve, extending the endpoint slopes.
+ * @brief Replace controls and their tangent modes as one revision.
  * @param node Scalar, color or vector curve.
- * @param channel Scalar uses 0, RGB and XYZ use 0 to 2, and combined RGB uses 3.
- * @param points Ordered finite XY pairs copied before return. An empty span restores identity.
- * @throws std::invalid_argument For an incompatible channel or invalid control points.
+ * @param channel Scalar uses zero, RGB and XYZ use zero through two, combined RGB uses three.
+ * @param points Ordered finite XY pairs copied before return.
+ * @param handles One mode per point, empty for vector handles.
+ * @throws std::invalid_argument For invalid data or an incompatible channel.
  * @throws std::out_of_range For a stale handle.
  */
-void ShaderGraph::SetCurve(ShaderNodeId node, unsigned channel, std::span<const glm::vec2> points) {
+void ShaderGraph::SetCurve(
+    ShaderNodeId                 node,
+    unsigned                     channel,
+    std::span<const glm::vec2>   points,
+    std::span<const CurveHandle> handles) {
     auto&      target = nodes_.at(node);
-    const auto count  = target.type_ == "floatCurve"    ? 1u
-                        : target.type_ == "vectorCurve" ? 3u
-                        : target.type_ == "colorCurve"  ? 4u
-                                                        : 0u;
-    if (channel >= count || points.size() == 1) {
-        throw std::invalid_argument("Invalid curve channel or point count");
+    const auto count  = CurveChannels(target);
+    if (channel >= count || points.size() == 1 ||
+        (!handles.empty() && handles.size() != points.size())) {
+        throw std::invalid_argument("Invalid curve channel, point count or handle count");
     }
     float last = -std::numeric_limits<float>::infinity();
     for (const auto& point : points) {
@@ -1028,17 +1282,165 @@ void ShaderGraph::SetCurve(ShaderNodeId node, unsigned channel, std::span<const 
         }
         last = point.x;
     }
+
     /*
-     * Publish only after allocation succeeds. Prior compiled materials retain their
-     * control points independently of later edits or destruction of the editor.
+     * A channel with only vector handles uses the original compact
+     * representation. Explicit and implicit vector lists are identical edits.
      */
-    if (!target.curves_ && points.empty()) {
+    if (!std::ranges::all_of(handles, ValidHandle)) {
+        throw std::invalid_argument("Invalid curve handle type");
+    }
+    if (std::ranges::all_of(handles, [](auto h) { return h == CurveHandle::VECTOR; })) {
+        handles = {};
+    }
+    const auto& previous = target.curves_;
+    if ((!previous && points.empty()) ||
+        (previous && std::ranges::equal((*previous)[channel], points) &&
+         std::ranges::equal(previous->handles_[channel], handles))) {
         return;
     }
-    auto curves = target.curves_ ? std::make_shared<ShaderNode::Curves>(*target.curves_)
-                                 : std::make_shared<ShaderNode::Curves>();
-    (*curves)[channel].assign(points.begin(), points.end());
-    target.curves_   = std::move(curves);
+
+    /*
+     * Spans can borrow the current snapshot. Keep it alive until all
+     * replacement data has been copied and validated successfully.
+     */
+    auto mapping = std::make_shared<CurveMapping>();
+    if (previous) {
+        mapping->extension_ = previous->extension_;
+        for (unsigned i = 0; i < count; ++i) {
+            if (i != channel) {
+                mapping->points_[i]  = previous->points_[i];
+                mapping->handles_[i] = previous->handles_[i];
+            }
+        }
+    }
+    mapping->points_[channel].assign(points.begin(), points.end());
+    mapping->handles_[channel].assign(handles.begin(), handles.end());
+    PublishCurve(target, std::move(mapping));
+}
+
+/**
+ * @brief Move one point while preserving the curve's per-point tangent settings.
+ * @param node Curve in this authoring pool.
+ * @param channel Scalar, XYZ, RGB or combined lane.
+ * @param point Index of the existing point.
+ * @param position Finite XY pair preserving the strict input order.
+ * @throws std::invalid_argument For an invalid channel, value or input order.
+ * @throws std::out_of_range For a stale node or a missing control point.
+ */
+void ShaderGraph::SetCurvePoint(
+    ShaderNodeId node,
+    unsigned     channel,
+    std::size_t  point,
+    glm::vec2    position) {
+    auto& target = nodes_.at(node);
+    if (channel >= CurveChannels(target) || !std::isfinite(position.x) ||
+        !std::isfinite(position.y)) {
+        throw std::invalid_argument("Invalid curve channel or position");
+    }
+    if (!target.curves_ || point >= (*target.curves_)[channel].size()) {
+        throw std::out_of_range("Missing curve point");
+    }
+
+    /*
+     * The published polygon is already ordered. Test only the two affected
+     * spans before taking a copy, including when the caller drags an endpoint.
+     */
+    const auto& points = (*target.curves_)[channel];
+    if (points[point] == position) {
+        return;
+    }
+    if ((point > 0 && position.x <= points[point - 1].x) ||
+        (point + 1 < points.size() && position.x >= points[point + 1].x)) {
+        throw std::invalid_argument("Curve point crossed a neighboring input");
+    }
+    auto mapping                     = std::make_shared<CurveMapping>(*target.curves_);
+    mapping->points_[channel][point] = position;
+    PublishCurve(target, std::move(mapping));
+}
+
+/**
+ * @brief Edit a single point and retain the policies at all remaining points.
+ * @param node Curve node in this pool.
+ * @param channel Target curve channel.
+ * @param point Index in increasing input order.
+ * @param handle New tangent mode.
+ * @throws std::invalid_argument For a missing channel or unknown handle.
+ * @throws std::out_of_range For a stale node or point.
+ */
+void ShaderGraph::SetCurveHandle(
+    ShaderNodeId node,
+    unsigned     channel,
+    std::size_t  point,
+    CurveHandle  handle) {
+    auto& target = nodes_.at(node);
+    if (channel >= CurveChannels(target) || !ValidHandle(handle)) {
+        throw std::invalid_argument("Invalid curve channel or handle type");
+    }
+    if (!target.curves_ || point >= (*target.curves_)[channel].size()) {
+        throw std::out_of_range("Missing curve point");
+    }
+    const auto& modes = target.curves_->handles_[channel];
+    if ((modes.empty() ? CurveHandle::VECTOR : modes[point]) == handle) {
+        return;
+    }
+
+    /*
+     * Keep a single editable copy. Returning the last smooth knot to vector
+     * mode restores the analytic fast path for straight, grid-aligned curves.
+     */
+    auto  mapping = std::make_shared<CurveMapping>(*target.curves_);
+    auto& next    = mapping->handles_[channel];
+    if (next.empty()) {
+        next.resize((*mapping)[channel].size(), CurveHandle::VECTOR);
+    }
+    next[point] = handle;
+    if (handle == CurveHandle::VECTOR &&
+        std::ranges::all_of(next, [](auto h) { return h == CurveHandle::VECTOR; })) {
+        next.clear();
+    }
+    PublishCurve(target, std::move(mapping));
+}
+
+/**
+ * @brief Replace the extension policy without changing any control point.
+ * @param node Editable curve node.
+ * @param extension Behavior outside the control interval.
+ * @throws std::invalid_argument For an incompatible node or invalid extension.
+ * @throws std::out_of_range For a stale node.
+ */
+void ShaderGraph::SetCurveExtension(ShaderNodeId node, CurveExtension extension) {
+    auto& target = nodes_.at(node);
+    if (CurveChannels(target) == 0 ||
+        (extension != CurveExtension::EXTRAPOLATED && extension != CurveExtension::HORIZONTAL)) {
+        throw std::invalid_argument("Invalid curve node or extension type");
+    }
+    if ((target.curves_ ? target.curves_->extension_ : CurveExtension::EXTRAPOLATED) == extension) {
+        return;
+    }
+    auto mapping = std::make_shared<CurveMapping>();
+    if (target.curves_) {
+        mapping->points_  = target.curves_->points_;
+        mapping->handles_ = target.curves_->handles_;
+    }
+    mapping->extension_ = extension;
+    PublishCurve(target, std::move(mapping));
+}
+
+/**
+ * @brief Commit a validated edit without retaining the obsolete lookup.
+ * @param target Pool entry being edited.
+ * @param mapping Replacement owned solely by the editor.
+ */
+void ShaderGraph::PublishCurve(ShaderNode& target, std::shared_ptr<CurveMapping> mapping) {
+    if (mapping->extension_ == CurveExtension::EXTRAPOLATED &&
+        std::ranges::all_of(mapping->points_, [](const auto& points) { return points.empty(); })) {
+        mapping.reset();
+    }
+    if (mapping) {
+        mapping->table_.reset();
+    }
+    target.curves_   = std::move(mapping);
     target.revision_ = ++revision_;
     InvalidateSurface(target);
 }
@@ -1095,7 +1497,7 @@ std::shared_ptr<const Texture>
 ShaderGraph::Bake(ShaderNodeId node, std::string_view output, PixelSize size) const {
     const auto& source = Get(node);
     const auto  type   = SocketType(source, true, output);
-    if (type == "world" || type == "surface" ||
+    if (type == "world" || type == "surface" || type == "volume" ||
         (output == "normal" && source.type_ != "normal" && source.type_ != "group")) {
         throw std::invalid_argument("Bake expects a numeric socket");
     }

@@ -1,11 +1,12 @@
 /**
  * @file matcap.h
- * @brief Compose the Matcap projection with native D3D12 mesh coverage.
+ * @brief Apply native D3D12 mesh coverage to Matcap and Inspect shading.
  */
 
 #ifndef NXR_ADAPTER_D3D12_SHADER_MATCAP_H
 #define NXR_ADAPTER_D3D12_SHADER_MATCAP_H
 
+#include "inspect-shading.h"
 #include "matcap-shading.h"
 
 #include <string>
@@ -13,7 +14,7 @@
 namespace XOS::Nerion::Detail::D3D {
 
 /**
- * @brief Add the view-space disk lookup and native fragment output to the forward vertex source.
+ * @brief Add both view-space color models and native fragment output to the forward vertex source.
  * @param source Shader text containing the surface and raster bindings.
  */
 inline void AppendMatcap(std::string& source) {
@@ -22,6 +23,7 @@ inline void AppendMatcap(std::string& source) {
 #define NXR_MATCAP_TRANSFORM(matrix, value) mul(matrix, value)
 #define NxrUnit Unit
 )hlsl");
+    source.append(kD3D12InspectShading);
     source.append(kD3D12MatcapShading);
     source.append(R"hlsl(
 #undef NxrUnit
@@ -31,41 +33,54 @@ float4 ShadeMatcap(LitVarying input, float4 texel, bool front, bool hasBase) {
     const float face = LitFaceSign(front);
     const float3 geometric = LitGeometricNormal(input, face, LitFlatNormal(input));
     const float3 normal = SurfaceNormal(input, geometric, face);
-    const float2 disk = NxrMatcapDisk(input.world, normal, worldToView);
-    /*
-     * When small triangles cover only part of a quad under MSAA, derivatives
-     * of the final disk coordinates can select a much coarser mip. Project
-     * the adjacent positions and normals in the current face's orientation
-     * instead. Flat and mapped normals still need the shaded UV derivatives.
-     */
-    const float2 uv = float2(disk.x, 1.0 - disk.y);
-    float2 dx = ddx_fine(uv);
-    float2 dy = ddy_fine(uv);
-    const float3 worldDx = ddx_fine(input.world);
-    const float3 worldDy = ddy_fine(input.world);
-    const float3 normalDx = ddx_fine(input.normal);
-    const float3 normalDy = ddy_fine(input.normal);
-    if (mapActive.y != 0 && mapActive.x == 0 && !LitFlatNormal(input)) {
-        dx = (NxrMatcapDisk(input.world + worldDx, (input.normal + normalDx) * face,
-            worldToView) - disk) * float2(1, -1);
-        dy = (NxrMatcapDisk(input.world + worldDy, (input.normal + normalDy) * face,
-            worldToView) - disk) * float2(1, -1);
-    }
 
     /*
-     * The baked texture supplies color only. Coverage comes from the independently
+     * Both models supply color only. Coverage comes from the independently
      * authored base alpha and green opacity image in their own mesh coordinates.
      */
-    const float3 captured = mapActive.y != 0
-        ? propertyMap.SampleGrad(propertySampler, uv, dx, dy).rgb
-        : (float3)lerp(0.2, 0.8, disk.y);
     const bool hasAlpha = opticalMapActive.y != 0;
     const float2 alphaUv = hasAlpha ? MaterialUv(input, 5) : input.uv;
     if (hasAlpha) {
         texel.a *= specularColorMap.Sample(specularColorSampler, alphaUv).g;
     }
+
     const float4 base = LitBaseColor(input, texel);
-    const float3 rgb = base.rgb * captured;
+    float3 rgb;
+
+    /*
+     * The model selector is constant across the draw. Inspect never projects
+     * a disk or fetches the baked Matcap texture, even on a mapped surface.
+     */
+    if (surface.w > 0.0) {
+        rgb = NxrInspectColor(base.rgb, input.world, normal, worldToView,
+                              eyeDirection.w > 0.0, surface.xyz);
+    } else {
+        const float2 disk = NxrMatcapDisk(input.world, normal, worldToView);
+        /*
+         * When small triangles cover only part of a quad under MSAA, derivatives
+         * of the final disk coordinates can select a much coarser mip. Project
+         * the adjacent positions and normals in the current face's orientation
+         * instead. Flat and mapped normals still need the shaded UV derivatives.
+         */
+        const float2 uv = float2(disk.x, 1.0 - disk.y);
+        float2 dx = ddx_fine(uv);
+        float2 dy = ddy_fine(uv);
+        const float3 worldDx = ddx_fine(input.world);
+        const float3 worldDy = ddy_fine(input.world);
+        const float3 normalDx = ddx_fine(input.normal);
+        const float3 normalDy = ddy_fine(input.normal);
+        if (mapActive.y != 0 && mapActive.x == 0 && !LitFlatNormal(input)) {
+            dx = (NxrMatcapDisk(input.world + worldDx, (input.normal + normalDx) * face,
+                worldToView) - disk) * float2(1, -1);
+            dy = (NxrMatcapDisk(input.world + worldDy, (input.normal + normalDy) * face,
+                worldToView) - disk) * float2(1, -1);
+        }
+        const float3 captured = mapActive.y != 0
+            ? propertyMap.SampleGrad(propertySampler, uv, dx, dy).rgb
+            : (float3)lerp(0.2, 0.8, disk.y);
+        rgb = base.rgb * captured;
+    }
+
     const bool noFog = baseUvY.w > 0.0;
     const float clipCoverage = SceneClipCoverage(input.position);
     const float opacity = materialRaster.x;

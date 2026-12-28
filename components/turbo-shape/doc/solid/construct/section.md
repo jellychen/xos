@@ -24,19 +24,40 @@ Flattened counterclockwise exterior and clockwise holes with cap connectivity.
 | `Section` | `std::vector<glm::uvec3> fill_` |  |
 | `Section` | `double area_ = 0., perimeter_ = 0., epsilon_ = 0., clearance_ = 0.` | Net cap area, total wall length, resolution, minimum clearance and area centroid. |
 | `Section` | `glm::dvec2 centroid_{}` |  |
+| `Section` | `std::vector<std::uint64_t> sweep_order_` | For a directed line sweep, one bit per station selecting the second wall for ordered support queries. Empty for sketches without original spatial lines. |
 
 ## 函数索引
 
-- [`PrepareLoops`](#h49) · [`PrepareSection`](#h61) · [`NestLoops`](#h71) · [`CoversSection`](#h83) · [`FillSection`](#h90) · [`Cross`](#cc30)
-- [`Distance2`](#cc41) · [`Inside`](#cc55) · [`Separated`](#cc71) · [`Append`](#cc137)
+- [`Separated`](#h53) · [`PrepareLoops`](#h63) · [`PrepareSection`](#h75) · [`NestLoops`](#h85) · [`CoversSection`](#h97) · [`FillSection`](#h104)
+- [`Cross`](#cc30) · [`Distance2`](#cc41) · [`Inside`](#cc55) · [`Append`](#cc143)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h49"></a>
+<a id="h53"></a>
+
+### `XOS::TS::Solid::Detail::Separated`
+
+实现细节 · [section.cc L73](../../../solid/construct/section.cc#L73) · [section.h L53](../../../solid/construct/section.h#L53)
+
+```cpp
+bool Separated(Section& section);
+```
+
+Checks planar chains for contacts using ordered segment bounds.
+- **参数**　`section` Valid nonzero segments with successor indices. A self-index ends an open chain. On success clearance is reduced to the nearest nonincident feature.
+- **返回**　True when chains are simple and separated beyond the requested resolution.
+
+**内核调用**　[section.cc L221](../../../solid/construct/section.cc#L221)
+
+```cpp
+Separated(all);
+```
+
+<a id="h63"></a>
 
 ### `XOS::TS::Solid::Detail::PrepareLoops`
 
-实现细节 · [section.cc L298](../../../solid/construct/section.cc#L298) · [section.h L49](../../../solid/construct/section.h#L49)
+实现细节 · [section.cc L304](../../../solid/construct/section.cc#L304) · [section.h L63](../../../solid/construct/section.h#L63)
 
 ```cpp
 BodyStatus PrepareLoops(std::span<const glm::dvec2> outer,
@@ -58,11 +79,11 @@ Checks the profile, including orientation, separation, nesting and moments.
 Detail::PrepareLoops(outer, holes, {}, section);
 ```
 
-<a id="h61"></a>
+<a id="h75"></a>
 
 ### `XOS::TS::Solid::Detail::PrepareSection`
 
-实现细节 · [section.cc L394](../../../solid/construct/section.cc#L394) · [section.h L61](../../../solid/construct/section.h#L61)
+实现细节 · [section.cc L400](../../../solid/construct/section.cc#L400) · [section.h L75](../../../solid/construct/section.h#L75)
 
 ```cpp
 BodyStatus PrepareSection(const Region& region, Section& section);
@@ -79,11 +100,11 @@ Normalizes a bounded sketch and triangulates its interior without changing the r
 PrepareSection(region, *section);
 ```
 
-<a id="h71"></a>
+<a id="h85"></a>
 
 ### `XOS::TS::Solid::Detail::NestLoops`
 
-实现细节 · [section.cc L177](../../../solid/construct/section.cc#L177) · [section.h L71](../../../solid/construct/section.h#L71)
+实现细节 · [section.cc L183](../../../solid/construct/section.cc#L183) · [section.h L85](../../../solid/construct/section.h#L85)
 
 ```cpp
 bool NestLoops(std::span<const std::vector<glm::dvec2>> rings,
@@ -99,17 +120,17 @@ Finds the smallest enclosing ring after rejecting intersections and near contact
 - **参数**　`areas` Signed polygon areas in input order.
 - **返回**　True for a strictly nested forest.
 
-**内核调用**　[planar-sheet.cc L97](../../../solid/construct/planar-sheet.cc#L97)
+**内核调用**　[planar-sheet.cc L122](../../../solid/construct/planar-sheet.cc#L122)
 
 ```cpp
 Detail::NestLoops(rings, margin, parent, areas);
 ```
 
-<a id="h83"></a>
+<a id="h97"></a>
 
 ### `XOS::TS::Solid::Detail::CoversSection`
 
-实现细节 · [section.cc L247](../../../solid/construct/section.cc#L247) · [section.h L83](../../../solid/construct/section.h#L83)
+实现细节 · [section.cc L253](../../../solid/construct/section.cc#L253) · [section.h L97](../../../solid/construct/section.h#L97)
 
 ```cpp
 bool CoversSection(const Section& sheet, const Section& patch);
@@ -126,11 +147,11 @@ Checks strict material coverage between validated regions in the same coordinate
 Detail::CoversSection(*sheet, cap);
 ```
 
-<a id="h90"></a>
+<a id="h104"></a>
 
 ### `XOS::TS::Solid::Detail::FillSection`
 
-实现细节 · [cap-triangulation.cc L516](../../../solid/construct/cap-triangulation.cc#L516) · [section.h L90](../../../solid/construct/section.h#L90)
+实现细节 · [cap-triangulation.cc L585](../../../solid/construct/cap-triangulation.cc#L585) · [section.h L104](../../../solid/construct/section.h#L104)
 
 ```cpp
 bool FillSection(Section& section);
@@ -140,7 +161,7 @@ Triangulates a validated, consistently oriented planar region.
 - **参数**　`section` Normalized section with empty triangle storage.
 - **返回**　True only for an oriented fill with the required boundary and area.
 
-**内核调用**　[section.cc L399](../../../solid/construct/section.cc#L399)
+**内核调用**　[section.cc L405](../../../solid/construct/section.cc#L405)
 
 ```cpp
 FillSection(section);
@@ -161,7 +182,7 @@ Computes a signed twice-area about the local origin.
 - **参数**　`b` Second displacement.
 - **返回**　Positive for counterclockwise order.
 
-**内核调用**　[section.cc L376](../../../solid/construct/section.cc#L376)
+**内核调用**　[section.cc L382](../../../solid/construct/section.cc#L382)
 
 ```cpp
 Cross(a, b);
@@ -183,7 +204,7 @@ Measures squared separation from a point to a finite segment.
 - **参数**　`b` Last endpoint, different from the first.
 - **返回**　Squared distance including endpoint projections.
 
-**内核调用**　[section.cc L91](../../../solid/construct/section.cc#L91)
+**内核调用**　[section.cc L96](../../../solid/construct/section.cc#L96)
 
 ```cpp
 Distance2(a, b, c);
@@ -205,37 +226,17 @@ Checks containment by a half-open ray crossing rule after boundary separation.
 - **参数**　`p` Representative from a different loop.
 - **返回**　True if the point lies in the interior of this loop.
 
-**内核调用**　[section.cc L364](../../../solid/construct/section.cc#L364)
+**内核调用**　[section.cc L370](../../../solid/construct/section.cc#L370)
 
 ```cpp
 Inside(section, j, p);
 ```
 
-<a id="cc71"></a>
-
-### `XOS::TS::Solid::Detail::Separated`
-
-文件内部 · [section.cc L71](../../../solid/construct/section.cc#L71)
-
-```cpp
-bool Separated(Section& section);
-```
-
-Rejects crossing, pinched, overlapping or unresolved profile segments.
-- **参数**　`section` Normalized rings with all edges longer than the resolution.
-- **返回**　True when only consecutive segments touch at their prescribed endpoints.
-
-**内核调用**　[section.cc L215](../../../solid/construct/section.cc#L215)
-
-```cpp
-Separated(all);
-```
-
-<a id="cc137"></a>
+<a id="cc143"></a>
 
 ### `XOS::TS::Solid::Detail::Append`
 
-文件内部 · [section.cc L137](../../../solid/construct/section.cc#L137)
+文件内部 · [section.cc L143](../../../solid/construct/section.cc#L143)
 
 ```cpp
 BodyStatus Append(Section& out, std::span<const Point> ring, bool hole);
@@ -247,7 +248,7 @@ Appends one simple candidate loop and normalizes winding without moving its firs
 - **参数**　`hole` True for an interior loop.
 - **返回**　Status before the global crossing and nesting checks.
 
-**内核调用**　[section.cc L198](../../../solid/construct/section.cc#L198)
+**内核调用**　[section.cc L204](../../../solid/construct/section.cc#L204)
 
 ```cpp
 Append(all, ring, false);

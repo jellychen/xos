@@ -62,6 +62,22 @@ AArch64 默认从设备树读取内存段，根据 CPU 物理地址位宽和保�
 
 修改调度结构时用 `sizeof` 和 `offsetof` 约束关键边界，检查最终链接地址及每核内存开销。先用相同队列操作对比不同规模下的布局，再用多核并发和整机负载检查回退。详见[调度数据与缓存行](../../benchmark/minios/kernel-comparison.md#调度数据与缓存行)。
 
+## C 线程与断言
+
+完整配置内置 `<threads.h>` 和 `<assert.h>`。在 [xmake.config.lua](xmake.config.lua) 的 `runtime` 组中可以单独关闭两个模块。按板级配置编译应用时使用同一份 `MODULE_CONFIG`，运行 `make ARCH=arm64 MODULE_CONFIG=/path/to/board.lua sdk-compiler` 获取逐行列出的编译器和参数。
+
+| 开关 | 开启时 | 关闭时 |
+|---|---|---|
+| `c_threads` | 25 个 C 线程函数、`timespec_get` 和按需分配的线程局部存储。SDK 使用 `-femulated-tls` | SDK 定义 `__STDC_NO_THREADS__=1`，移除 C 线程入口、编译器存储支持和 `TIME_UTC`。基础 pthread、时钟与休眠接口仍可用 |
+| `assertions` | `assert` 写入标准错误并调用 `abort`，可独立关闭 `stdio` | 移除诊断实现和 `abort`。应用若选择禁用断言，可在包含头文件前定义 `NDEBUG` |
+
+两个开关默认开启。旧配置省略新字段时沿用默认值。只定义 `NDEBUG` 会取消对应源文件中断言表达式的求值，其他代码仍可使用 `abort`。详细限制见[接口与行为复测](POSIX-GAPS.md#c-线程与断言)。
+
+```sh
+python3 ../../benchmark/minios/sdk-parity.py --check-c-threads
+python3 ../../benchmark/minios/locale-profiles.py --threads --repeat 2
+```
+
 ## 控制台与文件流
 
 在 `mini>` 使用 `cp SRC DST`、`mv SRC DST` 和 `wc -c NAME` 操作九架构的内存文件。文件名使用单个短名称。复制需要可用空间，改名可以在内存页耗尽时进行。要查看实际打包的用户程序，在本目录运行 `make ARCH=arm64 list-programs`。
@@ -80,6 +96,76 @@ rmdir -p work/docs
 ```
 
 默认运行库提供 [stdio.h](user/include/stdio.h) 和三条标准流，正常返回用户入口时会刷新输出。可用 `runtime.stdio` 裁剪。详见[接口和未验收范围](POSIX-GAPS.md#文件流与控制台)。
+
+### 宽字符流与内存流
+
+九个目标共用两个可独立关闭的 [runtime 开关](xmake.config.lua)。关闭 `stdio` 会自动关闭这两项。使用裁剪后的 SDK 时，请同时使用该构建生成的模块配置。
+
+| 需要的接口 | 在 `stdio` 之外还需开启 |
+|---|---|
+| `fwide`、`fgetwc`、`fputwc`、`fgetws`、`fputws` 及宽字符回推等 | `wide_io` |
+| `fmemopen` 固定缓冲区和 `open_memstream` 可增长字节流 | `memstream` |
+| `open_wmemstream` 可增长宽字符流 | `memstream` 和 `wide_io` |
+
+`wide` 控制宽字符串和字符分类，可以单独关闭。文件首次确定为宽字符流时保存当前线程的编码。需要 UTF-8 文件内容时，在首次宽字符操作前选择 C.UTF-8。原生宽字符内存流直接存储 `wchar_t`。
+
+`open_memstream` 和 `open_wmemstream` 在成功刷新或关闭后交付指针和长度。继续写入可能改变地址。关闭后由调用者用 `free` 释放最终缓冲区。内存流没有可供 `poll` 等接口使用的描述符。
+
+**升级 SDK 时请重新编译使用 `fpos_t` 的应用和依赖库。** [位置对象](user/include/file-position.h)现在同时保存偏移与解码状态，旧版二进制的对象大小与新版不兼容。详见[行为与限制](POSIX-GAPS.md#宽字符流与内存流)。
+
+### 语言环境与宽字符
+
+默认从 C 语言环境启动。要处理 UTF-8 文件名和文本，可在单线程初始化时调用 `setlocale(LC_CTYPE, "C.UTF-8")` 并检查返回值。多线程程序可以用 `newlocale` 创建对象、`uselocale` 选择线程环境。先恢复原选择，确认没有其他线程使用后再调用 `freelocale`。`MB_CUR_MAX` 在 C 环境为 1，在 UTF-8 环境为 4。
+
+在 [xmake.config.lua](xmake.config.lua) 的 `runtime` 组选择以下开关。关闭依赖只影响最终生效的配置，保留其余开关的设置。
+
+| 开关 | 保留能力 | 依赖 |
+|---|---|---|
+| `locale` | 进程和线程语言环境、显式区域参数 | 无 |
+| `langinfo` | 查询编码、时间和数字等信息 | `locale` |
+| `multibyte` | 可续接的单字符、字符串、UTF-16 和 UTF-32 转换 | 无 |
+| `utf8` | C.UTF-8 以及格式化输入输出的多字节路径 | `locale` 和 `multibyte` |
+| `wide` | 宽字符分类、大小写、字符串、内存与整数转换 | 可独立保留。带 `_l` 的入口另需 `locale` |
+
+低内存设备仅需单字节转换时，可以关闭 `utf8`，也可以关闭 `locale` 并保留 `multibyte` 或 `wide`。`stdio` 的宽字符字段在这种配置下仍能读写全部单字节值。[测试范围与缺口](POSIX-GAPS.md#语言环境与宽字符)列出了各配置验证过的行为。
+
+### 整数和格式化输入
+
+运行库的四个独立开关位于 [xmake.config.lua](xmake.config.lua) 的 `runtime` 分组。默认都开启，旧板级配置省略这些字段时沿用默认值。
+
+| 开关 | 提供的功能 | 关闭后的影响 |
+|---|---|---|
+| `arithmetic` | `abs/labs/llabs` 与 `div/ldiv/lldiv` | 保留原有字符串整数转换和独立的最大宽度运算 |
+| `inttypes` | `imaxabs/imaxdiv`、`strtoimax/strtoumax` 和 `wcstoimax/wcstoumax` | 移除六个函数，类型与格式宏仍可用于其他库 |
+| `scanf` | `scanf/fscanf/sscanf` 和对应的可变参数入口 | 也移除 `float_input`，格式化输出仍可用 |
+| `float_input` | 输入十进制、十六进制和特殊浮点数 | 保留整数和字符扫描。读取浮点字段遇到可用输入时报告 `ENOTSUP` |
+
+用 [inttypes.h](user/include/inttypes.h) 的格式宏可在不同字长下匹配实际参数类型。下面的例子要求输入包含一个最多四位的十六进制字段和一个短名称，拒绝多余尾缀。
+
+```cpp
+#include "user/include/inttypes.h"
+#include "user/include/stdio.h"
+
+/**
+ * @brief Reads an identifier and a bounded name from a complete record.
+ * @param text Input with a hexadecimal code and a dash.
+ * @param id Output identifier, assigned only for a complete record.
+ * @param name Output buffer for up to 15 letters plus the terminator.
+ * @return True if the entire record was accepted.
+ */
+bool ParseDevice(const char* text, uint16_t& id, char (&name)[16]) noexcept {
+    uint16_t code = 0;
+    int      end  = -1;
+    if (sscanf(text, "%4" SCNx16 "-%15[a-z]%n", &code, name, &end) != 2 ||
+        end < 0 || text[end]) {
+        return false;
+    }
+    id = code;
+    return true;
+}
+```
+
+普通的 `%s` 和 `%[` 要为结尾零字节留出空间。`%ms`、`%m[`、`%mc` 的成功结果由调用方用 `free` 释放，`%c` 不附加结尾零字节。输入默认使用 C locale，具体边界见[行为验收](POSIX-GAPS.md#整数和格式化输入)。
 
 ### 格式化输出
 
@@ -111,7 +197,7 @@ printf '%2$s %1$s\n' first second
 printf '%b' 'a\000b' | wc -c
 ```
 
-关闭 `commands.printf` 只去掉命令，关闭 `runtime.stdio` 会同时移除文件流、格式化库、printf 命令和 tail。命令目前接受整数和字节串，浮点格式由 C 库提供。详见[已测格式与限制](POSIX-GAPS.md#格式化输出)。
+关闭 `commands.printf` 只去掉命令，关闭 `runtime.stdio` 会同时移除文件流、宽字符流、内存流、格式化库、printf 命令和 tail。命令目前接受整数和字节串，浮点格式由 C 库提供。详见[已测格式与限制](POSIX-GAPS.md#格式化输出)。
 
 ## 驱动快速入门
 
@@ -121,13 +207,37 @@ printf '%b' 'a\000b' | wc -c
 
 九架构 SDK 提供 `<fnmatch.h>` 和 `<glob.h>`。`fnmatch` 只匹配字符串，`glob` 按组件搜索文件系统。`globfree` 释放结果，包括中断时已生成的路径。关闭 runtime 组会移除这些接口，关闭 fnmatch 同时移除 glob。
 
-AArch64 启用 `commands.shell` 后，未引用的参数和命令名支持路径展开。例如 `echo /bin/e?ho` 输出 `/bin/echo`，`echo '/bin/e?ho'` 保留字面值。输入 `set -f` 或 `set -o noglob` 暂停展开，使用 `set +f` 或 `set +o noglob` 恢复。启动脚本时可用 `sh -f FILE`。当前每级命令含程序名最多 12 个参数。更多限制见[匹配规则和实测范围](POSIX-GAPS.md#文件名匹配和路径展开)。
+九架构启用用户态 Shell 和 `runtime.glob` 后，未引用的参数和命令名支持路径展开。例如 `echo /bin/e?ho` 输出 `/bin/echo`，`echo '/bin/e?ho'` 保留字面值。输入 `set -f` 或 `set -o noglob` 暂停展开，使用 `set +f` 或 `set +o noglob` 恢复。启动脚本时可用 `sh -f FILE`。当前每级命令含程序名最多 12 个参数。更多限制见[匹配规则和实测范围](POSIX-GAPS.md#文件名匹配和路径展开)。
+
+## 九架构命令行
+
+默认镜像启动后，在 `mini>` 输入 `sh`。在 `sh$` 提示符下可以运行以下命令。八个前台目标的控制台启动程序只传入空环境，Shell 使用自身的命令搜索规则。
+
+```sh
+uname -a
+basename /src/sample.cc .cc
+dirname /src/sample.cc
+echo hello | wc -c
+printf '%s %04d\n' test 7 > /log
+cat /log
+exit
+```
+
+八个前台目标也支持直接输入 `run uname -m` 或 `run sh -c 'echo abc | wc -c'`。控制台启动向量最多 12 项，含程序名，每项含结尾零字节至多 96 字节。控制台只处理参数分隔、引用和转义。管道、变量、重定向和路径展开交给用户态 Shell。AArch64 直接输入 `sh`，其余目标的 `run` 入口与 AArch64 控制台的命令集有差异。
 
 ## 模块配置
 
+减少启动镜像时，可复制 [xmake.config.lua](xmake.config.lua) 并按组编辑。八个前台目标默认在系统卷中放入 Shell 和 18 个通用命令。将 `commands.foreground_tools` 设为 `false` 会移除这些程序，保留内核监控台和另行选择的 `hello`。ARMv6 小内存默认配置自动采用此选择。显式指定 MODULE_CONFIG 将采用板级文件中的设置，192 KiB 配置须自行控制工具和驱动体积。若需要保留工具，可分别关闭 `commands.shell`、`commands.utilities` 或单项命令。关闭 `runtime.identity` 同时移除内核标识查询、兼容调用、两个库函数和 `uname` 命令。关闭 `runtime.libgen` 同时移除 `basename` 和 `dirname`。关闭 `runtime.endian` 只移除 12 个转换函数。
+
+```sh
+make ARCH=mips MODULE_CONFIG=/path/to/board.lua list-module-groups
+make ARCH=mips MODULE_CONFIG=/path/to/board.lua list-programs
+make ARCH=mips MODULE_CONFIG=/path/to/board.lua all user-sdk
+```
+
 `io.named_semaphore` 和 `io.named_memory` 可独立关闭。九架构可通过 `sem_open("/ready", O_CREAT | O_EXCL, 0600u, 0u)` 创建信号量。使用完毕后每次打开都要配对 `sem_close`，由所有者调用 `sem_unlink("/ready")` 删除名称。详见[具名信号量](POSIX-GAPS.md#具名信号量)。
 
-[Xmake 配置表](xmake.config.lua)将 60 个模块开关分为 9 组。每组的 `enabled` 是总开关。例如，将 `formats` 组的 `enabled` 改为 `false` 即可移除六种外置磁盘格式，保留快照、文件卷和 tmpfs。重新开启该组时，组内各项仍沿用原来的设置。
+[Xmake 配置表](xmake.config.lua)将 80 个模块开关分为 9 组。每组的 `enabled` 是总开关。例如，将 `formats` 组的 `enabled` 改为 `false` 即可移除六种外置磁盘格式，保留快照、文件卷和 tmpfs。重新开启该组时，组内各项仍沿用原来的设置。
 
 | 分组 | 模块开关 | 依赖和范围 |
 |---|---|---|
@@ -138,8 +248,8 @@ AArch64 启用 `commands.shell` 后，未引用的参数和命令名支持路径
 | `devices` 图形与设备 | desktop、entropy、usb_storage、driver_modules | PC 的 usb_storage 需要 filesystem 和至少一种磁盘格式。AArch64 的 driver_modules 允许从可信系统卷加载驱动。两者默认关闭。AArch64 图形会话与输入设备，entropy 也控制 PC 的 PCI 随机数驱动 |
 | `io` 事件与 I/O | pty、local_sockets、select、epoll、kqueue、io_uring、splice、file_locks、named_memory、named_semaphore、mqueue | 九架构均支持伪终端、本地套接字、select、pselect、具名共享内存、具名信号量和优先级消息队列。其余开关控制 AArch64 事件通知、异步 I/O、管道传输和文件锁 |
 | `debug` 诊断 | diagnostics、profile | 启动自检程序和内核延迟采样 |
-| `runtime` 运行时 | loader、python、micropython、stdio、fnmatch、glob | 九架构默认提供 stdio、fnmatch 和 glob。glob 依赖 fnmatch，tail 和 printf 依赖 stdio。AArch64 动态加载器和可选解释器。解释器默认关闭，分别通过 PYTHON_ELF、MICROPYTHON_ELF 指定已适配的静态文件。python 开启后系统卷预留 6 MiB，默认 RAM 64 MiB |
-| `commands` 命令与示例 | shell、hello、utilities、echo、cat、wc、ls、env、pwd、mkdir、mv、box、cp、rm、rmdir、head、tail、tee、printf | utilities 控制其后十六条命令。shell 和前台架构的 hello 可独立选择 |
+| `runtime` 运行时 | loader、python、micropython、c_threads、assertions、stdio、wide_io、memstream、scanf、float_input、arithmetic、inttypes、locale、langinfo、multibyte、utf8、wide、fnmatch、glob、libgen、endian、identity | [C 线程与断言](#c-线程与断言)可分别开关。libgen 提供路径分解，endian 提供整数端序转换，identity 提供 uname 和 gethostname。glob 依赖 fnmatch，tail、printf、scanf、wide_io 和 memstream 依赖 stdio。float_input 依赖 scanf。[语言环境与宽字符](#语言环境与宽字符)可以分别裁剪。AArch64 动态加载器和可选解释器。解释器默认关闭，分别通过 PYTHON_ELF、MICROPYTHON_ELF 指定已适配的静态文件。python 开启后系统卷预留 6 MiB，默认 RAM 64 MiB |
+| `commands` 命令与示例 | shell、hello、foreground_tools、utilities、echo、cat、wc、ls、env、pwd、mkdir、mv、box、cp、rm、rmdir、head、tail、tee、basename、dirname、uname、printf | utilities 控制其后的命令。box 仅支持 AArch64。八个前台目标可用 foreground_tools 一次移除 Shell 和用户工具，hello 单独控制 |
 
 九架构的 [symlink、symlinkat、readlink 和 readlinkat](POSIX-GAPS.md#符号链接)由 `storage.symlinks` 控制。链接目标最多存放 255 字节，最多连续展开 40 次。八个前台目标使用内存根和一级子目录，解析路径仍受 64 字节缓冲区限制。默认配置可在本目录运行 `python3 ../../benchmark/minios/thread-life.py --program links --repeat 5`。
 
@@ -147,10 +257,10 @@ AArch64 启用 `commands.shell` 后，未引用的参数和命令名支持路径
 
 ```sh
 cp components/minios/xmake.config.lua /tmp/minios-board.lua
-xmake minios --list-groups --modules=/tmp/minios-board.lua
+xmake minios -P components/minios --list-groups --modules=/tmp/minios-board.lua
 make -C components/minios MODULE_CONFIG=/tmp/minios-board.lua list-module-groups
 make -C components/minios MODULE_CONFIG=/tmp/minios-board.lua list-modules
-xmake minios --arch=all --modules=/tmp/minios-board.lua
+xmake minios -P components/minios --arch=all --modules=/tmp/minios-board.lua
 make -C components/minios ARCH=arm64 MODULE_CONFIG=/tmp/minios-board.lua all
 make -C components/minios module-check
 ```
@@ -278,7 +388,7 @@ ARMv6 的数据页执行保护回归请使用 QEMU 11.1.4。在同一 ARM1136 �
 
 各目标使用自己的页表或 TLB 保护内核内存、只读代码及用户栈保护页。ARMv7 Thumb 目标按 ELF 入口位选择 A32 或 Thumb 状态。x86 的默认 QEMU 配置启用 PAE/NX，旧 CPU 可使用基本分页。x64、ARM32 和 RV64 也验证了数据页执行权限。MIPS Malta 端口使用传统 TLB 的有效位和写权限位，页级执行禁止仍未接入。前台任务因 SIGSEGV 或 SIGBUS 终止时，串口分别报告状态 139 或 135，约 50 ms 的前台看门狗使超时程序以状态 124 返回。每次从串口启动一个前台任务组，支持控制台输入、输出和退出。`poll` 支持立即检查、毫秒超时和等待串口输入。对同一串口的多个描述符观察到同一个待取字节，检查就绪不消耗它。阻塞式 `read` 在首字节到达后读取当前可用数据。所有任务阻塞时暂停用户看门狗。没有串口输入兴趣也没有超时的空等待缺少可唤醒源，返回 `EOPNOTSUPP`。[轻量 VFS](fs/vfs.cc) 挂载可写的内存根目录和只读 `/bin`，文件操作包括 `open`、`read`、`write`、`close`、`dup`、`dup2`、`lseek` 和 `unlink`。完整 POSIX、网卡、原生磁盘控制器及 Python 仍需移植。 [Arm 页表规范](https://documentation-service.arm.com/static/5f8daeb7f86e16515cdb8c4e#page=1322)
 
-八个目标共用[前台调度器](process/foreground.cc)的就绪轮转和阻塞逻辑，[ARM32](arch/arm-common/foreground-entry.S)、[PC](arch/pc-common/user-entry.S)、[MIPS32](arch/mips-common/foreground-entry.S) 和 [RV64](arch/riscv64/foreground-entry.S) 分别保存整数寄存器、用户栈和返回位置。首次创建线程或子进程后改用 1 ms 定时器时间片，整个任务组共享 50 个运行时间片的看门狗。调度期间支持串口读取、计时 poll、等待子进程和等待线程。没有就绪任务时通过硬件中断休眠。
+八个目标共用[前台调度器](process/foreground.cc)的就绪轮转和阻塞逻辑，[ARM32](arch/arm-common/foreground-entry.S)、[PC](arch/pc-common/user-entry.S)、[MIPS32](arch/mips-common/foreground-entry.S) 和 [RV64](arch/riscv64/foreground-entry.S) 分别保存整数寄存器、用户栈和返回位置。单任务按 10 个 5 ms 片段计时，首次创建线程或子进程后改为 50 个 1 ms 时间片。任务组共用看门狗，成功读取实际串口输入时恢复预算。伪终端、空轮询和输出不会恢复预算。计时中断延迟可能使墙钟耗时超过 50 ms。调度期间支持串口读取、计时 poll、等待子进程和等待线程。没有就绪任务时通过硬件中断休眠。
 
 在 `components/minios` 下执行 `make ARCH=armv7 SMP=4 run` 或 `make ARCH=armv7-thumb SMP=4 run`。两者默认单核，Cortex-A15 virt 的 GICv2 最多支持八核。首次启动用户程序时，[工作核实现](arch/arm-common/foreground-smp.cc)用 PSCI 逐核启动，通过定向中断唤醒工作核。每个工作核运行一个用户线程，用本地虚拟计时器限制时间片。用户程序可用 `ForegroundCpu()` 读取当前 CPU 编号，使用 `Syscall::CPU_COUNT` 查询在线核数。
 
@@ -480,7 +590,7 @@ unzip -o components/minios/build/minios-qemu.zip -d components/minios/build
 sh components/minios/build/minios-qemu/run.sh arm64
 ```
 
-在 `mini>` 输入 `sh`，再执行 `echo hello | wc -c`，预期输出 6。用 `exit` 返回控制台。可将启动参数换成 `armv6`、`armv7`、`armv7-thumb`、`x86`、`x64`、`mips`、`mipsel` 或 `riscv64`，在这些目标上用 `run hello` 验证前台程序。启动包默认断网，内存盘内容随关机丢失。
+在 `mini>` 输入 `sh`，再执行 `echo hello | wc -c`，预期输出 6。用 `exit` 返回控制台。可将启动参数换成 `armv6`、`armv7`、`armv7-thumb`、`x86`、`x64`、`mips`、`mipsel` 或 `riscv64`，在这些目标上同样可用 `sh`。另有 `armv6-192k` 精简镜像，可用 `run hello` 验证前台程序。启动包默认断网，内存盘内容随关机丢失。
 
 运行 `python3 benchmark/minios/bundle-check.py` 可在临时目录重新构建并核对文件清单、校验和及九架构控制台。运行 `make -C components/minios string-check` 可独立检查 C17 头文件和 C++20 字符串、字符分类及整数转换程序。已验证接口及限制见 [POSIX 差距](POSIX-GAPS.md#字符分类与整数转换)。
 
@@ -611,7 +721,7 @@ make ARCH=arm64 SYSTEM_IMAGE=build/arm64/custom.img run
 
 宿主原生程序通过 `minios_suspend(milliseconds)` 请求 1 到 60000 毫秒的 suspend-to-idle。越界返回 `EINVAL`，容器内调用返回 `EPERM`。CPU 0 收回所有工作核上运行的线程，先同步文件系统再停止设备 DMA 并复位已绑定的 VirtIO 传输。同步失败时在复位前退出。唤醒时总线重新建立队列和中断路由，恢复失败则撤回本次已完成的绑定并重试。持续失败返回 `EIO`，总线保持挂起状态，下一次有效请求先重试恢复。
 
-内存保持供电，唤醒源为虚拟定时器。暂未验证休眠到磁盘、物理供电域切换或网络会话保持。重置队列时尚未消费的包和输入事件可能丢失。原生[挂起测试](../../benchmark/minios/suspend.c)覆盖线程、时钟、周期定时器、磁盘和熵源。
+内存保持供电，唤醒源为虚拟定时器。暂未验证休眠到磁盘、物理供电域切换或网络会话保持。重置队列时尚未消费的包和输入事件可能丢失。原生[挂起测试](../../benchmark/minios/suspend.cc)每次恢复后核对六个线程各自的进度，另覆盖时钟、周期定时器、磁盘和熵源。
 
 ## 运行诊断和关机
 

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20" viewBox="0 0 30 20">
+  <rect width="30" height="20" rx="2.4" fill="#fff"/>
+  <g transform="translate(15 10) rotate(33.69)">
+    <circle r="5" fill="#CD2E3A"/>
+    <path d="M-5 0A2.5 2.5 0 0 0 0 0A2.5 2.5 0 0 1 5 0A5 5 0 0 1-5 0" fill="#0047A0"/>
+    <path d="M-7 -2.5v5M-8.25 -2.5v5M-9.5 -2.5v5M7 -2.5v2.2m0 .6v2.2M8.25 -2.5v2.2m0 .6v2.2M9.5 -2.5v2.2m0 .6v2.2" stroke="#141414" stroke-width=".83"/>
+  </g>
+  <path transform="translate(15 10) rotate(-33.69)" d="M-7 -2.5v5M-8.25 -2.5v2.2m0 .6v2.2M-9.5 -2.5v5M7 -2.5v2.2m0 .6v2.2M8.25 -2.5v5M9.5 -2.5v2.2m0 .6v2.2" stroke="#141414" stroke-width=".83"/>
+</svg>

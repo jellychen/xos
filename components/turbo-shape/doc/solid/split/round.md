@@ -18,7 +18,7 @@
 
 ### `XOS::TS::Solid::Detail::SplitRound`
 
-实现细节 · [round.cc L26](../../../solid/split/round.cc#L26) · [round.h L22](../../../solid/split/round.h#L22)
+实现细节 · [round.cc L27](../../../solid/split/round.cc#L27) · [round.h L22](../../../solid/split/round.h#L22)
 
 ```cpp
 std::optional<BodyParts> SplitRound(const Body& body, const PlaneForm& tool, bool& missed);

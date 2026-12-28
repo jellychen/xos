@@ -2,10 +2,10 @@
 
 # sculpter/geometry
 
-[上一级](README.md) · [文档首页](../README.md) · [geometry.h](../../sculpter/geometry.h)
+[上一级](README.md) · [文档首页](../README.md) · [geometry.h](../../sculpter/geo/geometry.h)
 
 ```cpp
-#include <sculpter/geometry.h>
+#include <sculpter/geo/geometry.h>
 ```
 
 ## 函数索引
@@ -18,7 +18,7 @@
 
 ### `XOS::TS::Sculpter::Detail::Position`
 
-实现细节 · [geometry.h L21](../../sculpter/geometry.h#L21)
+实现细节 · [geometry.h L21](../../sculpter/geo/geometry.h#L21)
 
 ```cpp
 inline glm::dvec3 Position(const Surface::Mesh& mesh, Surface::Vertex vertex);
@@ -39,7 +39,7 @@ Position(mesh, b);
 
 ### `XOS::TS::Sculpter::Detail::FaceExtentSquared`
 
-实现细节 · [geometry.h L32](../../sculpter/geometry.h#L32)
+实现细节 · [geometry.h L32](../../sculpter/geo/geometry.h#L32)
 
 ```cpp
 inline double FaceExtentSquared(const Surface::Mesh& mesh, Surface::Face face);
@@ -50,7 +50,7 @@ Bounds the squared diameter of a face for midpoint and ray queries.
 - **参数**　`face` A live manifold polygon.
 - **返回**　Squared diagonal of the polygon bounds.
 
-**内核调用**　[vertex-tree.cc L39](../../sculpter/vertex-tree.cc#L39)
+**内核调用**　[vertex-tree.cc L39](../../sculpter/spatial/vertex-tree.cc#L39)
 
 ```cpp
 FaceExtentSquared(mesh, face);
@@ -60,7 +60,7 @@ FaceExtentSquared(mesh, face);
 
 ### `XOS::TS::Sculpter::Detail::IsFinite`
 
-实现细节 · [geometry.h L48](../../sculpter/geometry.h#L48)
+实现细节 · [geometry.h L48](../../sculpter/geo/geometry.h#L48)
 
 ```cpp
 inline bool IsFinite(const glm::dvec3& vector) noexcept;

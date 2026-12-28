@@ -59,7 +59,7 @@ Constructs a length preserving chart for a plane or an analytic linear generator
 - **参数**　`error` Optional failure category.
 - **返回**　Reusable chart, absent for unsupported surface parameters.
 
-**测试调用**　[solid-patch-test.cc L1422](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1422)
+**测试调用**　[solid-patch-test.cc L1442](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1442)
 
 ```cpp
 decltype(auto) result = SheetChart::From(rational);
@@ -83,7 +83,7 @@ Constructs a chart for a possibly skew plane.
 - **参数**　`error` Optional failure category.
 - **返回**　Chart or no value for a collapsed frame.
 
-**测试调用**　[solid-patch-test.cc L1339](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1339)
+**测试调用**　[solid-patch-test.cc L1359](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1359)
 
 ```cpp
 decltype(auto) result = SheetChart::Plane({{}, x, x}, 0., &reason);
@@ -109,7 +109,7 @@ Constructs a cylinder parameterized by azimuth and axial distance.
 - **参数**　`error` Optional failure category.
 - **返回**　Chart with a positive neutral radius.
 
-**测试调用**　[solid-patch-test.cc L1342](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1342)
+**测试调用**　[solid-patch-test.cc L1362](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1362)
 
 ```cpp
 decltype(auto) result = SheetChart::Cylinder(2., -2., {}, &reason);
@@ -137,7 +137,7 @@ Constructs a signed cone parameterized by azimuth and axial distance.
 - **参数**　`error` Optional failure category.
 - **返回**　Chart or no value for an invalid angle or frame.
 
-**测试调用**　[solid-patch-test.cc L1347](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1347)
+**测试调用**　[solid-patch-test.cc L1367](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1367)
 
 ```cpp
 decltype(auto) result = SheetChart::Cone(0., .5);
@@ -159,7 +159,7 @@ Develops one parameter point.
 - **参数**　`error` Optional failure category.
 - **返回**　Flat coordinates if on the supported side of the apex.
 
-**测试调用**　[solid-patch-test.cc L1474](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1474)
+**测试调用**　[solid-patch-test.cc L1494](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1494)
 
 ```cpp
 decltype(auto) result = chart.Point(uv);
@@ -183,7 +183,7 @@ Recovers parameters in the nearest developed turn.
 - **参数**　`error` Optional failure category.
 - **返回**　Native coordinates or no value at the cone apex.
 
-**测试调用**　[solid-patch-test.cc L1349](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1349)
+**测试调用**　[solid-patch-test.cc L1369](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1369)
 
 ```cpp
 decltype(auto) result = apex->Param({}, 0., &reason);
@@ -205,7 +205,7 @@ Computes the first partials of the development.
 - **参数**　`error` Optional failure category.
 - **返回**　Columns for the u and v derivatives.
 
-**测试调用**　[solid-patch-test.cc L1394](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1394)
+**测试调用**　[solid-patch-test.cc L1414](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1414)
 
 ```cpp
 decltype(auto) result = chart->Jacobian(uv);
@@ -225,7 +225,7 @@ Evaluates the neutral surface in world space.
 - **参数**　`uv` Native coordinates.
 - **返回**　World point or no value for invalid coordinates.
 
-**测试调用**　[solid-patch-test.cc L1398](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1398)
+**测试调用**　[solid-patch-test.cc L1418](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1418)
 
 ```cpp
 decltype(auto) result = chart->Lift(uv);

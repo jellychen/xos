@@ -1,0 +1,1431 @@
+<Strings>
+    <Locale id="fr">
+        <String id="objSurface" value="Modèle surfacique"/>
+        <String id="objMesh" value="Maillage"/>
+        <String id="objSheets" value="Surfaces libres"/>
+        <String id="objArea" value="Aire locale"/>
+        <String id="objConvert" value="Convertir en maillage éditable"/>
+        <String id="objBusy" value="Création du maillage…"/>
+        <String id="objFailed" value="Maillage fermé valide impossible. Original conservé."/>
+        <String id="objOpen" value="Seuls les solides fermés sont pris en charge. Traitez les surfaces et courbes isolées."/>
+        <String id="objClosed" value="Variété fermée"/>
+        <String id="objQuads" value="Part de quadrilatères"/>
+        <String id="objMix" value="Quadrilatères / triangles"/>
+        <String id="objDegenerate" value="Arêtes / faces dégénérées"/>
+        <String id="rmTitle" value="Remaillage"/>
+        <String id="rmQuad" value="Quadrangles"/>
+        <String id="rmVoxel" value="Voxels"/>
+        <String id="rmQuadHelp" value="Réorganise les arêtes pour faciliter la subdivision et l’édition."/>
+        <String id="rmVoxelHelp" value="Fusionne les volumes. Les gros voxels peuvent effacer les parois fines et les petits trous."/>
+        <String id="rmLimit" value="Limite de faces"/>
+        <String id="rmAuto" value="Automatique"/>
+        <String id="rmSharp" value="Arêtes vives"/>
+        <String id="rmBefore" value="Original"/>
+        <String id="rmSplit" value="Comparer"/>
+        <String id="rmAfter" value="Résultat"/>
+        <String id="rmSource" value="Maillage initial"/>
+        <String id="rmFaces" value="faces"/>
+        <String id="rmQuads" value="quadrangles"/>
+        <String id="rmDeviation" value="Écart maximal mesuré"/>
+        <String id="rmAdjust" value="Ajuster"/>
+        <String id="rmApply" value="Appliquer"/>
+        <String id="rmPending" value="Aperçu · Non appliqué"/>
+        <String id="rmBackground" value="En cours"/>
+        <String id="rmRunQuad" value="Création des quadrangles"/>
+        <String id="rmRunVoxel" value="Création des voxels"/>
+        <String id="rmWorking" value="Vous pouvez tourner la vue. L’original reste intact."/>
+        <String id="rmDiscard" value="Abandonner l’aperçu"/>
+        <String id="rmFailed" value="Échec du contrôle"/>
+        <String id="rmKept" value="Maillage initial préservé."/>
+        <String id="rmBudget" value="Écart trop grand. Augmentez la limite ou utilisez le mode automatique."/>
+        <String id="rmFeature" value="Arêtes vives perdues. Ajustez la limite ou l’angle."/>
+        <String id="rmInvalid" value="Vérifiez les bords ouverts, les normales et les intersections."/>
+        <String id="rmMemory" value="Ressources insuffisantes. Réduisez la résolution ou réessayez plus tard."/>
+        <String id="rmRetry" value="Mode auto"/>
+        <String id="uiTheme" value="Thème"/>
+        <String id="uiThemeLight" value="Clair"/>
+        <String id="uiThemeDark" value="Sombre"/>
+        <String id="uiThemeSystem" value="Selon le système"/>
+        <String id="surfaceShading" value="Ombrage"/>
+        <String id="shadeFlat" value="Plat"/>
+        <String id="shadeAuto" value="Lissage auto"/>
+        <String id="shadeLimit" value="Angle limite"/>
+        <String id="shadeMixed" value="Angles variés"/>
+        <String id="shadeFlatTip" value="Utiliser la normale de chaque triangle"/>
+        <String id="shadeAutoTip" value="Conserver les arêtes vives au-delà de cet angle sans modifier le maillage imprimé"/>
+        <String id="somePatched" value="Réparation partielle"/>
+        <String id="scopeAll" value="Tout"/>
+        <String id="scopeSingle" value="Actuel"/>
+        <String id="scopeSmall" value="Taille"/>
+        <String id="maxOpening" value="Ø maximal"/>
+        <String id="openingWidth" value="Diamètre"/>
+        <String id="singleOpeningHint" value="Choisissez le trou à fermer avec les flèches de la vue."/>
+        <String id="smallOpeningHint" value="Le diamètre mesure la plus grande distance entre deux points du bord. Les trous plus grands restent ouverts."/>
+        <String id="noSmallOpening" value="Aucun trou ne correspond. Augmentez le diamètre."/>
+        <String id="previewPatch" value="Aperçu"/>
+        <String id="originalFootprint" value="Surligner la zone initiale"/>
+        <String id="sourceFaces" value="Faces affectées"/>
+        <String id="addedFaces" value="Faces ajoutées"/>
+        <String id="inspectionIdle" value="Vérifier la topologie, les bords ouverts et les auto-intersections."/>
+        <String id="repairDecide" value="Vérifier les modifications"/>
+        <String id="repairedSuffix" value="Réparé"/>
+        <String id="holdCompare" value="Maintenir pour voir l’original"/>
+        <String id="startRepair" value="Analyser le maillage"/>
+        <String id="reviewResults" value="Voir les résultats"/>
+        <String id="boundaryLoops" value="Étanchéité · Trous"/>
+        <String id="checkingMesh" value="Analyse"/>
+        <String id="applyCopy" value="Appliquer à une copie"/>
+        <String id="keepSource" value="Conserver l’original"/>
+        <String id="auditScope" value="Vérification de la topologie, des arêtes ouvertes et des auto-intersections. L’original reste intact."/>
+        <String id="checkingCandidate" value="Vérification du maillage réparé avant l’aperçu."/>
+        <String id="geometryClear" value="Géométrie vérifiée"/>
+        <String id="geometryScope" value="Aucun défaut topologique, aucune arête ouverte ni auto-intersection détectés. Vérifiez les épaisseurs et les surplombs avant impression."/>
+        <String id="copyHint" value="L’original est masqué. Vous pouvez le réafficher dans la scène."/>
+        <String id="replaceHint" value="Remplace le maillage sélectionné. Annuler restaure l’original."/>
+        <String id="previewClosure" value="La réparation tentera de fermer les ouvertures. Vérifiez dans l’aperçu que les perçages utiles sont préservés."/>
+        <String id="previewSafe" value="Vérifiez l’aperçu avant d’appliquer la réparation."/>
+        <String id="protectedSource" value="Un maillage distinct est créé pour conserver les paramètres et les données de modification de l’original."/>
+        <String id="patchLegend" value="Surligner les faces ajoutées"/>
+        <String id="linkScale" value="Conserver les proportions"/>
+        <String id="unlinkScale" value="Dissocier les axes"/>
+        <String id="returnView" value="Vue initiale"/>
+        <String id="locateFinding" value="Localiser"/>
+        <String id="leaveFinding" value="Revenir à la vue initiale · Échap"/>
+        <String id="exportChecked" value="Exporter la sélection"/>
+        <String id="sampledFindings" value="Les repères indiquent une partie des problèmes recensés."/>
+        <String id="auditPartial" value="Certaines faces n’ont pas pu être testées. Seuls les défauts confirmés sont indiqués."/>
+        <String id="cleanupTitle" value="Nettoyage du maillage"/>
+        <String id="collapsedFaces" value="Triangles d’aire nulle"/>
+        <String id="cleanupScope" value="Des sommets confondus empêchent le contrôle des intersections. L’aperçu retire ces faces d’une copie puis la vérifie."/>
+        <String id="previewCleanup" value="Aperçu du nettoyage"/>
+        <String id="cleanupChecked" value="La copie a été vérifiée en entier. Des défauts restent à corriger."/>
+        <String id="auditUnavailable" value="Impossible de vérifier tout le maillage. Vérifiez le fichier source et réessayez."/>
+        <String id="reviewVoxel" value="Réglages des voxels"/>
+        <String id="firstModel" value="Ajouter un premier modèle"/>
+        <String id="loadMesh" value="Importer un modèle"/>
+        <String id="resetPosition" value="Réinitialiser la position"/>
+        <String id="resetRotation" value="Réinitialiser la rotation"/>
+        <String id="resetScale" value="Réinitialiser l’échelle"/>
+        <String id="resetTransform" value="Réinitialiser toutes les transformations"/>
+        <String id="expandSection" value="Développer"/>
+        <String id="collapseSection" value="Réduire"/>
+        <String id="settingOn" value="Activé"/>
+        <String id="settingOff" value="Désactivé"/>
+        <String id="quickGroups" value="Groupes"/>
+        <String id="quickPaint" value="Peindre"/>
+        <String id="subdivisionPreview" value="Aperçu de subdivision"/>
+        <String id="coatGroup" value="Revêtement et anisotropie"/>
+        <String id="transmitGroup" value="Transmission et diffusion"/>
+        <String id="grainGroup" value="Détails de surface"/>
+        <String id="transformHint" value="Sélectionnez un objet dans la vue ou dans la scène pour le transformer."/>
+        <String id="sceneFolder" value="Dossier"/>
+        <String id="sceneCopy" value="Copier"/>
+        <String id="scenePaste" value="Coller"/>
+        <String id="sceneNewGroup" value="Nouveau groupe"/>
+        <String id="sceneGroup" value="Grouper la sélection"/>
+        <String id="sceneNew" value="Nouveau dossier"/>
+        <String id="sceneLocate" value="Localiser la sélection"/>
+        <String id="sceneDelete" value="Supprimer la sélection"/>
+        <String id="sceneRename" value="Renommer"/>
+        <String id="sceneHide" value="Masquer"/>
+        <String id="sceneLock" value="Verrouiller"/>
+        <String id="sceneUnlock" value="Déverrouiller"/>
+        <String id="tabProject" value="Projet"/>
+        <String id="tabNew" value="Nouvel onglet"/>
+        <String id="tabAll" value="Tous les onglets"/>
+        <String id="tabRename" value="Renommer l’onglet"/>
+        <String id="tabDetach" value="Déplacer vers une nouvelle fenêtre"/>
+        <String id="tabTransfer" value="Déplacer vers une autre fenêtre"/>
+        <String id="tabNone" value="Aucun onglet trouvé"/>
+        <String id="tabConfirm" value="Enregistrer avant de fermer ?"/>
+        <String id="tabDiscard" value="Ignorer"/>
+        <String id="placeOnBed" value="Poser sur le plateau"/>
+        <String id="snapMm" value="Déplacement par pas de 1 mm"/>
+        <String id="measureHint" value="Choisir deux points en surface"/>
+        <String id="pickParts" value="Sélectionnez des éléments"/>
+        <String id="pickPair" value="Sélectionnez deux éléments"/>
+        <String id="pickAtLeastTwo" value="Sélectionnez au moins deux éléments"/>
+        <String id="pickMovable" value="Sélectionnez un objet déverrouillé"/>
+        <String id="cadConicRetry" value="Sélectionnez des arêtes droites indépendantes ou rapprochez les distances."/>
+        <String id="cadConic" value="Congé à deux distances"/>
+        <String id="cadFilletShell" value="Congé de coque"/>
+        <String id="edgeRound" value="Congé"/>
+        <String id="finishSculpt" value="Terminer la sculpture"/>
+        <String id="adaptiveSculpt" value="Topologie dynamique"/>
+        <String id="brushRim" value="Faites glisser la brosse en incluant un bord ouvert."/>
+        <String id="brushRimLocked" value="Les bords ouverts sont verrouillés. Déverrouillez-les ci-dessous pour les déplacer."/>
+        <String id="brushDisplaced" value="Créez un relief puis passez la brosse dessus."/>
+        <String id="brushSide" value="Tirez sur le contour plutôt que sur une face plane."/>
+        <String id="brushTwist" value="Appuyez pour fixer le pivot, puis tracez un arc autour de lui."/>
+        <String id="brushNumber" value="Saisir une valeur"/>
+        <String id="brushForward" value="Sens normal"/>
+        <String id="invertSculpt" value="Inverser la brosse"/>
+        <String id="remeshNow" value="Remailler"/>
+        <String id="sculptRunning" value="Reconstruction…"/>
+        <String id="voxelFailed" value="Vérifiez le volume et les voxels"/>
+        <String id="sculptFailed" value="Vérifiez la topologie"/>
+        <String id="sculptShift" value="Maj pour lisser"/>
+        <String id="voxelSpacing" value="Taille du voxel"/>
+        <String id="protectSculpt" value="Protéger le masque"/>
+        <String id="cuts" value="Coupes"/>
+        <String id="applyBevel" value="Appliquer le biseau"/>
+        <String id="applyRound" value="Appliquer l’arrondi"/>
+        <String id="replaceMesh" value="Remplacer la sélection"/>
+        <String id="cutAim" value="Survoler une arête · Molette pour zoomer"/>
+        <String id="cutEqual" value="Molette pour le nombre · Clic pour répartir"/>
+        <String id="profileHint" value="Maj + molette pour les segments · Entrée pour appliquer"/>
+        <String id="editNoFace" value="Aucune face complète sélectionnée"/>
+        <String id="editNoEdge" value="Sélectionner les deux extrémités"/>
+        <String id="cutGuide" value="Molette · coupes    Maj · centrer"/>
+        <String id="bevelGuide" value="Glisser · Entrée pour appliquer"/>
+        <String id="applyMesh" value="Appliquer"/>
+        <String id="dragHandle" value="Glisser la poignée et relâcher pour appliquer"/>
+        <String id="orbit" value="Vue orbitale"/>
+        <String id="viewWheelTop" value="Dessus"/>
+        <String id="viewWheelBack" value="Arrière"/>
+        <String id="viewWheelRight" value="Droite"/>
+        <String id="viewWheelBottom" value="Dessous"/>
+        <String id="viewWheelFront" value="Avant"/>
+        <String id="viewWheelLeft" value="Gauche"/>
+        <String id="viewWheelChoose" value="Choisir la vue"/>
+        <String id="viewWheelRelease" value="Relâcher pour valider"/>
+        <String id="azimuth" value="Azimut"/>
+        <String id="polar" value="Angle polaire"/>
+        <String id="orbitKeys" value="Glissez ou utilisez les flèches pour pivoter. Maj pour des pas de 5°."/>
+        <String id="zoomIn" value="Zoom avant"/>
+        <String id="zoomOut" value="Zoom arrière"/>
+        <String id="deselectAll" value="Tout désélectionner"/>
+        <String id="frameSelection" value="Cadrer la sélection"/>
+        <String id="frameAll" value="Tout cadrer"/>
+        <String id="sceneActions" value="Actions de scène"/>
+        <String id="soloSelection" value="Isoler la sélection"/>
+        <String id="exitSolo" value="Quitter l’isolation"/>
+        <String id="hideSelected" value="Masquer la sélection"/>
+        <String id="revealAll" value="Tout afficher"/>
+        <String id="placementOptions" value="Options de placement"/>
+        <String id="placeGroup" value="Poser le groupe"/>
+        <String id="placeIndividually" value="Poser séparément"/>
+        <String id="centerOnBed" value="Centrer sur le plateau"/>
+        <String id="exportCopy" value="Copie seule · espacement conservé"/>
+        <String id="exportBedMM" value="mm · centré en XY, Z minimum = 0"/>
+        <String id="resetCamera" value="Réinitialiser la caméra"/>
+        <String id="orbitFixed" value="Vue verrouillée pour le contrôle"/>
+        <String id="resizeScene" value="Ajuster la hauteur de la scène. Double-cliquer pour réinitialiser."/>
+        <String id="resizeSidebar" value="Redimensionnez le panneau. Double-cliquez pour réinitialiser."/>
+        <String id="file" value="Fichier"/>
+        <String id="edit" value="Édition"/>
+        <String id="view" value="Vue"/>
+        <String id="mesh" value="Maillage"/>
+        <String id="tools" value="Outils"/>
+        <String id="window" value="Fenêtre"/>
+        <String id="help" value="Aide"/>
+        <String id="open" value="Ouvrir"/>
+        <String id="import" value="Importer"/>
+        <String id="export" value="Exporter"/>
+        <String id="prepare" value="Préparer"/>
+        <String id="repair" value="Réparer"/>
+        <String id="analyze" value="Analyse"/>
+        <String id="object" value="Mode objet"/>
+        <String id="editing" value="Mode édition"/>
+        <String id="select" value="Sélection"/>
+        <String id="global" value="Global"/>
+        <String id="exit" value="Quitter l’aperçu"/>
+        <String id="pair" value="Côte à côte"/>
+        <String id="sync" value="Lier les vues"/>
+        <String id="current" value="Trou 01"/>
+        <String id="ortho" value="Vue orthographique"/>
+        <String id="local" value="Vue ortho locale"/>
+        <String id="dragon" value="Dragon"/>
+        <String id="scanned" value="Scan"/>
+        <String id="focus" value="Centrer"/>
+        <String id="only" value="Isoler"/>
+        <String id="before" value="Avant"/>
+        <String id="after" value="Après"/>
+        <String id="wire" value="Filaire"/>
+        <String id="changes" value="Modifications"/>
+        <String id="fill" value="Aperçu du raccord"/>
+        <String id="faces" value="38 faces"/>
+        <String id="rotate" value="Orbite"/>
+        <String id="handTool" value="Main · Déplacer la vue"/>
+        <String id="pan" value="Déplacer"/>
+        <String id="middlePan" value="Glisser avec le bouton central"/>
+        <String id="wheelZoom" value="Molette pour zoomer"/>
+        <String id="pointerZoom" value="Zoom au pointeur"/>
+        <String id="camera" value="Caméra"/>
+        <String id="lens" value="Focale"/>
+        <String id="horizontalFov" value="FOV horizontal"/>
+        <String id="verticalFov" value="FOV vertical"/>
+        <String id="sensorWidth" value="Largeur du capteur"/>
+        <String id="autoLens" value="Cadrage auto"/>
+        <String id="lensReset" value="Rétablir le cadrage automatique"/>
+        <String id="cameraOrtho" value="Passez en perspective pour régler la focale."/>
+        <String id="renderGuides" value="Afficher la grille et les gizmos"/>
+        <String id="lightGuides" value="Repères lumineux"/>
+        <String id="moveLamp" value="Déplacer avec les axes"/>
+        <String id="showLamp" value="Afficher la lumière"/>
+        <String id="hideLamp" value="Masquer la lumière"/>
+        <String id="resetLamp" value="Réinitialiser la lumière"/>
+        <String id="lampHidden" value="Masquée"/>
+        <String id="meshIndividual" value="Faces individuelles"/>
+        <String id="lampFine" value="Réglage fin"/>
+        <String id="lampScreen" value="Déplacer dans le plan de vue"/>
+        <String id="aimLamp" value="Viser une surface · Maj pour affiner"/>
+        <String id="lightDirection" value="Direction"/>
+        <String id="lightPosition" value="Position relative"/>
+        <String id="iblTitle" value="Éclairage IBL"/>
+        <String id="hdrOpen" value="Choisir une image locale"/>
+        <String id="iblChange" value="Image locale…"/>
+        <String id="importMesh" value="Modèle"/>
+        <String id="importImage" value="Image"/>
+        <String id="importProject" value="Fichier de projet"/>
+        <String id="guideOpacity" value="Opacité"/>
+        <String id="guideOnly" value="Hors export 3D"/>
+        <String id="panoramaDrag" value="Glisser pour pivoter"/>
+        <String id="meshDestination" value="Ajouter à la scène"/>
+        <String id="imageDestination" value="Ajouter comme référence"/>
+        <String id="projectDestination" value="Ouvrir dans un nouvel onglet"/>
+        <String id="referenceImage" value="Image de référence"/>
+        <String id="imageError" value="Choisissez une image JPG ou PNG valide."/>
+        <String id="hdrReplace" value="Remplacer la carte"/>
+        <String id="hdrClear" value="Supprimer la carte"/>
+        <String id="hdrLoading" value="Traitement de l’image…"/>
+        <String id="hdrError" value="Sélectionnez un fichier HDR, JPG ou PNG valide."/>
+        <String id="lightPoint" value="Lumière ponctuelle"/>
+        <String id="lightSpot" value="Projecteur"/>
+        <String id="lightTint" value="Couleur"/>
+        <String id="tintApply" value="Appliquer"/>
+        <String id="lampPicker" value="Couleur de la lumière"/>
+        <String id="iblPicker" value="Teinte IBL"/>
+        <String id="ambientPicker" value="Couleur ambiante"/>
+        <String id="lightArea" value="Lumière surfacique"/>
+        <String id="lightSun" value="Lumière directionnelle"/>
+        <String id="lightElevation" value="Élévation"/>
+        <String id="lightCone" value="Demi-angle"/>
+        <String id="lightEnergy" value="Énergie"/>
+        <String id="lightPreview" value="Éclairage de scène"/>
+        <String id="zoom" value="Zoom"/>
+        <String id="undo" value="Annuler"/>
+        <String id="vertices" value="Sommets"/>
+        <String id="triangles" value="Triangles"/>
+        <String id="units" value="Unités"/>
+        <String id="scene" value="Scène"/>
+        <String id="collection" value="Collection de scène"/>
+        <String id="bed" value="Plateau"/>
+        <String id="diagnosis" value="Contrôle"/>
+        <String id="rescan" value="Relancer"/>
+        <String id="total" value="5"/>
+        <String id="kind" value="Type de défaut"/>
+        <String id="count" value="Nombre"/>
+        <String id="show" value="Afficher"/>
+        <String id="hole" value="Trous"/>
+        <String id="edge" value="Arêtes non-manifold"/>
+        <String id="cross" value="Auto-intersections"/>
+        <String id="norm" value="Normales inversées"/>
+        <String id="loose" value="Fragments isolés"/>
+        <String id="plan" value="Options de réparation"/>
+        <String id="range" value="Portée"/>
+        <String id="all" value="Tous les défauts (5)"/>
+        <String id="method" value="Méthode"/>
+        <String id="smart" value="Auto (conseillé)"/>
+        <String id="detail" value="Préserver les détails"/>
+        <String id="original" value="Garder l’original"/>
+        <String id="advanced" value="Options avancées"/>
+        <String id="hint" value="Comparez les maillages avant de valider."/>
+        <String id="preview" value="Aperçu de la réparation"/>
+        <String id="title" value="Aperçu de la réparation"/>
+        <String id="summary" value="5 défauts à corriger"/>
+        <String id="single" value="1 défaut à corriger"/>
+        <String id="copy" value="Une copie réparée sera créée."/>
+        <String id="replace" value="Le modèle sera mis à jour."/>
+        <String id="results" value="Résultats"/>
+        <String id="surface" value="Raccord courbe"/>
+        <String id="span" value="Largeur du trou"/>
+        <String id="boundary" value="Sommets du bord"/>
+        <String id="added" value="Triangles ajoutés"/>
+        <String id="check" value="Contrôle du bord"/>
+        <String id="closed" value="Fermé"/>
+        <String id="info" value="Détails du maillage"/>
+        <String id="back" value="Ajuster"/>
+        <String id="apply" value="Appliquer la réparation"/>
+        <String id="target" value="Défaut actuel"/>
+        <String id="reset" value="Réinitialiser"/>
+        <String id="triangulate" value="Triangulation"/>
+        <String id="adaptive" value="Adaptatif"/>
+        <String id="length" value="Longueur d’arête"/>
+        <String id="smooth" value="Lissage"/>
+        <String id="iterations" value="Itérations"/>
+        <String id="lock" value="Verrouiller les sommets du bord"/>
+        <String id="live" value="Aperçu en direct"/>
+        <String id="localHint" value="Seul le trou choisi sera modifié."/>
+        <String id="compare" value="Comparer"/>
+        <String id="language" value="Langue"/>
+        <String id="close" value="Fermer"/>
+        <String id="minimize" value="Réduire"/>
+        <String id="maximize" value="Agrandir"/>
+        <String id="n18" value="18"/>
+        <String id="n38" value="38"/>
+        <String id="localObject" value="Dragon · Trou 01"/>
+        <String id="scanObject" value="Dragon · Scan"/>
+        <String id="about" value="À propos de Sr3D"/>
+        <String id="activate" value="Saisir le code d’activation"/>
+        <String id="add" value="Ajouter"/>
+        <String id="address" value="Adresse de l’appareil"/>
+        <String id="align" value="Aligner"/>
+        <String id="allObjects" value="Tous les objets"/>
+        <String id="allSurface" value="Toutes les surfaces"/>
+        <String id="ambient" value="Ambiance"/>
+        <String id="badCode" value="Aperçu seul. Utilisez le code fourni."/>
+        <String id="badName" value="Nom de fichier incorrect"/>
+        <String id="badPort" value="Vérifiez l’adresse et le port"/>
+        <String id="base" value="Socle"/>
+        <String id="batch" value="Contrôle par lot · Pro"/>
+        <String id="bevel" value="Biseau"/>
+        <String id="black" value="Onyx"/>
+        <String id="boolean" value="Booléen"/>
+        <String id="bounces" value="Rebonds"/>
+        <String id="cancel" value="Annuler"/>
+        <String id="clay" value="Argile"/>
+        <String id="connect" value="Connecter"/>
+        <String id="continue" value="Continuer gratuitement"/>
+        <String id="demo" value="Aperçu interactif"/>
+        <String id="demoSuccess" value="Aperçu d’activation terminé"/>
+        <String id="renderOptions" value="Réglages du rendu"/>
+        <String id="highShort" value="Élevé"/>
+        <String id="traceShort" value="Rayons"/>
+        <String id="renderMsaa" value="Anticrénelage (MSAA)"/>
+        <String id="renderShadows" value="Ombres en temps réel"/>
+        <String id="renderIndirect" value="Éclairage indirect"/>
+        <String id="renderContact" value="Occlusion ambiante"/>
+        <String id="renderReflections" value="Reflets en espace écran"/>
+        <String id="renderShadowSize" value="Résolution des ombres"/>
+        <String id="previewSamples" value="Aperçu"/>
+        <String id="finalSamples" value="Rendu final"/>
+        <String id="liveTrace" value="Aperçu par lancer de rayons"/>
+        <String id="stopRender" value="Arrêter le rendu"/>
+        <String id="renderStill" value="Rendre l’image"/>
+        <String id="renderNormal" value="Normal"/>
+        <String id="renderHigh" value="Haute qualité"/>
+        <String id="pbrEmission" value="Émission"/>
+        <String id="pbrGlowPower" value="Intensité"/>
+        <String id="traceSettings" value="Lancer de rayons"/>
+        <String id="traceDraft" value="Rapide"/>
+        <String id="traceStudio" value="Studio"/>
+        <String id="traceFine" value="Fin"/>
+        <String id="renderOutput" value="Image de sortie"/>
+        <String id="filterPending" value="Débruitage en attente"/>
+        <String id="filterActive" value="Débruitage OIDN…"/>
+        <String id="filterDone" value="Débruité par OIDN"/>
+        <String id="filterOff" value="Débruitage désactivé"/>
+        <String id="addLamp" value="Ajouter une lumière"/>
+        <String id="renderBusy" value="Rendu en cours…"/>
+        <String id="renderDone" value="Rendu terminé"/>
+        <String id="renderFailed" value="Échec du rendu. Vérifiez la scène et le matériel."/>
+        <String id="renderNoGpu" value="Aucun GPU disponible pour le lancer de rayons."/>
+        <String id="renderUnsupported" value="Scène non prise en charge par le GPU. Vérifiez les matériaux et les plans de coupe."/>
+        <String id="renderGpuFailed" value="Rendu GPU interrompu. Réessayez."/>
+        <String id="renderLimit" value="Limite de rendu atteinte. Simplifiez le modèle ou réduisez la résolution."/>
+        <String id="renderRaw" value="Débruitage GPU indisponible. Image d’origine conservée."/>
+        <String id="denoise" value="Débruitage OIDN"/>
+        <String id="dissolve" value="Dissoudre"/>
+        <String id="duplicate" value="Dragon · Copie"/>
+        <String id="duration" value="Estimation"/>
+        <String id="enterRepair" value="Réparer le modèle"/>
+        <String id="environment" value="Éclairage"/>
+        <String id="example" value="Utiliser l’exemple"/>
+        <String id="extract" value="Extraire les faces en un nouvel objet"/>
+        <String id="extrude" value="Extruder"/>
+        <String id="face" value="Face"/>
+        <String id="falloff" value="Atténuation"/>
+        <String id="filename" value="Nom du fichier"/>
+        <String id="filter" value="Filtrer"/>
+        <String id="finish" value="Terminer et vérifier"/>
+        <String id="fit" value="Taille de la vue"/>
+        <String id="forest" value="Forêt"/>
+        <String id="format" value="Format"/>
+        <String id="freeItems" value="Contrôle, réparation, vérification et export de modèles individuels"/>
+        <String id="freePlan" value="Gratuit"/>
+        <String id="gcode" value="Choisir un exemple G-code"/>
+        <String id="glaze" value="Émail"/>
+        <String id="gold" value="Or"/>
+        <String id="health" value="Contrôle"/>
+        <String id="imageExport" value="Enregistrer l’image"/>
+        <String id="inset" value="Inset"/>
+        <String id="inside" value="Intérieur"/>
+        <String id="intersection" value="Intersection"/>
+        <String id="ivory" value="Ivoire"/>
+        <String id="jade" value="Jade"/>
+        <String id="join" value="Joindre"/>
+        <String id="lan" value="Appareils locaux"/>
+        <String id="license" value="Licence"/>
+        <String id="light" value="Lumières"/>
+        <String id="line" value="Arête"/>
+        <String id="locked" value="Verrouiller"/>
+        <String id="loop" value="Coupe en boucle"/>
+        <String id="manifold" value="Manifold"/>
+        <String id="mask" value="Masque"/>
+        <String id="material" value="Matériau"/>
+        <String id="measure" value="Mesurer"/>
+        <String id="merge" value="Fusionner"/>
+        <String id="modelLoading" value="Import en cours…"/>
+        <String id="modelFailed" value="Échec de l’import. Vérifiez le fichier du modèle."/>
+        <String id="importedMesh" value="Maillage importé"/>
+        <String id="notScanned" value="Non vérifié"/>
+        <String id="meshStats" value="437 645 sommets · 871 414 triangles"/>
+        <String id="metal" value="Métallique"/>
+        <String id="mfHint" value="Millimètres pour le tranchage"/>
+        <String id="modes" value="Changer de mode"/>
+        <String id="networkDemo" value="Aperçu hors ligne, sans accès aux appareils ni impression."/>
+        <String id="next" value="Suivant"/>
+        <String id="normal" value="Normale"/>
+        <String id="nozzle" value="Buse"/>
+        <String id="objHint" value="Échange de maillage pour édition"/>
+        <String id="objectMode" value="Mode objet"/>
+        <String id="occlusion" value="Occlusion"/>
+        <String id="offline" value="Démo hors ligne. Ne saisissez pas de vrai code."/>
+        <String id="offlineImage" value="Image hors ligne"/>
+        <String id="outside" value="Extérieur"/>
+        <String id="overhang" value="Surplomb"/>
+        <String id="paidItems" value="Réparation par lot, tolérances, rapports et sortie 4K"/>
+        <String id="parallel" value="Orthogonale"/>
+        <String id="passed" value="Validé"/>
+        <String id="pbr" value="Matériau PBR"/>
+        <String id="pending" value="défauts"/>
+        <String id="perspective" value="Perspective"/>
+        <String id="plans" value="Comparer les offres"/>
+        <String id="point" value="Sommet"/>
+        <String id="port" value="Port"/>
+        <String id="position" value="Position"/>
+        <String id="presets" value="Préréglages"/>
+        <String id="printer" value="Connecter l’imprimante"/>
+        <String id="proRepair" value="Tolérance · Pro"/>
+        <String id="product" value="Modélisation, réparation et rendu pour l’impression 3D"/>
+        <String id="proposal" value="Fonctions prévues · Tarifs à définir"/>
+        <String id="radius" value="Rayon"/>
+        <String id="recommended" value="Réparation conseillée"/>
+        <String id="remove" value="Cliquer pour retirer"/>
+        <String id="render" value="Mode rendu"/>
+        <String id="report" value="Rapport · Pro"/>
+        <String id="rotation" value="Rotation"/>
+        <String id="rough" value="Rugosité"/>
+        <String id="sampleImage" value="Dragon · Image exemple"/>
+        <String id="sampleMesh" value="Dragon · Maillage exemple"/>
+        <String id="sampleOnly" value="Seul l’exemple prédéfini sera exporté"/>
+        <String id="samples" value="Échantillons"/>
+        <String id="saveFailed" value="Échec de l’enregistrement. Changez de nom."/>
+        <String id="saved" value="Exemple enregistré"/>
+        <String id="scale" value="Échelle"/>
+        <String id="sculpt" value="Mode sculpture"/>
+        <String id="search" value="Rechercher"/>
+        <String id="second" value="Trou 02"/>
+        <String id="send" value="Envoyer le G-code"/>
+        <String id="sent" value="Aperçu du transfert terminé"/>
+        <String id="singleMesh" value="Sélectionnez un maillage modifiable"/>
+        <String id="size" value="Taille"/>
+        <String id="source" value="Dragon · Original"/>
+        <String id="spacing" value="Espacement"/>
+        <String id="split" value="Scinder"/>
+        <String id="start" value="Lancer"/>
+        <String id="stlHint" value="Maillage binaire. Importer en millimètres"/>
+        <String id="strength" value="Intensité"/>
+        <String id="stroke" value="Trait"/>
+        <String id="studio" value="Studio 01"/>
+        <String id="studioLight" value="Studio"/>
+        <String id="subdivide" value="Subdivision CC"/>
+        <String id="submit" value="Activer"/>
+        <String id="sunrise" value="Aube"/>
+        <String id="symmetry" value="Miroir"/>
+        <String id="trace" value="Ray tracing"/>
+        <String id="traceDemo" value="Aperçu du lancer de rayons"/>
+        <String id="transform" value="Transformation"/>
+        <String id="version" value="Version"/>
+        <String id="voxel" value="Remaillage voxel"/>
+        <String id="voxelPreview" value="Aperçu du remaillage"/>
+        <String id="wall" value="Épaisseur de paroi"/>
+        <String id="watertight" value="Étanche"/>
+        <String id="weld" value="Souder"/>
+        <String id="brush0" value="Lisser"/>
+        <String id="brush1" value="Combler/Creuser"/>
+        <String id="brush2" value="Racler/Combler"/>
+        <String id="brush3" value="Saisir"/>
+        <String id="brush4" value="Pincer/Agrandir"/>
+        <String id="brush5" value="Relâcher et glisser"/>
+        <String id="brush6" value="Dessiner"/>
+        <String id="brush7" value="Argile"/>
+        <String id="brush8" value="Bandes d’argile"/>
+        <String id="brush9" value="Pouce d’argile"/>
+        <String id="brush10" value="Gonfler/Dégonfler"/>
+        <String id="brush11" value="Boule"/>
+        <String id="brush12" value="Couche"/>
+        <String id="brush13" value="Plateau"/>
+        <String id="brush14" value="Aplatir/Contraster"/>
+        <String id="brush15" value="Découper"/>
+        <String id="brush16" value="Raclage multiplan"/>
+        <String id="brush17" value="Densité"/>
+        <String id="brush18" value="Polir le pli"/>
+        <String id="brush19" value="Pli net"/>
+        <String id="brush20" value="Dessiner net"/>
+        <String id="brush21" value="Relâcher le pincement"/>
+        <String id="brush22" value="Accentuer"/>
+        <String id="brush23" value="Étaler"/>
+        <String id="brush24" value="Effacer le déplacement multirésolution"/>
+        <String id="brush25" value="Étaler le déplacement multirésolution"/>
+        <String id="brush26" value="Limite"/>
+        <String id="brush27" value="Saisie élastique"/>
+        <String id="brush28" value="Crochet élastique"/>
+        <String id="brush29" value="Saisie 2D"/>
+        <String id="brush30" value="Saisir la silhouette"/>
+        <String id="brush31" value="Pousser légèrement"/>
+        <String id="brush32" value="Poser"/>
+        <String id="brush33" value="Tirer"/>
+        <String id="brush34" value="Crochet serpent"/>
+        <String id="brush35" value="Pouce"/>
+        <String id="brush36" value="Tordre"/>
+        <String id="brush37" value="Masque"/>
+        <String id="brush38" value="Peindre un groupe de faces"/>
+        <String id="brush39" value="Aérographe"/>
+        <String id="brush40" value="Mélange dur"/>
+        <String id="brush41" value="Mélange doux"/>
+        <String id="brush42" value="Mélange carré"/>
+        <String id="brush43" value="Flou"/>
+        <String id="brush44" value="Mélanger les couleurs"/>
+        <String id="brush45" value="Peinture dure"/>
+        <String id="brush46" value="Peinture dure avec pression"/>
+        <String id="brush47" value="Peinture douce"/>
+        <String id="brush48" value="Peinture douce avec pression"/>
+        <String id="brush49" value="Peinture carrée"/>
+        <String id="brush50" value="Plier le bord du tissu"/>
+        <String id="brush51" value="Plier/Tordre le tissu"/>
+        <String id="brush52" value="Tirer le tissu"/>
+        <String id="brush53" value="Dilater/Contracter le tissu"/>
+        <String id="brush54" value="Saisir le tissu"/>
+        <String id="brush55" value="Saisie plane du tissu"/>
+        <String id="brush56" value="Saisie aléatoire du tissu"/>
+        <String id="brush57" value="Gonfler le tissu"/>
+        <String id="brush58" value="Pincer les plis du tissu"/>
+        <String id="brush59" value="Pincer un point du tissu"/>
+        <String id="brush60" value="Pousser le tissu"/>
+        <String id="brush61" value="Étirer/Déplacer le tissu"/>
+        <String id="brush62" value="Tordre le bord du tissu"/>
+        <String id="shape0" value="Cube"/>
+        <String id="shape1" value="Cylindre"/>
+        <String id="shape2" value="Sphère"/>
+        <String id="shape3" value="Cône"/>
+        <String id="shape4" value="Tore"/>
+        <String id="shape5" value="Prisme"/>
+        <String id="shape6" value="Pyramide"/>
+        <String id="shape7" value="Capsule"/>
+        <String id="findIssues" value="Localiser"/>
+        <String id="repairAll" value="Aperçu des réparations"/>
+        <String id="repairApply" value="Appliquer et vérifier"/>
+        <String id="repairUndo" value="Annuler la réparation"/>
+        <String id="inspectDone" value="Vérification réussie"/>
+        <String id="samplePatch" value="Exemple détaillé · Trou 01"/>
+        <String id="flowPreview" value="Aperçu"/>
+        <String id="flowCheck" value="Vérifier"/>
+        <String id="repairGuide" value="Vérifier les corrections"/>
+        <String id="repairHint" value="Vérifiez l’aperçu. L’original sera préservé."/>
+        <String id="previousIssue" value="Défaut précédent"/>
+        <String id="returnToObject" value="Retour au mode objet"/>
+        <String id="wholeModel" value="Modèle entier"/>
+        <String id="runScan" value="Lancer le contrôle"/>
+        <String id="skipScan" value="Passer la démo"/>
+        <String id="scanRunning" value="Contrôle en cours"/>
+        <String id="scanWait" value="En attente"/>
+        <String id="scanEdge" value="Contrôle des arêtes"/>
+        <String id="scanHole" value="Recherche de bords ouverts"/>
+        <String id="scanCross" value="Test des intersections de triangles"/>
+        <String id="scanClear" value="Validé"/>
+        <String id="localAxes" value="Local"/>
+        <String id="width" value="Largeur"/>
+        <String id="depth" value="Profondeur"/>
+        <String id="height" value="Hauteur"/>
+        <String id="segments" value="Segments"/>
+        <String id="rings" value="Anneaux"/>
+        <String id="majorRadius" value="Rayon principal"/>
+        <String id="tubeRadius" value="Rayon du tube"/>
+        <String id="bodyHeight" value="Hauteur du corps"/>
+        <String id="parametric" value="Paramétrique"/>
+        <String id="convertMesh" value="Convertir en maillage"/>
+        <String id="redo" value="Rétablir"/>
+        <String id="meshMirror" value="Miroir"/>
+        <String id="ccShort" value="Subdiviser"/>
+        <String id="liveCC" value="Aperçu en direct"/>
+        <String id="sculptLevels" value="Sculpture multirésolution"/>
+        <String id="levelsHint" value="Appliquer avant de modifier la topologie"/>
+        <String id="bakeLevels" value="Appliquer le niveau maximal"/>
+        <String id="ccLimit" value="Maillage trop dense pour cet aperçu"/>
+        <String id="ccApply" value="Appliquer"/>
+        <String id="meshAll" value="Tout sélectionner"/>
+        <String id="meshInvert" value="Inverser la sélection"/>
+        <String id="meshLinked" value="Sélection liée"/>
+        <String id="meshGrow" value="Étendre la sélection"/>
+        <String id="meshShrink" value="Réduire la sélection"/>
+        <String id="meshBoundary" value="Sélectionner les bords ouverts"/>
+        <String id="meshLoop" value="Boucles d’arêtes"/>
+        <String id="meshRing" value="Anneaux d’arêtes"/>
+        <String id="meshBridge" value="Relier les boucles"/>
+        <String id="meshFlip" value="Inverser la diagonale"/>
+        <String id="meshCoplanar" value="Dissoudre les arêtes coplanaires"/>
+        <String id="meshCollapse" value="Réduire"/>
+        <String id="meshCenter" value="Diviser au centre"/>
+        <String id="meshPlanar" value="Aplanir"/>
+        <String id="meshCircle" value="Circulariser"/>
+        <String id="meshTriangulate" value="Trianguler"/>
+        <String id="meshSolid" value="Épaissir le maillage"/>
+        <String id="meshMove" value="Déplacer sur l’axe"/>
+        <String id="meshOffset" value="Décaler selon les normales"/>
+        <String id="meshDelete" value="Supprimer la sélection"/>
+        <String id="seam" value="Tolérance"/>
+        <String id="mirrorGuide" value="Modifier la source · Miroir en direct · Jointure verrouillée"/>
+        <String id="mirrorApply" value="Appliquer le miroir"/>
+        <String id="editDone" value="Terminer l’édition"/>
+        <String id="evaluating" value="Calcul en cours…"/>
+        <String id="meshSelection" value="Sélection"/>
+        <String id="meshToggle" value="Basculer"/>
+        <String id="ccRejected" value="Échec de la subdivision. Vérifiez le maillage d’origine."/>
+        <String id="editRejected" value="Vérifiez la sélection ou le niveau"/>
+        <String id="convertHint" value="Convertissez le maillage en haut"/>
+        <String id="editValues" value="Paramètres"/>
+        <String id="meshDistance" value="Distance"/>
+        <String id="freeKnife" value="Couteau"/>
+        <String id="knifePolyline" value="Ligne brisée"/>
+        <String id="knifeThrough" value="Coupe traversante"/>
+        <String id="knifeVisible" value="Faces visibles"/>
+        <String id="knifeBack" value="Annuler le point"/>
+        <String id="knifeApply" value="Couper"/>
+        <String id="knifeFaceGuide" value="Placez le centre sur une face. Déplacez la souris pour régler le rayon et l’angle. Cliquez ou relâchez, puis appuyez sur Entrée pour découper."/>
+        <String id="knifeGuide" value="Cliquez pour placer les points et sur le premier pour fermer. Changer de vue efface le tracé."/>
+        <String id="pickVisibleOnly" value="Sélection limitée aux éléments visibles"/>
+        <String id="pickAllLayers" value="Inclure les éléments derrière les faces"/>
+        <String id="cutAllLayers" value="Couper toutes les faces traversées"/>
+        <String id="meshXray" value="Sélection à travers"/>
+        <String id="cage" value="Maillage de contrôle"/>
+        <String id="meshPath" value="Chemin le plus court"/>
+        <String id="previousTools" value="Outils précédents"/>
+        <String id="nextTools" value="Autres outils"/>
+        <String id="mirrorSource" value="Inverser la direction"/>
+        <String id="ccPreview" value="Maillage affiché"/>
+        <String id="meshSolo" value="Isoler l’objet"/>
+        <String id="surfaceOnly" value="Surface seule"/>
+        <String id="lockBoundary" value="Verrouiller les bords"/>
+        <String id="projectOpen" value="Ouvrir le projet…"/>
+        <String id="projectOpenFailed" value="Ouverture du projet impossible. La scène reste inchangée."/>
+        <String id="projectSave" value="Enregistrer le projet"/>
+        <String id="projectAs" value="Enregistrer sous…"/>
+        <String id="projectRecover" value="Restaurer une copie…"/>
+        <String id="savingFile" value="Enregistrement…"/>
+        <String id="fileSaved" value="Enregistré"/>
+        <String id="scope" value="Éléments à exporter"/>
+        <String id="selectedRows" value="Sélection"/>
+        <String id="visibleRows" value="Objets visibles"/>
+        <String id="worldMM" value="Monde · mm (STL en mm)"/>
+        <String id="meshOnly" value="Subdivisé · sans masques ni matériaux"/>
+        <String id="actualGrid" value="Pas réel"/>
+        <String id="gridAuto" value="Adapté à la taille et au budget"/>
+        <String id="showSource" value="Voir l’original"/>
+        <String id="showResult" value="Voir le résultat"/>
+        <String id="closeOpen" value="Fermer les ouvertures"/>
+        <String id="sealed" value="Ouvertures fermées · vérifier"/>
+        <String id="filtered" value="Grille lissée · vérifier les détails"/>
+        <String id="voxelOpen" value="Réparer ou fermer les bords"/>
+        <String id="voxelBudget" value="Limite atteinte · séparer la pièce"/>
+        <String id="protectChannels" value="Vérifier masques et subdivision"/>
+        <String id="auditIncomplete" value="Incomplet"/>
+        <String id="auditFailed" value="Échec du contrôle · original gardé"/>
+        <String id="topologyIssues" value="Erreurs de topologie"/>
+        <String id="openEdges" value="Arêtes ouvertes"/>
+        <String id="controlCage" value="Sculpture du maillage de base"/>
+        <String id="gridRisk" value="Vérifier ouvertures et détails"/>
+        <String id="fillCavities" value="Combler les cavités"/>
+        <String id="solidPreview" value="Cavités remplies. Vérifiez le résultat."/>
+        <String id="fillLeaked" value="Volume ouvert. Vérifiez les trous."/>
+        <String id="sourceMesh" value="Original"/>
+        <String id="voxelResult" value="Résultat"/>
+        <String id="maskProtect" value="Protéger"/>
+        <String id="maskOnly" value="Intérieur"/>
+        <String id="maskIgnore" value="Ignorer"/>
+        <String id="maskInvert" value="Inverser"/>
+        <String id="maskClear" value="Effacer"/>
+        <String id="maskGrow" value="Étendre"/>
+        <String id="maskShrink" value="Réduire"/>
+        <String id="maskSoften" value="Adoucir"/>
+        <String id="maskSharpen" value="Durcir"/>
+        <String id="groupToMask" value="Masquer"/>
+        <String id="groupClear" value="Effacer groupes"/>
+        <String id="paintColor" value="Couleur de sommet"/>
+        <String id="paintFill" value="Remplir"/>
+        <String id="paintClear" value="Tout effacer"/>
+        <String id="stabilizer" value="Stabilisation"/>
+        <String id="edgeRatio" value="Arête / rayon"/>
+        <String id="pressureStrength" value="Pression · Force"/>
+        <String id="pressureRadius" value="Pression · Rayon"/>
+        <String id="untitledScene" value="Sans titre"/>
+        <String id="textObject" value="Texte"/>
+        <String id="textAdd" value="Ajouter du texte"/>
+        <String id="textSize" value="Taille"/>
+        <String id="textThreshold" value="Tolérance"/>
+        <String id="textLimit" value="Seg. max."/>
+        <String id="textFlat" value="Plat"/>
+        <String id="textRound" value="Arrondi"/>
+        <String id="textRounds" value="Seg. arrondi"/>
+        <String id="textBuilding" value="Création…"/>
+        <String id="textInvalid" value="Vérifiez le texte et les valeurs. Segments 1–16, arrondi 2–256."/>
+        <String id="textMissing" value="Aucun tracé valide. Essayez une autre police."/>
+        <String id="fontPicker" value="Choisir une police"/>
+        <String id="fontSearch" value="Rechercher un nom ou un style"/>
+        <String id="fontFamilies" value="Familles"/>
+        <String id="fontStyles" value="Styles"/>
+        <String id="fontStyle" value="Style"/>
+        <String id="fontSample" value="Modifier l’aperçu"/>
+        <String id="fontWait" value="Chargement des polices…"/>
+        <String id="fontNoResults" value="Aucune police trouvée"/>
+        <String id="fontFailed" value="Police indisponible"/>
+        <String id="fontKeys" value="↑ ↓  Parcourir      ↵  Choisir"/>
+        <String id="fontConfirm" value="OK"/>
+        <String id="sculptMaterial" value="Matériau"/>
+        <String id="matcapReset" value="Rétablir l’ardoise"/>
+        <String id="matcapHover" value="Aperçu"/>
+        <String id="matcapScope" value="Vue seule"/>
+        <String id="matcap0" value="Ardoise"/>
+        <String id="matcap1" value="Terre cuite"/>
+        <String id="matcap2" value="Ivoire"/>
+        <String id="matcap3" value="Céladon"/>
+        <String id="matcap4" value="Graphite"/>
+        <String id="matcap5" value="Titane"/>
+        <String id="matcap6" value="Silhouette"/>
+        <String id="matcap7" value="Horizon violet"/>
+        <String id="matcap8" value="Anneaux"/>
+        <String id="matcap9" value="Rouge / vert"/>
+        <String id="matcap10" value="Zébrures horizontales"/>
+        <String id="matcap11" value="Zébrures verticales"/>
+        <String id="maskBrush" value="Pinceau de masque"/>
+        <String id="maskBox" value="Masque rectangle"/>
+        <String id="maskOval" value="Masque ellipse"/>
+        <String id="maskLasso" value="Masque lasso"/>
+        <String id="maskHint" value="Dans le vide, clic pour inverser, glisser pour effacer"/>
+        <String id="maskThrough" value="Traversant · Dos inclus"/>
+        <String id="maskAdd" value="Ajouter au masque"/>
+        <String id="maskSubtract" value="Retirer du masque"/>
+        <String id="maskDepthFront" value="Visible"/>
+        <String id="maskDepthAll" value="Traversant"/>
+        <String id="maskFrontHint" value="Parties visibles du maillage actif"/>
+        <String id="maskBorder" value="Masquer bords"/>
+        <String id="maskToGroup" value="Vers groupe"/>
+        <String id="pbrGraphite" value="Graphite"/>
+        <String id="pbrMist" value="Blanc brume"/>
+        <String id="pbrBlue" value="Bleu profond"/>
+        <String id="pbrGrey" value="Gris chaud"/>
+        <String id="pbrGold" value="Or champagne"/>
+        <String id="pbrSilver" value="Argent poli"/>
+        <String id="pbrCopper" value="Cuivre brossé"/>
+        <String id="pbrTitanium" value="Titane"/>
+        <String id="pbrIce" value="Bleu glacier"/>
+        <String id="pbrCrystal" value="Cristal"/>
+        <String id="pbrAmber" value="Ambre"/>
+        <String id="pbrFrost" value="Verre dépoli"/>
+        <String id="pbrCeladon" value="Céladon"/>
+        <String id="pbrMoon" value="Blanc lunaire"/>
+        <String id="pbrIndigo" value="Indigo"/>
+        <String id="pbrOnyx" value="Onyx"/>
+        <String id="pbrIvory" value="Ivoire"/>
+        <String id="pbrWax" value="Cire"/>
+        <String id="pbrRose" value="Vieux rose"/>
+        <String id="pbrJade" value="Jade"/>
+        <String id="pbrRed" value="Terre cuite"/>
+        <String id="pbrWhite" value="Argile blanche"/>
+        <String id="pbrPurple" value="Zisha"/>
+        <String id="pbrCarbon" value="Charbon"/>
+        <String id="pbrStandard" value="Base"/>
+        <String id="pbrMetal" value="Métal"/>
+        <String id="pbrGlass" value="Verre"/>
+        <String id="pbrCeramic" value="Émail"/>
+        <String id="pbrResin" value="Résine"/>
+        <String id="pbrClay" value="Argile"/>
+        <String id="pbrTypes" value="Type de matériau"/>
+        <String id="pbrSelect" value="Sélectionnez un maillage libre"/>
+        <String id="pbrColor" value="Couleur"/>
+        <String id="pbrReflect" value="Réflexion"/>
+        <String id="pbrAnisotropy" value="Anisotropie"/>
+        <String id="pbrDirection" value="Direction"/>
+        <String id="pbrTransmission" value="Transmission"/>
+        <String id="pbrIor" value="Indice"/>
+        <String id="pbrAbsorb" value="Absorption"/>
+        <String id="pbrGlaze" value="Émail"/>
+        <String id="pbrGlazeRough" value="Rug. émail"/>
+        <String id="pbrScatter" value="Diffusion"/>
+        <String id="pbrRadius" value="Rayon"/>
+        <String id="pbrGrain" value="Grain"/>
+        <String id="pbrPores" value="Porosité"/>
+        <String id="pbrGrainSize" value="Taille"/>
+        <String id="pbrCoat" value="Vernis"/>
+        <String id="pbrCoatRough" value="Rug. vernis"/>
+        <String id="pbrU" value="Échelle U"/>
+        <String id="pbrV" value="Échelle V"/>
+        <String id="pbrThin" value="Paroi fine"/>
+        <String id="pbrClear" value="Vernis"/>
+        <String id="pbrSurface" value="Surface"/>
+        <String id="pbrUV" value="Placage UV"/>
+        <String id="pbrMap" value="Texture"/>
+        <String id="pbrPick" value="Prélever le matériau"/>
+        <String id="pbrCopy" value="Copier le matériau"/>
+        <String id="pbrPaste" value="Coller le matériau"/>
+        <String id="pbrReset" value="Réinitialiser"/>
+        <String id="pbrNone" value="Sans texture"/>
+        <String id="pbrNoise" value="Sable fin"/>
+        <String id="pbrBrush" value="Brossé"/>
+        <String id="pbrWeave" value="Tissé"/>
+        <String id="pbrLoad" value="Importer une texture"/>
+        <String id="pbrFailed" value="Choisir un PNG ou JPEG de 4096 × 4096 maximum"/>
+        <String id="pbrCompare" value="Comparer"/>
+        <String id="resetBrush" value="Réinitialiser cette brosse"/>
+        <String id="recentBrushes" value="Récentes"/>
+        <String id="previousBrush" value="Brosse précédente"/>
+        <String id="returnBrush" value="Brosse"/>
+        <String id="editMask" value="Modifier"/>
+        <String id="onlyFinish" value="Terminer"/>
+        <String id="finishCheck" value="Finir et vérifier"/>
+        <String id="sculptConvertHint" value="La sculpture nécessite un maillage modifiable. La conversion garde la forme et retire les paramètres de la primitive. Vous pouvez annuler cette étape."/>
+        <String id="convertSculpt" value="Convertir et sculpter"/>
+        <String id="repairNeeded" value="À réparer"/>
+        <String id="reviewLayers" value="La réparation modifie la topologie. Effacez ces couches en mode Sculpture pour continuer."/>
+        <String id="reviewSubdivision" value="Appliquez ou désactivez la subdivision en temps réel en mode Édition."/>
+        <String id="maskAll" value="Tout masquer"/>
+        <String id="rigChain" value="Sélectionner les os liés"/>
+        <String id="rigParent" value="Parent"/>
+        <String id="rigConnect" value="Connecté"/>
+        <String id="rigOffset" value="Garder l’écart"/>
+        <String id="rigClearParent" value="Délier"/>
+        <String id="rigKeep" value="Les poids et actions sont conservés. Peignez les poids des nouveaux os."/>
+        <String id="rigKeepFailed" value="Conflit de poids, de position ou d’IK. La liaison initiale est conservée."/>
+        <String id="rigCycle" value="Un descendant ne peut devenir parent."/>
+        <String id="rigPoseCopy" value="Copier la pose"/>
+        <String id="rigPosePaste" value="Coller la pose"/>
+        <String id="rigFlip" value="Coller en miroir"/>
+        <String id="rigDuplicateBones" value="Dupliquer les os"/>
+        <String id="rigSequence" value="Bandes NLA"/>
+        <String id="rigAppend" value="Ajouter une action"/>
+        <String id="rigMute" value="Couper"/>
+        <String id="rigCopyStrip" value="Dupliquer la bande"/>
+        <String id="rigInUse" value="Supprimez d’abord les bandes utilisant cette action."/>
+        <String id="rigSource" value="Éditer la source"/>
+        <String id="rigStripStart" value="Début"/>
+        <String id="rigStripLength" value="Durée"/>
+        <String id="rigStripKeys" value="Tirer les bords pour ajuster la vitesse   ·   Shift + D Dupliquer la bande   ·   H Couper   ·   X Supprimer"/>
+        <String id="rigControls" value="Contrôleurs de pose"/>
+        <String id="rigFocus" value="Isoler"/>
+        <String id="rigMirrorEdit" value="Miroir"/>
+        <String id="rigSelection" value="Sélection"/>
+        <String id="rigPending" value="Sans clé"/>
+        <String id="rigKeyChanges" value="Poser les clés"/>
+        <String id="rigRecover" value="Récupérer la pose"/>
+        <String id="rigDiscardPrompt" value="Abandonner les modifications du squelette et des animations de cette session ?"/>
+        <String id="rigKeepEditing" value="Continuer"/>
+        <String id="rigDiscard" value="Abandonner"/>
+        <String id="rigReturn" value="Retour au montage"/>
+        <String id="rigOpenHint" value="Double-clic pour éditer la source"/>
+        <String id="rigMirrorHint" value="Miroir actif   ·   Glisser .L ou .R pour modifier les deux côtés   ·   M désactiver"/>
+        <String id="rigControlHint" value="Carré vert pour étirer   ·   R R rotation libre   ·   / isoler   ·   I clé   ·   Espace lecture"/>
+        <String id="rigDragHint" value="Shift précision   ·   Ctrl aimanter   ·   I valider et poser une clé   ·   Esc annuler"/>
+        <String id="rigPin" value="Fixer le contact"/>
+        <String id="rigRangeIn" value="Début à cette image"/>
+        <String id="rigRangeOut" value="Fin à cette image"/>
+        <String id="rigPinRange" value="Définissez la plage avec les crochets ou Maj et un glissement sur la règle, puis placez-vous sur la pose de contact."/>
+        <String id="rigPinFail" value="Contact impossible. Clés inchangées. Vérifiez cette image ou réduisez la plage."/>
+        <String id="rigIKScale" value="Échelle non uniforme. Vérifiez les axes XYZ de cet os et de ses parents."/>
+        <String id="rigSmart" value="Auto"/>
+        <String id="rigLimb" value="Membre"/>
+        <String id="rigMaster" value="Base"/>
+        <String id="rigPelvis" value="Bassin"/>
+        <String id="rigChest" value="Torse"/>
+        <String id="rigCranium" value="Tête"/>
+        <String id="rigHand" value="Main"/>
+        <String id="rigFoot" value="Pied"/>
+        <String id="rigBody" value="Corps"/>
+        <String id="rigFace" value="Visage"/>
+        <String id="rigArms" value="Bras"/>
+        <String id="rigLegs" value="Jambes"/>
+        <String id="rigShift" value="Décalage"/>
+        <String id="rigStudio" value="Contrôleurs"/>
+        <String id="rigGroups" value="Groupes et visibilité"/>
+        <String id="rigLinks" value="Contrainte"/>
+        <String id="rigUnlink" value="Retirer la contrainte"/>
+        <String id="rigAim" value="Viser"/>
+        <String id="rigSpin" value="Tourner"/>
+        <String id="rigHold" value="Suivre"/>
+        <String id="rigChooseTarget" value="Choisir un os cible"/>
+        <String id="rigPicking" value="Choisir un os  ·  Échap annule"/>
+        <String id="rigPickHint" value="Choisir un autre os dans la vue ou la hiérarchie  ·  Échap pour annuler"/>
+        <String id="rigKeyFK" value="Aligner et insérer la clé FK   ⇧ K"/>
+        <String id="rigKeyIK" value="Aligner et insérer la clé IK   ⇧ K"/>
+        <String id="rigNoMatch" value="Pose non préservée. Opération annulée."/>
+        <String id="rigLinkConflict" value="Vérifiez les cycles, les conflits IK et l’échelle."/>
+        <String id="rigDesignHint" value="Choisir un contrôle  ·  Maj pour en modifier plusieurs  ·  Losange pour enregistrer l’influence"/>
+        <String id="browseBrushes" value="Brosses  ·  Espace"/>
+        <String id="brushFind" value="Chercher une brosse"/>
+        <String id="brushBuild" value="Volume"/>
+        <String id="brushRefine" value="Finition"/>
+        <String id="brushMove" value="Déformer"/>
+        <String id="brushUtils" value="Outils"/>
+        <String id="brushPaint" value="Peinture"/>
+        <String id="brushSim" value="Tissu"/>
+        <String id="brushNone" value="Aucun résultat"/>
+        <String id="brushMatches" value="Brosses"/>
+        <String id="rigDrawChain" value="Tracer"/>
+        <String id="rigDrawMore" value="Prolonger"/>
+        <String id="rigStopDraw" value="Terminer"/>
+        <String id="rigBiped" value="Pose en T"/>
+        <String id="rigFirstPoint" value="Cliquez sur le maillage deux fois pour former un os."/>
+        <String id="rigNextPoint" value="Cliquez pour prolonger. Entrée pour terminer."/>
+        <String id="rigClickMesh" value="Cliquez sur le maillage"/>
+        <String id="rigChooseBone" value="Choisir un os"/>
+        <String id="rigMirrorTree" value="Miroir"/>
+        <String id="rigXSync" value="Sym. X · M"/>
+        <String id="rigMirrorParent" value="Choisir un côté et vérifier les paires parentes"/>
+        <String id="rigProbe" value="Sonde · I"/>
+        <String id="rigProbeHint" value="Cliquer sur le maillage pour voir les poids. Échap annule."/>
+        <String id="rigFlex" value="Plier"/>
+        <String id="rigPreviewOnly" value="Aperçu seul"/>
+        <String id="rigLocalBind" value="Recalcul local"/>
+        <String id="rigFlipWeights" value="Miroir poids"/>
+        <String id="rigRebindAll" value="Recalculer tous les poids"/>
+        <String id="rigPartialMirror" value="Sommets verrouillés ou sans paire ignorés"/>
+        <String id="rigShared" value="Partager le squelette"/>
+        <String id="rigParts" value="Objets"/>
+        <String id="rigGroupError" value="Utilisez toutes les pièces modifiables d’un seul squelette avec leurs positions relatives initiales."/>
+        <String id="rigSoloAll" value="Tout afficher"/>
+        <String id="rigNoPairs" value="Aucune paire modifiable. Vérifiez la symétrie et les verrous."/>
+        <String id="rigSoloPrev" value="Isoler le précédent"/>
+        <String id="rigSoloNext" value="Isoler le suivant"/>
+        <String id="rigAttached" value="Pièces rigides"/>
+        <String id="rigSummary" value="Résumé"/>
+        <String id="rigTween" value="Mix"/>
+        <String id="rigPush" value="Force"/>
+        <String id="rigRelax" value="Lisse"/>
+        <String id="rigNeighbor" value="Vers la pose voisine"/>
+        <String id="rigMotion" value="Trajectoire de l’os"/>
+        <String id="rigGhost" value="Poses voisines"/>
+        <String id="rigClean" value="Masquer le squelette · Shift + Alt + Z"/>
+        <String id="rigNeedKeys" value="Choisir un os animé et se placer entre deux clés."/>
+        <String id="rigTweenHint" value="Déplacer ou saisir un pourcentage · I valider et insérer"/>
+        <String id="rigMotionHint" value="Bleu avant · Corail après · Cliquer sur un losange · Shift + E pose intermédiaire"/>
+        <String id="rigHiddenHint" value="Shift + Alt + Z afficher le squelette · Espace lecture"/>
+        <String id="rigRepeat" value="Répétitions"/>
+        <String id="rigBackward" value="Inverser"/>
+        <String id="rigReplace" value="Remplacer"/>
+        <String id="rigLayer" value="Ajouter"/>
+        <String id="rigAutoBlend" value="Auto"/>
+        <String id="rigSolo" value="Solo"/>
+        <String id="rigFadeIn" value="Entrée"/>
+        <String id="rigFadeOut" value="Sortie"/>
+        <String id="rigCopyKeys" value="Copier les clés"/>
+        <String id="rigPasteKeys" value="Coller les clés"/>
+        <String id="rigStripHint" value="Ajoutez avec +. Glissez pour déplacer, étirez les bords pour changer la durée. Les bandes se fondent en se chevauchant."/>
+        <String id="rigCurveHint" value="G Déplacer (X / Y)  ·  Sélectionnez un point pour ses poignées · I insérer · Delete supprimer · F cadrer"/>
+        <String id="rigTitle" value="Animation du squelette"/>
+        <String id="rigBack" value="Mode objet"/>
+        <String id="rigStructure" value="Squelette"/>
+        <String id="rigWeights" value="Poids"/>
+        <String id="rigPose" value="Pose"/>
+        <String id="rigFinish" value="Appliquer et revenir"/>
+        <String id="rigClips" value="Actions"/>
+        <String id="rigNew" value="Nouvelle action"/>
+        <String id="rigCopy" value="Dupliquer l’action"/>
+        <String id="rigDelete" value="Supprimer l’action"/>
+        <String id="rigMove" value="Déplacer"/>
+        <String id="rigLength" value="Longueur"/>
+        <String id="rigScaleHint" value="Carré vert pour étirer  ·  S Échelle  ·  Y Y Axe Y local"/>
+        <String id="rigConfirmHint" value="Entrée Valider  ·  Échap Annuler"/>
+        <String id="rigReconnected" value="Articulations reconnectées. Les déplacements qui les séparaient seront supprimés à la validation."/>
+        <String id="rigMoveHint" value="G Déplacer  ·  R Rotation  ·  S Échelle  ·  I Clé"/>
+        <String id="rigPreviewHint" value="Maj + glisser sur la règle pour délimiter · Maj + D Dupliquer"/>
+        <String id="rigClipNameError" value="Choisissez un nom d’action unique."/>
+        <String id="rigClearRange" value="Effacer la plage de prévisualisation"/>
+        <String id="rigAnimation" value="Animation"/>
+        <String id="rigTree" value="Hiérarchie des os"/>
+        <String id="rigChild" value="Ajouter enfant"/>
+        <String id="rigRoot" value="Racine"/>
+        <String id="rigMirror" value="Miroir X"/>
+        <String id="rigRemove" value="Supprimer"/>
+        <String id="rigHead" value="Tête · XYZ"/>
+        <String id="rigTail" value="Queue · XYZ"/>
+        <String id="rigRoll" value="Roulis °"/>
+        <String id="rigName" value="Nom de l’os"/>
+        <String id="rigRename" value="Renommer"/>
+        <String id="rigBind" value="Lier automatiquement"/>
+        <String id="rigUnbind" value="Délier"/>
+        <String id="rigBound" value="Lié"/>
+        <String id="rigUnbindHint" value="Déliez pour modifier les os. Une nouvelle liaison réinitialise les poids et les clés. Annulez pour les restaurer."/>
+        <String id="rigSkin" value="Déformation"/>
+        <String id="rigLinear" value="Linéaire"/>
+        <String id="rigDual" value="Quaternion dual"/>
+        <String id="rigDraw" value="Peindre"/>
+        <String id="rigAdd" value="Ajouter"/>
+        <String id="rigSubtract" value="Soustraire"/>
+        <String id="rigSmooth" value="Lisser"/>
+        <String id="rigRadius" value="Rayon"/>
+        <String id="rigStrength" value="Force"/>
+        <String id="rigValue" value="Poids"/>
+        <String id="rigLock" value="Verrouiller"/>
+        <String id="rigUnlock" value="Déverrouiller"/>
+        <String id="rigRebind" value="Recalculer"/>
+        <String id="rigIssues" value="Afficher les problèmes"/>
+        <String id="rigReport" value="Vérifier les poids"/>
+        <String id="rigInfluenced" value="Sommets affectés"/>
+        <String id="rigMissing" value="Sans poids"/>
+        <String id="rigInvalidRows" value="Poids invalides"/>
+        <String id="rigMaximum" value="Influences max."/>
+        <String id="rigExcess" value="Plus de 4 influences"/>
+        <String id="rigUnused" value="Os inutilisés"/>
+        <String id="rigColors" value="Rouge sans poids, jaune au-delà de 4"/>
+        <String id="rigRotation" value="Rotation · XYZ °"/>
+        <String id="rigLocation" value="Position · XYZ"/>
+        <String id="rigScale" value="Échelle  ·  XYZ (Y pour la longueur)"/>
+        <String id="rigReset" value="Réinitialiser"/>
+        <String id="rigIKLength" value="Chaîne"/>
+        <String id="rigIKInfluence" value="Influence"/>
+        <String id="rigIKPole" value="Cible du pôle  ·  XYZ"/>
+        <String id="rigGoal" value="Cible IK · XYZ"/>
+        <String id="rigKeys" value="Images clés"/>
+        <String id="rigInterpolation" value="Interpolation"/>
+        <String id="rigStep" value="Palier"/>
+        <String id="rigEase" value="Lissée"/>
+        <String id="rigDuration" value="Image finale"/>
+        <String id="rigFPS" value="Cadence"/>
+        <String id="rigInsert" value="Insérer une clé"/>
+        <String id="rigErase" value="Supprimer la clé"/>
+        <String id="rigAll" value="Tous les os"/>
+        <String id="rigAuto" value="Clé auto"/>
+        <String id="rigStart" value="Début"/>
+        <String id="rigPlay" value="Lire"/>
+        <String id="rigPause" value="Pause"/>
+        <String id="rigLoop" value="Boucle"/>
+        <String id="rigPrevious" value="Clé précédente"/>
+        <String id="rigNext" value="Clé suivante"/>
+        <String id="rigFrame" value="Cadrer l’objet"/>
+        <String id="rigProjection" value="Changer de projection"/>
+        <String id="rigCancel" value="Annuler"/>
+        <String id="rigApply" value="Appliquer"/>
+        <String id="rigWorking" value="Calcul en cours…"/>
+        <String id="rigRepair" value="Le maillage doit être fermé, bien orienté et sans auto-intersections."/>
+        <String id="rigUnsafe" value="Déformation invalide. La pose précédente est conservée."/>
+        <String id="rigInvalid" value="Vérifiez les articulations et les valeurs."/>
+        <String id="rigLockHint" value="Les poids sont verrouillés."/>
+        <String id="rigReadError" value="Impossible de charger le squelette. Le maillage est conservé."/>
+        <String id="rigIKFail" value="IK exige un parent connecté et une cible accessible."/>
+        <String id="rigBindFirst" value="Liez d’abord le squelette."/>
+        <String id="rigSetupHint" value="G Déplacer  ·  R Rotation  ·  S Échelle  ·  E Extruder"/>
+        <String id="rigWeightHint" value="Glisser pour peindre  ·  Maj pour lisser  ·  Ctrl-clic pour choisir un os  ·  [ ] Rayon"/>
+        <String id="rigIKHint" value="Déplacez la cible IK avec le carré · Orientez la flexion avec le losange · I insère une clé"/>
+        <String id="rigPoseHint" value="R Rotation  ·  S Y Y Étirer sur la longueur  ·  I Clé"/>
+        <String id="rigKeyHint" value="Espace pour lire · I avant de changer d’image · Glissez les losanges"/>
+        <String id="rigMeshHint" value="Appliquer convertit en maillage"/>
+        <String id="rigStick" value="Os en bâtons"/>
+        <String id="rigAxes" value="Axes locaux"/>
+        <String id="aiAssistant" value="Assistant IA Sr3D"/>
+        <String id="aiHistory" value="Historique des discussions"/>
+        <String id="aiNew" value="Nouvelle discussion"/>
+        <String id="aiDock" value="Ancrer à droite des propriétés"/>
+        <String id="aiFloat" value="Fenêtre flottante sur la vue"/>
+        <String id="aiCollapse" value="Réduire"/>
+        <String id="aiRestore" value="Rouvrir la discussion"/>
+        <String id="aiImage" value="Joindre une image de référence"/>
+        <String id="aiRemove" value="Retirer l’image"/>
+        <String id="aiImageError" value="Choisissez un PNG ou JPEG de 4 Mo et 12 Mpx maximum."/>
+        <String id="aiPrompt" value="Saisir une commande…"/>
+        <String id="aiLocal" value="Outils locaux"/>
+        <String id="aiSend" value="Envoyer la commande"/>
+        <String id="aiBack" value="Retour à la discussion"/>
+        <String id="aiNoHistory" value="Aucune discussion"/>
+        <String id="aiWelcome" value="Que souhaitez-vous faire ?"/>
+        <String id="aiHint" value="Choisissez une action locale ou saisissez son nom."/>
+        <String id="aiStats" value="Voir les données de la scène"/>
+        <String id="aiOffline" value="Aucun service d’IA connecté. Les outils locaux restent disponibles."/>
+        <String id="aiObjects" value="Objets"/>
+        <String id="aiSelected" value="Sélection"/>
+        <String id="aiSettings" value="Paramètres IA"/>
+        <String id="aiUrl" value="Adresse de l’API"/>
+        <String id="aiModel" value="Modèle"/>
+        <String id="aiModelHint" value="Identifiant du modèle"/>
+        <String id="aiToken" value="Clé API"/>
+        <String id="aiRetain" value="Laisser vide pour conserver la clé"/>
+        <String id="aiTools" value="Autoriser les outils 3D"/>
+        <String id="aiPrivacy" value="La clé reste dans cet onglet. L’IA peut lire les statistiques, cadrer la scène et réinitialiser la caméra."/>
+        <String id="aiApply" value="Appliquer"/>
+        <String id="aiDisconnect" value="Déconnecter et effacer la clé"/>
+        <String id="aiStop" value="Arrêter la génération"/>
+        <String id="aiWorking" value="En cours"/>
+        <String id="aiThinking" value="En attente d’une réponse…"/>
+        <String id="aiConnectedHint" value="Posez une question ou lancez un outil local."/>
+        <String id="aiBadUrl" value="Utilisez HTTPS. HTTP est autorisé en local."/>
+        <String id="aiBadModel" value="Indiquez un modèle valide."/>
+        <String id="aiBadToken" value="Saisissez une clé valide à chaque changement d’adresse."/>
+        <String id="aiToolError" value="Outil refusé ou limite atteinte."/>
+        <String id="aiInvalidReply" value="Réponse inattendue. Vérifiez le format de l’API."/>
+        <String id="aiDenied" value="Vérifiez la clé et les droits du modèle."/>
+        <String id="aiLimit" value="Quota ou limite de requêtes atteint."/>
+        <String id="aiHttpError" value="Vérifiez l’adresse et le modèle."/>
+        <String id="aiNetworkError" value="Connexion impossible. Vérifiez le réseau et l’adresse."/>
+        <String id="aiTimeout" value="Délai dépassé. Réessayez."/>
+        <String id="aiInterrupted" value="Génération arrêtée"/>
+        <String id="aiUnavailable" value="Indisponible dans cette vue"/>
+        <String id="cadEdit" value="Surfaces"/>
+        <String id="cadAuto" value="Auto"/>
+        <String id="cadBody" value="Corps"/>
+        <String id="cadPush" value="Décaler la face"/>
+        <String id="cadG2" value="Congé G2"/>
+        <String id="cadShell" value="Coque"/>
+        <String id="cadUnion" value="Union"/>
+        <String id="cadCut" value="Soustraction"/>
+        <String id="cadIntersect" value="Intersection"/>
+        <String id="cadU" value="Insérer un nœud U"/>
+        <String id="cadV" value="Insérer un nœud V"/>
+        <String id="cadRebuild" value="Reconstruire la courbe"/>
+        <String id="cadRefit" value="Ajuster"/>
+        <String id="cadFitPoints" value="Points"/>
+        <String id="cadFitExplicit" value="Explicite"/>
+        <String id="cadTolerance" value="Tolérance"/>
+        <String id="cadFitCorners" value="Garder les angles"/>
+        <String id="cadFitBound" value="Borne d’erreur"/>
+        <String id="cadFitSampled" value="Écart mesuré"/>
+        <String id="cadRebuildRange" value="Vérifiez degré, nombre, tolérance et poids."/>
+        <String id="cadRefitRetry" value="Augmentez la tolérance ou utilisez Points."/>
+        <String id="cadRebuildRetry" value="Ajoutez des points ou des segments."/>
+        <String id="cadOffsetCurve" value="Décaler la courbe"/>
+        <String id="cadOffsetHelp" value="Original conservé. Valeur négative pour inverser."/>
+        <String id="cadOffsetFit" value="Approximation cubique. Valeur négative pour inverser."/>
+        <String id="cadOffsetRetry" value="Réduisez la distance ou inversez le sens."/>
+        <String id="cadJoinCurves" value="Joindre les courbes"/>
+        <String id="cadUnjoinCurve" value="Dissocier la courbe"/>
+        <String id="cadChainHelp" value="Maj pour sélectionner, J pour joindre."/>
+        <String id="cadChainRetry" value="Choisissez une chaîne continue sans branches."/>
+        <String id="cadInsertKnot" value="Insérer un nœud"/>
+        <String id="cadRaiseDegree" value="Élever le degré"/>
+        <String id="cadKnotHelp" value="Cliquer sur la courbe ou saisir un paramètre et appliquer."/>
+        <String id="cadKnotRetry" value="Éviter les extrémités et les nœuds de multiplicité maximale."/>
+        <String id="cadReverseCurve" value="Inverser la courbe"/>
+        <String id="cadReverse" value="Inverser la normale"/>
+        <String id="cadPick" value="Faites glisser une face ou une arête. 1–4 pour filtrer, Tab pour tous les types."/>
+        <String id="cadKnifeRetry" value="Placez la fin sur un autre bord de la même face plane."/>
+        <String id="cadCutBodies" value="Couper les corps"/>
+        <String id="cadCutCurves" value="Couper les courbes"/>
+        <String id="cadTargetCurves" value="Courbes à couper"/>
+        <String id="cadCutters" value="Outils de coupe"/>
+        <String id="cadCutExtend" value="Prolonger"/>
+        <String id="cadCutScreen" value="Espace écran"/>
+        <String id="cadCutAxis" value="Coupe par axe"/>
+        <String id="cadSolidCutHelp" value="Choisir une droite, un cercle complet ou une face plane d’un autre corps."/>
+        <String id="cadCurveCutHelp" value="Choisir une courbe sécante ou une face plane."/>
+        <String id="cadCutShort" value="Aucune coupe. Prolonger l’outil ou choisir une ligne traversante."/>
+        <String id="cadCutRetry" value="Vérifier la direction de coupe et chaque cible."/>
+        <String id="cadCutCurveMiss" value="Aucun croisement intérieur. Essayer la projection écran."/>
+        <String id="cadSliceMiss" value="Le plan ne traverse pas le solide. Réduisez le décalage."/>
+        <String id="cadSliceRetry" value="Aucune pièce fermée. Déplacez le plan ou changez d’axe."/>
+        <String id="cadAngleLimit" value="L’angle doit être supérieur à 0° et inférieur à 90°."/>
+        <String id="cadPositive" value="Entrez une dimension positive."/>
+        <String id="cadSmoothJoin" value="Ces faces sont déjà tangentes. Sélectionnez une arête vive."/>
+        <String id="cadEnableChain" value="Réduisez la taille. Pour un contour continu, activez la propagation tangente."/>
+        <String id="cadBlendRetry" value="Réduisez la taille ou essayez une arête sans propagation tangente."/>
+        <String id="cadBooleanRetry" value="Vérifiez le chevauchement ou déplacez le corps outil."/>
+        <String id="cadCenterCut" value="Recentrer sur le solide"/>
+        <String id="cadCoincidentEnds" value="Les extrémités coïncident. Modifiez une distance."/>
+        <String id="cadFaceExtrudeRetry" value="Échec de l’extrusion. Essayez une face plane délimitée par des segments ou des arcs de cercle."/>
+        <String id="cadRejected" value="Réduisez la valeur ou modifiez la sélection."/>
+        <String id="cadBlendHint" value="Une valeur positive crée un congé, une valeur négative un chanfrein."/>
+        <String id="cadDrag" value="Glisser ou saisir une valeur"/>
+        <String id="cadFine" value="Réglage fin"/>
+        <String id="cadGeometry" value="Géométrie exacte"/>
+        <String id="cadNew" value="Nouveau modèle CAO"/>
+        <String id="cadCopy" value="Déplacer la copie"/>
+        <String id="cadSplit" value="Coupe plane"/>
+        <String id="cadHole" value="Perçage"/>
+        <String id="cadRevolve" value="Révolution"/>
+        <String id="cadRuled" value="Surface réglée"/>
+        <String id="cadSweep" value="Balayage"/>
+        <String id="cadWeight" value="Poids"/>
+        <String id="cadSplitU" value="Scinder U"/>
+        <String id="cadSplitV" value="Scinder V"/>
+        <String id="cadDegreeU" value="Élever U"/>
+        <String id="cadDegreeV" value="Élever V"/>
+        <String id="cadPatch" value="Surface"/>
+        <String id="cadTube" value="Tube"/>
+        <String id="cadDisk" value="Disque"/>
+        <String id="cadCommands" value="Commandes"/>
+        <String id="cadNoMatch" value="Aucun résultat pour cette sélection."/>
+        <String id="cadPlacement" value="À côté de la première pièce. Orienter avec X, Y ou Z."/>
+        <String id="cadCenter" value="Axe choisi et centre de gravité du corps."/>
+        <String id="cadStepParts" value="STEP · Pièces"/>
+        <String id="cadStepCurves" value="STEP · Courbes"/>
+        <String id="cadStepPatches" value="STEP · Surfaces"/>
+        <String id="cadStepFree" value="STEP · Courbes et surfaces"/>
+        <String id="cadStepAll" value="STEP · Tout"/>
+        <String id="cadLocal" value="Exporter en coordonnées locales après validation."/>
+        <String id="cadExportError" value="Export impossible. Conservez le projet SR3D."/>
+        <String id="cadDraft" value="Dépouille"/>
+        <String id="cadVariable" value="Congé variable"/>
+        <String id="cadSides" value="Chanfrein double"/>
+        <String id="cadLinear" value="Réseau linéaire"/>
+        <String id="cadRadial" value="Réseau radial"/>
+        <String id="cadEndRadius" value="Rayon final"/>
+        <String id="cadSecond" value="Distance 2"/>
+        <String id="cadChain" value="Chaîne tangente"/>
+        <String id="cadRect" value="Rectangle"/>
+        <String id="cadCircle" value="Cercle"/>
+        <String id="cadHex" value="Hexagone"/>
+        <String id="cadRectCornerMode" value="Coin"/>
+        <String id="cadRectCenterMode" value="Centre"/>
+        <String id="cadRectThreeMode" value="3 points"/>
+        <String id="cadCornerRect" value="Rectangle par coins"/>
+        <String id="cadCenterRect" value="Rectangle centré"/>
+        <String id="cadThreeRect" value="Rectangle à trois points"/>
+        <String id="cadRectCenterHelp" value="Choisir le centre, puis un coin. Maj pour un carré."/>
+        <String id="cadRectThreeHelp" value="Définir la base par deux points, puis la hauteur. Maj pour un carré."/>
+        <String id="cadCorners" value="Choisissez deux coins opposés. Maj pour un carré."/>
+        <String id="cadCenterRim" value="Glissez ou cliquez deux fois pour définir le centre et le rayon."/>
+        <String id="cadCentered" value="Centrer sur la face"/>
+        <String id="cadOutlineHint" value="Entrée conserve les courbes. E ou glisser la flèche pour extruder."/>
+        <String id="cadAutoOp" value="Auto"/>
+        <String id="cadThrough" value="Traversant"/>
+        <String id="cadSeparate" value="Nouveau"/>
+        <String id="cadDiameter" value="Diamètre"/>
+        <String id="cadOffsetU" value="Centre U"/>
+        <String id="cadOffsetV" value="Centre V"/>
+        <String id="cadSnap" value="Accroche au centre, aux sommets et aux milieux. Maintenez Ctrl pour utiliser la grille actuelle."/>
+        <String id="cadSnapCenter" value="Centre de face"/>
+        <String id="cadAll" value="Traverse le corps vers l’intérieur."/>
+        <String id="cadSigned" value="Une profondeur positive ajoute de la matière, une valeur négative en retire."/>
+        <String id="cadRedraw" value="Redessiner le profil"/>
+        <String id="cadDraw" value="Tracer"/>
+        <String id="cadConstrain" value="Contraindre"/>
+        <String id="cadNormal" value="Vue normale à la face"/>
+        <String id="cadParts" value="Pièces"/>
+        <String id="cadTarget" value="Cible"/>
+        <String id="cadOperand" value="Outil"/>
+        <String id="cadSwapDistances" value="Permuter les distances"/>
+        <String id="cadSwap" value="Inverser la cible et l’outil"/>
+        <String id="cadChord" value="Congé par corde"/>
+        <String id="cadAngled" value="Chanfrein angulaire"/>
+        <String id="cadAngle" value="Angle"/>
+        <String id="cadMatch" value="Aligner sur face"/>
+        <String id="cadMatchPick" value="Choisir une face parallèle pour la hauteur"/>
+        <String id="cadPlanePick" value="Choisir une face plane ou commencer dans le vide"/>
+        <String id="cadPickTargets" value="Choisir les cibles"/>
+        <String id="cadPickTools" value="Choisir les outils"/>
+        <String id="cadSlice" value="Scinder"/>
+        <String id="cadDisplay" value="Affichage"/>
+        <String id="cadShowCurves" value="Afficher les courbes"/>
+        <String id="cadShowFaces" value="Afficher les faces"/>
+        <String id="cadSnapTypes" value="Types d’accrochage"/>
+        <String id="cadControlSnap" value="Point de contrôle"/>
+        <String id="cadAxisSnap" value="Axe"/>
+        <String id="cadGridSnap" value="Accrocher à la grille"/>
+        <String id="cadSnapping" value="Accrochage"/>
+        <String id="cadSnap2D" value="Accrochage 2D"/>
+        <String id="cadSnapMiddle" value="Milieu"/>
+        <String id="cadSnapCrossing" value="Intersection"/>
+        <String id="cadSnaps" value="Accroche aux objets"/>
+        <String id="cadGrid" value="Grille · 1 mm"/>
+        <String id="cadEdges" value="Afficher les arêtes"/>
+        <String id="cadView" value="Vue et accrochage"/>
+        <String id="cadControlCurve" value="Courbe par points de contrôle"/>
+        <String id="cadRepeat" value="Répéter la dernière commande"/>
+        <String id="cadAdjacent" value="Sélectionner les faces adjacentes"/>
+        <String id="cadHideOthers" value="Masquer les éléments non sélectionnés"/>
+        <String id="cadInvertHidden" value="Inverser la visibilité"/>
+        <String id="cadXray" value="Mode rayons X"/>
+        <String id="cadOverlays" value="Afficher les repères"/>
+        <String id="cadLeftTools" value="Barre d’outils gauche"/>
+        <String id="cadRightPanel" value="Panneau droit"/>
+        <String id="cadSelectSolids" value="Sélectionner tous les solides"/>
+        <String id="cadSelectSheets" value="Sélectionner toutes les surfaces"/>
+        <String id="cadSelectAll" value="Tout sélectionner"/>
+        <String id="cadToEdges" value="Convertir en arêtes"/>
+        <String id="cadToFaces" value="Convertir en faces"/>
+        <String id="cadToBody" value="Convertir en solides"/>
+        <String id="cadAllTypes" value="Tous les types"/>
+        <String id="cadResetPlane" value="Réinitialiser le plan"/>
+        <String id="cadSuggested" value="Commandes suggérées"/>
+        <String id="cadStrokeLength" value="Longueur"/>
+        <String id="cadLineHelp" value="Tab pour la longueur et l’angle. Clic droit pour terminer."/>
+        <String id="cadKnife" value="Couteau"/>
+        <String id="cadKnifeStart" value="Départ hors du bord. Cliquez sur une arête pour le replacer."/>
+        <String id="cadWall" value="Épaisseur"/>
+        <String id="cadWallRetry" value="Réduisez l’épaisseur ou réglez-la sur 0 pour une extrusion pleine."/>
+        <String id="cadDraftRetry" value="Revenir à la normale ou réduire l’angle et la distance."/>
+        <String id="cadIndividual" value="Individuel"/>
+        <String id="cadIndividualHint" value="Normales différentes. Activer Individuel."/>
+        <String id="cadExtrudeFree" value="Libre F"/>
+        <String id="cadExtrudePivot" value="Pivot V"/>
+        <String id="cadExtrudeNormal" value="Normale"/>
+        <String id="cadPickStart" value="Choisir le départ"/>
+        <String id="cadPickEnd" value="Choisir la fin pour définir le sens et la distance"/>
+        <String id="cadPickPivot" value="Replacer la poignée"/>
+        <String id="cadExtrudeInvalid" value="Direction incorrecte. Choisir une autre fin."/>
+        <String id="cadKnifeControl" value="Accrochez les extrémités aux arêtes. Les points de contrôle peuvent dépasser si la courbe reste dans la face. Clic droit pour valider."/>
+        <String id="cadKnifeHelp" value="Partez d’une arête, ajoutez des points sur la face et terminez sur une autre arête. Clic droit pour valider."/>
+        <String id="cadLine" value="Ligne"/>
+        <String id="cadDegree" value="Degré"/>
+        <String id="cadSpans" value="Segments"/>
+        <String id="cadRegion" value="Région"/>
+        <String id="cadEqualSides" value="Égales"/>
+        <String id="cadTwoSides" value="2 distances"/>
+        <String id="cadSymmetric" value="Symétrique"/>
+        <String id="cadPickExtrusion" value="Sélectionnez une région, une face ou une courbe à extruder"/>
+        <String id="cadCurve" value="Courbe"/>
+        <String id="cadControlPoint" value="Contrôle"/>
+        <String id="cadThroughPoint" value="Par points"/>
+        <String id="cadSplineHelp" value="Déplacez les points bleus. Tab change de mode."/>
+        <String id="cadSpline" value="Courbe"/>
+        <String id="cadSpiral" value="Spirale"/>
+        <String id="cadParameter" value="Paramètre"/>
+        <String id="cadTension" value="Tension"/>
+        <String id="cadSense" value="Sens"/>
+        <String id="cadBridgeStart" value="Début A"/>
+        <String id="cadBridgeEnd" value="Fin B"/>
+        <String id="cadComb" value="Peigne de courbure"/>
+        <String id="cadPickA" value="Choisir A sur la première courbe"/>
+        <String id="cadPickB" value="Choisir B sur une autre courbe"/>
+        <String id="cadBridge" value="Raccord"/>
+        <String id="cadTrim" value="Ajuster"/>
+        <String id="cadCenterCircle" value="Cercle par centre"/>
+        <String id="cadTwoCircle" value="Cercle par 2 points"/>
+        <String id="cadThreeCircle" value="Cercle par 3 points"/>
+        <String id="cadCenterArc" value="Arc par centre"/>
+        <String id="cadThreeArc" value="Arc par 3 points"/>
+        <String id="cadTangentArc" value="Arc tangent"/>
+        <String id="cadFlipArc" value="Inverser le sens"/>
+        <String id="cadTiltCircle" value="Vertical"/>
+        <String id="cadArcTurn" value="Angle au centre"/>
+        <String id="cadPickCenter" value="Choisir le centre"/>
+        <String id="cadPickFirst" value="Choisir le premier point"/>
+        <String id="cadPickSecond" value="Choisir le deuxième point"/>
+        <String id="cadPickThird" value="Choisir le troisième point"/>
+        <String id="cadCircleRim" value="Point du cercle ou diamètre"/>
+        <String id="cadDiameterEnd" value="Choisir le point opposé"/>
+        <String id="cadArcStart" value="Départ ou rayon"/>
+        <String id="cadArcEnd" value="Choisir la fin de l’arc"/>
+        <String id="cadArcThrough" value="Choisir un point de l’arc"/>
+        <String id="cadArcTangentPick" value="Choisir le point de tangence"/>
+        <String id="cadNoArc" value="Ajuster le point ou la taille"/>
+        <String id="cadDimensions" value="Dimensions"/>
+        <String id="cadSegment" value="Scinder le segment"/>
+        <String id="cadMore" value="Autres outils"/>
+        <String id="cadKeep" value="Garder les outils"/>
+        <String id="cadExtent" value="Étendue"/>
+        <String id="cadStep" value="Intervalle"/>
+        <String id="cadRows" value="Rangées"/>
+        <String id="cadPitch" value="Espacement"/>
+        <String id="cadTurns" value="Tours"/>
+        <String id="cadPolygon" value="Polygone"/>
+        <String id="cadOpenDrawing" value="Sélectionnez une courbe et appuyez sur E pour créer une surface."/>
+        <String id="cadClosedDrawing" value="Sélectionnez une région et appuyez sur E pour créer un solide. Son contour donne une surface."/>
+        <String id="cadPickCurve" value="Choisir un point de la courbe"/>
+        <String id="cadPath" value="Cliquer pour ajouter des points. Entrée pour finir"/>
+        <String id="cadPlanes" value="Plan de travail"/>
+        <String id="cadSelectedPlane" value="Sélection"/>
+        <String id="cadCameraPlane" value="Caméra"/>
+        <String id="cadFromSelection" value="Plan de la sélection"/>
+        <String id="cadFromCamera" value="Plan de la caméra"/>
+        <String id="cadPlaneOffset" value="Décalage"/>
+        <String id="cadPlaneCenter" value="Partir de l’origine"/>
+    </Locale>
+</Strings>

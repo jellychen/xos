@@ -171,7 +171,15 @@ Studio 使用独立可执行文件。仅打开可信项目，预览会加载布�
 
 位图、GIF、SVG、Lottie 和静态画布仅在设置说明后作为图片公开。独立滚动条需要名称和可滚动范围，位置按实际可滚动距离归一化。内嵌滚动条默认不单独播报。
 
-`ui_gallery --check` 在浅色、深色主题下检查 62 个示例的可访问名称和可见范围。两个纯布局示例 Element 和 ElementGroup 允许没有独立语义节点。
+`ui_gallery --check` 在浅色、深色主题下检查 73 个示例的可访问名称和可见范围。两个纯布局示例 Element 和 ElementGroup 允许没有独立语义节点。
+
+`ui_gallery --component GridView --locale zh-CN` 展示[虚拟网格](component-api.md#虚拟网格)与具名条目模板。选中素材，切换紧凑和大图，再调整窗宽、跨屏或改变系统显示缩放。核对选区、可见项、末行空白与点击命中。精简构建可选 `--ui_views=grid_view`，自动引入列表和文本控件。
+
+`ui_gallery --component TreeTableView --locale zh-CN` 展示[虚拟树表](component-api.md#虚拟树表)。可按同级排序，展开和折叠目录，双击重命名。示例只允许修改名称。精简构建选择 `--ui_views=tree_table_view` 会同时引入树、表格及其依赖。
+
+`ui_gallery --component TableView --locale zh-CN` 展示列宽拖动、冻结、按列排序、筛选与原位编辑。参见[虚拟表格](component-api.md#虚拟表格)。当前辅助技术按虚拟行访问，名称包含当前列标题与单元格文本。独立表头、行列关系和跨列读屏导航仍待实现与实测。
+
+`ui_gallery --component Models --locale zh-CN` 提供百万行的按需读取、选中、拖放重排和撤销重做。可对照[共享数据与命令示例](component-api.md#共享数据选择命令与拖放)。
 
 ```xml
 <Column gap="12">

@@ -4,6 +4,7 @@
  */
 
 #include "lit-material.h"
+#include "../../inspect-uniforms.h"
 #include "../../raster-instance.h"
 
 namespace XOS::Nerion::Detail::D3D {
@@ -15,10 +16,10 @@ namespace XOS::Nerion::Detail::D3D {
  */
 bool UsesForwardSurface(const MeshMaterial& material) {
     /*
-     * Matcap and transparent shadow receivers share the deformed surface layout.
-     * Their pixel shaders evaluate baked shading or occlusion respectively.
+     * Camera-relative materials and transparent shadow receivers share the deformed
+     * surface layout without requiring direct lighting on the mesh.
      */
-    if (!material.Lit() && !material.Matcap() && !material.Shadow()) {
+    if (!material.Lit() && !material.ViewShaded() && !material.Shadow()) {
         if (material.UsesSurfaceShader()) {
             throw std::runtime_error("D3D12 does not yet implement this material model");
         }
@@ -236,6 +237,12 @@ LitMaterial PackLighting(
         result.surface_.x        = diffuse->light_map_intensity_;
         result.raster_.y         = float(diffuse->flat_shaded_);
         result.map_parameters_.z = diffuse->ao_map_intensity_;
+    } else if (const auto* inspect = material.Inspect()) {
+        /*
+         * The view-space PSO dispatches from the same material row as the other backends.
+         */
+        result.surface_  = InspectUniforms(*inspect, material.Transparent());
+        result.raster_.y = float(inspect->flat_shaded_);
     } else if (const auto* matcap = material.Matcap()) {
         result.raster_.y = float(matcap->flat_shaded_);
     } else if (const auto* normal = material.Normal()) {

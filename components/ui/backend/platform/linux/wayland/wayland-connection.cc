@@ -438,6 +438,7 @@ struct PointerState {
         static_cast<void>(time);
         constexpr std::uint32_t kButtonLeft = 0x110;
         constexpr std::uint32_t kButtonRight = 0x111;
+        constexpr std::uint32_t kButtonMiddle = 0x112;
         if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
             static_cast<PointerState*>(data)->backend_->Clipboard().SetSerial(serial);
         }
@@ -448,8 +449,16 @@ struct PointerState {
                 0,
                 0,
                 serial);
-        } else if (button == kButtonRight && state == WL_POINTER_BUTTON_STATE_PRESSED) {
-            static_cast<PointerState*>(data)->Deliver(PointerEvent::Type::CONTEXT_MENU, 0, 0, serial);
+        } else if (button == kButtonRight || button == kButtonMiddle) {
+            auto& self = *static_cast<PointerState*>(data);
+            if (self.target_) {
+                auto event = self.position_;
+                event.button_ = button == kButtonMiddle ? PointerEvent::Button::MIDDLE
+                                                        : PointerEvent::Button::SECONDARY;
+                event.type_ = state == WL_POINTER_BUTTON_STATE_PRESSED
+                                  ? PointerEvent::Type::DOWN : PointerEvent::Type::UP;
+                self.target_->ForwardPointer(event, serial);
+            }
         }
     }
 
@@ -1014,6 +1023,8 @@ void WaylandConnection::OnGlobal(
         self.dialog_manager_ = static_cast<wl_proxy*>(
             wl_registry_bind(registry, id, &XdgShell::kDialogManagerInterface, 1));
         self.dialog_manager_id_ = id;
+    } else if (name == XdgShell::kDragManagerInterface.name && version >= 1) {
+        self.clipboard_->BindDragManager(registry, id);
     } else if (name == wl_data_device_manager_interface.name) {
         self.clipboard_->Bind(registry, id, version);
     } else if (name == "zwp_text_input_manager_v3") {

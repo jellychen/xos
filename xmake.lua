@@ -35,6 +35,54 @@ if has_config("tscc_only") then
     return
 end
 
+option("parallix_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build only Parallix and its verification targets")
+option_end()
+
+option("parallix_vulkan")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable native Parallix execution with the Vulkan SDK")
+option_end()
+
+option("parallix_openvino")
+    set_default("")
+    set_showmenu(true)
+    set_description("Optional OpenVINO runtime root with include and lib directories")
+option_end()
+
+option("parallix_apple_ml")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable Core ML, MPSGraph and Accelerate BNNS tensor execution")
+option_end()
+
+option("parallix_level_zero")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable Intel GPU execution with the Level Zero and ocloc SDKs")
+option_end()
+
+option("parallix_opencl")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable Parallix OpenCL execution with the platform SDK")
+option_end()
+
+option("parallix_hip")
+    set_default("")
+    set_showmenu(true)
+    set_description("Optional AMD ROCm SDK root for HIP and HIPRTC execution")
+option_end()
+
+option("parallix_cuda")
+    set_default("")
+    set_showmenu(true)
+    set_description("Optional CUDA Toolkit root for Parallix NVRTC compilation")
+option_end()
+
 option("glsl_compiler_only")
     set_default(false)
     set_showmenu(true)
@@ -162,6 +210,30 @@ option("crashpad_sdk")
     set_default("")
     set_showmenu(true)
     set_description("Crashpad installation prefix for the target ABI")
+option_end()
+
+option("me_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build only current process queries, settings and tests")
+option_end()
+
+option("file_selector_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build only native file selection and its tests")
+option_end()
+
+option("font_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build only font outlines, extrusion and tests")
+option_end()
+
+option("system_fonts_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build only the system font catalog and tests")
 option_end()
 
 option("env_only")
@@ -655,6 +727,18 @@ option("common_only")
     set_description("Configure only Common and its tests")
 option_end()
 
+option("workspace")
+    set_default("auto")
+    set_showmenu(true)
+    set_description("Build the directory-backed workspace component")
+option_end()
+
+option("workspace_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only Workspace, Common and the workspace tests")
+option_end()
+
 option("io")
     set_default("auto")
     set_showmenu(true)
@@ -997,6 +1081,9 @@ local function include_component(name, with_benchmarks)
         return false
     end
     includes((component_paths[name] or ("components/" .. name)) .. "/xmake.lua")
+    if name == "ui" and with_benchmarks ~= false and is_plat("macosx", "windows", "linux") then
+        includes("app/sr3d/xmake.lua")
+    end
     if name == "mimalloc" and is_plat("windows") and XOS_MIMALLOC_PLATFORM.shared then
         add_rules("xos.common.mimalloc.windows-runtime")
     end
@@ -1106,6 +1193,7 @@ local profiles = {
     {"nerion_render_only", "nerion-render", "common"},
     {"sme_only", "sme"},
     {"glsl_compiler_only", "glsl-compiler"},
+    {"parallix_only", "parallix"},
     {"rtc_only", "rtc"},
     {"picasso_only", "picasso"},
     {"picasso_xpu_only", "picasso"},
@@ -1135,7 +1223,12 @@ local profiles = {
     {"seal_only", "seal", "crypto"},
     {"crypto_only", "crypto"}, {"io_only", "io"}, {"local_store_only", "store"},
     {"mmkv_only", "mmkv"},
+    {"file_selector_only", "file-selector"},
+    {"font_only", "font"},
+    {"system_fonts_only", "system-fonts"},
     {"env_only", "env"},
+    {"me_only", "me"},
+    {"workspace_only", "workspace", "common"},
     {"strata_only", "strata"},
     {"cache_disk_only", "cache-disk"},
     {"store_db_only", "store-db"}, {"os_only", "os"},
@@ -1151,6 +1244,9 @@ for _, profile in ipairs(profiles) do
         local name = profile[2]
         if not validate_component(name) then
             return
+        end
+        if name == "parallix" and XOS_COMPONENTS.asm and get_config("asm") ~= false then
+            include_component("asm", false)
         end
         if name == "net" and NET_TARGET.query_only then
             set_policy("run.autobuild", true)
@@ -1291,6 +1387,7 @@ if get_config("ui_nerion") == true and not XOS_BUILD_UI_NERION then
 end
 
 local components = {
+    {"parallix", enabled("parallix")},
     {"interpreter-py", enabled("interpreter-py", false)},
     {"rtc", enabled("rtc", false)},
     {"picasso", enabled("picasso")},
@@ -1316,7 +1413,12 @@ local components = {
     {"lanhello", enabled("lanhello")},
     {"store", enabled("store")},
     {"mmkv", enabled("mmkv")},
+    {"file-selector", enabled("file-selector")},
+    {"font", enabled("font")},
+    {"system-fonts", enabled("system-fonts")},
     {"env", enabled("env")},
+    {"me", enabled("me")},
+    {"workspace", common_enabled and enabled("workspace")},
     {"strata", enabled("strata")},
     {"cache-disk", enabled("cache-disk")},
     {"store-db", enabled("store-db")},

@@ -31,10 +31,8 @@ void RigidBodyOptions::Validate() const {
         throw std::invalid_argument("Physics damping must be in the range [0, 1]");
     }
     if (!std::isfinite(ccd_motion_threshold_) || !std::isfinite(ccd_swept_sphere_radius_) ||
-        ccd_motion_threshold_ < 0 || ccd_swept_sphere_radius_ < 0 ||
-        (ccd_motion_threshold_ > 0 && ccd_swept_sphere_radius_ == 0)) {
-        throw std::invalid_argument(
-            "Continuous collision detection requires a positive sweep radius");
+        ccd_motion_threshold_ < 0 || ccd_swept_sphere_radius_ < 0) {
+        throw std::invalid_argument("CCD parameters must be finite and nonnegative");
     }
 }
 

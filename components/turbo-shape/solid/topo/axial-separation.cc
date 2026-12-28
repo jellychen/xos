@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid::Detail {
@@ -422,7 +423,83 @@ bool ThroughHole(
     if (const auto extent = Extent(shell, face, center, wall.z_, epsilon, work)) {
         return extent->x > radius + 2. * margin || extent->y < radius - 2. * margin;
     }
-    return false;
+
+    // A remote pocket round can invalidate Extent's coaxial-rim hypothesis
+    // without moving the bore. Only for a wall passing through the interior
+    // level, prove the entire disk misses this plane's trimmed material.
+    if (!(level > margin && level < wall.height_ - margin)) {
+        return false;
+    }
+    const auto radial = [&](Point p) {
+        auto d = p - center;
+        return d - wall.z_ * glm::dot(d, wall.z_);
+    };
+    const double clearance = radius + 2. * margin;
+    double       winding   = 0.;
+    // With positive weights the whole span is in its Euclidean control hull.
+    // If a half-plane beyond the disk contains the hull and both topological
+    // endpoints, replacing this span by its chord preserves the winding.
+    const auto outside = [&](Point a, Point b, const Curve* span) {
+        auto       chord = b - a;
+        const auto size  = glm::dot(chord, chord);
+        if (!(size > epsilon * epsilon)) {
+            return false;
+        }
+        const auto closest = a + chord * std::clamp(-glm::dot(a, chord) / size, 0., 1.);
+        if (!(glm::length(closest) > clearance)) {
+            return false;
+        }
+        const auto direction = glm::normalize(closest);
+        if (!(glm::dot(a, direction) > clearance && glm::dot(b, direction) > clearance)) {
+            return false;
+        }
+        if (span) {
+            for (const auto& p : span->Controls()) {
+                if (!(p.w > 0. && glm::dot(radial(Point(p) / p.w), direction) > clearance)) {
+                    return false;
+                }
+            }
+        }
+        winding += std::atan2(glm::dot(wall.z_, glm::cross(a, b)), glm::dot(a, b));
+        return true;
+    };
+    for (unsigned l = f.first_; l < f.first_ + f.size_; ++l) {
+        const auto& loop = shell.loops_[l];
+        for (unsigned id = loop.first_; id < loop.first_ + loop.size_; ++id) {
+            const auto& u     = shell.uses_[id];
+            const auto& curve = shell.geometry_->curves_[u.edge_];
+            const auto  cost  = curve ? 1 + 4 * curve->Controls().size() : 1;
+            if (cost > work) {
+                return false;
+            }
+            work -= cost;
+            auto a = radial(shell.vertices_[u.vertex_]);
+            auto b = radial(shell.vertices_[shell.uses_[u.next_].vertex_]);
+            if (outside(a, b, curve ? &*curve : nullptr)) {
+                continue;
+            }
+            // A half circle needs two separating directions. Keep the split
+            // bounded to a short quadratic trim with no parametric gaps.
+            if (!curve || curve->Space().Degree() != 2 || curve->Controls().size() > 5) {
+                return false;
+            }
+            const auto range  = curve->Space().Range();
+            const auto mid    = std::midpoint(range.x, range.y);
+            auto       halves = curve->Split(mid);
+            auto       point  = curve->Point(mid);
+            if (!halves || !point) {
+                return false;
+            }
+            if (shell.edges_[u.edge_].x != id) {
+                std::swap(halves->first, halves->second);
+            }
+            auto m = radial(*point);
+            if (!outside(a, m, &halves->first) || !outside(m, b, &halves->second)) {
+                return false;
+            }
+        }
+    }
+    return std::abs(winding) < 1.e-8;
 }
 }
 

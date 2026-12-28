@@ -35,7 +35,7 @@ Tests a cubic restriction in either direction by all four blossom controls.
 - **参数**　`piece` Candidate restriction.
 - **返回**　False for noncubic segments or an unconfirmed restriction.
 
-**测试调用**　[solid-patch-test.cc L1825](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1825)
+**测试调用**　[solid-patch-test.cc L1845](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1845)
 
 ```cpp
 CubicContains(curve, part);

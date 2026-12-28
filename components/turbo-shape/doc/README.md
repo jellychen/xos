@@ -18,6 +18,7 @@
 | 做并集、交集或差集 | [低层布尔](boolean/start.md) · [保留编辑属性的布尔](surface/boolean/guide.md) | 单独判断计算失败与合法空集，再检查实体 |
 | 细分、三角化、UV 展开 | [细分通道](subdivision/guide.md) · [三角化](tessellation/guide.md) · [展开](unfold/start.md) | 顶点号、角点号、纹理接缝与三角索引分别核对 |
 | 生成软管，雕刻与重建 | [路径和端盖](lathe/guide.md) · [雕刻会话](sculpter/guide.md) · [距离场](voxels/start.md) | 预览通过后再提交，重建后重新拾取 |
+| 骨骼绑定、刷权重、FK 与 IK 动画编辑 | [绑定后改网格](rig/guide.md) · [Blender 对照](rig/blender.md) | 分别核对骨骼姿态、权重、关键帧、网格形变和撤销 |
 
 ## 按源码模块浏览
 
@@ -36,6 +37,7 @@
 | [convert](convert/README.md) | 各种表示之间的转换 | [往返检查](convert/start.md) |
 | [lathe](lathe/README.md) | 路径、变截面与端口倒圆 | [封口软管](lathe/start.md) |
 | [sculpter](sculpter/README.md) | 笔刷、对称、预览与笔画回滚 | [撤回笔画](sculpter/start.md) |
+| [rig](../rig/rig.h) | 自动绑定、FK 与 IK、权重转移与动作编辑 | [绑定和网格编辑](rig/guide.md) |
 | [voxels](voxels/README.md) | 距离场、偏移、布尔和提取 | [独立副本](voxels/start.md) |
 | [unfold](unfold/README.md) | 切缝、约束求解、松弛和 UV 写回 | [单图展开](unfold/start.md) |
 

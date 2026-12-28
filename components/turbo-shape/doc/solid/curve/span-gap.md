@@ -17,7 +17,7 @@
 ## 函数索引
 
 - [`Gamma`](#h22) · [`SpanGap`](#h35) · [`Restrict`](#cc35) · [`Distance` 1](#cc97) · [`Distance` 2](#cc116) · [`Speed`](#cc157)
-- [`CompareSpans`](#cc205)
+- [`CompareSpans`](#cc229)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -35,7 +35,7 @@ Rounds a finite-dimensional floating-point error scale upwards.
 - **参数**　`operations` Number of rounded arithmetic operations.
 - **返回**　Accumulation factor using half the double precision epsilon.
 
-**内核调用**　[span-gap.cc L274](../../../solid/curve/span-gap.cc#L274)
+**内核调用**　[span-gap.cc L197](../../../solid/curve/span-gap.cc#L197)
 
 ```cpp
 Gamma(8);
@@ -45,7 +45,7 @@ Gamma(8);
 
 ### `XOS::TS::Solid::Detail::SpanGap`
 
-实现细节 · [span-gap.cc L286](../../../solid/curve/span-gap.cc#L286) · [span-gap.h L35](../../../solid/curve/span-gap.h#L35)
+实现细节 · [span-gap.cc L310](../../../solid/curve/span-gap.cc#L310) · [span-gap.h L35](../../../solid/curve/span-gap.h#L35)
 
 ```cpp
 double SpanGap(std::span<const Curve> edge,
@@ -61,7 +61,7 @@ Compares two piecewise polynomial or rational curves after lifting the parameter
 - **参数**　`rational` Compare the full homogeneous lifts when either curve has non-unit weights.
 - **返回**　Conservative distance or infinity on invalid or ill-conditioned data.
 
-**内核调用**　[parameter-map.cc L528](../../../solid/curve/parameter-map.cc#L528)
+**内核调用**　[parameter-map.cc L532](../../../solid/curve/parameter-map.cc#L532)
 
 ```cpp
 Detail::SpanGap(pieces, sides, crossed);
@@ -89,7 +89,7 @@ Restricts a Bezier span by evaluating its blossom in either direction.
 - **参数**　`result` Shared-degree control points of the restricted span.
 - **返回**　False when the interval extends past the source span.
 
-**内核调用**　[span-gap.cc L253](../../../solid/curve/span-gap.cc#L253)
+**内核调用**　[span-gap.cc L277](../../../solid/curve/span-gap.cc#L277)
 
 ```cpp
 Restrict(edge[at], t, next, p, a);
@@ -111,7 +111,7 @@ Bounds two polynomial spans at their common degree.
 - **参数**　`degree` Common degree.
 - **返回**　Largest control separation or infinity for unrepresentable data.
 
-**内核调用**　[span-gap.cc L257](../../../solid/curve/span-gap.cc#L257)
+**内核调用**　[span-gap.cc L281](../../../solid/curve/span-gap.cc#L281)
 
 ```cpp
 Distance(a, b, p);
@@ -133,7 +133,7 @@ Bounds the complete rational difference with positive Bernstein weights.
 - **参数**　`degree` Common degree after elevation.
 - **返回**　Upper bound on spatial distance, or infinity if either denominator is unsafe.
 
-**内核调用**　[span-gap.cc L257](../../../solid/curve/span-gap.cc#L257)
+**内核调用**　[span-gap.cc L281](../../../solid/curve/span-gap.cc#L281)
 
 ```cpp
 Distance(a, b, p);
@@ -152,24 +152,24 @@ double Speed(std::span<const Curve> pieces,
     bool rational) noexcept;
 ```
 
-Bounds coordinate magnitudes and derivative speeds on all polynomial spans.
+Bounds coordinate magnitudes and derivative speeds on each positive-weight span.
 - **参数**　`pieces` Increasing spans of one curve.
 - **参数**　`magnitude` Largest absolute coordinate over both source nets.
 - **参数**　`conditioning` Largest weight ratio of either source.
 - **参数**　`rational` Include the derivative of the positive denominator.
 - **返回**　Upper speed bound, in distance per native parameter.
 
-**内核调用**　[span-gap.cc L217](../../../solid/curve/span-gap.cc#L217)
+**内核调用**　[span-gap.cc L241](../../../solid/curve/span-gap.cc#L241)
 
 ```cpp
 Speed(iso, size, conditioning, kRational);
 ```
 
-<a id="cc205"></a>
+<a id="cc229"></a>
 
 ### `XOS::TS::Solid::Detail::CompareSpans`
 
-文件内部 · [span-gap.cc L205](../../../solid/curve/span-gap.cc#L205)
+文件内部 · [span-gap.cc L229](../../../solid/curve/span-gap.cc#L229)
 
 ```cpp
 template <typename Control> double CompareSpans(std::span<const Curve> edge,
@@ -183,7 +183,7 @@ Walks the union of both knot partitions and every change of map slope.
 - **参数**　`nodes` Increasing edge parameters paired with monotone boundary parameters.
 - **返回**　Norm bound including partition and extraction roundoff, or infinity.
 
-**内核调用**　[span-gap.cc L292](../../../solid/curve/span-gap.cc#L292)
+**内核调用**　[span-gap.cc L316](../../../solid/curve/span-gap.cc#L316)
 
 ```cpp
 CompareSpans<Point>(edge, iso, nodes);

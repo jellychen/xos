@@ -2,10 +2,10 @@
 
 # sculpter/ray-hit
 
-[上一级](README.md) · [文档首页](../README.md) · [ray-hit.h](../../sculpter/ray-hit.h)
+[上一级](README.md) · [文档首页](../README.md) · [ray-hit.h](../../sculpter/session/ray-hit.h)
 
 ```cpp
-#include <sculpter/ray-hit.h>
+#include <sculpter/session/ray-hit.h>
 ```
 
 ## `XOS::TS::Sculpter::RayHit`

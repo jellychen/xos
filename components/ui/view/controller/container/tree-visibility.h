@@ -75,6 +75,46 @@ public:
      */
     [[nodiscard]] std::size_t CountBefore(std::size_t index, bool enabledOnly) const noexcept;
 
+    // A single disclosure affects only one subtree. Undo its depth delta while
+    // reading the previous order, without modifying or copying this index.
+    struct Disclosure {
+        std::uint32_t first, end;
+        std::int32_t  delta;
+    };
+
+    // Entirely covered segments contribute their old visible count in O(1).
+    // A single lookup visits only the two range boundaries and the target path.
+    template <class Visitor>
+    void PreviousSpans(Disclosure change, std::size_t skip, Visitor visit) const {
+        const auto walk = [&](const auto&  self,
+                              std::size_t  node,
+                              std::size_t  first,
+                              std::size_t  length,
+                              std::int32_t offset) -> bool {
+            const auto end    = first + length;
+            const bool inside = change.first <= first && end <= change.end;
+            if (inside || end <= change.first || first >= change.end) {
+                const auto count = Visible(node, offset + (inside ? change.delta : 0), false);
+                if (count <= skip) {
+                    skip -= count;
+                    return true;
+                }
+                if (count == length) {
+                    auto start = first + skip;
+                    skip       = 0;
+                    return visit(start, end);
+                }
+            }
+            const auto half = length / 2;
+            offset += segments_[node].offset_;
+            return self(self, node * 2, first, half, offset) &&
+                   self(self, node * 2 + 1, first + half, half, offset);
+        };
+        if (width_) {
+            walk(walk, 1, 0, width_, 0);
+        }
+    }
+
 private:
 
     /**

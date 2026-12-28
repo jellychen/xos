@@ -35,7 +35,7 @@ int main() {
 ```
 
 - `UI::View("标签名")` 适用于当前工厂注册的所有标签。`.Attr("名称", 值)` 与同名 XML 属性使用相同的校验。`.Primary()` 写入上例的按钮色和文字色。`UI::Fill` 对应 `100%`，`UI::Auto` 对应 `auto`。
-- `.On("click", "preview")` 和 `.OnClick("preview")` 对应 `on-click="preview"`。C++ 还可以直接传入回调。XML 用名字引用应用注册的动作，或通过 `LayoutOptions::on_event_` 分发。缺少动作且没有分发器时，构建失败。控制器和模型通过 `.Controller("名字")` 或 `bind-controller` 接入。
+- `.On("click", "preview")` 和 `.OnClick("preview")` 对应 `on-click="preview"`。C++ 还可以直接传入回调。XML 用名字引用应用注册的动作，或通过 `LayoutOptions::on_event_` 分发。缺少动作且没有分发器时，构建失败。控制器用 `.Controller("名字")` 或 `bind-controller` 接入。列表、树和按钮可直接[绑定共享数据与命令](#共享数据选择命令与拖放)。
 - `.Show()` 启动单窗口事件循环。有现成的 `Application` 时调用 `.Open(app, error)`。嵌入其他界面或做离屏测试时调用 `.Build(error)`。用 `.Options(options)` 设置主题、资源目录和工厂。借用的对象应在每次构建期间保持有效。
 
 ### 重复使用布局
@@ -182,16 +182,222 @@ auto root = BuildLayoutXml(layoutXml, options, error);
 
 宿主的通用事件包括 `pointer-down`、`pointer-move`、`pointer-up`、`pointer-cancel`、`scroll`、`context-menu`、`file-drop`、`key-command`、`text-input`、`focus` 和 `blur`。主题会话在已跟踪的根节点上发出 `theme-changed`。事件载荷从 `ViewEvent::GetValue()` 取得，指针位置以当前接收组件为坐标系。
 
+## 共享数据、选择、命令与拖放
+
+运行 `xmake run ui_gallery --component Models --locale zh-CN`，拖动照片、使用上移和下移按钮，再按 ⌘Z 或 Ctrl+Z 撤销。加 Shift 重做。这个示例只在需要时读取照片名称。下面的最小程序保留拖放与撤销。
+
+```cpp
+#include <ui/ui.h>
+#include <ui/view/model/drag-drop.h>
+
+int main() {
+    using namespace XOS::UI;
+    auto photos = std::make_shared<DataModel>([](RowId id, std::size_t) {
+        return "IMG_" + std::to_string(id) + ".raw";
+    });
+    photos->ResetRange(1'000'000, 1);
+    auto history = std::make_shared<CommandHistory>();
+    auto undo = std::make_shared<Command>("撤销", [history] { history->Undo(); });
+    undo->SetEnabled(false);
+    auto token = history->Observe([history, undo] { undo->SetEnabled(history->CanUndo()); });
+
+    auto scope = std::make_shared<Bindings>();
+    scope->AddModel("photos", photos);
+    scope->AddDragGroup("order", std::make_shared<DragDrop>(history));
+    scope->AddCommand("undo", undo, Shortcut{'z'});
+
+    Builder::Window window("照片顺序", 420, 360);
+    window.Bind(scope).Content(Builder::Column().Padding(12).Gap(8).Children(
+        Builder::ListView("photos").DragGroup("order").Height(280)
+            .Attr("row-height", 28).Attr("accessibility-label", "照片"),
+        Builder::Button().Command("undo").Height(32)
+    ));
+    return window.Show();
+}
+```
+
+将上面的 `window.Bind(scope).Content(...)` 一行及其子节点换成 `window.Bind(scope).File("photos.xml");` 即可使用同一份数据、命令和历史。
+
+```xml
+<Column padding="12" gap="8">
+  <ListView bind-model="photos" bind-drag="order" height="280"
+            row-height="28" accessibility-label="照片"/>
+  <Button bind-command="undo" height="32"/>
+</Column>
+```
+
+| 需求 | C++ | XML |
+| --- | --- | --- |
+| 虚拟列表 | `SetDataModel(photos)` 或 `Builder::ListView("photos")` | `<ListView bind-model="photos"/>` |
+| 树共享选择 | `BindSelection(photos)` 或 `.Selection("photos")` | `<TreeView bind-selection="photos"/>` |
+| 多选 | `SetMultiSelect(true)` | `multi-select="true"` |
+| 绑定按钮 | `SetCommand(undo)` 或 `.Command("undo")` | `<Button bind-command="undo"/>` |
+| 同一进程内拖放 | `SetDragDrop(group)` 或 `.DragGroup("order")` | `bind-drag="order"` |
+
+**数据与选择**　位置从 0 开始。行 ID 是唯一的 64 位无符号数，允许 0。连续 ID 用 `ResetRange(数量, 首个ID)`，任意排序用 `Reset(ids)`。排序、插入和删除都按 ID 保留仍存在的选择。仅内容变化时用 `Refresh(起始位置, 数量)`。读取文本、遍历选择、处理模型通知时禁止同步写回同一模型，写操作返回 false。所有模型变更和观察回调都在 UI 线程运行。启动后台任务前取 `BeginRequest()`，完成后切回 UI 线程调用 `Apply(request, ids)`。更新的数据请求、数据变更和成功提交都会使旧请求失效。
+
+`Selection()` 提供 `Select`、`Toggle`、`SelectRange`、`Extend`、`SelectAll`、`Clear` 和按当前显示顺序的 `Visit`。树仍通过 `SetNodes` 提供层级，只映射同 ID、可见且可用的节点。列表和树的 `selection-changed` 返回主选中 ID 的十进制字符串，清空返回空串。`selection-set-changed` 返回选中项数量。键盘 Enter 和辅助技术激活列表行会发出 `item-activated`。默认行需要启用 Label。自定义行可传入 `SetDataModel(photos, create, bind)`，复用时用传入的位置重新读取 ID，选中外观通过 `ElementState::SELECTED` 设置。
+
+**命令与生命周期**　`Bindings` 按窗口或布局共享，重名、重复快捷键和未知绑定会失败。快捷键支持主修饰键与英文字母，可加 Shift。文本编辑、输入法和弹层优先。按钮与 `MenuItem::FromCommand(undo)` 共享标题、勾选、启用状态。禁用和正在执行的命令拒绝再次调用。命令观察期间不接受对同一命令的状态写入。持有 `Observe` 或 `Register` 返回的句柄，析构或调用 `Reset()` 会解除订阅。自行挂载时向 `BuildLayout` 或 `BuildLayoutXml` 传入 `LayoutOptions{.bindings_ = scope}`，并通过 `host->SetBindings(scope)` 启用窗口快捷键。
+
+**拖放与撤销**　内置列表重排一次移动一行，同窗口或跨窗口的列表须共享数据与拖放组。按 Esc、拖出接收区域、数据已更新或目标已失效时不会提交。自定义接收方通过 `DragDrop::Register` 提供接受条件、预览和提交回调，预览收到空坐标时应撤销指示。`Move(起点, 数量, 插入位置, history.get())` 以移动前的位置为准，传入 `Count()` 表示追加。历史默认最多保留 100 次操作，外部替换顺序后，过期撤销会返回 false。应用切换文档时可用 `Clear()` 清空历史。
+
+## 虚拟表格
+
+用 `xmake run ui_gallery --component TableView --locale zh-CN` 打开可编辑的照片表格。表头排序，拖动分隔线调宽，筛选框可按名称、格式、分辨率和时间搜索。该示例用 12 行数据演示交互。下面的只读示例按需提供百万行数据。
+
+```cpp
+#include <ui/ui.h>
+#include <ui/view/controller/container/table-view.h>
+
+int main() {
+    using namespace XOS::UI;
+    auto rows = std::make_shared<DataModel>([](RowId id, std::size_t column) {
+        if (column == 0) return "IMG_" + std::to_string(id);
+        return std::string(column == 1 ? "RAW" : "6048 × 4024");
+    });
+    rows->ResetRange(1'000'000, 1);
+    auto scope = std::make_shared<Bindings>();
+    scope->AddModel("photos", rows);
+    Builder::Window window("照片", 480, 360);
+    window.Bind(scope).Content(
+        Builder::TableView("photos", "名称|格式|分辨率")
+            .Attr("column-widths", "192|96|160").Attr("frozen-columns", 1)
+            .Attr("accessibility-label", "照片").Height(320));
+    return window.Show();
+}
+```
+
+在相同的绑定作用域下可换用以下 XML。列宽和冻结数在解析列名后生效，属性顺序自由。
+
+```xml
+<TableView bind-model="photos" columns="名称|格式|分辨率"
+           column-widths="192|96|160" frozen-columns="1"
+           accessibility-label="照片" height="320"/>
+```
+
+| 用途 | C++ | XML 和默认值 |
+| --- | --- | --- |
+| 数据 | 共享持有的表格调用 `SetDataModel(rows)`，传空指针解绑 | `bind-model` 引用当前作用域的数据 |
+| 列 | `SetColumns({{"名称", 192}, {"格式", 96}})`、`SetColumnWidth(0, 200)` | `columns` 用竖线分隔非空标题。标题本身含竖线时可用 C++ 结构。每列默认 144，`column-widths` 要求逐列给出 44 至 32767 的宽度 |
+| 冻结与调宽 | `SetFrozenColumns(1)`、`SetAttribute("resizable", "false")` | `frozen-columns` 默认为 0，不超过列数。窄窗临时释放末尾冻结列，恢复宽度后自动冻结。`resizable` 默认开启 |
+| 行和表头 | `SetRowHeight(34)`、`SetHeaderHeight(36)` | `row-height` 默认 34，`header-height` 默认 36，均支持 18 至 4096。表头高度设 0 可隐藏 |
+| 样式 | 用 `SetAttribute` 设置右侧同名属性 | `font-size` 默认 13，范围 8 至 96。`empty-text` 默认空，`column-lines` 默认关闭，`smooth-scrolling` 默认开启，尊重系统减少动态效果偏好 |
+| 主题 | 使用 `DesktopTable` 或按属性覆盖 | `text-color`、`header-background`、`header-text-color`、`grid-color`、`accent-color`、`row-hover-color`、`row-selection-color`、`scrollbar-thumb-color` |
+| 排序 | `SetSortable(true)`、`RequestSort(0)`、`GetSort()` | `sortable` 默认关闭。监听 `on-sort-requested`，用返回的列号和 `GetSort()->descending_` 查询数据 |
+| 编辑 | `SetEditable(true)`、`BeginEdit()`、`CommitEdit()`、`CancelEdit()` | `editable` 默认关闭，开启后还需要可写模型。Enter 或双击开始，Enter 提交，Esc 取消。输入法组合期间由编辑框处理按键 |
+| 只读列 | `SetColumns({{"名称", 200}, {"大小", 80, false}})` | `column-editable="true|false"` 每列一个布尔值，默认全部允许。仍受整表开关与数据源限制。粘贴涉及只读列会整批拒绝 |
+
+**选区与定位**　`SelectCell({行ID, 列号})` 以稳定 ID 选择，第二个参数传 true 扩选。行选择与其他绑定同一模型的控件共享。列从 0 开始，区间只属于当前表格。方向键、Home、End 和 Shift 扩选，Ctrl 或 ⌘ 加 A 全选。程序化定位调用 `RevealCell`。用 `CellAt` 和 `GetCellBounds` 进行局部坐标与可见矩形转换。`GetViewport()` 的行列区间左闭右开，冻结列区间单独为 `[0, frozen_)`。`ScrollTo(x, y)` 使用逻辑像素，横向从文字起始侧计算。
+
+**排序与筛选**　表格发出排序请求，数据源负责排序或过滤。首次请求升序，同一列再次请求切换方向。没有监听器时请求返回 false。异步查询遵循共享模型的 `BeginRequest` 和 `Apply` 协议。数据量大时在索引或后台查询中产生新顺序，避免在 UI 线程逐个读取模型文本。示例中的筛选框是应用提供的控件。
+
+**写入与复制**　构造 `DataModel(read, write)` 时，写入回调接收 `std::span<const DataModel::CellEdit>` 和 `std::string& error`。每项提供 `id_`、`column_` 和 UTF-8 的 `value_`。模型先检查行 ID，业务回调必须检查整批列号和值，整批成功才修改底层数据。失败时保持数据原样，写入错误说明并返回 false。成功后模型自动刷新受影响的行。回调在 UI 线程同步执行，避免阻塞和重入。名称不能留空等校验可参考[照片表格示例](../../benchmark/ui/samples/gallery/table-specimen.cc)。
+
+`CopySelection()` 和 `Paste(text)` 只处理文本。宿主的复制粘贴快捷键通过系统剪贴板调用控件。按显示顺序复制制表符分隔的矩形，换行、制表符及双引号使用双引号转义。粘贴从当前格开始，行宽不一致、越界、编码异常或超过 100,000 格或 8 MiB 时拒绝整批。选择、焦点或数据发生变化会废弃待返回的剪贴板请求。内联编辑器是单行输入框，含换行的值可通过批量粘贴写入允许多行的数据源。
+
+**事件**　C++ 使用 `AddEventListener`，XML 在同名事件前加 `on-`。`current-cell-changed`、`cell-activated`、`column-resized`、`sort-requested`、`cell-edited` 返回数值列号，`GetCurrentCell()` 可取当前 ID。`selection-changed` 和 `selection-set-changed` 沿用列表的行语义。`cells-pasted` 返回成功写入的格数。`edit-rejected` 返回错误消息，也可读取 `GetEditError()`。`scroll-changed` 返回纵向逻辑偏移，两轴位置由 `GetScrollX()`、`GetScrollY()` 取得。
+
+## 虚拟树表
+
+运行 `xmake run ui_gallery --component TreeTableView --locale zh-CN` 查看项目目录。首列显示层级，可冻结。点箭头展开和折叠，双击名称重命名，点表头对各目录的同级条目排序。示例使用内存数据，不读写磁盘。
+
+```cpp
+#include <ui/ui.h>
+#include <ui/view/controller/container/tree-table-view.h>
+
+int main() {
+    using namespace XOS::UI;
+    constexpr TreeNode nodes[] = {{0, 0, true}, {1, 1}, {2, 1}};
+    auto files = std::make_shared<DataModel>([](RowId id, std::size_t col) {
+        static constexpr const char* cells[][2] = {
+            {"设计", "文件夹"}, {"首页.fig", "Figma"}, {"封面.png", "PNG"}
+        };
+        return std::string(cells[id][col]);
+    });
+    if (!files->SetNodes(nodes)) return 1;
+    auto scope = std::make_shared<Bindings>();
+    scope->AddModel("files", files);
+    Builder::Window window("项目文件", 420, 320);
+    window.Bind(scope).Content(
+        Builder::TreeTableView("files", "名称|类型")
+            .Attr("column-widths", "252|124").Attr("frozen-columns", 1)
+            .Attr("indent", 16).Attr("accessibility-label", "项目文件").Height(260));
+    return window.Show();
+}
+```
+
+在同一个 `Bindings` 作用域中使用等价的 XML。
+
+```xml
+<TreeTableView bind-model="files" columns="名称|类型" column-widths="252|124"
+    frozen-columns="1" indent="16" accessibility-label="项目文件" height="260"/>
+```
+
+| 用途 | 接口与约定 |
+| --- | --- |
+| 数据 | `DataModel::SetNodes(nodes)` 接收先父后子的完整前序数组。根深度为 0，每次向下最多一级。重复 ID 或跳级返回 false 并保留原状态。可先用 `SetNodes({})` 绑定空树。普通平面模型不能直接绑定到树表 |
+| 简写 | 已由 `shared_ptr` 持有的树表可直接调用 `SetNodes(nodes, read, write)`。给出读写回调会创建新模型，省略两者则更新绑定的模型。回调在 UI 线程执行。列定义和事件沿用[虚拟表格](#虚拟表格) |
+| 定位 | `GetNodeCount()` 包含折叠的节点。`GetNode(id)`、`ParentId(id)`、`HasNextSibling(id)` 可查询折叠子树内的节点。模型的 `Count()`、`IdAt(row)`、`IndexOf(id)` 和树表的 `GetVisibleCount()`、`GetVisibleNode(row)`、`GetVisibleIndex(id)` 按展开后的顺序计数，包含屏幕外的行 |
+| 展开 | `SetExpanded(id, true)`、`IsExpanded(id)` 和 `GetDisclosureBounds(id)`。展开按钮的局部矩形按可见区域裁切。`RevealCell({id, column})` 会打开祖先并滚动到目标。`indent` 默认 16，允许 8 至 48。`show-icons` 默认开启，也可用 `SetIndent` 和 `SetShowIcons` 设置。首列小于 80 时隐藏图标，深层缩进会给名称留出空间 |
+| 事件 | 通过控件展开或折叠时，`node-expanded` 和 `node-collapsed` 提供十进制 ID **字符串**，XML 用 `on-node-expanded` 和 `on-node-collapsed`。重复设置同一状态不发事件。模型直接更新、程序化定位和其他视图的变化使用 `DataModel::Observe` 跟踪 |
+| 键盘 | 第一列按右键展开，再按右键到第一个可操作的后代。左键折叠或回到父节点。RTL 下左右镜像。上下键跳过禁用行。Shift 加方向键扩选，F2 编辑，Esc 取消 |
+| 选中和编辑 | 折叠会移除不可见的选区。仅选中子节点时，焦点记录回到折叠的父节点。重新展开不会自动选中新出现的行。通过树表折叠会尝试提交编辑，校验失败保留输入和展开状态。数据源主动替换结构或隐藏正在编辑的记录会结束编辑，应用可先调用 `CommitEdit()` 确认草稿 |
+| 排序和按需加载 | 结构更新使用 `SetNodes` 或 `BeginRequest()` 与 `ApplyNodes(request, nodes)`。按同级排序，连同子树一起移动，保留需要的展开标记。节点尚未加载子项时可设 `expandable_ = true`。在展开事件中发起请求，将完整结果交回 UI 线程。新请求、后续折叠或数据修改会使旧结果失效 |
+
+完整快照需一次遍历并建立索引。滚动只读取可见单元格，折叠通过区间修改可见数量。回调中可直接用 `change.PreviousId(row)` 找到原来的记录。如果保留变更对象，模型会额外保存旧可见区间，开销随可见区间数量增长。只需滚动锚点时，保存稳定 ID 即可。
+
+## 虚拟网格
+
+`GridView` 适合缩略图、图标与素材库。可用 `xmake run ui_gallery --component GridView --locale zh-CN` 打开百万项示例，切换紧凑与大图。拖动窗口或改变显示缩放时，网格自动计算可用宽度、列数和像素边界。应用只需提供逻辑尺寸和数据。
+
+```cpp
+#include <ui/ui.h>
+#include <ui/view/controller/container/grid-view.h>
+
+int main() {
+    using namespace XOS::UI;
+    auto assets = std::make_shared<DataModel>([](RowId id, std::size_t) {
+        return "素材 " + std::to_string(id + 1);
+    });
+    auto scope = std::make_shared<Bindings>();
+    if (!assets->ResetRange(1'000'000) || !scope->AddModel("art", assets)) return 1;
+    Builder::Window window("素材库", 600, 400);
+    window.Bind(scope).Content(
+        Builder::GridView("art").Attr("item-width", 116).Attr("item-height", 90)
+            .Attr("item-gap", 6).Attr("multi-select", "true")
+            .Attr("accessibility-label", "素材库").Height(282));
+    return window.Show();
+}
+```
+
+使用同一个 `Bindings` 时，对应的 XML 为
+
+```xml
+<GridView bind-model="art" item-width="116" item-height="90" item-gap="6"
+          multi-select="true" accessibility-label="素材库" height="282"/>
+```
+
+| 需求 | 接口与行为 |
+| --- | --- |
+| 自动换列 | `columns="auto"` 或 `SetColumns(0)`。默认宽度下限 128，高度 96，间距 8。可用空间小于宽度下限时收窄到一列。固定列数从 1 到 1024，实际列数受物理像素数限制 |
+| 统一尺寸 | `SetItemSize(width, height)` 和 `SetItemGap(gap)`。宽高为 1 至 32767，间距为 0 至 32767。无效值保留原状。网格只支持等高项，变高数据用 ListView |
+| 取数与复用 | `SetDataModel` 使用共享行 ID 和选区。也可用 `SetItems(count, create, bind)`。仅挂载可见行与上下各一行缓冲，复用时应刷新全部与记录有关的内容。滚动后用 ID 查找，避免长期持有复用的元素 |
+| 自定义内容 | 在作用域中注册 `scope->AddItemTemplate("tile", create, bind)`，再用 `.ItemTemplate("tile")` 或 `item-template="tile"`。必须同时提供模型。列表也支持具名模板。模板负责自己的外观与选中反馈，见[素材示例](../../benchmark/ui/samples/gallery/grid-specimen.cc) |
+| 交互与定位 | `GetViewport()` 的 `[first_, end_)` 不含缓冲。用 `ItemAt` 命中本地逻辑坐标，间隙和末行空格返回空值。`GetItemBounds` 返回可见部分。`ScrollToIndex` 按索引滚动，`RevealItem` 按稳定 ID 最小幅度滚动 |
+| 键盘与辅助功能 | 上下按行、左右按项，RTL 镜像左右键。支持 Home、End、Enter、多选下的 Shift 范围选择和全选。可绑定 `bind-drag` 对平面模型重排。辅助技术按逻辑项访问，项名称由模型提供 |
+| 默认样式 | `item-background`、`item-border-color`、`item-radius`、`accent-color` 与 ListView 的文本、悬停、选择色。默认圆角 8，物理边框 1 像素 |
+
 ## 逐组件对照
 
 下表列出组件特有的常用属性、操作和通知。各行还共享 Element 的尺寸、布局、可见性、透明度、主题状态、变换和事件接口。“通用事件”指适用的指针、焦点、键盘等事件；纯展示节点无需模拟值变化。操作栏中的命令可从 XML 绑定的应用动作调用。
 
 | 组件及 XML 别名 | XML 配置示例 | C++ 操作或运行时资源 | 可监听的特有事件示例 |
 | --- | --- | --- | --- |
-| Element / View | opacity、width、height、layer-blur、layer-blend-mode、clip-path | SetLayout、SetSize、SetBackgroundFills、SetOutlineStrokes、RequestFocus | Subscribe、EmitEvent |
+| Element / View | tooltip、opacity、width、height、layer-blur、layer-blend-mode、clip-path | SetLayout、SetSize、SetBackgroundFills、SetOutlineStrokes、RequestFocus | Subscribe、EmitEvent |
 | ElementGroup / ViewGroup / Flex / Column / Row / LinearLayout / RadioGroup | 子节点、gap、padding | AddChild、InsertChild、RemoveChild、FindViewById | 捕获和冒泡后代事件 |
 | Label / TextView / Text | text、text-overflow、link-target | SetText、设置字体及链接 | link-activated、link-open-failed |
-| Button / ImageButton | text、svg-icon-src、icon-size | SetIconView、SetOnClick | click |
+| Button / ImageButton | text、icon、svg-icon-src、icon-size、icon-gap、bind-command | SetIconView、SetIconSize、GetIconSize、SetOnClick、SetCommand | click |
 | CheckBox | checked | SetChecked、SetOnCheckedChanged | checked-changed |
 | RadioButton | group、checked | SetChecked、切换同组选择 | checked-changed |
 | Switch | checked | SetChecked、SetToggleAnimationEnabled | checked-changed |
@@ -201,6 +407,9 @@ auto root = BuildLayoutXml(layoutXml, options, error);
 | ActivityIndicator | running、color | SetRunning、IsRunning | running-changed |
 | Divider | orientation | SetAttribute | 通用事件 |
 | SpinBox / DoubleSpinBox | range、step、value；小数精度 decimals | SetValue、GetValue | value-changed |
+| SegmentedControl | items、selected-index、selected-color、selected-text-color | SetItems、SetSelectedIndex、SetOnSelectionChanged | selection-changed |
+| Breadcrumb | items、max-visible、text-color、current-color | SetItems、SetMaxVisible、SetOnNavigate | navigate |
+| Toast | kind、title、message、meta、progress、action、secondary、duration-ms | Show、SetProgress、Dismiss | action、dismissed |
 | ComboBox | items、selected-index、popup-row-height | SetItems、SetSelectedIndex、OpenOptions | selection-changed |
 | CalendarView | date、minimum-date、disabled-dates | SetDate、SetRange、SetDisabledDates | date-changed、date-selected |
 | DatePicker / DateRangePicker | date 或 date-range、placeholder | 设置选择，打开或关闭日历 | click、clear、date-changed、date-input-invalid；区间模式使用 date-range-changed、date-range-input-invalid |
@@ -214,8 +423,11 @@ auto root = BuildLayoutXml(layoutXml, options, error);
 | NerionView | 尺寸、布局、变换 | SetScene、SetContent，挂接 Nerion 场景 | 通用事件；场景对象由应用提供 |
 | ScrollBar | content-size、viewport-size、offset | SetMetrics、SetOnScroll | scroll-changed |
 | ScrollView | scroll-y、scrollbar、smooth-scrolling、子节点 | ScrollTo、GetScrollOffset | scroll-changed |
-| ListView / RecyclerView | row-height、scrollbar、smooth-scrolling | SetItems、SetMeasuredItems、ScrollToIndex；应用提供行工厂 | scroll-changed；行内操作可冒泡 |
-| TreeView / tree-view | row-height、indent、multi-select、drag-enabled、图标 | SetNodes、InsertNodes、SetExpanded、SetIconProvider、SetDropFilter | selection-changed、selection-set-changed、node-activated、node-expanded、node-collapsed、节点移动及搜索事件 |
+| TableView | bind-model、columns、column-widths、column-editable、frozen-columns、row-height、header-height、editable、sortable、resizable | SetColumns、SetDataModel、SelectCell、RevealCell、BeginEdit、CommitEdit、CopySelection、Paste | current-cell-changed、sort-requested、column-resized、cell-activated、cell-edited、cells-pasted、edit-rejected |
+| GridView | bind-model、item-template、columns、item-width、item-height、item-gap、multi-select、bind-drag | SetItemSize、SetColumns、SetItemGap、GetViewport、ItemAt、GetItemBounds、RevealItem | selection-changed、selection-set-changed、item-activated、scroll-changed |
+| TreeTableView | 同 TableView，另有 indent、show-icons | SetNodes、SetExpanded、IsExpanded、GetVisibleNode、GetVisibleIndex、RevealCell | node-expanded、node-collapsed 和表格事件 |
+| ListView / RecyclerView | row-height、scrollbar、smooth-scrolling、multi-select、bind-model、bind-drag、row-text-color、row-hover-color、row-selection-color | SetItems、SetMeasuredItems、SetDataModel、SetDragDrop、ScrollToIndex | scroll-changed、selection-changed、selection-set-changed、item-activated |
+| TreeView / tree-view | row-height、indent、multi-select、drag-enabled、bind-selection、图标 | BindSelection、SetNodes、InsertNodes、SetExpanded、SetIconProvider、SetDropFilter | selection-changed、selection-set-changed、node-activated、node-expanded、node-collapsed、节点移动及搜索事件 |
 | TabView | selected-index、TabPage 子节点 | Select、GetSelectedIndex | selection-changed |
 | TabPage | title、子节点 | SetAttribute、GetTitle | title-changed |
 | StackedView | current-index、子节点 | SetCurrentIndex、SetCurrentView | current-changed |
@@ -263,6 +475,54 @@ pane->Show(expanded, allowMotion);
 
 `xmake build ui_motion_tests` 和 `xmake run ui_motion_tests` 验证不同刷新率、额外绘制、反向切换、缩放比例和分隔线。
 
+## 工具提示、导航与通知
+
+下面两段声明使用同一组属性和事件，命名动作交给应用实现。工具提示需要启用 Label。索引从 0 开始，事件值为十进制索引字符串。
+
+- `SegmentedControl` 和 `TabView` 各占一个 Tab 停靠点。左右键沿界面的实际方向循环切换，Home 和 End 移到首尾，跳过隐藏或禁用的选项。代码切换选项时，焦点只在原本已聚焦的选择栏内跟随。
+- `RadioButton` 可以用方向键在同一父容器、同一组的可用选项之间切换。
+- `Breadcrumb` 保留根和末尾。超过 `max-visible` 的中间路径可从省略号菜单访问。键盘打开时默认高亮第一项，回车即可进入。应用收到导航事件后决定是否更新路径。
+
+```cpp
+namespace UI = XOS::UI::Builder;
+auto content = UI::Column().Gap(12).Children(
+    UI::Breadcrumb("工作区|设计|桌面端|海岸线").On("navigate", "open-folder"),
+    UI::SegmentedControl("概览|动态|文件").SelectedIndex(1).OnSelectionChanged("change-view"),
+    UI::Button("导出").Tooltip("导出所选图片").OnClick("export"),
+    UI::Toast("正在备份工作区", "设计资源 · 136 MB / 200 MB")
+        .Attr("kind", "backup").Attr("progress", "0.68").Attr("meta", "68%")
+);
+```
+
+```xml
+<Column gap="12">
+  <Breadcrumb items="工作区|设计|桌面端|海岸线" on-navigate="open-folder"/>
+  <SegmentedControl items="概览|动态|文件" selected-index="1" on-selection-changed="change-view"/>
+  <Button text="导出" tooltip="导出所选图片" on-click="export"/>
+  <Toast kind="backup" title="正在备份工作区" message="设计资源 · 136 MB / 200 MB"
+         progress="0.68" meta="68%"/>
+</Column>
+```
+
+`items` 用竖线分隔，空字符串清空数据，空项和越界索引会被拒绝。标题本身包含竖线时可直接传 `SetItems(std::vector<std::string>)`。工具提示也可用 `SetTooltip` 更新，空字符串清除。默认等待 480 毫秒，宿主可用 `SetTooltipDelay` 调整。提示跟随悬停或键盘焦点，按 Esc 关闭。
+
+`<Toast>` 是内嵌卡片，默认一直显示。使用 `kind="info|success|backup|invite"` 中的一种，`progress` 取 0 到 1，空字符串隐藏进度。设置 `action` 和 `secondary` 指定按钮文字，`on-action` 接收 `primary` 或 `secondary`，调用 `PreventDefault()` 可保持卡片打开。`on-dismissed` 还可收到 `closed`、`timeout` 或 `replaced`。元数据 `meta` 由应用提供。
+
+在应用动作里，传入已挂载的元素即可弹出卡片。根容器需要能接收绝对定位子节点。普通卡片默认 5 秒后消失，悬停或键盘操作时暂停计时，带操作或进度的卡片默认保留。显式时长 `duration-ms` 为 0 表示常驻，上限 24 小时。窗口最多同时保留三张，超出时最旧卡片先关闭。返回的句柄可更新进度或主动关闭。
+
+```cpp
+#include <ui/view/x/notification.h>
+
+void OnExported(XOS::UI::ViewEvent& event) {
+    using namespace XOS::UI;
+    Toast::Show(event.GetTarget(), {.title_ = "导出完成",
+                                    .message_ = "已保存 12 张图片",
+                                    .kind_ = ToastOptions::Kind::SUCCESS});
+}
+```
+
+需要桌面通知时在应用动作里调用 `Notification::Show(owner, {.title_ = "导出完成"}, done)`。回调报告 `SYSTEM`（平台已接受请求）、`IN_APP`（已创建应用内卡片）或 `UNAVAILABLE`。系统是否实际展示取决于桌面策略。框架不会主动申请通知权限。macOS 前台、缺少应用标识或未授权时使用应用内提示。Windows 可通过第四个参数传入注册的应用标识，Linux 通过可选 GIO 接入会话通知服务。需要响应按钮、更新进度或精确控制样式时直接使用 `Toast::Show`。
+
 ## 原生窗口与弹层
 
 使用 `UI::Window("工具").Glass()` 请求平台原生材质。根节点上的 `window-backdrop="window"` 等价。`GetBackdropState()` 可检查请求、提供者、透明通道和回退状态。详见[系统窗体材质](README.md#系统窗体材质)。
@@ -270,11 +530,13 @@ pane->Show(expanded, allowMotion);
 
 | 服务 | 打开与控制 | XML 如何参与 |
 | --- | --- | --- |
+| Notification | Notification::Show，报告系统受理、应用内回退或不可用 | XML 按钮绑定命名动作，宿主显式发送 |
 | Popup | Open、OpenToolWindow、Resize、Close | XML 定义锚点和内容，由应用动作打开 |
 | Dialog | Dialog::Open，传入 owner 和内容树 | BuildLayoutXml 可构建内容，宿主打开模态窗口 |
 | MenuWindow | MenuWindow::Open，传入菜单项、动作和锚点 | 按钮或 context-menu 动作打开，菜单模型由 C++ 提供 |
+| Alert | Show 和完成回调，危险操作默认聚焦取消 | XML 绑定应用动作，动作传入标题、说明与操作文字 |
 | MessageBox | Show 和完成回调，区分选择与取消 | XML 绑定应用动作，动作设置选项并接收结果 |
 | ColorPickerWindow | Open，预览和完成回调 | XML 绑定应用动作，动作提供初值和回调 |
 | FilePickerWindow | Open / OpenFiles，完成回调返回路径 | XML 绑定应用动作，动作提供筛选条件与回调 |
 
-这六项有独立窗口生命周期，当前没有对应的独立布局标签。应用还可用 OpenLayoutWindow 从 XML 文件构建普通窗口内容。列表行工厂、树数据源、SkCanvas 绘制、3D 场景和异步结果均可从具名控制器接入；XML 不内嵌可执行代码。
+这些服务由应用动作控制生命周期。应用还可用 OpenLayoutWindow 从 XML 文件构建普通窗口内容。列表行工厂、树数据源、SkCanvas 绘制、3D 场景和异步结果均可从具名控制器接入。

@@ -51,6 +51,16 @@ public:
         std::span<const glm::dvec4> controls);
 
     /**
+     * @brief Creates a clamped curve from Euclidean controls, dropping exactly constant weights.
+     * @param basis Full parameter space with no internal breaks.
+     * @param controls Unweighted XYZ and weight W, each weight in [0.001, 100].
+     * @return Owned curve or no value for unsupported input.
+     */
+    [[nodiscard]] static std::optional<Curve> FromEuclidean(
+        Basis                   basis,
+        std::vector<glm::dvec4> controls);
+
+    /**
      * @brief Validates and transfers a complete basis and homogeneous polygon.
      * @param basis Owned spline space.
      * @param controls Weighted coordinates in knot order.

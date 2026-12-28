@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace XOS::TS::Sculpter::Detail {
 
@@ -30,13 +31,23 @@ glm::dvec3 Rotate(const glm::dvec3& offset, const glm::dvec3& axis, double angle
  * @return Displacement from an isotropic point force with finite core radius.
  */
 glm::dvec3 Elastic(const Input& input) noexcept {
-    const auto   r    = input.offset_ / input.radius_;
-    const double core = 0.35;
-    const double q    = 1.0 / std::sqrt(glm::dot(r, r) + core * core);
-    const double cube = q * q * q;
-    const auto   field =
-        (q + 0.75 * core * core * cube) * input.drag_ + 0.5 * cube * glm::dot(input.drag_, r) * r;
-    return field * (core / 1.75 * input.strength_);
+    /*
+     * Isotropic regularized elasticity with unit shear modulus and Poisson
+     * ratio 0.4. Combine cores of radii 1, 2 and 4 in tip-local units.
+     * The weights cancel the leading far-field terms.
+     */
+    const auto       p      = input.offset_ / input.radius_;
+    const double     r2     = glm::dot(p, p);
+    constexpr double kRatio = 1.0 / (4.0 * (1.0 - .4));
+    constexpr double kGain =
+        40.0 * (3.0 - 2.0 * kRatio) /
+        (16.0 * std::numbers::pi * std::numbers::pi * (1.0 - 1.25 / 2 + .25 / 4));
+    const auto response = [r2](double radiusSquared) {
+        const double d = r2 + radiusSquared;
+        return (r2 + (1.5 - kRatio) * radiusSquared) / (d * std::sqrt(d));
+    };
+    const double radial = response(1.0) - 1.25 * response(4.0) + .25 * response(16.0);
+    return input.drag_ * (kGain * radial * input.strength_);
 }
 
 }
@@ -48,23 +59,18 @@ glm::dvec3 Elastic(const Input& input) noexcept {
  */
 glm::dvec3 Transform(const Input& input) noexcept {
     const auto& drag   = input.drag_;
-    const auto& normal = input.vertex_normal_;
-    const auto  slide  = drag - normal * glm::dot(normal, drag);
-    const auto  relax  = input.relaxation_ - normal * glm::dot(normal, input.relaxation_);
     switch (input.tool_) {
     case Tool::GRAB:
     case Tool::GRAB_2D:
     case Tool::GRAB_SILHOUETTE:    return Grab(input);
     case Tool::ELASTIC_GRAB:       return Elastic(input);
-    case Tool::ELASTIC_SNAKE_HOOK: return Elastic(input) + 0.15 * Pinch(input);
-    case Tool::SNAKE_HOOK:         return Grab(input) + 0.25 * Pinch(input);
-    case Tool::PULL:               return Grab(input) + normal * (0.5 * glm::length(drag) * input.strength_);
-    case Tool::NUDGE:              return slide * input.strength_;
+    case Tool::ELASTIC_SNAKE_HOOK: return Elastic(input);
+    case Tool::SNAKE_HOOK:         return Grab(input);
+    case Tool::PULL:               return Grab(input);
+    case Tool::NUDGE:
     case Tool::THUMB:
-        return (drag - input.normal_ * glm::dot(drag, input.normal_)) *
-               (input.strength_ * input.falloff_);
-    case Tool::RELAX_SLIDE:      return (relax + slide) * input.strength_;
-    case Tool::RELAX_PINCH:      return relax * input.strength_ + 0.25 * Pinch(input);
+        // The entire tip slides in one sculpt plane, with one radial attenuation.
+        return (drag - input.normal_ * glm::dot(drag, input.normal_)) * input.strength_;
     case Tool::TWIST:            return Rotate(input.offset_, input.normal_, input.angle_ * input.strength_);
     case Tool::POSE:
     case Tool::BEND_TWIST_CLOTH: {
@@ -81,7 +87,6 @@ glm::dvec3 Transform(const Input& input) noexcept {
         return bend + Rotate(arm + bend, input.normal_, input.angle_ * input.strength_) +
                input.normal_ * (glm::dot(drag, input.normal_) * input.strength_);
     }
-    case Tool::BOUNDARY:
     case Tool::BEND_BOUNDARY_CLOTH:
         return Grab(input) + Rotate(input.offset_, input.normal_, input.angle_ * input.strength_);
     case Tool::TWIST_BOUNDARY_CLOTH:

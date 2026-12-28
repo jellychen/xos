@@ -10,8 +10,11 @@
 #include "trace-options.h"
 #include "trace-film.h"
 #include "trace-primitive.h"
+#include "../scene/capture/captured-normal.h"
 #include "../scene/capture/scene-capture.h"
 
+#include <array>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -52,6 +55,24 @@ struct TraceScene : SceneCapture {
      * @brief Pixel spacing on the camera near plane, before lens jitter.
      */
     glm::vec2 film_step_{};
+
+    /**
+     * @brief Immutable importance weights supplied by an exclusive synchronous cache.
+     * @details One-off and asynchronous jobs compute their own table on the render worker.
+     */
+    std::shared_ptr<const std::vector<float>> environment_cdf_{};
+
+    /**
+     * @brief A source may contribute after the last scattering or surface sample.
+     */
+    bool volume_emission_{};
+
+    /**
+     * @brief World minima and maxima per draw for parallel shadow edges.
+     * @details Empty unless an orthographic camera and a distant light can produce
+     * coincident slab exits. Retained independently of the device's BVH layout.
+     */
+    std::vector<std::array<glm::vec3, 2>> shadow_bounds_;
 };
 
 /**
@@ -71,10 +92,14 @@ CaptureTraceScene(const Scene& scene, const Camera& camera, const TraceOptions& 
  * @brief Transform captured geometry into query and interpolation streams.
  * @param scene Captured inputs to expand in world space.
  * @param stop Cancellation token checked between mesh blocks.
+ * @param precision Normal encoding for transport or unquantized scene exchange.
  * @throws std::runtime_error If deformation cannot be resolved.
  * @throws std::length_error For unrepresentable triangle or vertex indices.
  */
-void PrepareTraceGeometry(TraceScene& scene, TraceStopToken stop);
+void PrepareTraceGeometry(
+    TraceScene&    scene,
+    TraceStopToken stop,
+    CapturedNormal precision = CapturedNormal::FLOAT32);
 
 }  // namespace Detail
 }  // namespace XOS::Nerion

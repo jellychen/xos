@@ -45,7 +45,7 @@ Finds the global nearest point on a spline to a forward half-line.
 - **参数**　`tolerance` Finite positive requested precision in model units.
 - **返回**　Point pair with native curve parameter or no result for invalid data or exhausted work.
 
-**测试调用**　[solid-patch-test.cc L2650](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2650)
+**测试调用**　[solid-patch-test.cc L2670](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2670)
 
 ```cpp
 ClosestToRay(line, {1., 0., 3.}, z);

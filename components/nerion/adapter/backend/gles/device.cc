@@ -43,6 +43,7 @@
 #include "point-program.h"
 #include "../../point-uniforms.h"
 #include "shader/postprocess/bokeh.h"
+#include "shader/postprocess/coordinate.h"
 #include "shader/postprocess/occlusion.h"
 #include "shader/postprocess/transition.h"
 #include "shader/postprocess/render-pixelated.h"
@@ -1311,6 +1312,12 @@ private:
     GLint  bokeh_lens_{}, bokeh_projection_{};
 
     /**
+     * @brief One program and a contiguous eight-vector block for every grid style.
+     */
+    GLuint coordinate_program_{};
+    GLint  coordinate_controls_{};
+
+    /**
      * @brief Cached program and camera controls for mesh-based occlusion.
      */
     GLuint occlusion_program_{};
@@ -2083,6 +2090,7 @@ void GlesDevice::Reset() noexcept {
             api_.DeleteProgram(fxaa_program_);
             api_.DeleteProgram(color_effects_program_);
             api_.DeleteProgram(bokeh_program_);
+            api_.DeleteProgram(coordinate_program_);
             api_.DeleteProgram(occlusion_program_);
             api_.DeleteProgram(pixelated_program_);
             api_.DeleteProgram(outline_program_);
@@ -2457,26 +2465,12 @@ GLuint GlesDevice::Program(const char* vertex, const char* fragment) {
  */
 GLuint GlesDevice::Program(GLuint vertexShader, const char* fragment) {
 #if defined(_WIN32)
-    // ANGLE rejects a constant color and constant alpha in the same RGB equation.
-    // Apply the source multiplier after fog/output conversion, before fixed blending.
-    const std::string_view text{fragment};
-    constexpr std::string_view block = "NxrRasterMaterial rasterMaterial;";
-    std::string adjusted;
-    if (const auto pos = text.find(block); pos != text.npos &&
-        text.find("out vec4 outputColor;") != text.npos) {
-        adjusted = text;
-        adjusted.insert(pos + block.size(), " vec4 nxrBlendScale;");
-        constexpr std::string_view entry = "void main()";
-        adjusted.replace(adjusted.rfind(entry), entry.size(), "void NxrDrawSource()");
-        adjusted.append(R"glsl(
-void main() {
-    NxrDrawSource();
-    if (nxrBlendScale.w != 0.0) {
-        vec3 rgb = nxrBlendScale.w > 0.0 ? clamp(outputColor.rgb, 0.0, 1.0) : outputColor.rgb;
-        outputColor.rgb = rgb * nxrBlendScale.rgb;
-    }
-}
-)glsl");
+    /*
+     * Keep the adjusted source alive through compilation. Ordinary fullscreen
+     * stages, including coordinate guides, have no raster material block.
+     */
+    const auto adjusted = GlesBlendSource(fragment);
+    if (!adjusted.empty()) {
         fragment = adjusted.c_str();
     }
 #endif
@@ -3663,7 +3657,7 @@ GLuint GlesDevice::DrawWideLines(
         api_.gl_uniform4fv_(program.dash_, 1, glm::value_ptr(controls.dash_));
         api_.gl_uniform4fv_(program.projection_, 1, glm::value_ptr(controls.projection_));
     }
-    const auto vertices = static_cast<GLsizei>(WideLineVertexCount(controls));
+    const auto vertices = static_cast<GLsizei>(quad ? 4u : WideLineVertexCount(controls));
     draw.ForEachVisibleInstanceRange([&](std::uint32_t first, std::uint32_t count) {
         // ES 3.0 offsets the instanced attribute pointers to start a draw at a later page.
         const auto base = std::size_t(first) * stride;
@@ -5893,6 +5887,30 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen, const OutputPass* h
         } else if (const auto* conversion = std::get_if<OutputPass>(&pass)) {
             DrawOutput(
                 frame, *conversion, offscreen, conversion == hostOutput ? host_framebuffer_ : 0);
+        } else if (const auto* grid = std::get_if<CoordinatePass>(&pass)) {
+            /*
+             * Keep plane toggles and palette changes in uniforms. A single
+             * program serves every View using this GLES context.
+             */
+            if (!coordinate_program_) {
+                coordinate_program_  = Program(glesCompositeVertex, glesCoordinateFragment);
+                const auto program   = coordinate_program_;
+                coordinate_controls_ = api_.gl_get_uniform_location_(program, "guide[0]");
+                api_.gl_use_program_(program);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(program, "image"), 0);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(program, "depthImage"), 1);
+            }
+
+            /*
+             * Switch the draw FBO before sampling its predecessor's depth to
+             * avoid feedback on both ANGLE and native ES implementations.
+             */
+            BeginFullscreen(frame, grid->source_, grid->target_, offscreen, coordinate_program_);
+            api_.gl_active_texture_(GL_TEXTURE1);
+            api_.gl_bind_sampler_(1, 0);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[grid->depth_]->depth_texture_);
+            api_.gl_uniform4fv_(coordinate_controls_, 8, grid->controls_.data());
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
         } else if (const auto* bokeh = std::get_if<BokehPass>(&pass)) {
             if (!bokeh_program_) {
                 bokeh_program_    = Program(glesCompositeVertex, glesBokehFragment);

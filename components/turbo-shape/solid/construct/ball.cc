@@ -1,7 +1,7 @@
 /**
  * @file ball.cc
  * @brief Builds a closed two-pole sphere from its original rational generator.
- * @details C++20 adaptation of SolidCore geometry. See solid/NOTICE.
+ * @details C++20 adaptation of NVIDIA SMLib and SolidCore geometry. See solid/NOTICE.
  */
 
 #if defined(__clang__)
@@ -10,7 +10,8 @@
 
 #include "solid/affine/map.h"
 #include "solid/curve/arc-corner.h"
-#include "solid/datum/tolerance.h"
+#include "solid/curve/recognition.h"
+#include "solid/held/body-motion.h"
 #include "solid/nurbs/homogeneous.h"
 #include "solid/topo/ball-form.h"
 #include "solid/topo/patch-shell.h"
@@ -84,22 +85,7 @@ Point Placed(const glm::dmat4& place, Point point) noexcept {
 }
 
 /**
- * @brief Resolves the scale factors and the right-handed axes used by the placement.
- * @param place Regular placement with orthogonal columns.
- * @param scale Output lengths applied before rotation.
- * @return Normalized placement with the original displacement.
- */
-glm::dmat4 Frame(const glm::dmat4& place, Point& scale) noexcept {
-    const Point a(place[0]), b(place[1]), c(place[2]);
-    scale         = {glm::length(a), glm::length(b), glm::length(c)};
-    const Point x = a / scale.x, y = b / scale.y;
-    auto        z = glm::cross(x, y);
-    z /= glm::length(z);
-    return {Weighted(x, 0.), Weighted(y, 0.), Weighted(z, 0.), place[3]};
-}
-
-/**
- * @brief Transforms a vertex with displacement first, independently of surface reweighting.
+ * @brief Computes a pole in the unplaced frame before any scaling.
  * @param form Generating sphere.
  * @param north Selects the last generator endpoint.
  * @return Transformed endpoint using the native vertex operation order.
@@ -110,33 +96,44 @@ Point Pole(const Detail::BallForm& form, bool north) noexcept {
     const double     angle  = north ? kStart + kStep + kStep : kStart;
     const Point      pole =
         form.center_ + Point(form.radius_ * std::cos(angle), 0., form.radius_ * std::sin(angle));
-    if (form.place_ == glm::dmat4(1.)) {
-        return pole;
-    }
-    Point      scale;
-    const auto frame = Frame(form.place_, scale);
-    const auto q     = pole * scale;
-    return Point(frame[3]) + q.x * Point(frame[0]) + q.y * Point(frame[1]) + q.z * Point(frame[2]);
+    return pole;
 }
 
 /**
- * @brief Builds the five latitudes in the order used by the original revolution.
- * @param form Canonical sphere and optional placement.
- * @param net Output homogeneous grid with contiguous U indices.
- * @return False if a polar row or one of the three finite radii cannot be resolved.
+ * @brief Records the edge and vertex data kept separately from the swept patch.
  */
-bool RevolveBall(const Detail::BallForm& form, std::span<Weighted, 45> net) noexcept {
-    const Point axis(0., 0., 1.);
-    const auto  generator = Arc<2>(form.center_, Point(1., 0., 0.), axis, form.radius_, 270.);
-    const bool  moved     = form.place_ != glm::dmat4(1.);
-    glm::dmat4  matrix(1.);
-    if (moved) {
-        Point scale;
-        matrix = Frame(form.place_, scale);
-        for (int k = 0; k < 3; ++k) {
-            matrix[k] *= scale[k];
-        }
-    }
+struct BallChart {
+    /**
+     * @brief South and north vertices in model space.
+     */
+    std::array<Point, 2> poles_;
+    /**
+     * @brief Independent edge transformed without rebuilding the surface.
+     */
+    std::array<Weighted, 5> meridian_;
+    /**
+     * @brief Edge resolution from the last scale stage.
+     */
+    double zone_ = 1.e-5;
+    /**
+     * @brief Whether a reflected meridian exceeded the half-circle threshold.
+     */
+    bool revolution_ = false;
+};
+
+/**
+ * @brief Sweeps the control polygon about the recovered axis.
+ * @param origin Reference point on the axis.
+ * @param axis Unit direction of revolution.
+ * @param generator Weighted meridian.
+ * @param net Destination with consecutive U controls.
+ * @return False if a polar or interior row cannot be resolved.
+ */
+bool Sweep(
+    Point                          origin,
+    Point                          axis,
+    const std::array<Weighted, 5>& generator,
+    std::span<Weighted, 45>        net) noexcept {
     for (unsigned j = 0; j < 5; ++j) {
         /*
          * The generator uses reciprocal multiplication in GetCanonical. The
@@ -145,7 +142,7 @@ bool RevolveBall(const Detail::BallForm& form, std::span<Weighted, 45> net) noex
         const auto   h    = generator[j];
         const Point  p    = Point(h) * (1. / h.w);
         const double zero = 1.e-12 * (1. + std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}));
-        const auto   center   = form.center_ + glm::dot(p - form.center_, axis) * axis;
+        const auto   center   = origin + glm::dot(p - origin, axis) * axis;
         const auto   radial   = p - center;
         const auto   distance = glm::length(radial);
         const bool   pole     = distance < zero;
@@ -162,49 +159,118 @@ bool RevolveBall(const Detail::BallForm& form, std::span<Weighted, 45> net) noex
         for (unsigned i = 0; i < 9; ++i) {
             const double w = h.w * (pole ? (i % 2 ? generator[1].w : 1.) : sweep[i].w);
             auto         q = (pole ? p : Point(sweep[i]) / sweep[i].w) * w;
-            if (moved) {
-                q = Placed(matrix, q / w) * w;
-            }
             net[9 * j + i] = {q, w};
+        }
+    }
+
+    return true;
+}
+
+/**
+ * @brief Recovers the two reference circles of a reflected canonical ball.
+ * @param net Reflected controls replaced by the reconstructed revolution.
+ * @param revolution Whether the reference keeps the general revolution tag.
+ * @return True if the meridian and first nonpolar latitude determine a regular surface.
+ */
+bool ReflectedSweep(std::span<Weighted, 45> net, bool& revolution) {
+    const auto surface  = Surface::Nurbs(Tensor{
+         {*Basis::Create(2, kSweep), *Basis::Create(2, kMeridian)},
+        std::vector<Weighted>(net.begin(), net.end())
+    });
+    const auto meridian = surface.IsoCurveChecked(0, 0.);
+    const auto latitude = surface.IsoCurveChecked(1, 1. / 6.);
+    if (!meridian || !latitude) {
+        return false;
+    }
+    const auto magnitude = [](Weighted h) {
+        const auto p = glm::abs(Point(h) / h.w);
+        return std::max({p.x, p.y, p.z});
+    };
+    const double tolerance = 100. * 1.e-12 * (1. + magnitude(net.front()) + magnitude(net.back()));
+    double       angle, turn;
+    const auto   arc    = Detail::CircleAtTolerance(*meridian, tolerance, angle);
+    const auto   circle = Detail::CircleAtTolerance(*latitude, tolerance, turn);
+    if (!arc || !circle || turn != 360.) {
+        return false;
+    }
+    /*
+     * SmSphere uses the common meridian center. If the measured sweep exceeds
+     * the half-circle limit, SmSurfOfRevolution uses the latitude center.
+     * Both retain the original generating curve.
+     */
+    revolution        = angle > 180. + 1.e-12;
+    const auto origin = revolution ? circle->center_ : arc->center_;
+    auto       axis   = circle->axis_;
+    axis /= glm::length(axis);
+    std::array<Weighted, 5> generator;
+    std::ranges::copy(meridian->Controls(), generator.begin());
+    return Sweep(origin, axis, generator, net);
+}
+
+/**
+ * @brief Maps the vertices, edge and patch using the same sequence of frames.
+ * @param form Generating sphere and placement.
+ * @param chart Resulting poles, meridian, tolerance and recognition flag.
+ * @param net Output homogeneous grid with contiguous U indices.
+ * @return False for an unresolved placement or inconsistent seam.
+ */
+bool RevolveBall(const Detail::BallForm& form, BallChart& chart, std::span<Weighted, 45> net) {
+    const auto motion = Detail::BodyMotion::Create(form.place_);
+    chart.poles_      = {Pole(form, false), Pole(form, true)};
+    if (!motion || !motion->Place(chart.poles_, chart.zone_)) {
+        return false;
+    }
+    const Point axis(0., 0., 1.);
+    const auto  generator = Arc<2>(form.center_, Point(1., 0., 0.), axis, form.radius_, 270.);
+    if (!Sweep(form.center_, axis, generator, net)) {
+        return false;
+    }
+    for (unsigned j = 0; j < 5; ++j) {
+        chart.meridian_[j] = net[9 * j];
+    }
+    motion->MapControls(chart.meridian_);
+    for (const auto& step : motion->Steps()) {
+        step.MapControls(net);
+        if (!step.mirror_) {
+            continue;
+        }
+        const auto scale = step.scale_;
+        const auto high  = std::max({scale.x, scale.y, scale.z});
+        const auto low   = std::min({scale.x, scale.y, scale.z});
+        if (high - low <= 1.e-12 * (1. + high) && !ReflectedSweep(net, chart.revolution_)) {
+            return false;
+        }
+    }
+    for (unsigned j = 0; j < 5; ++j) {
+        const auto h = net[9 * j];
+        const auto e = chart.meridian_[j];
+        if (h != net[9 * j + 8] || h.w != e.w ||
+            !(glm::distance(Point(h), Point(e)) <= chart.zone_ * h.w)) {
+            return false;
         }
     }
     return true;
 }
 
 /**
- * @brief Checks the right-handed orthogonal placement branch of the native body transform.
+ * @brief Bounds the smallest thickness using the inverse linear map.
  * @param form Requested sphere and placement.
  * @return True if both the source and placed geometry are numerically resolved.
  */
 bool Regular(const Detail::BallForm& form) noexcept {
-    const auto& m = form.place_;
-    if (!(form.radius_ > 1.e-12 && std::isfinite(form.radius_) && Detail::Finite(form.center_)) ||
-        !Inverse(m)) {
+    const auto& m       = form.place_;
+    const auto  inverse = Inverse(m);
+    if (!inverse ||
+        !(form.radius_ > 1.e-12 && std::isfinite(form.radius_) && Detail::Finite(form.center_))) {
         return false;
     }
-    const Point x(m[0]), y(m[1]), z(m[2]);
-    const auto  normal = glm::cross(x, y);
-    if (!(std::abs(glm::dot(x, y)) < 1.e-12 &&
-          std::abs(glm::dot(x, y)) <= 1.e-12 * glm::length(x) * glm::length(y) &&
-          glm::dot(normal, z) > 0. &&
-          glm::length(glm::cross(normal, z)) <= 1.e-12 * glm::length(normal) * glm::length(z))) {
-        return false;
-    }
-    const auto   origin = Placed(m, form.center_);
-    const double scale  = std::min({glm::length(x), glm::length(y), glm::length(z)});
-    return Detail::Finite(origin) && form.radius_ * scale > 1.e-12 * (1. + glm::length(origin));
-}
-
-/**
- * @brief Applies the native zone tolerance to the transformed two-vertex box.
- * @param form Source sphere.
- * @return Positive edge distance tolerance.
- */
-double EdgeLimit(const Detail::BallForm& form) noexcept {
-    if (form.place_ == glm::dmat4(1.)) {
-        return 1.e-5;
-    }
-    return ZoneToleranceForSize(glm::length(Pole(form, true) - Pole(form, false)));
+    const auto       origin = Placed(m, form.center_);
+    const glm::dmat3 linear(*inverse);
+    const double     bound = std::sqrt(
+        glm::dot(linear[0], linear[0]) + glm::dot(linear[1], linear[1]) +
+        glm::dot(linear[2], linear[2]));
+    return Detail::Finite(origin) && bound > 0. &&
+           form.radius_ > 1.e-12 * (1. + glm::length(origin)) * bound;
 }
 
 /**
@@ -214,46 +280,33 @@ double EdgeLimit(const Detail::BallForm& form) noexcept {
  * @return True for opposite walks connecting the same two poles.
  */
 bool Seam(const Boundary& shell, const TrimGeometry& g) noexcept {
+    if (!g.ball_) {
+        return false;
+    }
+    const unsigned reversed = glm::determinant(glm::dmat3(g.ball_->place_)) < 0.;
     if (shell.faces_.size() != 1 || shell.faces_[0].first_ != 0 || shell.faces_[0].size_ != 1 ||
         shell.loops_.size() != 1 || shell.loops_[0].face_ != 0 || shell.loops_[0].first_ != 0 ||
         shell.loops_[0].size_ != 2 || shell.edges_.size() != 1 ||
         shell.edges_[0] != glm::uvec2(1, 0) || shell.uses_.size() != 2 ||
         shell.vertices_.size() != 2 || shell.vertices_[0] == shell.vertices_[1] ||
-        g.surfaces_.size() != 1 || g.reversed_.size() != 1 || g.reversed_[0] || !g.bands_.empty() ||
-        g.curves_.size() != 1 || !g.curves_[0] || g.maps_.size() != 2 || g.sides_.size() != 2 ||
-        g.transverse_.size() != 2 || g.gap_ != 0. || g.uncertainty_ != 0.) {
+        g.surfaces_.size() != 1 || g.reversed_.size() != 1 || g.reversed_[0] != reversed ||
+        !g.bands_.empty() || g.curves_.size() != 1 || !g.curves_[0] || g.maps_.size() != 2 ||
+        g.sides_.size() != 2 || g.transverse_.size() != 2 || g.gap_ != 0. || g.uncertainty_ != 0.) {
         return false;
     }
     for (unsigned i = 0; i < 2; ++i) {
-        const auto& u   = shell.uses_[i];
-        const auto& map = g.maps_[i];
+        const auto  side = i ^ reversed;
+        const auto& u    = shell.uses_[i];
+        const auto& map  = g.maps_[i];
         if (u.vertex_ != 1 - i || u.edge_ != 0 || u.loop_ != 0 || u.next_ != 1 - i ||
-            u.twin_ != 1 - i || u.uv_ != glm::dvec2(i, 1 - i) || g.sides_[i] != 2 + i ||
-            g.transverse_[i] != glm::dvec2(i) || map.gap_ != 0. || map.nodes_.size() != 2 ||
+            u.twin_ != 1 - i || u.uv_ != glm::dvec2(side, 1 - i) || g.sides_[i] != 2 + side ||
+            g.transverse_[i] != glm::dvec2(side) || map.gap_ != 0. || map.nodes_.size() != 2 ||
             map.nodes_[0] != glm::dvec2(0.) || map.nodes_[1] != glm::dvec2(1.)) {
             return false;
         }
     }
     return true;
 }
-}
-
-/**
- * @brief Creates the weighted biquadratic sphere with unit parameter domains.
- * @return Owned patch or invalid surface on an unresolved axis or pole.
- */
-Surface Detail::BallForm::Patch() const {
-    if (!Regular(*this)) {
-        return {};
-    }
-    std::vector<Weighted> net(45);
-    if (!RevolveBall(*this, std::span<Weighted, 45>(net))) {
-        return {};
-    }
-    return Surface::Nurbs(Tensor{
-        {*Basis::Create(2, kSweep), *Basis::Create(2, kMeridian)},
-        std::move(net)
-    });
 }
 
 /**
@@ -264,7 +317,9 @@ std::optional<AxialForm> Detail::BallForm::Support() const noexcept {
     const Point  x(place_[0]), y(place_[1]), z(place_[2]);
     const double scale = glm::length(x);
     const double eps   = 8. * std::numeric_limits<double>::epsilon() * scale;
-    if (std::abs(glm::length(y) - scale) > eps || std::abs(glm::length(z) - scale) > eps) {
+    if (revolution_ || std::abs(glm::length(y) - scale) > eps ||
+        std::abs(glm::length(z) - scale) > eps || std::abs(glm::dot(x, y)) > eps * scale ||
+        std::abs(glm::dot(y, z)) > eps * scale || std::abs(glm::dot(z, x)) > eps * scale) {
         return {};
     }
     return AxialForm{
@@ -286,7 +341,8 @@ bool Detail::BallForm::Closed(const Boundary& shell) const {
         return false;
     }
     const auto& g = *shell.geometry_;
-    if (g.tolerances_.size() != 1 || g.tolerances_[0] != EdgeLimit(*this)) {
+    BallChart   chart;
+    if (g.tolerances_.size() != 1) {
         return false;
     }
     /*
@@ -299,51 +355,50 @@ bool Detail::BallForm::Closed(const Boundary& shell) const {
     if (!net || net->basis_[0].Degree() != 2 || net->basis_[1].Degree() != 2 ||
         !std::ranges::equal(net->basis_[0].Knots(), kSweep) ||
         !std::ranges::equal(net->basis_[1].Knots(), kMeridian) || edge.Space() != net->basis_[1] ||
-        edge.Controls().size() != 5 || !Regular(*this) || !RevolveBall(*this, expected) ||
+        edge.Controls().size() != 5 || !Regular(*this) || !RevolveBall(*this, chart, expected) ||
+        g.tolerances_[0] != chart.zone_ || chart.revolution_ != revolution_ ||
         !std::ranges::equal(net->controls_, expected)) {
         return false;
     }
-    for (unsigned j = 0; j < 5; ++j) {
-        if (edge.Controls()[j] != expected[9 * j] || expected[9 * j] != expected[9 * j + 8]) {
-            return false;
-        }
-    }
-    return shell.vertices_[0] == Pole(*this, false) && shell.vertices_[1] == Pole(*this, true);
+    return std::ranges::equal(edge.Controls(), chart.meridian_) &&
+           std::ranges::equal(shell.vertices_, chart.poles_);
 }
 
 /**
  * @brief Creates a closed one-face sphere with one shared meridian and two poles.
  * @param center Center before placement, in model units.
  * @param radius Positive radius above the primitive tolerance.
- * @param place Right-handed orthogonal axes with optional positive scales and translation.
+ * @param place Finite nonsingular affine placement, including mirrors and shear.
  * @return Verified solid or a failure handle for invalid or unresolved geometry.
  */
 Body Ball(const glm::dvec3& center, double radius, const glm::dmat4& place) {
-    auto geometry       = std::make_shared<TrimGeometry>();
-    geometry->ball_     = std::make_shared<const Detail::BallForm>(center, radius, place);
-    const auto& form    = *geometry->ball_;
-    auto        surface = form.Patch();
+    Detail::BallForm      form{center, radius, place};
+    BallChart             chart;
+    std::vector<Weighted> controls(45);
+    if (!Regular(form) || !RevolveBall(form, chart, std::span<Weighted, 45>(controls))) {
+        return Body(BodyStatus::INVALID_PROFILE);
+    }
+    form.revolution_    = chart.revolution_;
+    auto        surface = Surface::Nurbs(Tensor{
+               {*Basis::Create(2, kSweep), *Basis::Create(2, kMeridian)},
+               std::move(controls)
+    });
     const auto* net     = surface.ControlNet();
     if (!net) {
         return Body(BodyStatus::INVALID_PROFILE);
     }
-    /*
-     * The edge points from south to north. Record order walks the U minimum
-     * backward and the U maximum forward, identifying the two pole rows.
-     */
-    std::array<Weighted, 5> meridian;
-    for (unsigned j = 0; j < 5; ++j) {
-        meridian[j] = net->controls_[9 * j];
-    }
+    auto geometry   = std::make_shared<TrimGeometry>();
+    geometry->ball_ = std::make_shared<const Detail::BallForm>(form);
     auto  data      = std::make_shared<Detail::BodyData>();
     auto& shell     = data->shell_;
-    shell.vertices_ = {Pole(form, false), Pole(form, true)};
-    shell.edges_    = {
+    shell.vertices_.assign(chart.poles_.begin(), chart.poles_.end());
+    const unsigned reversed = glm::determinant(glm::dmat3(place)) < 0.;
+    shell.edges_            = {
         {1, 0}
     };
     shell.uses_ = {
-        {1, 0, 0, 1, 1, {0., 1.}},
-        {0, 0, 0, 0, 0, {1., 0.}}
+        {1, 0, 0, 1, 1, {double(reversed), 1.}},
+        {0, 0, 0, 0, 0,    {1. - reversed, 0.}}
     };
     shell.loops_ = {
         {0, 0, 2}
@@ -351,12 +406,16 @@ Body Ball(const glm::dvec3& center, double radius, const glm::dmat4& place) {
     shell.faces_ = {
         {{}, 0, 1}
     };
-    geometry->curves_.push_back(Curve::Create(net->basis_[1], meridian));
+    geometry->curves_.push_back(Curve::Create(net->basis_[1], chart.meridian_));
     geometry->surfaces_.push_back(std::move(surface));
-    geometry->reversed_   = {0};
+    geometry->reversed_   = {static_cast<unsigned char>(reversed)};
     geometry->sides_      = {2, 3};
     geometry->transverse_ = {glm::dvec2(0.), glm::dvec2(1.)};
-    geometry->tolerances_ = {EdgeLimit(form)};
+    if (reversed) {
+        std::swap(geometry->sides_[0], geometry->sides_[1]);
+        std::swap(geometry->transverse_[0], geometry->transverse_[1]);
+    }
+    geometry->tolerances_ = {chart.zone_};
     geometry->maps_.resize(2);
     for (auto& map : geometry->maps_) {
         map.nodes_ = {

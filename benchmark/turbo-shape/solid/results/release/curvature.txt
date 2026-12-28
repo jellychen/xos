@@ -1,0 +1,8 @@
+G_bitwise=0 G_closed=146 G_control_over_1e-7=5 G_control_over_1e-9=11 G_controls=3504 G_refused=2 G_relative_volume_over_1e-7=4 G_relative_volume_over_1e-9=45 G_surface_bound_over_1e-7=1 G_surface_bound_over_1e-9=9 T_bitwise=0 T_closed=293 T_controls=1770 T_refused=7
+G_control=7.45485721e-07 G_corner=2.00971835e-14 G_relative_volume=1.24403687e-07 G_surface_bound=2.75394399e-07 T_control=2.56541354e-12 T_corner=3.55368933e-15 T_relative_volume=1.34098253e-15
+local radius 1 ok 10 15 7 997.29340340988051
+local radius 5 ok 8 12 6 932.33508524700846
+SMLib radius 1 ok 10 15 7 692.94343117237065 997.29340340967872
+SMLib radius 5 ok 8 12 6 659.30402689291998 932.3350852470669
+SolidCore radius 1 ok 10 15 7 995.7079632679487
+SolidCore radius 5 ok 8 12 6 892.6990816987185

@@ -207,6 +207,13 @@ public:
      * @param scale Current window pixel scale.
      */
     void Place(const SkRect& bounds, const SkRect& clip, float scale) override {
+        // A stationary parent and unchanged pixel bounds can still have a new DPI.
+        // Keep WebView2's own user zoom and let the controller re-evaluate its monitor.
+        if (host_scale_ != scale) {
+            host_scale_ = scale;
+            screen_.reset();
+            controller_bounds_ = {};
+        }
         auto outer = ToPixels(clip, scale);
         if (visual_) {
             if (overlay_ && overlay_scale_ != scale) {
@@ -977,6 +984,7 @@ private:
     ComPtr<IDCompositionVisual> overlay_;
     SkPoint overlay_origin_{};
     SkSize overlay_ratio_{};
+    float host_scale_ = 0;
     float overlay_scale_ = 0;
 
     /**

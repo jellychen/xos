@@ -69,7 +69,13 @@ inline void Enter(Buffer& out) noexcept {
         Slot(out, 2, 776, true);
     }
     for (unsigned i = 0; i < 32; i += kWidth) {
+        if (!out.Used(i / 8)) {
+            continue;
+        }
         Slot(out, 3 + i / kWidth, i, true);
+    }
+    if (!out.NeedsZero()) {
+        return;
     }
     out.Put(0x38000000u);
     for (unsigned i = 32; i < 768; i += kWidth) {

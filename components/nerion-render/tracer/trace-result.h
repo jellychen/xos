@@ -103,6 +103,12 @@ struct TraceResult {
     double denoise_ms_{};
 
     /**
+     * @brief Whether this synchronous frame reused the previous triangle hierarchy.
+     * @details All samples are integrated again, including when the graph is unchanged.
+     */
+    bool acceleration_reused_{};
+
+    /**
      * @brief Test whether the callback received a complete image.
      * @return True for a successful render, including a render with a denoising warning.
      */

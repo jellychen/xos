@@ -9,10 +9,12 @@
 #include "../../../../nerion/isolated.h"
 #include "../../../../../common/functional/scope-exit.h"
 
+#include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkImage.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace XOS::UI {
@@ -75,6 +77,48 @@ void NerionView::ConfigureRenderer(std::function<void(Nerion::Isolated&)> setup)
  */
 Nerion::Isolated* NerionView::GetRenderer() const noexcept {
     return renderer_.lock().get();
+}
+
+/**
+ * @brief Downsample the completed frame on the GPU before releasing the renderer.
+ * @param limit Bounding box in device pixels.
+ * @return A standalone thumbnail, without a full-resolution texture lease.
+ */
+sk_sp<SkImage> NerionView::SuspendWithPreview(SkISize limit) {
+    if (drawing_ || !image_ || limit.isEmpty()) {
+        return {};
+    }
+    auto* host = Detail::NerionHost::Find(device_);
+    if (!host || renderer_.expired()) {
+        return {};
+    }
+
+    const float scale = std::min(
+        {1.f, float(limit.width()) / image_->width(), float(limit.height()) / image_->height()});
+    const auto size = SkISize::Make(
+        std::max(1, int(std::round(image_->width() * scale))),
+        std::max(1, int(std::round(image_->height() * scale))));
+    auto           target = host->MakeSurface(size);
+    sk_sp<SkImage> preview;
+    if (target) {
+        auto* canvas = target->getCanvas();
+        canvas->clear(SK_ColorTRANSPARENT);
+        canvas->drawImageRect(
+            image_,
+            SkRect::MakeIWH(size.width(), size.height()),
+            SkSamplingOptions(SkCubicResampler::Mitchell()),
+            nullptr);
+        preview = target->makeImageSnapshot();
+    }
+
+    /*
+     * Do not read back pixels or submit a second scene. A subsequent paint must
+     * restore the peer, even when the window and logical size have not changed.
+     */
+    ReleaseBacking();
+    setup_dirty_ = true;
+    Invalidate();
+    return preview;
 }
 
 /**

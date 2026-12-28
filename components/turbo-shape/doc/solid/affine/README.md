@@ -14,3 +14,4 @@
 | [extent](extent.md) | `AxisRefusal` | 5 |
 | [map](map.md) | `PlaneMotion` | 12 |
 | [orthogonal](orthogonal.md) | `Unitize`、`OrthogonalFrame` | 2 |
+| [principal-scales](principal-scales.md) | `Bidiagonal` | 7 |

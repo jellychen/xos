@@ -1,0 +1,30 @@
+{
+  "turned": {
+    "samples": 512,
+    "matched": 152,
+    "inputs": "8f562d517855559400f9f1d35502370db73cee8b0dc5542550bed0eef7b5a996",
+    "rounds": 5,
+    "native": {
+      "median_ns": 129270.5,
+      "p95_ns": 245875
+    },
+    "smlib": {
+      "median_ns": 510333.0,
+      "p95_ns": 886667
+    }
+  },
+  "turned_wide": {
+    "samples": 512,
+    "matched": 141,
+    "inputs": "bd2c37275a94d08eb1803410da95cf3f06eed8742f00cc540dd266ec39b4ded6",
+    "rounds": 5,
+    "native": {
+      "median_ns": 173250,
+      "p95_ns": 340042
+    },
+    "smlib": {
+      "median_ns": 668458,
+      "p95_ns": 1174458
+    }
+  }
+}

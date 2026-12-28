@@ -5,9 +5,11 @@
  */
 
 #include "patch-shell.h"
+#include "periodic-turn.h"
 #include "wall-trim.h"
 #include "solid/surface/trim-gap.h"
 
+#include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
 
@@ -37,6 +39,9 @@ bool Agreement(
     const auto& b     = shell.vertices_[next.vertex_];
     // The three reporting stations can miss an interior peak. A tighter
     // request must still cover the entire fitted rail.
+    if (const auto& g = shell.geometry_; g && g->turn_ && !g->turn_->Trims().empty()) {
+        within = within && g->maps_[index].gap_ <= tolerance;
+    }
     if (const auto& g = shell.geometry_;
         g && !g->bands_.empty() && g->maps_[index].gap_ > tolerance) {
         const auto* band = g->Band(face);
@@ -57,7 +62,28 @@ bool Agreement(
     }
     for (unsigned sample = 0; sample < 3; ++sample) {
         double gap;
-        if (shell.geometry_) {
+        if (shell.seams_ && !shell.seams_->Corners().empty()) {
+            const auto&  seams = *shell.seams_;
+            const double f     = .5 * sample;
+            const auto   edge =
+                shell.EdgePoint(use.edge_, shell.edges_[use.edge_].x == index ? f : 1. - f);
+            const auto uv = shell.TrimPoint(index, f);
+            if (!edge || !uv) {
+                return false;
+            }
+            const auto surface = shell.FacePoint(face, *uv);
+            if (!surface) {
+                return false;
+            }
+            const auto welded = (1. - f) * a + f * b;
+            gap               = std::max(
+                {glm::distance(*surface, *edge),
+                               glm::distance(welded, *edge),
+                               glm::distance(welded, *surface)});
+            const auto   radii  = seams.Radii();
+            const double radius = std::lerp(radii[use.vertex_], radii[next.vertex_], f);
+            within              = within && gap <= radius;
+        } else if (shell.geometry_) {
             const double fraction = .5 * sample;
             const auto   edge     = shell.EdgePoint(
                 use.edge_, shell.edges_[use.edge_].x == index ? fraction : 1. - fraction);
@@ -91,11 +117,11 @@ bool Agreement(
 }
 
 /**
- * @brief Builds a new shell from the original oriented loops without using cached results.
+ * @brief Recovers directed planar loops without using cached triangulation.
  * @param shell Boundary after topology and geometry checks.
- * @return True for a complete positive-volume, separated planar shell.
+ * @return Oriented face records in boundary order.
  */
-bool Recheck(const Boundary& shell) {
+std::vector<PlanarFace> RecheckFaces(const Boundary& shell) {
     std::vector<PlanarFace> faces;
     faces.reserve(shell.faces_.size());
     for (const auto& face : shell.faces_) {
@@ -111,7 +137,7 @@ bool Recheck(const Boundary& shell) {
             }
         }
     }
-    return bool(Body::FromFaces(shell.vertices_, faces));
+    return faces;
 }
 }
 
@@ -124,6 +150,22 @@ bool Recheck(const Boundary& shell) {
  */
 Inspection Boundary::Check(CheckLevel level, double shortEdge, std::optional<double> tolerance)
     const {
+    return Inspect(level, shortEdge, tolerance, nullptr);
+}
+
+/**
+ * @brief Validates a boundary and optionally captures the same reconstruction.
+ * @param level Requested inspection depth.
+ * @param shortEdge Advisory length threshold.
+ * @param tolerance Optional trim agreement limit.
+ * @param rebuilt Optional full reconstruction destination, untouched on failure.
+ * @return Inspection with indices in this boundary.
+ */
+Inspection Boundary::Inspect(
+    CheckLevel            level,
+    double                shortEdge,
+    std::optional<double> tolerance,
+    Body*                 rebuilt) const {
     Inspection report;
     if (!(std::isfinite(shortEdge) && shortEdge >= 0. &&
           (!tolerance || (std::isfinite(*tolerance) && *tolerance >= 0.))) ||
@@ -136,6 +178,24 @@ Inspection Boundary::Check(CheckLevel level, double shortEdge, std::optional<dou
     }
     if (level != CheckLevel::BASIC) {
         report.status_ = CheckStatus::GEOMETRY;
+        if (seams_ && !seams_->Corners().empty()) {
+            if (seams_->Corners().size() != uses_.size()) {
+                return report;
+            }
+            std::vector<unsigned char> anchored(vertices_.size());
+            for (std::size_t i = 0; i < uses_.size(); ++i) {
+                const auto vertex = uses_[i].vertex_;
+                if (vertices_[vertex] == seams_->Corners()[i]) {
+                    anchored[vertex] = 1;
+                }
+            }
+            if (std::ranges::find(anchored, 0) != anchored.end()) {
+                return report;
+            }
+        }
+        if (seams_ && !seams_->Matches(*this)) {
+            return report;
+        }
         if (geometry_ &&
             (geometry_->surfaces_.size() != faces_.size() ||
              geometry_->reversed_.size() != faces_.size() ||
@@ -144,6 +204,18 @@ Inspection Boundary::Check(CheckLevel level, double shortEdge, std::optional<dou
              geometry_->maps_.size() != uses_.size() || geometry_->sides_.size() != uses_.size() ||
              geometry_->transverse_.size() != uses_.size())) {
             return report;
+        }
+        if (geometry_) {
+            const auto& g = *geometry_;
+            if ((!g.bands_.empty() && g.bands_.size() != faces_.size()) ||
+                !(std::isfinite(g.uncertainty_) && g.uncertainty_ >= 0.)) {
+                return report;
+            }
+            for (const auto& surface : g.surfaces_) {
+                if (!surface) {
+                    return report;
+                }
+            }
         }
         for (unsigned i = 0; i < faces_.size(); ++i) {
             const auto& face = faces_[i];
@@ -176,8 +248,13 @@ Inspection Boundary::Check(CheckLevel level, double shortEdge, std::optional<dou
         }
         bool within = true;
         for (std::uint32_t i = 0; i < uses_.size(); ++i) {
-            const auto limit =
-                tolerance.value_or(geometry_ ? geometry_->tolerances_[uses_[i].edge_] : 1e-7);
+            const auto limit = tolerance.value_or(
+                geometry_ ? geometry_->tolerances_[uses_[i].edge_]
+                : seams_ && !seams_->Corners().empty()
+                    ? std::max(
+                          seams_->Radii()[uses_[i].vertex_],
+                          seams_->Radii()[uses_[uses_[i].next_].vertex_])
+                    : 1e-7);
             if (!(std::isfinite(limit) && limit >= 0.) ||
                 !Agreement(*this, i, report, limit, within)) {
                 return report;
@@ -187,10 +264,21 @@ Inspection Boundary::Check(CheckLevel level, double shortEdge, std::optional<dou
             report.status_ = CheckStatus::GAP;
             return report;
         }
-        if (level == CheckLevel::ALL &&
-            !(geometry_ ? Detail::RecheckPatches(*this) : Recheck(*this))) {
+        if (level == CheckLevel::ALL) {
             report.status_ = CheckStatus::INVALID_SHELL;
-            return report;
+            if (geometry_) {
+                if (!Detail::RecheckPatches(*this, rebuilt)) {
+                    return report;
+                }
+            } else {
+                auto candidate = Body::BuildFaces(vertices_, RecheckFaces(*this), {}, seams_);
+                if (!candidate) {
+                    return report;
+                }
+                if (rebuilt) {
+                    *rebuilt = std::move(candidate);
+                }
+            }
         }
     }
     report.status_ = CheckStatus::SUCCESS;

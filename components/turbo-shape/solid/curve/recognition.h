@@ -11,6 +11,19 @@
 #include "spatial-arc.h"
 
 namespace XOS::TS::Solid {
+namespace Detail {
+
+/**
+ * @brief Tests an isocurve at the tolerance of its parent surface.
+ * @param curve Clamped rational quadratic.
+ * @param tolerance Absolute spatial tolerance in model units.
+ * @param degrees Original sweep before conversion to radians.
+ * @return Circle frame and arc or no value if the samples fail.
+ */
+[[nodiscard]] std::optional<SpatialArc>
+CircleAtTolerance(const Curve& curve, double tolerance, double& degrees) noexcept;
+
+}
 
 /**
  * @brief Tests a clamped rational quadratic with the SMLib five-point circle test.

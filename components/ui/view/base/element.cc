@@ -554,6 +554,14 @@ void Element::Notify(ViewEvent& event, EventPhase phase) {
  * @return True when focus was granted.
  */
 bool Element::RequestFocus() {
+    return RequestFocusImpl(false);
+}
+
+bool Element::RequestPointerFocus() {
+    return RequestFocusImpl(true);
+}
+
+bool Element::RequestFocusImpl(bool pointer) {
     if (!IsEnabled() || focusable_ == false) {
         return false;
     }
@@ -565,7 +573,7 @@ bool Element::RequestFocus() {
     while (root->parent_) {
         root = root->parent_;
     }
-    return root->host_ && root->host_->SetFocus(target->weak_from_this().lock());
+    return root->host_ && root->host_->SetFocus(target->weak_from_this().lock(), pointer);
 }
 
 /**

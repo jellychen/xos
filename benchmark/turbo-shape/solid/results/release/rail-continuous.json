@@ -1,0 +1,15 @@
+{
+  "boxes": 480,
+  "events": {
+    "count": 20160,
+    "fields": 192960,
+    "sha256": "40ab1959ea3c13ee1a36f16a4b6c5cf57be0c80cef8bf8c57f7bd1afb9498edd"
+  },
+  "inputs": "9068141e155bab88513588f8519f009c82729e0294d013807fad6e295be7ca5b",
+  "solver_sha256": "ef8d1ddbd677a49947ea5b4dd2b1f45f1282e6b46084ae93c1c2490b4248a783",
+  "stock": {
+    "fields": 17280,
+    "rolls": 960,
+    "sha256": "402a556a70973007208f6a595e3082201f99e05ea9cbf006413e52563ca0ae29"
+  }
+}

@@ -19,6 +19,8 @@ struct PathMaterial {
     vec4 coverageFlagsModel;
     vec4 transmissionIorThin;
     vec4 absorption;
+    vec4 diffuseAndBrush;
+    vec4 coatAndOcclusion;
 };
 
 struct PathLight {
@@ -58,6 +60,11 @@ struct PathSurface {
     bool front;
     vec3 glossScale;
     vec4 emission;
+    vec3 coatNormal;
+    vec2 coat;
+    vec4 brush;
+    float diffuseRoughness;
+    float occlusion;
 };
 
 struct PathScatter {
@@ -106,10 +113,25 @@ PathFace PathLoadFace(uint index) {
 }
 
 PathMaterial PathLoadMaterial(uint index) {
-    uint start = sceneWords[3] + 20u * index;
+    /*
+     * The compact ABI aliases clearcoat with extinction on opaque surfaces.
+     * An extended job separates them for every draw, including unlit meshes.
+     */
+    bool extended = kPathAnisotropy || kPathRoughDiffuse || kPathLayeredCoat || kPathStandardMaps;
+    uint start = sceneWords[3] + index * (extended ? 28u : 20u);
+    vec4 optical = PathReadVector(start + 12u);
+    vec4 extinction = PathReadVector(start + 16u);
+    vec4 brush = vec4(0);
+    vec4 coat = vec4(0, 0.015, 0, 0);
+    if (extended) {
+        brush = PathReadVector(start + 20u);
+        coat = PathReadVector(start + 24u);
+    } else if (optical.x == 0.0) {
+        coat.xy = vec2(extinction.x, max(0.015, extinction.y));
+        extinction.xyz = vec3(0);
+    }
     return PathMaterial(PathReadVector(start), PathReadVector(start + 4u),
-                        PathReadVector(start + 8u), PathReadVector(start + 12u),
-                        PathReadVector(start + 16u));
+                        PathReadVector(start + 8u), optical, extinction, brush, coat);
 }
 
 PathLight PathLoadLight(uint index) {
@@ -211,19 +233,29 @@ float PathCoordinate(float value, uint wrap) {
 /**
  * Interpolate the draw's selected UV set and sample at texel centers.
  */
-vec4 PathBaseMap(uint block, uvec3 indices, vec3 weights) {
+vec2 PathInterpolateUv(uint block, uvec3 indices, vec3 weights) {
+    uint uvBase = uint(PathLoadAttribute(block).z);
+    return PathLoadAttribute(uvBase + indices.x).xy * weights.x +
+           PathLoadAttribute(uvBase + indices.y).xy * weights.y +
+           PathLoadAttribute(uvBase + indices.z).xy * weights.z;
+}
+
+/*
+ * Transform each tap in UV space. A separate texel plane uses the high word
+ * of the first transform row for its full-width, vector-relative address.
+ */
+vec4 PathFilterMap(uint block, vec2 uv) {
     vec4 header = PathLoadAttribute(block);
     ivec2 size = ivec2(header.xy);
-    uint uvBase = uint(header.z);
     uint flags = uint(header.w);
-    vec2 uv = PathLoadAttribute(uvBase + indices.x).xy * weights.x +
-              PathLoadAttribute(uvBase + indices.y).xy * weights.y +
-              PathLoadAttribute(uvBase + indices.z).xy * weights.z;
     float u = dot(PathLoadAttribute(block + 1u).xyz, vec3(uv, 1));
     float v = dot(PathLoadAttribute(block + 2u).xyz, vec3(uv, 1));
     vec2 st = vec2(PathCoordinate(u, flags & 3u), PathCoordinate(v, (flags >> 2u) & 3u));
     vec2 point = st * vec2(size) - 0.5f;
-    uint base = block + 3u;
+    uint base = sceneWords[sceneWords[1] + block * 4u + 7u];
+    if (base == 0u) {
+        base = block + 3u;
+    }
     if ((flags & 16u) == 0u) {
         return PathTexelColor(base, ivec2(floor(point + 0.5f)), size, flags);
     }
@@ -234,6 +266,10 @@ vec4 PathBaseMap(uint block, uvec3 indices, vec3 weights) {
     vec4 c = PathTexelColor(base, lo + ivec2(0, 1), size, flags);
     vec4 d = PathTexelColor(base, lo + ivec2(1, 1), size, flags);
     return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+vec4 PathBaseMap(uint block, uvec3 indices, vec3 weights) {
+    return PathFilterMap(block, PathInterpolateUv(block, indices, weights));
 }
 
 /**
@@ -294,9 +330,9 @@ vec3 PathMappedNormal(uint extra, uvec3 ids, vec3 weights, vec3 normal, bool fro
     vec4 maps = PathLoadAttribute(extra);
     uint image = uint(maps.x);
     vec4 frame = PathLoadAttribute(extra + 1u);
-    vec3 mapped = PathBaseMap(image, ids, weights).xyz * 2.0f - 1.0f;
     vec3 result;
-    if (frame.z != 0.0f) {
+    if (frame.z > 0.0f) {
+        vec3 mapped = PathBaseMap(image, ids, weights).xyz * 2.0f - 1.0f;
         result = PathLoadAttribute(extra + 3u).xyz * mapped.x +
                  PathLoadAttribute(extra + 4u).xyz * mapped.y +
                  PathLoadAttribute(extra + 5u).xyz * mapped.z;
@@ -327,7 +363,22 @@ vec3 PathMappedNormal(uint extra, uvec3 ids, vec3 weights, vec3 normal, bool fro
         if (dot(axis, axis) <= 0.0f) return normal;
         axis = normalize(axis);
         vec3 second = cross(normal, axis) * (tangent.w < 0.0f ? -1.0f : 1.0f);
-        result = axis * (mapped.x * maps.z) + second * (mapped.y * maps.w) + normal * mapped.z;
+        /*
+         * Negative frame selectors request forward height differences. Use
+         * the same texture transform for the centre and both offset taps.
+         */
+        vec2 uv = PathInterpolateUv(image, ids, weights);
+        vec3 value = PathFilterMap(image, uv).rgb;
+        vec3 local;
+        if (frame.z < 0.0) {
+            vec2 stepUv = 1.0 / PathLoadAttribute(image).xy;
+            float hU = PathFilterMap(image, uv + vec2(stepUv.x, 0)).r;
+            float hV = PathFilterMap(image, uv + vec2(0, stepUv.y)).r;
+            local = vec3((value.r - vec2(hU, hV)) * maps.z, 1.0);
+        } else {
+            local = (value * 2.0 - 1.0) * vec3(maps.zw, 1.0);
+        }
+        result = mat3(axis, second, normal) * local;
     }
     float norm2 = dot(result, result);
     return norm2 > 0.0f && PathIsFinite(norm2) ? result * inversesqrt(norm2) : normal;
@@ -342,6 +393,93 @@ vec4 PathEmission(uint extra, uvec3 ids, vec3 weights) {
         light.xyz *= PathBaseMap(uint(light.w), ids, weights).xyz;
     }
     return vec4(light.xyz, PathLoadAttribute(extra + 1u).w);
+}
+
+/*
+ * Read the eight material masks through one sampler loop. Keeping the sampler
+ * inside the loop bounds the SPIR-V size after inlining and handles UV seams
+ * consistently across the independent texture bindings.
+ */
+float PathMaterialMasks(uint extra, uvec3 ids, vec3 weights, inout PathMaterial material) {
+    uvec4 lower = uvec4(PathLoadAttribute(extra + 6u));
+    uvec4 upper = uvec4(PathLoadAttribute(extra + 7u));
+    float occlusion = 1.0;
+    float transmission = 1.0;
+    for (uint channel = 0u; channel < 8u; ++channel) {
+        uint slot = channel < 4u ? lower[channel & 3u] : upper[channel & 3u];
+        if (slot == 0u) {
+            continue;
+        }
+        vec3 mask = PathBaseMap(slot, ids, weights).rgb;
+        switch (channel) {
+        case 0u:
+            material.colorRoughness.w = clamp(material.colorRoughness.w * mask.g, 0.015, 1.0);
+            material.specularMetalness.w = clamp(material.specularMetalness.w * mask.b, 0.0, 1.0);
+            break;
+        case 1u:
+            occlusion = clamp(mix(1.0, mask.r, material.coatAndOcclusion.w), 0.0, 1.0);
+            break;
+        case 2u: {
+            vec2 direction = 2.0 * mask.rg - 1.0;
+            float angle = material.diffuseAndBrush.z +
+                (dot(direction, direction) > 0.0 ? atan(direction.y, direction.x) : 0.0);
+            material.diffuseAndBrush.y = clamp(material.diffuseAndBrush.y * mask.b, 0.0, 1.0);
+            material.diffuseAndBrush.zw = normalize(vec2(cos(angle), sin(angle)));
+            break;
+        }
+        case 3u:
+            material.diffuseAndBrush.x = clamp(material.diffuseAndBrush.x * mask.r, 0.0, 1.0);
+            break;
+        case 4u:
+            material.coatAndOcclusion.x = clamp(material.coatAndOcclusion.x * mask.r, 0.0, 1.0);
+            break;
+        case 5u:
+            material.coatAndOcclusion.y = clamp(material.coatAndOcclusion.y * mask.g, 0.015, 1.0);
+            break;
+        case 6u:
+            transmission = mask.r;
+            break;
+        case 7u:
+            if (mask.g <= 0.0) {
+                material.transmissionIorThin.z = 1.0;
+            }
+            break;
+        }
+    }
+    if (lower.x != 0u || upper.z != 0u) {
+        material.transmissionIorThin.x = (1.0 - material.specularMetalness.w) *
+            clamp(transmission * material.transmissionIorThin.x, 0.0, 1.0);
+    }
+    return occlusion;
+}
+
+/*
+ * Use the authored world-space tangent where available. Project it onto
+ * the perturbed normal before applying the rotation in its tangent plane.
+ */
+vec4 PathBrushFrame(PathMaterial material, vec3 normal, uvec3 ids, vec3 weights) {
+    float strength = material.diffuseAndBrush.y;
+    if (!kPathAnisotropy || !(strength > 0.0)) {
+        return vec4(0);
+    }
+    uint offset = floatBitsToUint(material.coatAndOcclusion.z);
+    vec3 tangent = vec3(0);
+    if (offset != 0u) {
+        mat3 frame = mat3(PathLoadAttribute(offset + ids.x).xyz,
+                          PathLoadAttribute(offset + ids.y).xyz,
+                          PathLoadAttribute(offset + ids.z).xyz);
+        tangent = frame * weights;
+        tangent -= dot(tangent, normal) * normal;
+    }
+    float squared = dot(tangent, tangent);
+    if (squared > 0.0 && PathIsFinite(squared)) {
+        tangent *= inversesqrt(squared);
+    } else {
+        vec3 axis = abs(normal.z) < 0.99 ? vec3(0, 0, 1) : vec3(1, 0, 0);
+        tangent = normalize(cross(axis, normal));
+    }
+    vec2 rotation = material.diffuseAndBrush.zw;
+    return vec4(rotation.x * tangent + rotation.y * cross(normal, tangent), strength);
 }
 
 PathSurface PathReadSurface(
@@ -361,26 +499,31 @@ PathSurface PathReadSurface(
                               PathLoadAttribute(indices.z).xyz * weights.z;
         float norm2 = dot(interpolated, interpolated);
         if (norm2 > 0 && PathIsFinite(norm2)) {
-            vec3 candidate = (front ? interpolated : -interpolated) * inversesqrt(norm2);
-            if (dot(candidate, geometric) > 0 && dot(candidate, ray.direction.xyz) < 0) {
-                normal = candidate;
-            }
+            normal = (front ? interpolated : -interpolated) * inversesqrt(norm2);
         }
     }
     vec4 emission = vec4(0);
+    vec3 outerNormal = normal;
+    float occlusion = 1.0;
     uint extra = uint(material.absorption.w);
     if (kPathColorMap && extra != 0u) {
+        if (kPathStandardMaps) {
+            occlusion = PathMaterialMasks(extra, indices, weights, material);
+        }
         vec4 maps = PathLoadAttribute(extra);
         if (maps.x != 0.0f) {
             normal = PathMappedNormal(extra, indices, weights, normal, front);
-            if (!(dot(normal, geometric) > 0.0f && dot(normal, ray.direction.xyz) < 0.0f)) {
-                normal = geometric;
-            }
         }
         if (maps.y != 0.0f) {
             material.specularMetalness.xyz *= PathBaseMap(uint(maps.y), indices, weights).r;
         }
         emission = PathEmission(extra, indices, weights);
+    }
+    if (!(dot(normal, geometric) > 0.0 && dot(normal, ray.direction.xyz) < 0.0)) {
+        normal = geometric;
+    }
+    if (!(dot(outerNormal, geometric) > 0.0 && dot(outerNormal, ray.direction.xyz) < 0.0)) {
+        outerNormal = geometric;
     }
     return PathSurface(
         ray.origin.xyz + hit.distance * ray.direction.xyz,
@@ -392,13 +535,18 @@ PathSurface PathReadSurface(
         material.colorRoughness.w,
         material.specularMetalness.w,
         uint(material.coverageFlagsModel.w),
-        material.absorption.xyz,
+        material.transmissionIorThin.z != 0.0 ? vec3(0) : material.absorption.xyz,
         material.transmissionIorThin.x,
         material.transmissionIorThin.y,
         material.transmissionIorThin.z != 0,
         front,
         vec3(1),
-        emission
+        emission,
+        outerNormal,
+        material.coatAndOcclusion.xy,
+        PathBrushFrame(material, normal, indices, weights),
+        kPathRoughDiffuse ? material.diffuseAndBrush.x : 0.0,
+        occlusion
     );
 }
 
@@ -423,7 +571,6 @@ vec3 PathMetalScale(PathSurface surface, float cosine) {
 }
 
 /*
- * The opaque material slot encodes the clearcoat instead of volume absorption.
  * Return diffuse, base GGX and coating probabilities for both sampling and MIS.
  */
 vec3 PathLobeWeights(PathSurface surface) {
@@ -433,7 +580,7 @@ vec3 PathLobeWeights(PathSurface surface) {
     vec3 luminance = vec3(0.2126f, 0.7152f, 0.0722f);
     float diffuse = dot((1 - surface.metalness) * surface.color, luminance);
     float gloss = 2 * dot(mix(surface.specular, surface.color, surface.metalness), luminance);
-    float coating = surface.transmission == 0 ? surface.absorption.x * 0.15 : 0.0;
+    float coating = surface.coat.x * 0.15;
     float sum = diffuse + gloss + coating;
     return sum > 0 ? vec3(diffuse, gloss, coating) / sum : vec3(1, 0, 0);
 }
@@ -451,11 +598,61 @@ vec3 PathGgx(float roughness, float nv, float nl, vec3 normal, vec3 halfVector) 
     return vec3(distribution, visibility, distribution / (2 * (nv + viewMask)));
 }
 
+/*
+ * The GGX slope widths are shared by sampling and evaluation. Anisotropy
+ * increases only the width along the rotated tangent of the base layer.
+ */
+vec2 PathSlopeWidths(PathSurface surface) {
+    float alpha = surface.roughness * surface.roughness;
+    return vec2(mix(alpha, 1.0, surface.brush.w * surface.brush.w), alpha);
+}
+
+vec3 PathBaseDistribution(
+    PathSurface surface, vec3 view, vec3 outgoing, vec3 halfVector, float nv, float nl) {
+    if (!kPathAnisotropy || surface.brush.w <= 0.0) {
+        return PathGgx(surface.roughness, nv, nl, surface.normal, halfVector);
+    }
+    mat3 frame = mat3(surface.brush.xyz, cross(surface.normal, surface.brush.xyz), surface.normal);
+    vec3 widths = vec3(PathSlopeWidths(surface), 1.0);
+    vec3 h = (halfVector * frame) / widths;
+    float q = dot(h, h);
+    float distribution = 1.0 / (kPathPi * widths.x * widths.y * q * q);
+    float maskView = length((view * frame) * widths);
+    float maskLight = length((outgoing * frame) * widths);
+    float visibility = 0.5 / (nl * maskView + nv * maskLight);
+    return vec3(distribution, visibility, distribution / (2.0 * (nv + maskView)));
+}
+
+/*
+ * Evaluate both directional albedos at once. The trapped-energy correction
+ * restores the diffuse energy lost to masking as roughness increases.
+ */
+vec3 PathDiffuseBrdf(PathSurface surface, float nv, float nl, float viewLight) {
+    float r = surface.diffuseRoughness;
+    if (!kPathRoughDiffuse || r <= 1e-7) {
+        return surface.color / kPathPi;
+    }
+    float scale = 1.0 / (1.0 + (0.5 - 2.0 / (3.0 * kPathPi)) * r);
+    float average = scale * (1.0 + (2.0 / 3.0 - 28.0 / (15.0 * kPathPi)) * r);
+    vec2 m = 1.0 - vec2(nl, nv);
+    vec2 fit = m * (0.05710853 + m * (0.49188187 + m * (-0.33218144 + 0.071442995 * m)));
+    vec2 loss = max(vec2(1e-7), 1.0 - scale * (1.0 + r * fit));
+    vec3 albedo = clamp(surface.color, 0.0, 1.0);
+    vec3 trapped = albedo * albedo * average / max(vec3(1e-7), 1.0 - albedo * (1.0 - average));
+    float alignment = viewLight - nl * nv;
+    if (alignment > 0.0) {
+        alignment /= max(max(nv, nl), 1e-7);
+    }
+    vec3 first = albedo * scale * (1.0 + r * alignment);
+    vec3 later = trapped * loss.x * (loss.y / max(1e-7, 1.0 - average));
+    return (first + later) / kPathPi;
+}
+
 vec3 PathEvaluateReflection(PathSurface surface, vec3 view, vec3 light, out float pdf) {
     pdf = 0;
     float nv = dot(surface.normal, view);
     float nl = dot(surface.normal, light);
-    if (nv <= 0 || nl <= 0 || dot(surface.geometric, light) <= 0) {
+    if (nv <= 0 || (nl <= 0 && surface.coat.x == 0) || dot(surface.geometric, light) <= 0) {
         return vec3(0);
     }
     float diffusePdf = nl / kPathPi;
@@ -467,24 +664,34 @@ vec3 PathEvaluateReflection(PathSurface surface, vec3 view, vec3 light, out floa
     float vh = clamp(dot(view, halfVector), 0.0f, 1.0f);
     float grazing = 1 - vh;
     float grazing2 = grazing * grazing;
-    vec3 f0 = mix(surface.specular, surface.color, surface.metalness);
-    vec3 fresnel = f0 + (1 - f0) * (grazing2 * grazing2 * grazing);
-    vec3 terms = PathGgx(surface.roughness, nv, nl, surface.normal, halfVector);
+    float schlick = grazing2 * grazing2 * grazing;
+    float reflection = surface.coat.x * (0.04 + 0.96 * schlick);
     vec3 weights = PathLobeWeights(surface);
-    pdf = weights.x * diffusePdf + weights.y * terms.z;
-    float grazingView = (1 - min(nv, 1.0f)) * (1 - surface.roughness * surface.roughness);
-    float grazingView2 = grazingView * grazingView;
-    vec3 diffuse = (1 - surface.metalness) * (1 - surface.specular) * surface.color *
-                     ((1 - grazingView2 * grazingView2 * grazingView) / kPathPi);
-    vec3 response = (diffuse + surface.glossScale * fresnel * terms.x * terms.y) * nl;
-    if (weights.z > 0) {
-        /*
-         * Include the probability of sampling the same direction through the top layer.
-         */
-        vec3 coat = PathGgx(surface.absorption.y, nv, nl, surface.normal, halfVector);
-        float strength = surface.absorption.x * (0.04 + 0.96 * grazing2 * grazing2 * grazing);
-        pdf += weights.z * coat.z;
-        response = response * (1 - strength) + vec3(strength * coat.x * coat.y * nl);
+    vec3 response = vec3(0);
+    if (nl > 0.0) {
+        vec3 f0 = mix(surface.specular, surface.color, surface.metalness);
+        vec3 fresnel = f0 + (1 - f0) * schlick;
+        vec3 terms = PathBaseDistribution(surface, view, light, halfVector, nv, nl);
+        pdf = weights.x * diffusePdf + weights.y * terms.z;
+        float grazingView = (1 - min(nv, 1.0)) * (1 - surface.roughness * surface.roughness);
+        float grazingView2 = grazingView * grazingView;
+        vec3 layer = (1 - surface.specular) * (1 - grazingView2 * grazingView2 * grazingView);
+        vec3 diffuse = (1 - surface.metalness) * layer *
+                       PathDiffuseBrdf(surface, nv, nl, dot(view, light));
+        vec3 glossy = surface.glossScale * fresnel * terms.x * terms.y;
+        response = (diffuse + glossy) * ((1 - reflection) * nl);
+    }
+    /*
+     * A perturbed substrate may face away while the outer interface is still lit.
+     */
+    if (surface.coat.x > 0.0) {
+        float cv = dot(surface.coatNormal, view);
+        float cl = dot(surface.coatNormal, light);
+        if (cv > 0.0 && cl > 0.0) {
+            vec3 coat = PathGgx(surface.coat.y, cv, cl, surface.coatNormal, halfVector);
+            pdf += weights.z * coat.z;
+            response += vec3(reflection * coat.x * coat.y * cl);
+        }
     }
     return response;
 }
@@ -492,9 +699,13 @@ vec3 PathEvaluateReflection(PathSurface surface, vec3 view, vec3 light, out floa
 vec3 PathVisibleMicrofacet(
     PathSurface surface, vec3 view, vec3 tangent, vec3 bitangent, vec2 disk) {
     vec3 n = surface.normal;
-    float alpha = surface.roughness * surface.roughness;
-    vec3 stretched = normalize(
-        vec3(alpha * dot(view, tangent), alpha * dot(view, bitangent), dot(view, n)));
+    if (kPathAnisotropy && surface.brush.w > 0.0) {
+        tangent = surface.brush.xyz;
+        bitangent = cross(n, tangent);
+    }
+    vec2 widths = PathSlopeWidths(surface);
+    vec3 stretched = normalize(vec3(widths * vec2(dot(view, tangent), dot(view, bitangent)),
+                                    dot(view, n)));
     float radial2 = dot(stretched.xy, stretched.xy);
     vec3 first = radial2 > 0
         ? vec3(-stretched.y, stretched.x, 0) * inversesqrt(radial2)
@@ -503,7 +714,7 @@ vec3 PathVisibleMicrofacet(
     disk.y = mix(sqrt(max(0.0f, 1 - disk.x * disk.x)), disk.y, 0.5f * (1 + stretched.z));
     vec3 projected = disk.x * first + disk.y * second +
                        sqrt(max(0.0f, 1 - dot(disk, disk))) * stretched;
-    vec3 microfacet = normalize(vec3(alpha * projected.xy, max(0.0f, projected.z)));
+    vec3 microfacet = normalize(vec3(widths * projected.xy, max(0.0f, projected.z)));
     return tangent * microfacet.x + bitangent * microfacet.y + n * microfacet.z;
 }
 
@@ -521,7 +732,14 @@ vec3 PathSampleReflection(PathSurface surface, vec3 view, vec3 variates) {
         return tangent * disk.x + bitangent * disk.y + n * sqrt(1 - elevation);
     }
     if (weights.z > 0 && selector >= weights.x + weights.y) {
-        surface.roughness = surface.absorption.y;
+        surface.roughness = surface.coat.y;
+        surface.brush = vec4(0);
+        if (kPathLayeredCoat) {
+            surface.normal = surface.coatNormal;
+            axis = abs(surface.normal.z) < 0.99 ? vec3(0, 0, 1) : vec3(1, 0, 0);
+            tangent = normalize(cross(axis, surface.normal));
+            bitangent = cross(surface.normal, tangent);
+        }
     }
     return reflect(-view, PathVisibleMicrofacet(surface, view, tangent, bitangent, disk));
 }
@@ -531,7 +749,7 @@ float PathRelativeIor(PathSurface surface) {
 }
 
 bool PathRoughDielectric(PathSurface surface) {
-    return surface.ior > 1 && surface.roughness > 0.015f;
+    return surface.ior > 1 && (surface.roughness > 0.015f || surface.brush.w > 0.0);
 }
 
 float PathFresnel(float cosine, float eta, bool thinWalled) {
@@ -576,7 +794,7 @@ vec3 PathEvaluateDielectric(
         return vec3(0);
     }
     float cosine = abs(nl);
-    vec3 terms = PathGgx(surface.roughness, nv, cosine, normal, halfVector);
+    vec3 terms = PathBaseDistribution(surface, view, visible, halfVector, nv, cosine);
     float fresnel = PathFresnel(vh, eta, surface.thinWalled);
     float response = terms.x * terms.y * cosine;
     if (reflected) {
@@ -942,9 +1160,7 @@ vec4 IntegrateVulkanPath(
         if (surface.model == 2u && minimumPdf < view.gradient[0].w) {
             float roughnessFloor = sqrt(0.5f * sqrt(1 - minimumPdf / view.gradient[0].w));
             surface.roughness = max(surface.roughness, roughnessFloor);
-            if (surface.transmission == 0 && surface.absorption.x > 0) {
-                surface.absorption.y = max(surface.absorption.y, roughnessFloor);
-            }
+            surface.coat.y = max(surface.coat.y, roughnessFloor);
         }
         bool sampleEnvironment = hasEnvironment && (!uniformEnvironment || bounce == maxBounces);
         uint lightChoices = lightCount + uint(sampleEnvironment) + uint(emitterCount > 0u);
@@ -953,7 +1169,7 @@ vec4 IntegrateVulkanPath(
         previousEnvironmentChoices = sampleEnvironment ? lightChoices : 0;
         vec3 viewDirection = -ray.direction.xyz;
         radiance += throughput * surface.color * PathAmbient(view, surface.normal) *
-                    ((1 - surface.metalness) * (1 - surface.transmission) / kPathPi);
+                    (surface.occlusion * (1 - surface.transmission) * (1 - surface.metalness) / kPathPi);
         TraceRay shadow;
         vec3 direct = vec3(0);
         if (lightChoices > 0) {

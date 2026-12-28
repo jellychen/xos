@@ -230,7 +230,7 @@ bool Partition(
  * @param outer Exterior loop.
  * @param children Interior loops in local cap numbering.
  * @param frame Projection of the exterior rim.
- * @param patches Accumulated checked patches.
+ * @param patches Accumulated checked patches. A rejected join keeps all earlier entries.
  * @param clip Reusable checked splitter.
  * @param triangles Scratch indices.
  * @return False on a folded or incomplete projection.
@@ -249,6 +249,7 @@ bool Join(
          !MakeStrip(
              map, outer, map.polygons_[firstCap + children.front()].ring_, frame, patches)) &&
         !Partition(map, firstCap, outer, children, frame.normal_, patches)) {
+        patches.resize(start);
         return false;
     }
     /*
@@ -261,6 +262,7 @@ bool Join(
         const auto& ring = patches[face].ring_;
         clip.Split(map.points_, ring, triangles);
         if (triangles.size() != 3 * (ring.size() - 2)) {
+            patches.resize(start);
             return false;
         }
         for (size_t k = 0; k < triangles.size(); k += 3) {
@@ -268,6 +270,7 @@ bool Join(
             const Point b = map.points_[triangles[k + 1]];
             const Point c = map.points_[triangles[k + 2]];
             if (glm::dot(glm::cross(b - a, c - a), frame.normal_) <= 0) {
+                patches.resize(start);
                 return false;
             }
         }

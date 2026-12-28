@@ -30,17 +30,17 @@ Solves the normal section triangle for two setbacks and an optional radius.
 - **参数**　`first` Whether the first side has priority before flipping.
 - **返回**　Side distances and radius, or all zeros for invalid dimensions.
 
-**内核调用**　[straight.cc L77](../../../solid/blend/straight.cc#L77)
+**内核调用**　[curvature-blend.cc L205](../../../solid/blend/curvature-blend.cc#L205)
 
 ```cpp
-Setbacks(edit, -glm::dot(a, b), a.z >= b.z);
+Setbacks(edit, 0., before);
 ```
 
 <a id="h30"></a>
 
 ### `XOS::TS::Solid::Detail::BlendStraight`
 
-实现细节 · [section.h L30](../../../solid/blend/section.h#L30) · [straight.cc L500](../../../solid/blend/straight.cc#L500)
+实现细节 · [section.h L30](../../../solid/blend/section.h#L30) · [straight.cc L682](../../../solid/blend/straight.cc#L682)
 
 ```cpp
 Body BlendStraight(const Body& body, std::span<const EdgeBlend> edits);
@@ -51,17 +51,17 @@ Rebuilds the incident planes and adds edge strips and corner patches.
 - **参数**　`edits` Dimensions keyed to original edges.
 - **返回**　A verified closed candidate or an invalid handle.
 
-**内核调用**　[blend.cc L99](../../../solid/blend/blend.cc#L99)
+**内核调用**　[curvature-blend.cc L75](../../../solid/blend/curvature-blend.cc#L75)
 
 ```cpp
-Detail::BlendStraight(body, edits);
+BlendStraight(body, rails);
 ```
 
 <a id="h40"></a>
 
 ### `XOS::TS::Solid::Detail::BlendRims`
 
-实现细节 · [rims.cc L45](../../../solid/blend/rims.cc#L45) · [section.h L40](../../../solid/blend/section.h#L40)
+实现细节 · [rims.cc L28](../../../solid/blend/rims.cc#L28) · [section.h L40](../../../solid/blend/section.h#L40)
 
 ```cpp
 Body BlendRims(const Body& body, const RoundProfile& profile, std::span<const EdgeBlend> edits);

@@ -38,6 +38,8 @@ public:
 
     /**
      * @brief Build an area-times-luminance distribution from the captured scene.
+     * @details A single axis-aligned sheet without media subtends zero solid angle
+     * at every receiver. Its visible emission does not require a sampling table.
      * @param scene Prepared world triangles and retained emissive materials.
      * @param stop Cancellation checked while building the distribution.
      */

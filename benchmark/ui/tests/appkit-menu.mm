@@ -142,6 +142,18 @@ bool CheckAppKitMenuCascade(Application& app) {
             !wait([&] { return owner.childWindows.count == 0; })) {
             return false;
         }
+        const auto key = [&](TextCommand command) {
+            return host->OnTextInput(MakeTextCommand(command));
+        };
+        if (!MenuWindow::Open(*root, {{.text_ = "Actions",
+                .children_ = {{.text_ = "Finish", .on_select_ = [&] { ++selection; }}}}},
+                SkPoint::Make(16, 20)) || !(first = nextPanel(owner)) || !key(TextCommand::DOWN) ||
+            !key(TextCommand::RIGHT) || !nextPanel(first) || !key(TextCommand::LEFT) ||
+            !wait([&] { return !first.childWindows.count; }) || !key(TextCommand::RIGHT) ||
+            !nextPanel(first) || !key(TextCommand::ENTER) || selection != 2 ||
+            !wait([&] { return owner.childWindows.count == 0; })) {
+            return false;
+        }
         if (!MenuWindow::Open(
                 *root,
                 {{.text_ = "GPU menu"}},

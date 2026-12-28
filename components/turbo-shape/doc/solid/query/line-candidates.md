@@ -35,7 +35,7 @@ Adds a single hit or range and combines overlapping solutions.
 - **参数**　`values` Ordered solution scratch.
 - **参数**　`candidate` Pair with equal endpoints for an isolated point.
 
-**内核调用**　[surface-line.cc L460](../../../solid/query/surface-line.cc#L460)
+**内核调用**　[surface-line.cc L466](../../../solid/query/surface-line.cc#L466)
 
 ```cpp
 Detail::AddLineCandidate(hits, {*h, *h});

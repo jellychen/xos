@@ -20,9 +20,11 @@
 #include "include/core/SkPaint.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -123,6 +125,113 @@ bool CheckAccessibleSamples(Gallery& gallery) {
     return valid;
 }
 
+bool CheckCommandGesture(Gallery& gallery, ElementHost& host, bool toolsFirst) {
+    const auto scope = gallery.GetBindings();
+    const auto find = [&](const char* name){return gallery.GetRoot()->FindViewById(name);};
+    auto menu = std::dynamic_pointer_cast<MenuBar>(find(toolsFirst ? "editor-menu" : "sample"));
+    auto tools = std::dynamic_pointer_cast<ToolBar>(find(toolsFirst ? "sample" : "editor-tools"));
+    const auto enter = [&]{return host.OnTextInput(MakeTextCommand(TextCommand::ENTER));};
+    if (!scope || !menu || !tools || !menu->OpenMenu("art") || !enter()) return false;
+    auto undo = tools->FindItem("undo");
+    if (!undo || !undo->IsEnabled() || !undo->RequestFocus() || !enter() ||
+        undo->IsEnabled() || !scope->FindCommand("redo")->IsEnabled()) return false;
+    KeyEvent key{.symbol_ = 'g', .pressed_ = true};
+#if defined(__APPLE__)
+    key.super_ = true;
+#else
+    key.control_ = true;
+#endif
+    return host.OnKeyInput(key) && scope->FindCommand("guides")->IsChecked();
+}
+
+bool CheckGridGesture(Gallery& gallery, ElementHost& host) {
+    auto grid = std::dynamic_pointer_cast<GridView>(gallery.GetRoot()->FindViewById("sample"));
+    if (!grid || !grid->RequestFocus() || grid->GetRealizedCount() > 32) return false;
+    const auto node = host.GetWindow()->GetAccessibilityNode(*grid);
+    if (!node || !node->list_ || node->list_->count_ != 1'000'000) return false;
+    const auto data = grid->GetDataModel();
+    if (!host.OnTextInput(MakeTextCommand(TextCommand::DOWN)) ||
+        data->Selection().Current() != 2 + grid->GetColumnCount() ||
+        !host.OnTextInput(MakeTextCommand(TextCommand::RIGHT, true)) ||
+        data->Selection().Count() != 2 || !host.OnTextInput(MakeTextCommand(TextCommand::END))) return false;
+    const auto rect = grid->GetItemBounds(999999);
+    return !rect.isEmpty() && grid->ItemAt({rect.centerX(), rect.centerY()}) == 999999 &&
+           data->Selection().Current() == 999999 && grid->GetRealizedCount() <= 32;
+}
+
+bool CheckTreeTableGesture(Gallery& gallery, ElementHost& host) {
+    const auto table = std::dynamic_pointer_cast<TreeTableView>(gallery.GetRoot()->FindViewById("sample"));
+    if (!table || !table->RequestFocus() || !table->GetRealizedCellCount()) return false;
+    const auto data = table->GetDataModel();
+    const auto window = host.GetWindow();
+    const auto node = window->GetAccessibilityNode(*table);
+    if (!node || !node->list_ || node->list_->count_ != 11) return false;
+    const AccessibilityRowId row{node->list_->generation_, 1};
+    if (!window->PerformAccessibilityRowAction(*table, row, AccessibilityAction::COLLAPSE) ||
+        window->GetAccessibilityRow(*table, row) || data->Count() != 9 ||
+        !table->SelectCell({1,0}) || !host.OnTextInput(MakeTextCommand(TextCommand::RIGHT)) ||
+        !table->IsExpanded(1) || !host.OnTextInput(MakeTextCommand(TextCommand::RIGHT)) ||
+        data->Selection().Current() != 2 || !table->BeginEdit()) return false;
+    auto editor = std::dynamic_pointer_cast<TextField>(host.GetFocusedElement());
+    return editor && editor->SetText("Icon.svg") && host.OnTextInput(MakeTextCommand(TextCommand::ENTER)) &&
+        data->TextAt(2,0) == "Icon.svg" && table->RequestSort(3) && data->ParentId(2) == 1 &&
+        data->IdAt(0) == 9 && data->Selection().Current() == 2;
+}
+
+bool CheckTableGesture(Gallery& gallery, ElementHost& host) {
+    auto table = std::dynamic_pointer_cast<TableView>(gallery.GetRoot()->FindViewById("sample"));
+    if (!table || !table->RequestFocus() || !table->GetRealizedCellCount()) return false;
+    auto data = table->GetDataModel();
+    if (!data || data->Count() != 12 || !table->RequestSort(3) || data->IdAt(0) != 11) return false;
+    if (!table->SelectCell({11, 0}) || !table->RevealCell({11, 0}) ||
+        !host.OnTextInput(MakeTextCommand(TextCommand::RIGHT, true)) ||
+        !table->IsCellSelected({11, 0}) || !table->IsCellSelected({11, 1})) return false;
+    if (!host.OnTextInput(MakeTextCommand(TextCommand::ENTER))) return false;
+    auto editor = std::dynamic_pointer_cast<TextField>(host.GetFocusedElement());
+    if (!editor || !editor->SetText("HEIF") || !host.OnTextInput(MakeTextCommand(TextCommand::ENTER)) ||
+        table->IsEditing() || data->TextAt(0, 1) != "HEIF") return false;
+    auto filter = std::dynamic_pointer_cast<TextField>(gallery.GetRoot()->FindViewById("find-file"));
+    if (!filter || !filter->RequestFocus() || !host.OnTextInput(
+          TextInputEvent{.type_ = TextInputEvent::Type::COMMIT, .text_ = u"heif"})) return false;
+    return data->Count() == 1 && data->IdAt(0) == 11;
+}
+
+// Deliver through the actual host after layout. The compositor-owned transfer
+// path requires a real press serial, so use the equivalent command there.
+bool CheckModelGesture(Gallery& gallery, ElementHost& host) {
+    const auto scope = gallery.GetBindings();
+    const auto list = std::dynamic_pointer_cast<ListView>(gallery.GetRoot()->FindViewById("sample"));
+    const auto data = scope ? scope->FindModel("photos") : nullptr;
+    if (!list || !data || list->GetDataModel() != data || !list->RequestFocus()) return false;
+    const auto window = host.GetWindow();
+    if (window->GetDesktopClientBounds()) {
+        const auto node = window->GetAccessibilityNode(*list);
+        if (!node || !node->list_ || node->list_->count_ != 1'000'000) return false;
+        const auto from = window->GetAccessibilityRow(*list, {node->list_->generation_, 1});
+        const auto to = window->GetAccessibilityRow(*list, {node->list_->generation_, 3});
+        if (!from || !to || from->bounds_.isEmpty() || to->bounds_.isEmpty()) return false;
+        const float x = from->bounds_.centerX();
+        const float y = to->bounds_.bottom() - 4;
+        host.OnPointer({PointerEvent::Type::DOWN, x, from->bounds_.centerY()});
+        host.OnPointer({PointerEvent::Type::MOVE, x, y});
+        host.OnPointer({PointerEvent::Type::UP, x, y});
+    } else {
+        const auto move = scope->FindCommand("down");
+        if (!move || !data->Selection().Select(2) || !move->Invoke() || !move->Invoke()) return false;
+    }
+    if (data->Selection().Current() != 2 || data->IndexOf(2) != 3) return false;
+    KeyEvent key{.symbol_ = 'z',.pressed_ = true};
+#if defined(__APPLE__)
+    key.super_ = true;
+#else
+    key.control_ = true;
+#endif
+    if (!host.OnKeyInput(key) || data->IndexOf(2) == 3) return false;
+    key.shift_ = true;
+    return host.OnKeyInput(key) && data->IndexOf(2) == 3 && data->Selection().Current() == 2 &&
+           list->GetRealizedCount() <= 12;
+}
+
 /**
  * @brief Build the workbench and run it on the requested desktop backend.
  * @param argc Number of process arguments.
@@ -138,9 +247,10 @@ int Run(int argc, char** argv) {
     bool                  glassDemo = false;
     bool                  smoke   = false;
     bool                  check   = false;
-    bool                  dark    = false;
+    std::optional<bool>   palette;
     bool                  open    = false;
     std::string_view      component;
+    std::string_view      locale;
     std::string_view      themeVariant;
     std::filesystem::path png;
     std::filesystem::path stateDirectory, stateReference;
@@ -161,8 +271,8 @@ int Run(int argc, char** argv) {
             backend = BackendKind::WAYLAND;
         } else if (flag == "--open") {
             open = true;
-        } else if (flag == "--dark") {
-            dark = true;
+        } else if (flag == "--dark" || flag == "--light") {
+            palette = flag == "--dark";
         } else if (flag == "--backdrop" && index + 1 < argc) {
             const auto role = ParseWindowBackdrop(argv[++index]);
             if (!role) {
@@ -179,13 +289,13 @@ int Run(int argc, char** argv) {
         } else if (flag == "--png" && index + 1 < argc) {
             png = argv[++index];
         } else if (flag == "--locale" && index + 1 < argc) {
-            LocalizationManager::GetInstance().Configure(StringCatalog{}, argv[++index]);
+            locale = argv[++index];
         } else if (flag == "--component" && index + 1 < argc) {
             component = argv[++index];
         } else if (flag == "--theme-variant" && index + 1 < argc) {
             themeVariant = argv[++index];
         } else {
-            std::cerr << "Usage: ui_gallery [--x11|--wayland] [--cpu] [--dark] [--open] "
+            std::cerr << "Usage: ui_gallery [--x11|--wayland] [--cpu] [--dark|--light] [--open] "
                          "[--metrics] [--glass-demo] [--backdrop none|window|sidebar|transient|tabbed|glass] "
                          "[--component NAME] [--theme-variant paper|ink] [--locale en|zh-CN] "
                          "[--smoke|--check|--png FILE|--state-dir DIR [--state-reference DIR]]\n";
@@ -202,6 +312,13 @@ int Run(int argc, char** argv) {
     Gallery     gallery;
     std::string error;
     const auto assets = ResolveSampleAssets(argv[0], "gallery", NXR_UI_GALLERY_DIRECTORY);
+    if (!locale.empty()) {
+        const std::array files{assets.parent_path() / "assets" / "color-picker-strings.xml"};
+        if (!LocalizationManager::GetInstance().LoadFiles(files, locale, "en", error)) {
+            std::cerr << error << '\n';
+            return 1;
+        }
+    }
     if (!gallery.Load(assets, error) || (check && !gallery.Check(error))) {
         std::cerr << error << '\n';
         return 1;
@@ -211,14 +328,15 @@ int Run(int argc, char** argv) {
         std::cout << GetGalleryCatalog().size() << " component fixtures passed on both themes\n";
         return 0;
     }
-    if ((dark || !stateDirectory.empty()) && !gallery.SetAppearance(dark)) {
+    const bool dark = palette.value_or(false);
+    if ((palette || !stateDirectory.empty()) && !gallery.SetAppearance(dark)) {
         std::cerr << "Could not apply gallery palette.\n";
         return 1;
     }
     if (!themeVariant.empty() && component.empty()) {
         component = "MarkdownView";
     }
-    if (!smoke && !component.empty() && !gallery.SelectByName(component, error)) {
+    if (!component.empty() && !gallery.SelectByName(component, error)) {
         std::cerr << error << '\n';
         return 1;
     }
@@ -274,16 +392,7 @@ int Run(int argc, char** argv) {
     }
     if (!png.empty()) {
         if (open && component == "FilePickerWindow") {
-            FilePickerOptions options;
-            const auto chinese = LocalizationManager::GetInstance().GetLocale() == "zh-CN";
-            options.filters_ = {
-                {chinese ? "所有文件" : "All files", {}},
-                {chinese ? "图像" : "Images", {"png", "jpg", "gif"}}};
-            options.directory_ = assets.parent_path() / "chat" / "assets";
-            options.filename_ = "coast.jpg";
-            options.places_ = std::make_shared<FilePickerPlaces>();
-            options.places_->bookmarks_.push_back(options.directory_.parent_path());
-            options.places_->recent_.push_back(assets);
+            auto options = gallery.PickerSample();
             const auto width = options.window_.width_;
             const auto height = options.window_.height_;
             const auto root = FilePickerWindow::CreateContent(
@@ -360,7 +469,8 @@ int Run(int argc, char** argv) {
          .render_mode_ = mode,
          .backdrop_    = backdrop,
          .titlebar_button_center_ = 28,
-         .custom_title_bar_ = true});
+         .custom_title_bar_ = true,
+         .frame_dark_ = palette});
     if (!window) {
         std::cerr << "Could not create the workbench window.\n";
         return 1;
@@ -385,6 +495,7 @@ int Run(int argc, char** argv) {
         std::cerr << "Could not attach the workbench.\n";
         return 1;
     }
+    host->SetBindings(gallery.GetBindings());
     auto metricsToggle = std::dynamic_pointer_cast<Switch>(gallery.GetRoot()->FindViewById("metrics-toggle"));
     auto metricsOutput = std::dynamic_pointer_cast<Label>(gallery.GetRoot()->FindViewById("metrics-output"));
     if (!metricsToggle || !metricsOutput) return 1;
@@ -421,6 +532,12 @@ int Run(int argc, char** argv) {
             window->SetGlassOptions(glass);
         });
     }
+    // In a named smoke test submit the requested fixture first, then switch back
+    // to Controls for the common keyboard/menu/resize checks.
+    bool samplePending = smoke && !component.empty() && component != "Controls";
+    bool controlsSubmitted = false;
+    bool modelGesture = false;
+    bool modelRepainted = false;
     bool submitted       = false;
     const char* pending = "native keyboard focus";
     bool actionChecked   = false;
@@ -496,11 +613,15 @@ int Run(int argc, char** argv) {
             static_cast<void>(gallery.OpenCurrentPopup(*host));
         }
         if (smoke) {
+            if (!samplePending) controlsSubmitted = true;
+            if (modelGesture && samplePending) modelRepainted = true;
             rendererChecked &= frame.render_mode_ == mode &&
                                frame.gpu_readback_ == Window::Clock::duration::zero();
             if (first) {
                 std::cout << "Native gallery submitted a "
-                          << (frame.render_mode_ == RenderMode::GPU ? "GPU" : "CPU") << " frame\n";
+                          << (frame.render_mode_ == RenderMode::GPU ? "GPU" : "CPU") << " frame";
+                if (samplePending) std::cout << " for " << component;
+                std::cout << '\n';
             }
             layoutChecked = layoutChecked || (actionChecked && gallery.HasCheckedSize());
         }
@@ -511,6 +632,43 @@ int Run(int argc, char** argv) {
             if (!submitted || !window->HasNativeKeyboardFocus()) {
                 return;
             }
+            if (samplePending) {
+                const bool commands = component == "ToolBar" || component == "MenuBar";
+                if (commands || component == "GridView" || component == "Models" || component == "TableView" || component == "TreeTableView") {
+                    if (!modelGesture) {
+                        if (!(commands ? CheckCommandGesture(gallery, *host, component == "ToolBar")
+                            : component == "Models" ? CheckModelGesture(gallery, *host)
+                            : component == "GridView" ? CheckGridGesture(gallery, *host)
+                            : component == "TreeTableView" ? CheckTreeTableGesture(gallery, *host)
+                            : CheckTableGesture(gallery, *host))) {
+                            std::cerr << "Sample interaction or data update failed.\n";
+                            window->Close();
+                            return;
+                        }
+                        modelGesture = true;
+                        pending = "frame after data change";
+                        return;
+                    }
+                    if (!modelRepainted) return;
+                    if (commands)
+                        std::cout << "PASS native menu action, undo, checked shortcut and updated frame\n";
+                    else if (component == "GridView")
+                        std::cout << "PASS grid navigation, keyboard range, last item, accessible count and updated frame\n";
+                    else if (component == "TreeTableView")
+                        std::cout << "PASS tree table disclosure, accessible rows, navigation, rename, sort and updated frame\n";
+                    else if (component == "TableView")
+                        std::cout << "PASS table sort, keyboard range, inline edit, filter and updated frame\n";
+                    else std::cout << "PASS model selection, reorder, undo, redo and updated frame\n";
+                }
+                samplePending = false;
+                pending = "the controls page after the named fixture";
+                if (!gallery.SelectByName("Controls", error)) {
+                    std::cerr << error << '\n';
+                    window->Close();
+                }
+                return;
+            }
+            if (!controlsSubmitted) return;
             app->CancelTimer(std::exchange(readiness, 0));
             pending = "preview interaction and opening the theme menu";
             if (gallery.BeginInteractionCheck(*host)) {

@@ -6,6 +6,8 @@
 
 #include "step-model.h"
 
+#include "solid/runtime/work-scope.h"
+
 #include <algorithm>
 
 namespace XOS::TS::Solid {
@@ -200,7 +202,8 @@ double Scale(const StepModel& model, unsigned id, double& angle) noexcept {
  */
 bool Root(View type) noexcept {
     return type == "MANIFOLD_SOLID_BREP" || type == "FACETED_BREP" ||
-           type == "SHELL_BASED_SURFACE_MODEL";
+           type == "SHELL_BASED_SURFACE_MODEL" || type == "GEOMETRIC_SET" ||
+           type == "GEOMETRIC_CURVE_SET";
 }
 }
 
@@ -309,6 +312,11 @@ ReadStatus StepModel::Resolve(std::span<const unsigned> representations, Assembl
         }
     }
     for (auto& [id, scale] : roots_) {
+        const auto type = Get(id).type_;
+        if ((type == "GEOMETRIC_SET" || type == "GEOMETRIC_CURVE_SET") &&
+            (assembly || representations.empty())) {
+            return ReadStatus::UNSUPPORTED;
+        }
         if (representations.empty()) {
             scale = 1.;
         } else if (const auto it = factors.find(id); it != factors.end()) {
@@ -355,6 +363,10 @@ ReadStatus StepModel::Parse(View bytes, Assembly& assembly) {
     unsigned              products = 0;
     std::vector<unsigned> representations;
     while (!input.Take("ENDSEC")) {
+        if (records_.size() % 256 == 0 &&
+            !WorkScope::Report("reading", bytes.size() - input.Remaining(), bytes.size())) {
+            return ReadStatus::CANCELLED;
+        }
         if (records_.size() >= kMaxRecords) {
             return ReadStatus::LIMIT;
         }
@@ -374,7 +386,8 @@ ReadStatus StepModel::Parse(View bytes, Assembly& assembly) {
         }
         const auto type = row.type_;
         View       spline;
-        if (type == "CYLINDRICAL_SURFACE" || type == "CONICAL_SURFACE" ||
+        if (type == "SPHERICAL_SURFACE" || type == "TOROIDAL_SURFACE" ||
+            type == "CYLINDRICAL_SURFACE" || type == "CONICAL_SURFACE" ||
             type == "B_SPLINE_SURFACE_WITH_KNOTS" ||
             (type.empty() && row.Part("B_SPLINE_SURFACE_WITH_KNOTS", spline))) {
             patches_.push_back(id);
@@ -402,10 +415,8 @@ ReadStatus StepModel::Parse(View bytes, Assembly& assembly) {
             (type.empty() && row.Part("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION", spline))) {
             instanced = true;
         } else if (
-            type == "SPHERICAL_SURFACE" || type == "TOROIDAL_SURFACE" ||
             type == "SURFACE_OF_REVOLUTION" || type == "SURFACE_OF_LINEAR_EXTRUSION" ||
-            type == "BREP_WITH_VOIDS" || type == "GEOMETRIC_CURVE_SET" || type == "GEOMETRIC_SET" ||
-            type == "TESSELLATED_SOLID" || type == "CSG_SOLID" ||
+            type == "BREP_WITH_VOIDS" || type == "TESSELLATED_SOLID" || type == "CSG_SOLID" ||
             type == "SHELL_BASED_WIREFRAME_MODEL") {
             return ReadStatus::UNSUPPORTED;
         }

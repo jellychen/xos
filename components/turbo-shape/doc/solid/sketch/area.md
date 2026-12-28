@@ -39,7 +39,7 @@ Integrates all oriented segments and implicit closing chords.
 - **参数**　`loop` Ordered boundary, positive for counterclockwise orientation.
 - **返回**　Area with an absolute numerical error estimate, absent for invalid curves.
 
-**测试调用**　[solid-patch-test.cc L1808](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1808)
+**测试调用**　[solid-patch-test.cc L1828](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1828)
 
 ```cpp
 LoopSignedArea(bow);

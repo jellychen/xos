@@ -113,8 +113,32 @@ void Adjacency(const Body& body) {
                 Require(position < edges.size() && &edges[position++] == &u, "edge ordering");
                 const auto incident  = body.EdgeFaces(u.edge_);
                 const auto endpoints = body.EdgeVertices(u.edge_);
-                Require(incident && endpoints && incident->x != incident->y, "edge lookup");
-                const int direction = endpoints->x == u.vertex_ ? 0 : 1;
+                Require(incident && endpoints, "edge lookup");
+                const auto pair      = shell.edges_.at(u.edge_);
+                const auto index     = &u - shell.uses_.data();
+                const int  direction = index == pair.x ? 0 : 1;
+                Require(index == pair[direction] && u.twin_ == pair[1 - direction], "opposite use");
+                if (endpoints->x == endpoints->y) {
+                    const auto a = shell.EdgePoint(u.edge_, 0.);
+                    const auto b = shell.EdgePoint(u.edge_, .5);
+                    Require(
+                        shell.geometry_ && shell.geometry_->turn_ && incident->x != incident->y &&
+                            a && b && glm::distance(*a, *b) > 0.,
+                        "collapsed circular edge");
+                }
+                if (incident->x == incident->y) {
+                    Require(shell.geometry_ && shell.geometry_->turn_, "unexpected seam");
+                    const auto& sides = shell.geometry_->sides_;
+                    const auto  a = sides.at(pair.x), b = sides.at(pair.y);
+                    Require(
+                        ((a == 2 && b == 3) || (a == 3 && b == 2)) &&
+                            shell.uses_[pair.x].uv_.x != shell.uses_[pair.y].uv_.x,
+                        "unpaired periodic seam");
+                    const auto adjacent = body.FaceNeighbours(i);
+                    Require(
+                        std::find(adjacent.begin(), adjacent.end(), i) == adjacent.end(),
+                        "self neighbour");
+                }
                 Require(
                     (*endpoints)[direction] == u.vertex_ &&
                         (*endpoints)[1 - direction] == ring[(j + 1) % ring.size()].vertex_ &&

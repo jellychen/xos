@@ -40,6 +40,7 @@ ball->SetMaterial(graph.Compile());
 auto edited = renderer.Render(scene, camera);
 ```
 
+- `Mix` 的第四个参数可以直接写混色模式，例如 `graph.Mix(a, b, weight, "SCREEN")`。第五个参数为 `true` 时把输出限制在 0 到 1。运行时用 `graph.Set(blue, "mode", std::string{"OVERLAY"})` 更新上例的节点，重新调用 `graph.Compile()` 发布到网格。详见[混色和共享 UV](svm/README.md#混色和共享-uv)。
 - 工作台使用独立视图覆盖材质，保留网格和场景原有的材质。调用 `SetWorkbench(WorkbenchStyle::NORMAL)` 查看法线，`SetWorkbench(WorkbenchStyle::WIREFRAME)` 查看三角形边。默认棚灯参考 [Blender Workbench 的光照计算](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/workbench/shaders/workbench_world_light_lib.glsl)，使用本库三灯配置预计算材质捕捉贴图。这里只提供几何检查视图，未实现选择、变换手柄或网格编辑。
 - 光追默认使用 CPU，可按需选择设备。光追显示图采用曝光和电影曲线，实时显示图默认使用 sRGB 编码。严格对照应使用各自的线性输出。需要异步任务、取消、降噪配置或原始 HDR 缓冲时使用 `Renderer`。
 
@@ -81,6 +82,52 @@ auto stone = graph.Principled(graph.Ramp(noise, {
 
 `Principled`、`Metallic`、`Diffuse`、`Glossy`、`Glass`、`Refraction`、`Translucent` 和 `Emission` 会选中新的材质输出并返回快照。`Compile()` 重新发布当前输出。要单独编辑多个材质，可为每个材质创建一个图并共享节点池。
 
+### 单独控制漫反射与高光的粗糙度
+
+同一张图可以提供两个独立的值。下面的 `texture` 是线性数据贴图，类型为 `std::shared_ptr<const Texture>`。红色控制漫反射，Alpha 控制高光。
+
+```cpp
+ShaderGraph graph;
+auto image = graph.ImageTexture(texture, graph.Uv());
+auto gloss = graph.Output(image, "alpha");
+auto paint = graph.PrincipledNode(Color{0.7f, 0.38f, 0.15f}, gloss);
+graph.Connect(graph.SplitRgb(image)[0], paint, "diffuseRoughness");
+mesh->SetMaterial(graph.Compile(paint));
+```
+
+把贴图换成下一帧后，调用 `graph.SetImage(image, nextFrame)` 并重新发布材质。光追在命中点分别求值，再把最终粗糙度限制到 0 至 1。与 EEVEE 一致，实时版只使用高光粗糙度。只连到漫反射粗糙度的节点不占用实时贴图槽。
+
+要在同一表面混合金属、粗糙漫反射和玻璃，可以继续编辑上面的图。这里用蓝色通道控制金属度。透射权重只作用于非金属部分。
+
+```cpp
+graph.Set(paint, "transmission", 0.375f);
+graph.Connect(graph.SplitRgb(image)[2], paint, "metalness");
+mesh->SetMaterial(graph.Compile(paint));
+```
+
+首次打开透射可能需要背景缓冲和新管线。保留透射、贴图和渲染状态后，参数修改和同结构图的替换可复用已预热的管线。GPU 光追目前仍要求透射权重和厚度为常量。
+
+### 棋盘格边界
+
+棋盘格的颜色和系数共用格子编号。按 [Cycles 的 Checker Texture](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/kernel/svm/checker.h) 处理缩放后的每个坐标 `p`，先计算 `(p + 0.000001) * 0.999999`，再向下取整。在 `Scale = 1`、`Y = 0.25`、`Z = 0` 时，`X = 0` 和 `X = 1` 都落在第一格，`X = 2` 落在第二格。常量求值和逐点程序按相同顺序运算。使用两格重复贴图时，变换矩阵包含边界修正，原始图片纹理的采样保持不变。
+
+## 让贴图随动画换帧
+
+`ImageTexture` 默认输出颜色，`Output(image, "alpha")` 读取同一张图的 Alpha。下面用它控制 Gamma，保留不透明的发光表面。`firstFrame` 和 `nextFrame` 都是调用方提供的 `std::shared_ptr<const Texture>`。
+
+```cpp
+ShaderGraph graph;
+auto image = graph.ImageTexture(firstFrame);
+auto power = graph.Sum(1.f, graph.Output(image, "alpha"));
+auto initial = graph.Emission(graph.Gamma(image, power));
+mesh->SetMaterial(initial);
+
+graph.SetImage(image, nextFrame);
+mesh->SetMaterial(graph.Compile());
+```
+
+回放首帧时可直接用 `mesh->SetMaterial(initial)`。换帧只需更新变更的节点并重新发布。用 `graph.ImageTexture(texture, coords)` 指定采样坐标。坐标可由上一张图的 Alpha、法线或光路实时计算，详见[两次采样和运行时换图](svm/README.md#图像光路和运行时换图)。
+
 ## 用同一张节点图设置天空和环境光
 
 ```cpp
@@ -96,7 +143,7 @@ scene.background_environment_ = scene.environment_ = sky;
 `Texture::LoadHdr` 读取 Radiance RGBE 或 Ultra HDR JPEG，返回未预过滤的原图。`texture` 是不可变的 `std::shared_ptr<const Texture>`，可用 `Texture::FromRgba16f` 提供线性 HDR 数据。首行朝 +Y，图像中心朝 +X，左右接缝朝 −X。只设置 `environment_` 可以保留独立的相机背景。纯色天空可直接写成 `graph.Background({0.15f, 0.25f, 0.5f}, 2.f)`，它保留浮点辐射度，省去天空绘制和卷积。
 
 ```cpp
-graph.SetImage(panorama.first, nextTexture);
+graph.SetImage(panorama, nextTexture);
 scene.background_environment_ = scene.environment_ = graph.CompileEnvironment();
 ```
 
@@ -104,6 +151,25 @@ scene.background_environment_ = scene.environment_ = graph.CompileEnvironment();
 
 - [Cycles 的环境投影](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/kernel/camera/projection.h)和 [EEVEE 的环境采样](https://github.com/blender/blender/blob/v5.1.2/source/blender/gpu/shaders/material/gpu_shader_material_tex_environment.glsl)用于验证等距柱状投影、镜面球、接缝和极点。可用 `graph.Set(panorama, "projection", "MIRROR_BALL")` 修改投影，插值选项为 `LINEAR`、`CLOSEST`、`CUBIC` 和 `SMART`。
 - 世界图默认使用 Y 向上的方向，两条渲染路径共用预过滤资源。网格材质使用 Environment Texture 时需显式提供方向向量。缺失图像返回洋红色。当前世界图不支持依赖表面法线或命中信息的表达式。
+
+### 用一个节点生成日光天空
+
+```cpp
+ShaderGraph graph;
+auto sky = graph.SkyTexture();
+auto world = graph.WorldOutput(graph.BackgroundNode(sky));
+scene.SetWorld(graph.CompileWorld(world));
+
+graph.Set(sky, "sunDirection", glm::vec3{0.36f, 0.48f, 0.8f});
+graph.Set(sky, "turbidity", 4.f);
+scene.SetWorld(graph.CompileWorld());
+```
+
+`SkyTexture()` 使用 Preetham 模型。默认太阳在天顶，浑浊度为 2.2，可调范围为 1 到 10。场景保持 Y 轴向上。材质节点采用 Z 轴向上的方向，场景中的方向 `(x, y, z)` 对应节点中的 `(x, -z, y)`。太阳方向在发布时归一化，零向量会报错。
+
+网格也可以直接使用 `graph.Emission(sky, 0.25f)`。默认的 `graph.Generated()` 随物体移动，从变形前的局部包围盒取得坐标。可以用 `graph.SkyTexture(sun, 3.f, graph.Geometry().normal_)` 指定其他向量。修改参数后要重新发布使用该节点的材质或世界。世界重新发布会同步预过滤照明，网格上的动态天空直接在着色点求值。
+
+当前仅支持 `PREETHAM`，没有单独的太阳盘。Hošek–Wilkie、单次散射和多次散射尚未实现。[坐标、光照和验证说明](svm/README.md#日光天空与生成坐标)列出了两种渲染路径的差异。
 
 ### 分开控制相机天空和环境照明
 
@@ -169,6 +235,23 @@ mesh->SetMaterial(first);
 
 `MetallicNode` 的第三个参数控制斜视时的边缘色。已知复折射率时，也可直接调用 `editor.ConductorNode(ior, extinction, roughness)`。F82 和复折射率各自保留输入，切换时只编译可见分支。上面的例子在复折射率模式下修改棋盘密度，恢复 F82 时新密度才生效。若粗糙度也连接了同一棋盘，修改会立刻影响下一次发布。
 
+### 布料与绒面
+
+单独使用时，写 `mesh->SetMaterial(graph.Sheen({0.6f, 0.15f, 0.04f}, 0.55f))` 即可。要给底色叠一层可调的绒毛，可以保留节点句柄。
+
+```cpp
+ShaderGraph graph;
+const auto base = graph.DiffuseNode({0.28f, 0.04f, 0.02f});
+const auto fuzz = graph.SheenNode({0.85f, 0.32f, 0.16f}, 0.55f);
+const auto cloth = graph.MixShader(base, fuzz, 0.3f);
+mesh->SetMaterial(graph.Compile(cloth));
+
+graph.Set(fuzz, "roughness", 0.8f);
+mesh->SetMaterial(graph.Compile());
+```
+
+光追默认使用 `MICROFIBER`。要用传统天鹅绒分布，传入第三个参数 `"ASHIKHMIN"`，或通过 `graph.SetProperty(fuzz, "distribution", std::string{"ASHIKHMIN"})` 修改后再次发布。两种分布都支持连接颜色、粗糙度与法线。实时端沿用 Blender 5.1.2 的漫反射表现，仅改粗糙度或分布不会改变实时画面。详见 [Sheen 求值与测试](svm/README.md#sheen-bsdf)。
+
 ### 控制 Toon BSDF 的反射范围
 
 单独使用时，调用 `mesh->SetMaterial(graph.Toon({0.7f, 0.3f, 0.1f}))` 即可。要混合两种反射或在运行时调节柔边，可以保留节点句柄。
@@ -185,6 +268,102 @@ mesh->SetMaterial(graph.Compile());
 ```
 
 `size` 和 `smooth` 都可以接标量节点，单位为 90° 的比例。光追中，`DIFFUSE` 围绕法线采样，`GLOSSY` 围绕镜面方向采样。实时渲染遵循 EEVEE 的 Toon 节点行为，两种模式都使用漫反射，只有颜色和法线会影响结果。详见 [Toon 的编译与采样](svm/README.md#toon-bsdf)。
+
+### 用射线命中结果控制材质
+
+`Raycast()` 默认从着色点沿法线发射一条长度为 1 的射线。下面把距离接到颜色通道，也可以直接把 `is_hit_` 接到两个材质的混合权重。
+
+```cpp
+ShaderGraph graph;
+const auto ray = graph.Raycast(0.75f, glm::vec3{0, 0, -1});
+const auto color = graph.Rgb(ray.is_hit_, ray.self_hit_, ray.hit_distance_);
+mesh->SetMaterial(graph.Emission(color));
+
+graph.Set(ray.is_hit_, "length", 0.25f);
+mesh->SetMaterial(graph.Compile());
+```
+
+前三个参数依次是长度、方向、起点，都可以接上游节点。第四个参数 `onlyLocal` 为真时只检测当前对象实例。另两个输出 `hit_position_` 和 `hit_normal_` 是世界空间向量，可以接到下一个节点。未命中时距离返回输入长度，其余输出为零。
+
+光追沿输入方向求交，方向的模长会影响射线参数。实时渲染先归一化方向，再查询相机可见的第一层表面。需要比较两条管线的距离时，请给出单位方向。隐藏表面、屏幕外物体与朝向背面的射线可能产生不同结果。详见 [Raycast](svm/README.md#raycast)。
+
+### 用 Bevel 控制受光法线
+
+光追时把 `Bevel` 接到表面的法线输入就能让硬边产生圆角受光。轮廓和网格保持原样。
+
+```cpp
+ShaderGraph graph;
+const auto edge = graph.Bevel(0.05f, 8);
+mesh->SetMaterial(graph.Diffuse({0.85f, 0.7f, 0.4f}, 0.f, edge));
+
+graph.Set(edge, "radius", 0.12f);
+graph.SetProperty(edge.first, "samples", 16);
+mesh->SetMaterial(graph.Compile());
+```
+
+半径可以接纹理或算术节点。第二个参数是每次着色的探针数，默认 4，范围 2 到 128，与相机 SPP 分开。可选的第三个参数接世界空间法线。实时路径与 EEVEE 一样透传这条法线，未连接时使用原法线。详见 [Bevel 的计算和限制](svm/README.md#bevel)。
+
+### 用环境光遮蔽控制材质
+
+把节点的 `color_` 接到表面颜色，凹槽会变暗。只要遮罩时读 `ao_`，完全无遮挡时是 1。两个插口共用一次可见度计算。
+
+```cpp
+ShaderGraph graph;
+const auto ao = graph.AmbientOcclusion(0.3f, {0.8f, 0.4f, 0.1f});
+mesh->SetMaterial(graph.Diffuse(ao.color_));
+
+// 修改距离并发布新快照，已有帧仍可使用旧快照。
+graph.Set(ao.ao_, "distance", 0.6f);
+mesh->SetMaterial(graph.Compile());
+```
+
+距离、颜色、世界空间法线可以直接传值，也可以连接其他节点。采样数默认 16，可选 1 到 128。`inside` 切换到表面内侧，`onlyLocal` 把光追遮挡物限制到当前对象实例。光追时，未连接的零距离使用 `scene.ambient_occlusion_distance_`，默认为 10。连接的表达式算出零时无遮挡。实时预览只能看到相机深度图里的表面，不能还原被遮住的几何或区分同一深度图里的实例。详见 [Ambient Occlusion 的两条渲染路径](svm/README.md#ambient-occlusion)。
+
+### 让光线从另一处继续传播
+
+直接用 `mesh->SetMaterial(graph.RayPortal())` 让光线沿入射方向穿过表面。要把出口放在别处，传入世界坐标。下例把每个交点向右移两单位，下一帧再改变透过的红光。
+
+```cpp
+ShaderGraph graph;
+const auto tint = graph.Rgb(0.65f, 0.55f, 0.3f);
+const auto point = graph.Geometry().position_;
+const auto target = graph.VectorMath("ADD", point, glm::vec3{2, 0, 0});
+mesh->SetMaterial(graph.RayPortal(tint, target));
+
+graph.Set(tint, "red", 0.9f);
+mesh->SetMaterial(graph.Compile());
+```
+
+第三个参数是世界空间方向。只改变方向时可写 `graph.RayPortal(1.f, std::nullopt, glm::vec3{1, 0, -1})`。省略位置会沿用交点，显式传入 `glm::vec3{}` 会把出口放到世界原点。要和其他材质混合，用 `RayPortalNode` 接到 `MixShader` 或 `AddShader`。
+
+只需要完全透明时，用 `graph.Transparent()`。把透明节点接到混合节点，可以单独控制传送面的覆盖率。下例一半的光线直通，另一半的光线传送后保留一半的能量。实时预览中可看到原背景亮度的 75%。
+
+```cpp
+ShaderGraph graph;
+const auto clear = graph.TransparentNode();
+const auto portal = graph.RayPortalNode(0.5f, glm::vec3{2, 1, 0});
+mesh->SetMaterial(graph.Compile(graph.MixShader(clear, portal, 0.5f)));
+```
+
+光追会实际改变路径，常规反弹数设为零仍可穿越。实时预览按 EEVEE 的行为显示原视线上的背景，透过率由颜色均值决定。两种模式使用同一张图，具体计数和测试见 [Ray Portal BSDF](svm/README.md#ray-portal-bsdf)。
+
+### 给动画留出透明区域
+
+要让物体挡住后面的模型，同时在导出画面里留下透明区域，直接调用 `mesh->SetMaterial(graph.Holdout())`。要让遮罩随时间变化，用 `HoldoutNode()` 接到 `MixShader` 上。
+
+```cpp
+ShaderGraph graph;
+const auto paint = graph.EmissionNode({0.75f, 0.5f, 0.25f});
+const auto mask = graph.HoldoutNode();
+const auto mix = graph.MixShader(paint, mask, 0.25f);
+const auto first = graph.Compile(mix);
+mesh->SetMaterial(first);
+
+graph.Set(mix, "factor", 0.5f);
+mesh->SetMaterial(graph.Compile());
+```
+
+第二帧的 Alpha 为 0.5。需要倒放时可直接恢复 `mesh->SetMaterial(first)`。遮罩仍然写入深度，参与阴影遮挡。独立场景可以保留遮罩孔洞，合成到父视图时透明区域会显示下层内容。光追返回直通线性颜色，实时读回预乘颜色。发光与受光分支的区别见 [Holdout 求值](svm/README.md#holdout)。
 
 ### 运行时添加折射
 
@@ -208,6 +387,128 @@ mesh->SetMaterial(first);
 ```
 
 默认粗糙度为 0，折射率为 1.45。光追支持 Beckmann 和 GGX，实时按 EEVEE 的方式共用 GGX 光照近似。改数值或在这两种分布间切换可以复用同一实时管线。增加混合分支、初次使用贴图或首次启用透射时，设备可能需要新的管线。参见 [SVM 折射实现和限制](svm/README.md#纯折射)。
+
+给折射率接一条沿 U 方向的渐变。动画播放时只要改渐变的起点，再发布这一帧的材质。已有的材质快照仍可用于回放。
+
+```cpp
+ShaderGraph glass;
+const auto u = glass.SplitXyz(glass.Uv())[0];
+const auto ior = glass.Sum(glass.Multiply(u, 0.35f), 1.25f);
+const auto surface = glass.RefractionNode({0.6f, 0.8f, 1.f}, 0.62f, ior);
+mesh->SetMaterial(glass.Compile(surface));
+
+glass.Set(ior, "b", 1.33f);
+mesh->SetMaterial(glass.Compile());
+```
+
+### 给玻璃和封闭物体添加体积吸收
+
+给封闭网格接上体积节点后，光在物体内走得越远，吸收就越明显。颜色使用线性 RGB，白色通道保持原亮度。密度按世界长度单位计算。
+
+```cpp
+ShaderGraph graph;
+const auto dye = graph.VolumeAbsorptionNode(Color{0.15f, 0.55f, 0.98f}, 0.8f);
+graph.SetVolume(dye);
+mesh->SetMaterial(graph.Glass(Color{1.f, 1.f, 1.f}, 0.f, 1.45f));
+
+// Animate the density without replacing the glass surface.
+graph.Set(dye, "density", 1.5f);
+mesh->SetMaterial(graph.Compile());
+
+// Remove only the volume.
+graph.ClearVolume();
+mesh->SetMaterial(graph.Compile());
+```
+
+只想吸收穿过物体的光时，可以省掉表面节点。
+
+```cpp
+ShaderGraph medium;
+box->SetMaterial(medium.VolumeAbsorption(Color{0.15f, 0.55f, 0.98f}, 1.2f));
+```
+
+### 给封闭物体添加雾
+
+用 `VolumeScatter` 创建均匀雾。三个参数分别是线性 RGB 散射颜色、每单位长度的密度和各向异性。第三个参数为正时更多光沿入射方向传播，为零时各方向相同。
+
+```cpp
+ShaderGraph mist;
+box->SetMaterial(mist.VolumeScatter(Color{0.65f, 0.82f, 1.f}, 0.4f, 0.2f));
+```
+
+第三个参数也可以直接选相函数。比如用粒径 20 微米的水滴模拟雾。
+
+```cpp
+box->SetMaterial(mist.VolumeScatter(Color{1.f, 1.f, 1.f}, 0.4f, ScatterPhase::Mie(20.f)));
+```
+
+需要动画时保留节点句柄。不同方向分布的散射节点可以与吸收节点一起使用 `AddShader` 和 `MixShader`，编译时自动选择体积输出。
+
+```cpp
+ShaderGraph graph;
+const auto fog = graph.VolumeScatterNode(Color{0.65f, 0.82f, 1.f}, 0.4f, 0.2f);
+const auto dye = graph.VolumeAbsorptionNode(Color{0.8f, 0.9f, 1.f}, 0.1f);
+box->SetMaterial(graph.Compile(graph.AddShader(fog, dye)));
+
+graph.Set(fog, "density", 0.8f);
+box->SetMaterial(graph.Compile());
+```
+
+光追逐段计算介质内的透射、阴影和散射。实时渲染用包围盒中心视线近似厚度并计算单次散射。打开 `scene.volume_shadows_enabled_` 可以计入光源到散射点的介质衰减。光追支持 Henyey–Greenstein、Rayleigh、Draine、Fournier–Forand 和 Mie。实时渲染按 EEVEE 的方式简化角度分布。散射目前要求无表面的封闭网格和均匀输入。详见 [Volume Scatter](svm/README.md#volume-scatter)。
+
+### 给雾加上黑体发光
+
+用 `PrincipledVolume` 设置颜色、密度和温度。下面的封闭网格没有温度场，把 `temperature_attribute_` 设为空，实时与光追就都使用手填温度。
+
+```cpp
+ShaderGraph graph;
+box->SetMaterial(graph.PrincipledVolume({
+    .color_ = Color{0.75f, 0.42f, 0.2f},
+    .density_ = 0.35f,
+    .blackbody_intensity_ = 0.25f,
+    .temperature_ = 1800.f,
+    .temperature_attribute_ = ""
+}));
+```
+
+需要逐帧改温度时，保留 `PrincipledVolumeNode` 返回的句柄。节点也能和其他体积节点一起混合。当前只支持[均匀体积](svm/README.md#principled-volume)，暂不读取三维温度或密度场。
+
+```cpp
+ShaderGraph fire;
+const auto gas = fire.PrincipledVolumeNode({
+    .density_ = 0.2f,
+    .blackbody_intensity_ = 0.12f,
+    .temperature_ = 1800.f,
+    .temperature_attribute_ = ""
+});
+box->SetMaterial(fire.Compile(gas));
+
+fire.Set(gas, "temperature", 2200.f);
+box->SetMaterial(fire.Compile());
+```
+
+### 分开控制雾的吸收、散射和发光
+
+只需要一团会发光的雾时，直接给出每单位长度的三个系数。标量会扩展到 RGB 三个通道。
+
+```cpp
+ShaderGraph fog;
+box->SetMaterial(fog.VolumeCoefficients(0.12f, 0.25f, glm::vec3{0.4f, 0.1f, 0.02f}));
+```
+
+要做动画，可以保留上游节点，只改其中一个分量。下一帧重新发布材质，不用重建场景。
+
+```cpp
+ShaderGraph graph;
+const auto glow = graph.Xyz(0.4f, 0.1f, 0.02f);
+const auto mist = graph.VolumeCoefficientsNode(0.12f, 0.25f, glow, ScatterPhase::Rayleigh());
+box->SetMaterial(graph.Compile(mist));
+
+graph.Set(glow, "x", 0.8f);
+box->SetMaterial(graph.Compile());
+```
+
+吸收和散射取非负值。光追保留有符号的线性发光，实时路径把合成后的负发光分量截到零。输入可以来自能折叠成常量的节点图。发光或散射需要无表面的封闭网格，当前不支持用三维噪声逐点改变体积系数。详见 [Volume Coefficients](svm/README.md#volume-coefficients)。
 
 ### 把一段材质做成可以随时替换的节点组
 
@@ -604,11 +905,21 @@ auto accent = graph.Math("MULTIPLY_ADD", blue, edge, 0.15f);
 mesh->SetMaterial(graph.Emission(graph.Rgb(red, green, accent), graph.Sum(edge, 0.5f)));
 ```
 
+可以把 UV 和视角接在同一条算术链上。下面的红色通道随横向位置和视角变化，蓝色通道复用同一结果。旋转网格时无需重新编译材质。
+
+```cpp
+ShaderGraph graph;
+const auto u = graph.SplitXyz(graph.Uv())[0];
+const auto signal = graph.Math("MULTIPLY_ADD", u, 0.41f, graph.Multiply(graph.Facing(), 0.37f));
+const auto rgb = graph.Rgb(signal, graph.Fresnel(1.41f), graph.Math("TANH", signal));
+mesh->SetMaterial(graph.Emission(rgb));
+```
+
 - `Math` 接收一到三个输入。`VectorMath` 根据操作选择向量或标量输出。`SCALE` 的第二个参数是乘数，`REFRACT` 的第三个参数是相对折射率。`Xyz`、`SplitXyz`、`Rgb` 和 `SplitRgb` 负责组合与拆分。示例中的 `ShaderLink` 可重复使用。
 - [指令编译器](svm/compiler.cc)支持[当前目录](shader/node-catalog.json)中的 41 个标量 Math 算子和 30 个 Vector Math 算子。视角和光程分支的每个材质通道最多 512 条指令，同时最多保留 16 个中间值。超限在提交 GPU 之前报错。不可达的运算和未启用的输入不会占用预算。
 - [CPU](svm/program.cc) 和各设备的光追内核读取同一指令格式。直接连接 Light Falloff 时走专用计算。实时渲染按 EEVEE 规则将 Light Falloff 的三个输出都折叠为强度。单独使用这个衰减节点时，前向管线无需生成专用程序。
 - [SVM](svm/README.md) 集中处理图验证、依赖排序、节点运算、烘焙、表面参数和后端表达式翻译。光追内核读取程序和材质参数。同一个内核可以处理多种图，无需为每个对象重编译光追管线。
-- Metal 前向对包含视角运算的动态分支[生成 MSL 表达式](adapter/backend/metal/shader/program-emitter.cc)，参考 [Blender GPU codegen](https://github.com/blender/blender/blob/v5.1.2/source/blender/gpu/intern/gpu_codegen.cc)。库、片元函数和 PSO 分层缓存。键包含目标通道、操作、限幅和寄存器连接。修改字面值、IOR、Blend 会更新参数，保持布局时不会重建 PSO。同一绘制范围内有超过 4 种不同的程序布局时，共用一个解释器，固定光栅状态和着色特性相同的材质共用 PSO。首次编译仍会同步等待。
+- Metal 前向对包含视角运算的动态分支[生成 MSL 表达式](adapter/backend/metal/shader/program-emitter.cc)，参考 [Blender GPU codegen](https://github.com/blender/blender/blob/v5.1.2/source/blender/gpu/intern/gpu_codegen.cc)。库、片元函数和 PSO 分层缓存。键包含目标通道、操作、限幅和寄存器连接。修改字面值、IOR、Blend 会更新参数，保持布局时不会重建 PSO。返回 RGB 且超过 16 条指令的程序从首次绘制起使用共享解释器。同一绘制范围内有超过 4 种不同的程序布局时，新布局也会使用共享解释器。固定光栅状态和着色特性相同的此类材质共用 PSO。首次编译仍会同步等待。
 - [前向材质表](svm/forward/closure-table.cc)保存各分支的纹理视图、权重程序、散射模型和通道参数。WebGPU 用存储缓冲区，Dawn 和浏览器使用相同 WGSL。DX12、Vulkan 和 GLES 用一张线性 RGBA8 纹理逐位保存浮点记录。单表面动态程序在 DX12 占用镜面强度贴图槽，在 Vulkan 和 GLES 占用 AO 贴图槽。槽位冲突时显式报错。
 - 上述四个实时后端对多分支材质直接绑定最多四张源图。超过四张时，[图集打包器](svm/forward/texture-atlas.cc)按格式分组，最多打包到四页，每页长宽上限均为 8192，实际尺寸还受设备限制。图集采样保留 UV 变换、寻址方式和最近邻或双线性过滤，目前仅采样基础层。任意 UV 与视角混算、将法线贴图作为通用数值输入等组合仍未完全覆盖。
 - [Vulkan 构建步骤](tracer/backend/vulkan/shader/generate-vulkan-shaders.py)通过 glslang 将独立的 GLSL 内核编为 SPIR-V，分别生成软件遍历和硬件光线查询的兼容版与地址版。改图后更新材质数据。节点 ID、指令内容和贴图数量均不进入管线缓存键，改变绑定模式或着色功能可能切换变体。
@@ -625,6 +936,20 @@ auto panel = graph.Emission({1.f, 0.42f, 0.12f}, beam);
 ```
 
 `UvDirection(100.f)` 用普通 UV 和向量节点生成方形投影，中心朝局部 −Z，水平和垂直视场角均为 100 度。也能传入自己的方向节点。网格必须提供方向，世界图可以省略方向并使用入射方向。这个节点输出光强系数，适用于材质和世界图，尚未直接绑定到 `SpotLight`。
+
+如果希望光强跟随网格姿态变化，可以直接连接几何法线。下面的例子让同一张贴图的 Alpha 调节强度，编辑时只给网格发布新的材质快照。
+
+```cpp
+ShaderGraph graph;
+const auto alpha = graph.Output(graph.ImageTexture(texture), "alpha");
+const auto beam = graph.IesTexture(profile, graph.Geometry().normal_, alpha);
+mesh->SetMaterial(graph.Emission(beam));
+
+graph.SetIesProfile(beam.first, nextProfile);
+mesh->SetMaterial(graph.Compile());
+```
+
+方向按配光文件的坐标系解释，主轴朝 −Z。几何法线使用世界坐标，灯具有旋转时应先把方向变换到灯具局部空间。把位置、法线或随交点变化的向量运算连接到方向端口时，实时和光追共用[角度查表指令](svm/README.md#动态-ies-配光)。更换配光文件不影响旧快照，只改增益时复用角度表。
 
 - `IesProfile::Parse(text)` 可读取内存中的 LM-63 文本，多个图可以共享同一份数据。支持 A、B、C 型、非均匀角度、轴对称、四分之一与半平面分布。内嵌倾角表按参考实现读过，保留测量时的姿态。不会打开额外的外部倾角文件。格式错误会抛出异常，空配置句柄采用 100 倍输入强度。
 - `graph.SetIesProfile(beam.first, anotherProfile)` 替换数据后调用 `graph.Compile()` 即可发布新快照。配光可以直接连接 Emission 的 `strength` 或 Principled 的 `emissionStrength`。只改发光颜色时复用 RGBA16F 配光贴图。颜色和强度都随 UV 变化时，两者按线性 RGB 相乘，一次烘焙成一张贴图。UV 贴图的采样精度由 `graph.SetBakeSize` 控制。
@@ -756,9 +1081,28 @@ auto multi = graph.Compile(node);
 - 实时与光追都读取 `distribution`。实时的 glTF 各向异性、薄膜、清漆、色散或绒毛仍走分层着色路径，暂不区分两种散射阶数。多层透射和薄膜需另行对照。
 - `nerion_render_tests --anisotropy <Blender 可执行文件>` 对同一块平面进行 10 次逐像素对照，覆盖金属旋转、正负拉伸、Principled、复折射率、双分支混合及快照恢复。正交相机放大偏离中心的区域，每像素 128 次采样，最大绝对误差须低于 0.0001。全节点图集另测 8 次采样，保留中心切线快速变化处的全部超差。
 
+### 动画中的玻璃
+
+一块静态玻璃只需 `mesh->SetMaterial(graph.Glass({0.8f, 0.95f, 1.f}, 0.12f, 1.5f))`。要在播放时编辑，保留节点句柄即可。下面把 UV 的横坐标映射到 1.25 至 2.0 的折射率范围，然后更新粗糙度和分布。
+
+```cpp
+ShaderGraph graph;
+const auto u = graph.SplitXyz(graph.Uv())[0];
+const auto index = graph.Sum(1.25f, graph.Multiply(u, 0.75f));
+const auto pane = graph.GlassNode({0.8f, 0.95f, 1.f}, 0.12f, index);
+const auto first = graph.Compile(pane);
+mesh->SetMaterial(first);
+
+graph.Set(pane, "roughness", 0.68f);
+graph.SetProperty(pane, "distribution", std::string{"BECKMANN"});
+mesh->SetMaterial(graph.Compile());
+```
+
+`mesh->SetMaterial(first)` 可恢复此前的材质。折射率和粗糙度都可以连接贴图、光线路径或节点组。在光追中可选 `MULTI_GGX`、`GGX` 或 `BECKMANN`。实时按 EEVEE 的做法将 Beckmann 归入单次散射 GGX。替换参数与分布不改变已预热的同布局管线。切换透射、首次使用贴图或改变绘制状态仍可能需要新管线。详见 [玻璃节点的实现与验证](svm/README.md#玻璃)。
+
 ### 实时材质计算
 
-- 按 Blender 5.1.2 的 [材质积分](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_nodetree_lib.glsl)、[预计算程序](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_lut_comp.glsl) 和 [Principled 分层](https://github.com/blender/blender/blob/v5.1.2/source/blender/gpu/shaders/material/gpu_shader_material_principled.glsl) 校对反射、透射和边缘色。用 [独立积分器](../../benchmark/nerion-render/forward-ggx.py) 计算 32 × 32 的反射与 F82 表、16 × 16 × 16 的透射表。当前透射表覆盖从外部进入折射率不小于 1 的介质。
+- 按 Blender 5.1.2 的 [材质积分](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_nodetree_lib.glsl)、[预计算程序](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_lut_comp.glsl) 和 [Principled 分层](https://github.com/blender/blender/blob/v5.1.2/source/blender/gpu/shaders/material/gpu_shader_material_principled.glsl) 校对反射、透射和边缘色。用 [独立积分器](../../benchmark/nerion-render/forward-ggx.py) 计算 32 × 32 的反射与 F82 表、16 × 16 × 16 的透射表。此小型透射表用于 Principled 的外侧入射。Glass 使用单独计算的 [双向积分表](../../benchmark/nerion-render/glass-grid.cc)，覆盖折射率小于、等于和大于 1 的情况。
 - 漫反射节点在实时路径使用 Lambert，保留粗糙度给光追。光泽和玻璃按视角计算反射能量。Principled 分开积分金属、介质和透射层。直射光复用矩形灯的 [LTC 矩阵](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_ltc_lib.glsl)，对小光源使用变换后立体角的微分近似。有限尺寸光源、厚度和间接照明仍有差别。
 - 每个散射分量先累加平行光、点光和聚光灯的辐亮度，再乘材质颜色。参照 [颜色编码](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_gbuffer_lib.glsl)、[直接光编码](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_deferred_light_frag.glsl) 和 [合成](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/engines/eevee/shaders/eevee_deferred_combine_frag.glsl)，在寄存器中计算 RGB10_A2 和 RGB9_E5 的舍入，超出范围时保留浮点精度。无需额外的几何缓冲或一次全屏绘制。
 - 相机背景与环境光分开。原生后端用不透明物体的最远视深判断何时可直接采样环境，无法保守判断时保留屏幕折射。它只排除后方肯定没有接收物的情况，无法判断每条射线的精确可见性。WebGPU 当前用环境贴图近似透射。
@@ -874,6 +1218,8 @@ const auto procedural = renderer.Render(scene, camera);
 
 [相机采样实现](tracer/trace-film.cc)根据 Sobol 方向数推导前一层的分层索引，按需生成 256 个模式。每个模式的长度取覆盖 SPP 的二次幂，限制在 256 到 8192。大于 8192 的绝对样本序号会继续选择下一个模式。针孔和光圈各保留最近使用的一种表长，进行中的渲染持有独立引用。按整帧坐标和种子选择序列，调整分块不改变样本。改变 SPP 并跨越表长边界可能改变序列。
 
+查表模式先在以底边为原点的胶片坐标中加上样本偏移，再翻转到从上往下的图像行。浮点运算次序会影响最近邻采样，尤其是法线和纹理 Alpha 连续改变两次 UV 的材质。投影前会将样本限制在本像素的两个边界之内，以减少相邻三角形同时命中的情况。落在几何共边的阴影仍可能与参考帧相差一个样本。
+
 算法核对使用 Blender 5.1.2 的[分层生成](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/scene/tabulated_sobol.cpp)、[样本置换](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/kernel/sample/tabulated_sobol.h)、[滤波表](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/scene/film.cpp)和[相机初始射线](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/kernel/integrator/init_from_camera.h)。此处只对齐像素和圆形光圈采样。间接反弹、光源抽样和可见性仍由各自的积分器计算。
 
 `nerion_render_tests --film <Blender 可执行文件>` 通过自发光平面输出位置和两个坐标的乘积，逐像素比较正交相机和失焦的物理相机。`--devices` 会把可用光追设备的两种采样方式与 CPU 对照。折面网格测试为无表采样另存 `procedural.bin`，报告分别给出两种采样相对解析积分的误差。相同的随机序列有助于复现参考帧，解析积分则衡量像素平均值的准确度。
@@ -903,13 +1249,15 @@ mesh->SetMaterial(graph.Compile(leaf));
 
 [目录](shader/node-catalog.json) 声明节点端口和属性。可以按 `NodeKind` 或字符串创建节点，用 `ShaderLink` 复用上游输出。多个图可共享同一个 `std::shared_ptr<ShaderNodePool>`。池使用单线程 PMR 存储，编辑应在同一线程串行进行。编译时检查类型、环路、失效连接和当前操作的可用输出。发布的材质保留不可变快照，后续编辑通过 `SetMaterial` 显式发布。
 
-`SetCurve(node, channel, points)` 设置分段线性曲线。单通道使用 0，向量和 RGB 分量使用 0 至 2，RGB 合成曲线使用 3。空点集恢复恒等映射。`Bake(node, output, size)` 可单独预览数值输出。
+`SetCurve(node, channel, points, handles)` 可逐点选择向量、自动或自动钳制手柄。省略手柄列表时使用分段直线。`SetCurvePoint` 移动单个控制点，`SetCurveHandle` 只改它的切线，`SetCurveExtension` 在端点斜率外推和水平延伸之间切换。单通道使用 0，向量和 RGB 分量使用 0 至 2，RGB 合成曲线使用 3。空点集恢复默认通道，水平延伸时默认通道也会截断越界输入。[曲线材质示例](svm/README.md#逐像素颜色和坐标调整)展示了如何从贴图创建曲线、编辑通道并恢复旧快照。`Bake(node, output, size)` 可单独预览数值输出。
 
 默认烘焙分辨率为 256 × 256。含黑体或波长的颜色分支保留线性 RGBA16F，常规贴图使用线性 RGBA8。单次编译中相同的输出共享贴图。跨编译按上游节点、端口、最近编辑版本、通道组合和分辨率复用，成功发布后只保留当前需要的缓存。改动常量金属度不会重新烘焙独立的噪声分支。改变噪声参数会重算受影响的贴图，宜在提交帧之前完成。
 
 原生前向管线依据设备、着色功能和固定光栅状态复用。可在构造时指定 `IsolatedOptions::forward_pipeline_cache_capacity_`，默认 128，0 表示禁用跨帧复用。录制中可以临时超过上限，在帧边界按最近使用顺序回收。用 `ForwardPipelineBuildCount()` 和 `ForwardPipelineCacheSize()` 读取构建总数和当前驻留数。两者只统计前向材质管线或程序，后处理和光追另行管理。预热会推进时域效果，可能还有首次同步等待。改变着色功能、采样数或目标格式可能产生新变体。
 
 同一实时设备上，使用相同光栅状态和着色功能的图可以共享 PSO。不同节点池、节点编号、参数值和贴图对象不直接参与管线选择。Metal 生成专用着色器时还会匹配输出通道与寄存器布局。相同拓扑切换透明、清漆或多重采样等功能时，仍可能需要新的管线。频繁换图时，Metal 限制累计专用编译次数，让后续的新布局共享解释器。详见 [SVM 管线键](svm/program-key.h)。
+
+Metal 在一批透射绘制中同时遇到固定参数和节点程序时，会优先使用已驻留的专用变体，其余兼容绘制共享解释器。这样交换透明物体的提交顺序也能复用管线。需要现场生成的片元库只编译当前使用的屏幕输出组合，缓存键会区分这些输出。
 
 ```cpp
 renderer.Compile(scene, camera);
@@ -922,7 +1270,15 @@ auto built = renderer.ForwardPipelineBuildCount() - warm;
 
 原生 Metal、Vulkan、GLES 和 DX12 在帧间支持 `renderer.TrimForwardPipelineCache(8)`，最多保留最近使用的 8 个前向变体。卸载大型场景时可调用 `renderer.TrimForwardPipelineCache()` 清空缓存，正在使用的 GPU 资源按后端完成信号回收。调用不会降低之后的缓存上限，也不会清零累计构建次数。日常调参或换图时无需清空，过早释放会使下一次使用重新编译。WebGPU 的固定前向管线随渲染器持有。
 
-Metal 光追按设备、遍历方式及特化标志共享最近 24 个编译结果。同一个键最多同时编译一次，失败后可以重试。Vulkan 光追保留最近 12 份兼容的驱动缓存数据，每份最多 2 MiB。WebGPU 画布保持一个前向管线，按帧回收不再使用的贴图和绑定组。
+Metal 光追按设备、遍历方式及特化标志共享最近 24 个编译结果。同一个键最多同时编译一次，失败后可以重试。Vulkan 光追保留最近 12 份兼容的驱动缓存数据，每份最多 2 MiB。WebGPU 复用普通混合和遮罩覆盖两种前向管线，按帧回收不再使用的贴图和绑定组。
+
+### 动画帧与光追加速结构
+
+连续调用同一个 `Renderer` 的 `Render(scene, camera)` 即可。同步帧只保留上一份 CPU BVH 或一个原生设备工作器。每次都会重新计算当前姿态，逐字节核对世界空间三角形和提交顺序，并从头积分本帧的全部样本。用 `result.acceleration_reused_` 检查非空场景是否复用了加速结构。
+
+- 移动相机、改变焦距、改灯光、替换节点图或修改顶点色时，只要三角形不变，就可以复用遍历数据。CPU、Metal、Vulkan、Dawn、DX12 和 CUDA 共用这套检查。设备身份变化、蒙皮、BlendShape 或物体变换引起的位置变动会触发重建。Vulkan 切换物理缓冲区寻址时会重新创建设备。
+- 相同布局只上传各段内含变化的范围。采样表或材质记录变长时重新打包相应绑定。出现新着色特性时按后端选择管线变体。环境光重要性分布按贴图身份和旋转复用，正强度变化及单独更换背景不会重新生成该表。
+- `Renderer` 的副本共享原有缓存。正在使用的缓存不会被另一个提交改写，重叠提交自行构建。异步任务使用独立资源。调用 `renderer.ClearCache()` 会让此实例从空缓存开始，在途任务和其他副本仍可完成。更新材质或播放动画无需手动清理。
 
 ### 光追纹理绑定
 
@@ -994,11 +1350,26 @@ python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
   --audit cpu --audit cpu-direct --audit metal --report /private/tmp/nerion-comparison.html
 ```
 
+光追基准默认使用 512 × 320。加入 `--hd` 在 1280 × 720 复测，加入 `--quality-spp 256` 同时检查采样误差。下面的命令在 Metal 硬件光追、Metal 计算和 CPU 上测试有程序纹理的球体。去掉 `--procedural` 可以测纯色材质。
+
+```sh
+python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
+  python3 benchmark/nerion-render/verify.py --hd --procedural --quality-spp 256 \
+  --compare METALRT --compare METAL --compare CPU \
+  --blender /Applications/Blender.app/Contents/MacOS/Blender \
+  --report /private/tmp/nerion-trace-speed.html
+```
+
+Nerion 和 Cycles 各渲染 16 SPP，最多反弹 4 次。两侧都关闭自适应采样和降噪，预热后计 5 次渲染调用的中位数。计时不包含进程启动、参考场景导入和写文件。GPU 必须实际执行积分，CPU 回退会使测试失败。运行基准时应避免其他高负载任务。
+
+指定 `--quality-spp` 后，首个对照设备用独立随机种子生成一张高采样 Cycles 参考图。所有设备共用这张图。Nerion 额外渲染 24 SPP，场景、相机、反弹次数和设备保持不变。报告同时展示 16 SPP 的原始成绩，以及额外采样后与 Cycles 16 SPP 的对照。后一组只在 RGB 平均绝对误差、均方根误差和 Alpha 最大误差均不高于 Cycles 时标出速度倍率。误差按原始场景线性值计算，显示时才做 sRGB 转换。两张静帧的统计量不能代表动画稳定性或全部材质的画质。
+
 - 实时基准使用 1280 × 720，预热 12 帧后连续运动 120 帧。耗时包含图参数修改、场景提交、GPU 执行及同步像素读回。计入平均帧率、P95 和超 16.67 毫秒的帧数。默认要求平均至少 60 FPS 且 P95 不超过 16.67 毫秒。另记录预热提交和首次读回。动画最后一帧对比单采样 EEVEE。
 - `--live metal --bump` 每帧修改噪声高度图的距离、强度、基础色和粗糙度。测试检查高度导数和镜面颜色贴图的对象身份，预热后新增前向管线会导致测试失败。
 - `--live metal --angular` 在相同场景里逐帧编辑 Layer Weight 的 Blend 和地面粗糙度，检查预热后管线构建次数和 UV 贴图复用。
 - `--falloff --live metal --live vulkan --live-runs 4 --compare METALRT --compare EEVEE --compare EEVEE_VULKAN` 在透视相机下测试灯光衰减、UV 噪声和发光颜色。每帧编辑平滑参数、发光色和地面材质，检查强度贴图在实时和光追之间共享，预热后不新建前向管线。
 - `--ies --live metal --live vulkan --live-runs 4 --compare METALRT --compare EEVEE --compare EEVEE_VULKAN` 测试投影配光和动态发光强度。每帧检查贴图及前向管线复用。报告默认显示原始 EEVEE 结果，可以切换到由 Blender 自行用 Cycles 烘焙 512 × 512 的 IES 光强、再交给 EEVEE 渲染的对照。两次对照使用相同的原始配光文本。
+- `--ies-direction-audit cpu --ies-direction-audit metal` 测试 16 种动态配光接线和 4 个倾角，包含非均匀网格、轴对称、裁切、纹理控制方向、共享信号和交换配光。实时保留 EEVEE 默认法线与高精度法线的原图，另以 Cycles 复测光强。运行 `nerion_render_tests --ies-direction-live <输出目录> metal` 可在 1280 × 720 下连续编辑 60 帧，查看 `programs.json` 中的首帧耗时、帧率、P95 帧时和管线重建次数。GLES 使用 ANGLE 时在命令末尾追加库目录。
 - `--world --live metal --live vulkan --live-runs 4 --compare METALRT --compare EEVEE --compare EEVEE_VULKAN` 测试可见天空、IBL 和反射。两端分别从同一张 256 × 128 线性 RGBA16F 原图和相同的 Background 强度构建环境，Blender 独立采样原图。单色背景的逐节点测试也使用空场景和真实相机。
 - `--live metal --compare METALRT --compare EEVEE --fractal` 使用同一套多重分形材质做静帧和动画测试。动画每帧改变第四维、重算 64 × 64 镜面颜色纹理并检查纹理替换。提交、GPU 工作和同步读回计入耗时。预热后前向管线重建会导致测试失败。
 - `--live metal --compare METALRT --compare EEVEE --cellular` 测试边界、非整数边数的径向平铺与多层平滑细胞纹理。动画移动相机并更新地面材质，三个球的纹理在构建时烘焙。报告单列场景构建、预热和首帧开销。
@@ -1012,7 +1383,7 @@ python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
 - 原生实时后端可选 Metal、Vulkan、D3D12 和 GLES。移动端可指定 `--gles_link=system`，桌面可指定 `--angle_headers`、`--gles_link=dynamic` 和运行时的 `angle_library_directory_`。浏览器用 Emscripten 构建 `nerion_render_webgpu`，参考 [浏览器测试](../../benchmark/nerion-render/webgpu.cc)。浏览器的实时入口是画布提交，路径追踪用 `RenderAsync`。[浏览器验证脚本](../../benchmark/nerion-render/browser.py)使用本机回环地址加载构建好的 JS 和 WASM，附加 `--capture <目录>` 可保留三分支材质修改前后的六张线性 RGBA8 画面。测试在初次绘制后接入世界坐标 X，重新发布节点图并核对两侧颜色、连续参数变化和同一绘制管线的复用。加上 `--compare-study <原生回放 JSON>` 会核对六张完整画面的 SHA-256，默认对照 Dawn，可用 `--backend metal` 切换。浏览器沿用画布的 4× MSAA，原生对照使用单采样。这个平面覆盖整张画布，没有需要覆盖采样的外轮廓。
 - 光追 GPU 材质保留原来的五行基础记录，只在使用各向异性时追加切线数据与方向参数。图材质与导入模型使用不同的切线来源。设备测试同时核对默认纹理路径和强制打包路径。逐节点测试保留实际材质参数，在报告中单列无法出图的后端和原因。
 - `--audit dawn` 检查 Dawn 实时图集及背景，按 sRGB 转换 EEVEE 的 RGB 后逐色阶比较，透明度保持线性。`--audit webgpu` 检查 WebGPU 光追。Windows 和 NVIDIA 设备还可用 `--audit dx12`、`--audit dx12-compute`、`--audit dx12-rt` 和 `--audit cuda`。
-- 路径追踪可通过 `Renderer::CheckBackend` 查询设备。后端包括 CPU、Metal、Vulkan、D3D12、CUDA 和 WebGPU。硬件光追需要支持相应 API 的设备与驱动。设置 `--oidn_root` 后可用 `options_.denoise_ = true` 请求降噪。
+- 路径追踪可通过 `Renderer::CheckBackend` 查询设备。后端包括 CPU、Metal、Vulkan、D3D12、CUDA 和 WebGPU。硬件光追需要支持相应 API 的设备与驱动。设置 `--oidn_root` 后可用 `options_.denoise_ = true` 请求降噪。通过 `result.denoised_` 检查是否实际完成，失败原因记录在 `result.denoise_error_`。用 `nerion_render_tests --denoise-check webgpu` 强制验证本地 Dawn 的降噪，后端名也可换成 `cpu`、`metal-compute`、`metal-rt` 或 `vulkan-compute`。
 
 ### 在本机使用 Dawn
 
@@ -1047,7 +1418,9 @@ floorMesh->receive_shadow_ = true;
 
 `DirectionalLight` 的阴影相机以光源为原点，朝向 `target_`。设置 `shadow_extent_` 时要覆盖接收面与投影物，还要检查 `shadow_.near_plane_` 和 `shadow_.far_plane_`。方向相同的两盏灯可以有不同的阴影覆盖范围。需要随视角调整范围时，可以使用带两级阴影的 `SunLight`。点光源占用六个图块，聚光灯占用一个，每个视图最多支持 24 个图块。图集总尺寸还受到设备最大纹理尺寸限制。
 
-两端均固定使用一个前向管线和一个单采样深度管线。光源移动、相机调整级联范围、投影物移动或图集尺寸变化时会重新绘制深度。刚体投影物的轮廓不变时，修改接收材质、颜色或阴影强度可以复用已有深度。骨骼动画、形态键、位移、透明裁切和局部裁剪的投影物保守地重新绘制。可读取 `preview.ShadowPassCount()` 检查实际提交的深度通道次数。环境光照仍直接采样全景图。
+普通材质共用一个前向管线。Holdout、体积吸收和只读深度的透明混合各有一个固定变体。原生 Dawn 按需创建并缓存，浏览器初始化时并行编译四个状态。修改节点参数或换成相同状态的整张图都会复用管线。普通透明物体和传送面按组、绘制优先级及对象中心深度排序，彼此交叉的网格仍可能出现顺序错误。
+
+两端均复用一个单采样深度管线。光源移动、相机调整级联范围、投影物移动或图集尺寸变化时会重新绘制深度。刚体投影物的轮廓不变时，修改接收材质、颜色或阴影强度可以复用已有深度。骨骼动画、形态键、位移、透明裁切和局部裁剪的投影物保守地重新绘制。可读取 `preview.ShadowPassCount()` 检查实际提交的深度通道次数。环境光照仍直接采样全景图。
 
 原生 WebGPU 和浏览器默认写入 sRGB。调用 `preview.UseLinearOutput()` 可切换到线性 RGBA8，`preview.UseDisplayOutput()` 恢复 sRGB。该开关同时作用于图材质、背景和天空，不需要重建管线。WebGPU 在片元着色后执行转换，原生合成器的显示模式可先保留 HDR 中间结果，透明场景下两者的混合顺序仍有区别。
 
@@ -1091,16 +1464,165 @@ python3 benchmark/run-clean.py --nerion_render_only=y -m release \
   --report /private/tmp/nerion-moltenvk.html
 ```
 
+在同一台机器比较动态光追时，可以使用下面的测试。默认分辨率为 192 × 120，加上 `--hd` 测试 1280 × 720。每轮先预热，再按相机、灯光、节点参数、替换节点池的顺序循环 4 次，每帧重新提交 60,674 个三角形。计时包括修改、捕获、积分和同步读回，排除进程启动、参考场景导入和文件写入。报告分别记录单帧数据及每轮 16 帧耗时总和的中位数。Cycles 使用持久场景，通过 Blender 完整渲染调用计时，包含宿主调度开销。这些结果仅适用于对应的设备、场景和采样预算。
+
+```sh
+python3 benchmark/run-clean.py --nerion_render_only=y -m release \
+  --nerion_backends=metal --nerion_parallel=y -- \
+  python3 -B benchmark/nerion-render/trace-edits.py --backend metal-rt --hd \
+  --rounds 5 --samples 2 --candidate-samples 4 --reference-samples 128 \
+  --blender /Applications/Blender.app/Contents/MacOS/Blender \
+  --report /private/tmp/nerion-trace-edits.json
+```
+
+每个设备先执行 `nerion_render_tests --trace-reuse-check <设备>`，逐帧与全新实例比较线性和显示像素，再交替测量复用与强制清理。相同采样数的线性帧必须逐字节一致。指定 Blender 后，相同场景再用独立种子的高采样 Cycles 出图。只有全部 16 帧的未截断线性 RGB 平均绝对误差、均方根误差和覆盖率最大误差均不高于 Cycles 基准，才设置 `meetsError`。CPU、Metal 计算、Metal 硬件光追和 CUDA 支持同类设备对比。移除 `--blender` 后还可测量 Vulkan、DX12 和原生 WebGPU 的缓存收益。
+
 - `--live-runs 4` 交替执行四轮，逐轮检查帧预算、前向管线和末帧像素。报告按合并后的帧耗时计算 FPS 和 P95，单列首次启动数据。材质更新 P95 取各轮最高值。
+- `--compare WEBGPU`、`--compare DX12` 和 `--compare DX12RT` 分别要求 Dawn、Direct3D 12 计算和 DXR。与 Vulkan 一样，用 `--gpu-reference` 选同一设备的 Cycles 后端，原来的 `--vulkan-reference` 仍可用。例如在 Mac 上运行 `--image-lit --compare WEBGPU --gpu-reference METAL --quality-spp 128`，对比同场景的耗时及相对高采样参考图的误差。
+- 本地 Dawn 会连续提交同一片像素的多个采样批次，只在最后回读一次。调度器将整段耗时按样本数量折算为一个完整批次的耗时。最后一批不足额时同样计入全部已完成的路径。`gpu_dispatch_target_ms_ = 0` 保持固定预算。
 - `--compare VULKAN` 在 Vulkan 计算着色器里遍历 BVH。这里选择同一台 Mac 上的 Cycles Metal 计算作为速度和画质参照。`--compare VULKANRT` 单独要求 Vulkan Ray Query 和加速结构支持，设备不满足时测试失败。可用 `Renderer::CheckBackend(TraceBackend::VULKAN_RAY_TRACING)` 查询。
 - `--audit vulkan` 对照 EEVEE。`--audit vulkan-compute`、`--audit vulkan-rt`、`--audit metal-compute` 和 `--audit metal-rt` 对照 Cycles CPU 的浮点参考图。每项都检查实际执行设备，拒绝静默回退。
-- Vulkan 和 Metal 光追支持不透明表面的常量粗糙漫反射，采用 [Cycles 的 Fujii Oren–Nayar 与多次散射补偿](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/kernel/closure/bsdf_oren_nayar.h)。单独测试视线和光线在切平面上指向相同、相反方向的情况。粗糙漫反射贴图以及与透射同时使用的情况仍不支持。
+- 独立的 Diffuse 节点在光追中使用 [Fujii Oren–Nayar 漫反射与多次散射补偿](https://github.com/blender/blender/blob/v5.1.2/intern/cycles/kernel/closure/bsdf_oren_nayar.h)。可以把常量、纹理或光路表达式连到粗糙度，多个分支可共用同一次纹理采样。光追在每次命中时计算粗糙度，保留高于 1 的颜色权重。实时路径与 EEVEE 的独立 Diffuse 节点一致，使用颜色和法线，忽略粗糙度。Principled 的高光粗糙度仍然生效。GPU 光追支持独立 `diffuse_roughness_map_` 的红色通道，可和透射、彩色吸收、动态金属度共用同一材质。
+- `--transmission-width-audit <设备>` 和 `--transmission-back-audit <设备>` 在同样的 16 × 4 组接线与倾角下检查混合材质。前者用正面光隔离表面反射，后者增加背光和独立高光染色。实时逐像素对照相同屏幕位置的 EEVEE 单采样结果，另记录 60 帧参数修改、15 次节点池替换和预热后的管线重建次数。
+  - 光追的主结果比较原始线性 RGBA，每像素 128 次采样、零间接反弹，任一通道误差超过 0.0001 即为超差。双灯时，两端选灯的随机序列不同。另让双方逐灯渲染，每盏灯 128 次采样，累加 RGB 并保留一次 Alpha，以区分选灯和材质求值的差异。再单独关闭 Cycles 网格阴影，检查共享三角形边上的遮挡。两组诊断均不替换双灯原图，主图或保留阴影的逐灯对照超差时验证失败。
+  - 在 `verify.py` 中同时指定 `--report <文件.html>` 可查看原图、逐灯对照、误差像素和各组材质的连线。实时将同一份结果分别与 EEVEE 默认及高精度法线比较，Dawn 还会检查独立的线性 RGBA8 帧。每个通道必须与对应格式的参考码值完全相同。
+- `verify.py --blender <路径> --roughness-audit <设备>` 比较 16 种 Principled 接线在 4 个倾角下的全部像素。光追使用 128 SPP、零反弹，逐通道绝对误差上限为 0.0001。实时对照 EEVEE 的默认和高精度法线，按目标格式逐码值比较。连续 60 帧切换参数和节点池时检查材质恢复和 PSO 重建次数。光追另测独立纹理替换、强制打包和等价常量。
+
+### 受光材质和动画对照
+
+下面的材质只用一个节点池。第一张纹理的 Alpha 控制第二次采样的位置和底层的粗糙度。第二次采样的 Alpha 在两个散射分支之间分配权重。
+
+```cpp
+ShaderGraph graph;
+const auto first = graph.ImageTexture(texture, graph.Uv());
+const auto uv = graph.SplitXyz(graph.Uv());
+const auto alpha = graph.Output(first, "alpha");
+const auto shift = graph.Math("MULTIPLY_ADD", alpha, 0.25f, uv[0]);
+const auto second = graph.ImageTexture(texture, graph.Xyz(shift, uv[1], 0.f));
+const auto base = graph.DiffuseNode(first, alpha);
+const auto gloss = graph.GlossyNode(second, 0.35f);
+const auto weight = graph.Output(second, "alpha");
+mesh->SetMaterial(graph.Compile(graph.MixShader(base, gloss, weight)));
+```
+
+`benchmark/nerion-render/verify.py` 的下列选项可组合使用。与 Blender 对照时指定 `--blender <可执行文件>`。
+
+- `nerion_render_tests --shared-signal-check [报告.json]` 检查 64 张受光材质的[共享计算](svm/README.md#分支和通道之间共享计算)。在两个着色点逐一对比每个输出与原程序，涵盖实时片元和光追的相机、反射、透射事件，另测并发首次使用、120 次对象绑定、零权重分支、法线依赖、寄存器和指令上限。报告中的总行数和图像读取条数来自 SVM 指令，实际帧时另测。
+- `nerion_render_tests --trace-signals <设备>` 对同一张图分别启用和禁用光追共享程序，检查设备标识、指令布局、运行时换图、对象参数和镜面反射后的发光，再逐像素比较线性 RGBA。设备可用 `cpu`、`metal-rt`、`metal-compute`、`webgpu` 或 `vulkan-compute` 等。该对照也在 `--devices` 中执行。还会设置反弹次数为零，让两张节点图分别控制受光面和发光面，验证光源采样不会覆盖受光面的结果。
+- 给光追对照添加 `--path-runs 3`，会重复三轮。每轮分别预热两端，再各自测五帧。报告用每端 15 帧耗时的中位数计算倍率，另列出三轮各自倍率的范围。只有设备、版本、场景、采样参数和本地线性帧一致时才合并。独立材质程序与额外采样的对照沿用首轮，实时动画仍由 `--live-runs` 控制。
+- 用 `verify.py --blender <路径> --image-lit --compare METALRT --hd --trace-control --quality-spp 128` 自动对比独立和共享求值，检查相同输入、设备和逐像素差异，并将两组计时与 Cycles 对照分开报告。也可以在同一个构建中运行 `nerion_render_performance <目录 A> METALRT --image-lit --hd` 和 `nerion_render_performance <目录 B> METALRT --image-lit-independent --hd`。后者只禁用三球材质的光追共享求值。两份 `scene.json` 和 `scene.bin` 应当完全一致。比较 `native.bin` 的线性 RGBA、`native-trials.json` 的预热帧与随后五帧的耗时。
+- `--image-lit-audit <设备>` 用 64 张图、4 个倾角、每格 8 × 8 像素检查依赖采样、透明通道、颜色混合、金属度、粗糙度和材质权重。光追对照 128 SPP 的 Cycles 线性浮点图。实时分别对照 EEVEE 的默认和高精度法线。光追额外保留直接光和面法线诊断帧，并用原相机重放两级纹理读取。报告可切换查看两级 RGB、只在计算纹理坐标时使用几何法线的结果，以及主图像素差。所有诊断均保留原判定。
+- `--image-lit-live <实时设备>` 在 1280 × 720 下预热 12 帧，逐帧重建 60 张受光材质图，再倒序重建，核对每帧 2304 个采样点。计时包含发布、绘制和同步读回。预热首帧之后如新增前向管线则验证失败。
+- `--image-lit --compare CPU` 在有遮挡和间接光的三球场景内对照 Cycles。三个球复用上面验证图集的种子 2、47、58。使用 `--image-lit --live metal` 或其他实时设备时，相机环绕球体，地面材质逐帧变化，最后一帧对照 EEVEE。提供 Blender 后还会为相同的实时末帧生成一张 128 SPP 的 Cycles 参考图。报告可以分别关闭 Nerion 的屏幕空间间接光、环境遮蔽及反射组合和 EEVEE 的光线追踪，查看两侧各自的变化。附加对照均不计入帧时。
+- `nerion_render_tests --reflected-image-check <光追设备>` 验证两次全反射前后的光路状态、反弹上限、替换纹理、坐标编辑和还原。另用同轴光与偏轴光检查遮挡边缘。
+
+### 随机材质图冒烟测试
+
+从仓库根目录执行。默认跑 CPU 光追，使用 Blender 自带的 Cycles CPU 作参考。第二个命令演示如何同时检查多个设备。
+
+```sh
+python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
+  python3 benchmark/nerion-render/random-smoke.py \
+  --blender /Applications/Blender.app/Contents/MacOS/Blender \
+  --report /private/tmp/nerion-random-smoke.json
+
+python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
+  python3 benchmark/nerion-render/random-smoke.py \
+  --blender /Applications/Blender.app/Contents/MacOS/Blender \
+  --device cpu --device metal-compute --device metal-rt --full --edges \
+  --report /private/tmp/nerion-random-pairs.json
+```
+
+每个设备默认渲染 128 张随机算术图和 64 张颜色图，每张图检查四个视角。算术图覆盖目录内全部 41 个 Math 和 30 个 Vector Math 操作，两个接线方向都要覆盖每种操作。程序沿红色和绿色通道逆向检查两个算子之间确实存在连线。四个角使用相同的种子 UV，光追使用 1 SPP，使输入在每个色块内保持恒定。颜色图另用 128 SPP 检查混色、伽马、色相与饱和度、映射、渐变、旋转和曲线。
+
+`--full` 跑十批算术图。前 1,230 个种子遍历 41 × 30 种配对，最后 50 个种子增加布线和 UV 变体。失败时按报告里的 `batch` 传入 `--batch 3` 等参数重跑。每批包括 128 个连续种子，编号从 0 开始。用 `--device` 重复指定已启用的光追后端，只有场景、二进制几何和图清单逐字节相同时才复用当次 Cycles 渲染。
+
+`--edges` 追加三组 128 SPP 测试。连续 UV 组检查 128 张图的 512 个视角，最近邻采样和两级纹理读取各检查 64 张图的 256 个视角。每个像素都参加比较，包括相邻几何边界。纹理测试会改写参考场景进行诊断，每个设备单独启动 Blender。可用 `verify.py --random-audit cpu --blender <路径>` 单独复测连续 UV。
+
+检查每个色块全部 8 × 8 像素，线性 RGBA 任一通道的绝对差超过 0.0001 即失败。报告保留超差像素数、最差像素的通道、角度、种子和失败图的连线。设备或参考渲染失败时也返回非零状态，并继续检查其他设备。配对覆盖不保证任意深度的节点图、任意输入和所有 BSDF 都与 Cycles 一致。
+
+实时后端用相同的算术图、几何和角度分别对照 EEVEE。下例跑第一批，追加 `--full` 可覆盖全部十批。用 `--realtime gles --angle <库目录>` 可指定 ANGLE。
+
+```sh
+python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
+  python3 benchmark/nerion-render/random-smoke.py \
+  --blender /Applications/Blender.app/Contents/MacOS/Blender \
+  --realtime metal --realtime dawn --realtime vulkan \
+  --report /private/tmp/nerion-random-eevee.json
+```
+
+参考图默认保留 EEVEE 的法线精度设置。另跑一次时可追加 `--high-quality-normals` 并指定另一个报告文件，只改变 EEVEE 的法线精度。两次都在相同的输出编码和 8 位量化后逐像素检查，相差一个色阶也算失败。`outputPassed` 是主输出通过数。若主输出经过 sRGB 转换，报告还保留 `linearControl` 线性读回，`passed` 只统计两次读回都通过的姿态。实时模式可检查算术配对和纹理。`--edges` 和颜色图属于光追测试。
+
+### 随机深图与纹理压力测试
+
+```sh
+python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
+  python3 benchmark/nerion-render/graph-stress.py \
+  --report /private/tmp/nerion-graph-stress.json
+
+python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
+  python3 benchmark/nerion-render/random-smoke.py \
+  --blender /Applications/Blender.app/Contents/MacOS/Blender \
+  --device cpu --device metal-rt --brute --edges \
+  --report /private/tmp/nerion-brute.json
+
+python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
+  python3 benchmark/nerion-render/random-smoke.py \
+  --blender /Applications/Blender.app/Contents/MacOS/Blender \
+  --realtime metal --realtime dawn --textures --high-quality-normals \
+  --report /private/tmp/nerion-textures.json
+```
+
+- `graph-stress.py` 默认使用四个进程。深度 8、16、24、32 各生成 25 万张图，每张图发布两个参数版本，销毁节点池后在 64 组 UV、位置和射线状态下交替求值。独立双精度公式逐通道检查 CPU SVM，绝对容差为 0.00001。跳变算子使用能精确表示的输入。每个分片默认限时 180 秒，保留首个错误的种子和配方。用 `--first 196 --count 1 --depth 8` 复现单图。
+- `--brute` 渲染 20 批图，每台设备都必须覆盖 2,460 种有向连线。同一对算子交换上下游后再测。可用 `--batch 0` 到 `--batch 19` 重放。渲染与参考进程各自受 `--timeout` 限制，默认 600 秒。
+- `--textures` 分别测试图片与透明度、两次相关采样、带光照的双层材质。每组 64 张图、四种倾角，测试最近邻、双线性、重复寻址和同图复用。用 `--device cpu` 等选择光追，使用 128 SPP。用 `--realtime` 选择实时，使用 1 SPP。报告保留失败姿态、最差像素、原节点图和可用的采样诊断。任一姿态超限都会以非零状态退出。
+
+### 纹理材质球与图片绑定
+
+`nerion_render_tests --texture-gallery <目录> <设备> [ANGLE 库目录]` 输出十张 Principled 材质的原始图、几何和线性像素。上排依次是 Brick、Checker、Gabor、Gradient、Magic，下排是 Noise、Voronoi、Wave、量化坐标的 White Noise 和海岸照片。照片位于 `benchmark/ui/samples/chat/assets/coast.jpg`。从仓库根目录运行即可。正交相机下各列错开深度，避免相邻球挡住轮廓光。实时使用 1 SPP、RGBA8，光追使用 12 SPP、零反弹、RGBA32F，两种输出均为 1280 × 512。
+
+要检查采样收敛，可给光追采集和对照脚本传入相同的 `--samples`。两端默认均为 12。下列高采样示例使用 256 SPP，实时渲染保持 1 SPP。加上 `--png` 可将两张原始线性读回结果按 sRGB 编码为 `native.png` 和 `reference.png`。预览图会裁剪超出显示范围的亮度，误差统计仍使用原始数据。
+
+下面的对照命令在仓库根目录运行，按实际捕获目录替换路径。同一命令可追加同类设备的多个目录。只有场景描述、几何和贴图内容完全一致时才复用当次 Blender 的结果。
+
+```sh
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 \
+  --python benchmark/nerion-render/texture-gallery.py -- EEVEE /private/tmp/gallery-metal
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 \
+  --python benchmark/nerion-render/texture-gallery.py -- CPU /private/tmp/gallery-cpu
+nerion_render_tests --texture-gallery /private/tmp/gallery-256 metal-rt --samples 256
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 \
+  --python benchmark/nerion-render/texture-gallery.py -- CPU /private/tmp/gallery-256 --samples 256 --png
+```
+
+`gallery.json` 中的整图与单球统计包含轮廓和背景。`interior` 只比较球心半径 96 像素内的区域。实时比较前对参考值进行线性 RGBA8 量化，光追保留浮点值。使用 `--strict` 时，实时有任意色阶差或光追有通道差超过 0.0001 都会返回非零状态。
+
+`nerion_render_tests --texture-grid <报告文件> <光追设备>` 检查 sRGB 解码、反射光线采样和 256 张独立图片的绑定。报告记录设备索引容量、实际使用的索引数量和相对强制打包路径的最大误差。索引数为零的设备只验证打包路径。
+
+`--roughness-gallery` 保留这十个材质球、相机和灯光，把各自的颜色信号拆出一个通道，再经过乘加接入 Principled 的漫反射粗糙度。比较实时版与原图是否相同，光追版仍用 `texture-gallery.py` 检查独立的 Cycles 结果。
+
+### 丝绒与毛发对照
+
+丝绒球把 Ashikhmin Sheen 和漫反射相加，褶皱衬布使用 Microfiber Sheen。毛发场景用 13,600 条收尖的三角网格发丝和四种 Principled 颜色。两种场景都保留相同的相机、几何、灯光和材质图供 Cycles 独立渲染。
+
+```sh
+nerion_render_tests --velvet-gallery "$NXR_TEST_RUN_DIR/velvet" metal-rt 256
+nerion_render_tests --hair-gallery "$NXR_TEST_RUN_DIR/hair" metal-rt 128
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
+  --python benchmark/nerion-render/fiber-gallery.py -- "$NXR_TEST_RUN_DIR/velvet"
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
+  --python benchmark/nerion-render/fiber-gallery.py -- "$NXR_TEST_RUN_DIR/hair" --curves 128
+```
+
+用 `benchmark/run-clean.py` 提供的临时目录执行。保留对照时，在清理前复制 `pair.png` 和 `comparison.json`。左图是本库的光追，右图是 Cycles CPU。误差使用显示转换前的线性 RGB。可选的 `--curves` 从相同的中心线和半径生成 Cycles 曲线，改用 Chiang 毛发材质，输出独立的 `curves.png`。该图只供外观参考，未计入网格对照。库内尚未实现原生曲线毛发 BSDF。
 
 ### 视口和材质程序验证
 
 - `nerion_render_tests --closures <Blender 可执行文件>` 对比不同光泽宽度、共享分支、两张发光贴图、多路 UV 遮罩与光路运算、独立凹凸和零权重。直接光逐像素检查，间接光、反射事件和离散玻璃透射分别比较 32,768 条路径的平均值。`--closures-devices` 验证可用的光追设备。
 - `nerion_render_tests --closure-playback <metal|vulkan|dx12|gles> [ANGLE 目录]` 或 `--webgpu-playback` 在 1280 × 720 下连续更新 60 帧三分支材质。各后端统一使用单采样线性 RGBA8，保留高质量直接光，关闭屏幕空间间接光、反射、环境遮蔽与自动后处理。计时包含改图、编译、绘制和同步读回，预热单独进行。随后改变分支数、接入 UV 遮罩并对照等效的固定和动态发光强度。检查管线复用时区分设备预编译、首次绘制和后续重建。
 - 在 `benchmark/run-clean.py` 的构建参数后使用 `-- python3 -B benchmark/nerion-render/playback.py --backend metal --backend dawn --rounds 5 --report /tmp/playback.html` 可比较同一台机器上的原生 Metal 和 Dawn。构建时需启用这两项。加上 `--save-study /tmp/before.json` 保留每轮数据，之后用 `--baseline /tmp/before.json` 在报告中切换两批测量。设备、采样、输出编码、帧数或三张截图的哈希变化时拒绝合并。也可分别指定 `vulkan`、`gles` 和 `dx12`，使用 ANGLE 时附加 `--angle <目录>`。附加 `--blender <路径>` 会按原始节点图在 EEVEE 重建两组各三帧的画面，以两种法线精度逐像素对照，在报告中显示可拖动的默认法线画面对照和两种精度的误差表，出现差异时先保存报告再返回失败。逐像素权重用例在首次绘制后接入世界坐标 X，检查颜色梯度和 PSO 复用。测试交替执行正序与逆序，记录含读回与仅等 GPU 完成的两次回放，逐像素比较预热、第 30 和第 60 帧。旧配置保留设备默认编码与采样，Dawn 只执行前向着色。单个全屏平面上的额外光照通道可能消耗时间却不改变像素。耗时差包含同步和调度开销，不能当作独立的 GPU 拷贝计时。
+- `verify.py --blender <路径> --volume-scatter-audit cpu --volume-scatter-audit metal` 对照四组各 18 个封闭盒子，覆盖五种相函数、异色混合、吸收混合、发光、相加和 Principled Volume。另用 256 个温度对照 Cycles 的有符号黑体发光，其中 32 个温度独立于拟合样本。关闭太阳光后再比较零至两次反弹的体积发光。光追另测相机在介质内、遮挡、零反弹直射与多次散射，并用等价的体积系数复核 Cycles 参考图。实时另测只改相函数、修改密度和切换自阴影时的管线复用。
+- `verify.py --blender <路径> --volume-audit cpu --volume-audit metal` 用 64 个封闭盒子分别对照纯吸收和叠加折射的结果。`--volume-live metal --live-runs 3` 在 1280 × 720 下逐帧改图，检查 PSO 数量、平均帧率和 P95 帧耗时。
 - `verify.py --blender <路径> --camera-audit <设备>` 比较 4 种轴向深度下的 64 个相机材质。光追采用 1024 SPP，逐像素比较线性 RGBA，容差为 0.0001。另按相机坐标公式对每个像素进行 4 × 4 点高斯积分，分别检查两边的采样误差。发生超差时另渲染行列标记，检查相邻色块对边界的影响。两项复测均保留原始通过数。实时比较 EEVEE 的最终输出色阶。另用 `--raster <设备>` 在连续平面上测试 8 次改线、相机移动、投影变化和快照恢复，逐像素校验坐标并检查 PSO 构建计数。
 - `verify.py --blender <路径> --metallic-audit <设备>` 用同一节点池发布 64 个金属材质快照，比较 F82、复折射率、单次与多次 GGX、棋盘图和混合分支。光追按线性 RGBA 最大绝对误差 0.0001 判定，实时按 RGBA8 逐色阶判定。
 - `verify.py --blender <路径> --displacement-audit <设备>` 对照 8 种高度表达式、2 个测量空间、4 组旋转和非均匀缩放的全部 64 个色块。比较包含每个 8 × 8 色块的边缘。实时目标使用 EEVEE 的两种法线精度，同一次原生读回分别对照两幅参考图。加上 `--raster <设备>` 还会验证参数编辑、跨池替换、旧快照恢复和预热后的 PSO 复用。
@@ -1123,18 +1645,28 @@ python3 benchmark/run-clean.py --nerion_render_only=y -m release \
 - `verify.py --blender <路径> --color-audit <设备>` 先编译 16 张图，再分别绑定常量色、渐变色、无颜色和零 Alpha 彩色网格。对照保留全部像素。光追保留 1024 SPP 的主结果和像素积分，另用相同种子和阈值将 Cycles 提高到 16384 SPP，复测同一张本库图像。实时分别检查两种法线精度。连续编辑测试检查增删颜色层、改名、换插口、调整强度和回放旧快照后的图像与管线构建次数。
 - `verify.py --blender <路径> --attribute-audit <设备>` 比较 64 张折面材质。两个网格岛在折线处共用位置、各自保留顶点索引。测试覆盖重心坐标、切线、曲率、岛随机值和混合权重。光追以 1024 SPP 对照 Cycles，报告另按像素覆盖范围计算解析积分。实时用单采样对照 EEVEE，分别报告普通和高精度法线结果。
 - `verify.py --blender <路径> --geometry-audit <设备>` 测量 4 行、每行 16 张几何材质。Cycles 严格对照保留边缘像素，另按像素覆盖范围计算几何与角度公式的解析值。EEVEE 分别测试默认和高精度法线。实时设备测试还会在首次绘制后新增几何节点，交替改接插口、调整强度、翻转网格，并检查旧快照和 PSO 构建次数。
-- `nerion_render_tests --refraction <Blender 可执行文件>` 检查折射采样、直射光和透射后的光线路径。`verify.py --blender <路径> --refraction-audit <设备>` 测量四档粗糙度下的 16 种折射图，保留平滑法线和共面阴影下的主结果。关闭阴影以及进一步改用几何法线的结果单独列出。实时回归还会在首次绘制后修改 8 次折射参数、跨节点池替换 8 次，逐帧检查旧快照及 PSO 构建次数。
+- `verify.py --blender <路径> --ao-audit cpu --ao-audit metal-rt --ao-audit metal` 对照 12 组环境光遮蔽材质，分别记录全图、中心区域和逐像素误差。光追另测实例过滤和极近遮挡。实时记录 60 次同步渲染，交替改参、替换整张图并检查前向管线复用。单独运行 `nerion_render_tests --ao-benchmark <目录> metal-rt` 后，用同一目录执行 Blender 脚本 `compare.py -- <目录> METALRT` 可比较 512 × 384、32 SPP 下两边各五次预热后渲染的中位耗时。
+- `verify.py --blender <路径> --portal-audit cpu --portal-audit metal-rt --portal-audit metal` 从发布的图重建 12 组 Ray Portal 材质并对照 Cycles 和 EEVEE。光追另测方向缩放、相机裁剪、透明和传送深度、穿越上限、分支概率和阴影。实时在 1280 × 720 下交替编辑参数和替换整张图，记录 60 次同步帧耗时和前向管线构建次数。
+- `verify.py --blender <路径> --holdout-audit <设备>` 分别核对 64 组发光遮罩和 64 组平行光照明的漫反射遮罩。检查混合顺序、共享分支、相加、UV 棋盘、光路、节点组、修改与恢复。光追要求逐像素线性 RGBA 最大误差不超过 0.0001，实时要求目标 RGBA8 每个通道逐色阶相等。Dawn 默认输出和线性输出分别计数。
+- `verify.py --holdout-live <实时设备>` 在 1280 × 720 下预热 12 帧，再正放 60 帧并倒放 60 帧。每帧替换随机材质图、更新遮罩、旋转前景平面，并完整读回画面。逐帧核对 2304 处透明度，倒序逐字节核对采样点 RGBA。首帧后禁止重建前向管线。默认同时检查平均 60 FPS 和 P95 帧耗时不超过 16.67 ms。
+- `nerion_render_tests --refraction <Blender 可执行文件>` 检查折射采样、直射光和透射后的光线路径。`verify.py --blender <路径> --refraction-audit <设备>` 分别检查基础折射、动态折射和斜入射动态折射，每组 16 种连接、4 档粗糙度。第三组改变网格倾角，保留第二组的光源方向、相机、投影范围和 UV。光追主结果使用平滑法线并保留共面阴影。关闭阴影以及进一步改用几何法线的结果单独列出。光追另测一组四三角形平面，保持 UV、法线、轮廓和照明，移动原来穿过像素中心的内部对角线。该组也单独测量保留阴影并使用几何法线的结果，不改变主结果。
+- 折射动画测试用同一棋盘驱动粗糙度和折射率，逐帧修改其中一种格子，另一种保持固定。实时与光追都检查 24 帧正放与 24 次倒序定位。正放时把每个像素与单独渲染的常量材质比较，倒序时重新发布对应帧并与正放结果逐值比较，最后恢复旧快照。实时还检查预热后的 PSO 构建次数、8 次程序改参和 8 次跨节点池替换。
 - `nerion_render_tests --groups` 验证组接口、嵌套修改、世界、预览、调色、贴图缓存及快照生命周期。`verify.py --blender <路径> --group-audit <设备>` 比较 16 种组合在 4 组输入下的全部像素。参考端独立创建 Blender 节点组。实时比较两种 EEVEE 法线精度，光追保留 Cycles 默认结果与单独的直射光对照。加上 `--group-audit cpu --closure-convergence` 可单独测量 4 个混合表面在不同采样数和随机种子下的误差。
 - `verify.py --blender <路径> --translucent-audit <设备>` 对照 64 组背光材质。Cycles 另做关闭共面网格投影的单变量复测，保留默认阴影下的全部超差。使用 `--closure-audit cpu --closure-convergence` 对混合材质额外比较四个随机种子下 128、1024 和 4096 SPP 的 RGB 均方根误差和跨种子标准差。
 - `nerion_render_tests --closure-audit <已有的空目录> <设备> [ANGLE 目录]` 生成 64 组混合材质的原始场景包和图像。`--programs` 使用相同参数生成 512 组组合图。实时设备可选 `metal`、`gles`、`vulkan`、`dx12`、`dawn`。光追设备可选 `cpu`、`metal-compute`、`metal-rt`、`vulkan-compute`、`vulkan-rt`、`dx12-compute`、`dx12-rt`、`cuda`、`webgpu`。每个后端使用独立目录。用 `blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P benchmark/nerion-render/program-audit.py -- <目录> <CPU|EEVEE>` 检查全部像素。CPU 表示使用 Cycles 作为光追参考，EEVEE 对应实时。默认结果超差时脚本保留 `results.json` 并返回非零。对共面图集，Cycles 额外记录仅采样太阳直射时的误差，保持发光面可见。该对照单独记录在 `directControl`，不影响默认判定。
 
 `nerion_render_tests --light-path <Blender 可执行文件>` 分别检查相机、透明穿越、单次与连续透射、透射后穿越透明面、嵌套材质和共用贴图。每个 16 × 16 图像逐像素对比 Cycles。漫反射、光泽反射和直接光另外使用 32 SPP，逐像素核对事件标记与深度通道是否一致，并单独限制两端 8192 条路径的平均辐射亮度差小于 0.01。GPU 与 CPU 的同场景均值差必须小于 0.001。
 
+`--random-audit <设备>` 单独生成 128 张带共享分支的发光材质图，每张图从 4 个入射角渲染。生成器轮换全部 41 个 Math 和 30 个 Vector Math 操作，并随机连接后续标量、颜色、光路和视角输入。奇数种子额外使用主 UV。每个色块保留全部 64 个像素。该测试只覆盖这些连接和输入范围。Dawn 默认按 sRGB 比较，另记录同一场景的线性输出和切回 sRGB 后的复现结果。线性结果单独报告，不覆盖原有判定。
+
+`--random-live <实时设备>` 在 1280 × 720 单采样下预热 12 帧，再从独立节点池依次创建 60 张图并倒序重建这 60 张图。每帧计入构图、替换材质、转动平面、渲染和同步读回。关闭屏幕空间光照与后处理。倒序逐帧核对 2,304 个采样点的 RGBA 字节，正放检查相邻帧有变化。首帧之后，剩余 11 个预热帧及全部测量帧均不得新增 PSO。首帧时间单独记录，不包含设备初始化。
+
 组合对照覆盖 16 个固定种子生成的共享子图、41 个标量算子、30 个向量算子、18 种跨节点组合、7 组边界测试、15 个 Light Path 输出和 1 组嵌套光路材质。每个图使用 4 个入射角，总计 512 个 8 × 8 色块。保留所有边缘像素。光追使用 128 SPP，线性 RGBA 最大允许误差为 0.0001。超差时额外用 Cycles 渲染行列标记，检查同一像素是否混入相邻材质，原始结果保持不变。实时使用同一张原生画面分别对比 EEVEE 默认法线和高精度法线，Metal 使用线性 RGBA8，Dawn 对 RGB 做 sRGB 编码后比较 RGBA8，均要求逐色阶相等。实时组合测试还记录 128 × 256 首帧及后续 60 帧，要求只创建一个 PSO，后续帧不得重建。独立的 1280 × 720 动画基准包含改图、绘制和同步读回。参见 Blender 5.1.2 的[法线存储格式](https://github.com/blender/blender/blob/v5.1.2/source/blender/draw/intern/mesh_extractors/extract_mesh_vbo_lnor.cc)。任意一组超差会保留报告并返回非零状态。
 
 ```sh
 python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
   python3 benchmark/nerion-render/verify.py --program --live metal \
+  --random-audit cpu --random-audit metal --random-live metal \
   --program-audit cpu --program-audit metal --program-audit metal-rt \
   --blender /Applications/Blender.app/Contents/MacOS/Blender \
   --report /private/tmp/nerion-programs.html
@@ -1145,6 +1677,33 @@ python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
 - `nerion_render_tests --raster metal` 验证拓扑变化、参数修改、缓存命中、大于 4 KiB 的参数上传和视口切换。`--dawn` 验证原生 WebGPU 前向和计算，`--devices` 验证可用光追后端。
 - `nerion_render_performance <目录> LIVE_PROGRAM metal` 在 1280 × 720 场景逐帧更新相机、Layer Weight 和粗糙度，记录 12 帧预热后的 120 帧耗时。使用同一份场景导出运行 EEVEE 对照，帧率和图像误差分开报告。
 
+### Raycast 节点冒烟测试
+
+从仓库根目录运行。使用其他后端时，请在 `--` 之前添加相应的构建选项。
+
+```sh
+python3 benchmark/run-clean.py --nerion_render_only=y -m release -- \
+  python3 benchmark/nerion-render/verify.py \
+  --blender /Applications/Blender.app/Contents/MacOS/Blender \
+  --raycast-audit cpu --raycast-audit metal
+```
+
+- `nerion_render_tests --raycast-check <光追设备>` 对 16 组解析结果逐通道断言，修改参数和替换整图后核对几何加速结构复用。
+- `--raycast-audit <设备>` 导出实际节点连接，用 Blender 重新创建场景。128 × 128 的线性图包含局部查询、共面不同对象、目标法线、自定义起点、零长度、非单位方向、闭区间远端、嵌套射线和混合着色器。光追对照 Cycles CPU 的浮点 RGBA，最大误差限为 0.0001。实时对照 EEVEE 的线性 RGBA8，逐通道最多差一个色阶。参数编辑与同结构换图不得增加前向 PSO 构建次数。另测同图混用 AO 与 Raycast 时的纹理重定位。
+- `nerion_render_tests --raycast-live <已有目录> <实时设备> [ANGLE 库目录]` 在 1280 × 720 下预热 12 帧，再交替替换 30 次整图和修改 30 次节点参数。每帧计入图发布、离屏绘制和 GPU 同步。读回核对在计时外。输出 `playback.json` 保留原始秒数、平均 FPS、最近秩 P95 毫秒数和 PSO 计数。该项仅度量这一组材质与几何。
+
+### Bevel 冒烟和连续改图
+
+`verify.py --blender <Blender 路径> --bevel-audit cpu --bevel-audit metal` 按 12 个区域比较法线、UV 半径、独立对象、混合、菲涅耳和漫反射。实时逐像素比较线性 RGBA8。光追保留 0.0001 严格阈值的超限像素数。不同随机序列会产生不同倒角样本，另按整图 RGB 平均绝对误差、P99、各区域最大误差与通道均值误差检查，判定详见 [bevel-audit.py](../../benchmark/nerion-render/bevel-audit.py)。
+
+`nerion_render_tests --bevel-live <已有目录> <实时设备> [ANGLE 库目录]` 在 1280 × 720 下每帧替换 128 张图或修改 128 处参数。预热 12 帧后记录 60 帧的发布、渲染和 GPU 等待耗时。检查每个面板的 UV 梯度、受光变化、最终整帧恢复和 PSO 复用。两次对照读回与计时分开。
+
+### 环境光遮蔽的质量与速度
+
+在隔离构建目录中运行 `nerion_render_tests --ao-frames <目录> <实时设备>` 验证 1280 × 960 的连续改图，`--ao-preview` 独立检查 960 × 720。每个目录可用 Blender 执行 `ao-audit.py -- EEVEE <目录>`，分别记录帧耗时、PSO 次数和图像差。`verify.py --ao-audit <实时设备>` 还要求平均帧率和 P95 耗时满足 `--target-fps`，默认 60。
+
+光追计时使用 `nerion_render_tests --ao-benchmark <目录> <光追设备> [SPP]`，默认 32 SPP。先用 Blender 的 `compare.py -- <目录> <参考设备>` 生成 32 SPP 结果。再用相同设备分别采集 8、16 和 24 SPP，使用 Blender 执行 `ao-quality.py -- <新目录> --series <32目录> <8目录> <16目录> <24目录>`。可重复传入 `--series` 比较多组设备。脚本换种子生成独立的 Cycles CPU 512 SPP 图，保留全图 MAE、RMSE、P99 和通道峰值。`withinAll` 要求四项误差均不高于配对的 Cycles 32 SPP。
+
 ## 当前边界
 
-部分实现参考了旧模块。实际对照使用独立的 Blender 进程和导出的场景数据。当前节点目录只覆盖一部分着色节点，测试的输入也有限。体积、毛发、视角相关的完整图、任意 BSDF 混合和曲线的全部插值模式仍有缺口。贴图烘焙会限制动态范围及空间分辨率，各硬件积分器可用的材质特性也不同。WebGPU 的实时光照与后处理能力尚未达到原生后端的范围。达到 EEVEE 和 Cycles 相同画质及十倍速度仍需进一步验证。
+部分实现参考了旧模块。实际对照使用独立的 Blender 进程和导出的场景数据。当前节点目录只覆盖一部分着色节点，测试的输入也有限。非均匀体积、多个重叠物体的复合散射相函数、毛发、视角相关的完整图、任意 BSDF 混合和曲线的全部插值模式仍有缺口。贴图烘焙会限制动态范围及空间分辨率，各硬件积分器可用的材质特性也不同。WebGPU 的实时光照与后处理能力尚未达到原生后端的范围。达到 EEVEE 和 Cycles 相同画质及十倍速度仍需进一步验证。

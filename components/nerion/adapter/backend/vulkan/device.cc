@@ -725,6 +725,11 @@ private:
     std::unique_ptr<VulkanCompositePipeline> bokeh_;
 
     /**
+     * @brief One lazily created pipeline family for all grid planes and widths.
+     */
+    std::unique_ptr<VulkanCompositePipeline> coordinate_;
+
+    /**
      * @brief Fullscreen mesh-based occlusion pipeline compatible with both color formats.
      */
     std::unique_ptr<VulkanCompositePipeline> occlusion_;
@@ -1013,6 +1018,7 @@ void VulkanDevice::DestroyCommands() noexcept {
         vkDestroyDescriptorPool(context_.device_, slot->color_effects_pool_, nullptr);
         vkDestroyDescriptorPool(context_.device_, slot->shader_pool_, nullptr);
         vkDestroyDescriptorPool(context_.device_, slot->bokeh_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->coordinate_pool_, nullptr);
         vkDestroyDescriptorPool(context_.device_, slot->occlusion_pool_, nullptr);
         vkDestroyDescriptorPool(context_.device_, slot->pixelated_pool_, nullptr);
         for (auto pool : slot->outline_pools_) {
@@ -1639,7 +1645,8 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                         sets[index++],
                         destination.Depth().view_,
                         VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
-                } else if constexpr (std::is_same_v<Pass, BokehPass>) {
+                } else if constexpr (std::is_same_v<Pass, BokehPass> ||
+                                     std::is_same_v<Pass, CoordinatePass>) {
                     pipeline->Bind(
                         sets[index++],
                         slot.targets_[pass->source_]->color_.view_,
@@ -1778,6 +1785,9 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
         Mode::COLOR_EFFECT);
     prepare.operator()<OutputPass>(
         output_, slot.output_pool_, slot.output_capacity_, slot.outputs_, Mode::OUTPUT);
+    prepare.operator()<CoordinatePass>(
+        coordinate_, slot.coordinate_pool_, slot.coordinate_capacity_, slot.coordinates_,
+        Mode::COORDINATE);
     prepare.operator()<BokehPass>(
         bokeh_, slot.bokeh_pool_, slot.bokeh_capacity_, slot.bokeh_, Mode::BOKEH);
     prepare.operator()<OcclusionPass>(
@@ -1873,6 +1883,7 @@ unsigned VulkanDevice::EncodeScene(
     std::size_t effectIndex       = 0;
     std::size_t colorEffectIndex  = 0;
     std::size_t shaderIndex       = 0;
+    std::size_t coordinateIndex   = 0;
     std::size_t bokehIndex        = 0;
     std::size_t occlusionIndex         = 0;
     std::size_t pixelatedIndex    = 0;
@@ -2146,6 +2157,19 @@ unsigned VulkanDevice::EncodeScene(
             if (depth) {
                 TransitionDepth(slot.commands_, depth, false);
             }
+        } else if (const auto* grid = std::get_if<CoordinatePass>(&pass)) {
+            /*
+             * Restore the retained depth layout after sampling so a later
+             * compose-only frame can consume this View without another paint.
+             */
+            transition(grid->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(grid->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            const auto depth = slot.targets_[grid->depth_]->Depth().image_;
+            TransitionDepth(slot.commands_, depth, true);
+            coordinate_->DrawWithControls(
+                slot.commands_, *slot.targets_[grid->target_], grid->controls_,
+                slot.coordinates_[coordinateIndex++]);
+            TransitionDepth(slot.commands_, depth, false);
         } else if (const auto* bokeh = std::get_if<BokehPass>(&pass)) {
             transition(bokeh->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             transition(bokeh->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);

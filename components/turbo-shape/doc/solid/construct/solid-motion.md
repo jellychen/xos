@@ -41,7 +41,7 @@ Slides a body without changing its orientation.
 - **参数**　`by` Total world displacement.
 - **返回**　A translation.
 
-**测试调用**　[solid-patch-test.cc L3059](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3059)
+**测试调用**　[solid-patch-test.cc L3079](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3079)
 
 ```cpp
 decltype(auto) result = M::Slide({});
@@ -62,7 +62,7 @@ Rotates a body by less than a revolution.
 - **参数**　`angle` Positive radians.
 - **返回**　A rotation.
 
-**测试调用**　[solid-patch-test.cc L3006](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3006)
+**测试调用**　[solid-patch-test.cc L3026](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3026)
 
 ```cpp
 decltype(auto) result = M::Turn({}, t);
@@ -84,7 +84,7 @@ Rotates at a constant pitch for up to one hundred turns.
 - **参数**　`rise` Signed total displacement along the axis.
 - **返回**　A screw motion or a turn for zero rise.
 
-**测试调用**　[solid-patch-test.cc L3062](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3062)
+**测试调用**　[solid-patch-test.cc L3082](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3082)
 
 ```cpp
 decltype(auto) result = M::Screw({}, 1., 1.);
@@ -128,7 +128,7 @@ Checks the parameters and constructs the complete envelope.
 - **参数**　`motion` Requested displacement.
 - **返回**　A new snapshot or an empty result.
 
-**测试调用**　[solid-patch-test.cc L2967](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2967)
+**测试调用**　[solid-patch-test.cc L2987](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2987)
 
 ```cpp
 SweptVolume(mill, path);

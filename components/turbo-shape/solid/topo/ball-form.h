@@ -35,10 +35,9 @@ struct BallForm {
     glm::dmat4 place_;
 
     /**
-     * @brief Creates the weighted biquadratic sphere with unit parameter domains.
-     * @return Owned patch or invalid surface on an unresolved axis or pole.
+     * @brief Whether reflection retained a revolution surface without a sphere tag.
      */
-    [[nodiscard]] Surface Patch() const;
+    bool revolution_ = false;
 
     /**
      * @brief Recovers a spherical support when the placement preserves radii up to scale.

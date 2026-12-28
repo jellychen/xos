@@ -1,0 +1,39 @@
+{
+  "counts": {
+    "full_bit_equal": 3992,
+    "full_refused": 8,
+    "invalid_both": 12000,
+    "prior_error_bit_equal": 438,
+    "prior_error_refused": 1,
+    "selected_bit_equal": 251496,
+    "selected_refused": 504
+  },
+  "faces": 4000,
+  "fields": 26,
+  "hashes": {
+    "charts": "1026083327603e9e41aeb3b05916c19752256cf0fb1dcf780bd8c5ec1f679e8b",
+    "groups": "d55940be5740141b5e1f847d56ee8af8a8ea025ab868b16eec421494fbed8b16",
+    "inputs": "5502301b5878cae022a4316e69ad569e8d60b3cd9eb2d4bc4796778b6b693b61",
+    "serial": "cb798faf000c854720c17e6a85cb8123230cca4887387f2cbafd1ca674cd4a7c",
+    "serial_groups": "0f167d73ea7bc7bd51522e8e53f05d9beec28bf90685e5041eb23e0fa6a9b3a3",
+    "supports": "25fe0636edc4aff909ad5f5db42f475967590f3a78b7c39b76584f9ee1cc193b",
+    "tbb": "cb798faf000c854720c17e6a85cb8123230cca4887387f2cbafd1ca674cd4a7c",
+    "tbb_groups": "0f167d73ea7bc7bd51522e8e53f05d9beec28bf90685e5041eb23e0fa6a9b3a3"
+  },
+  "prior_integrals_only_by_axis": {
+    "z": 396
+  },
+  "rejected_uv_gaps": {
+    "1258/5": 1.0907844058027948e-12,
+    "256/5": 1.0744992893725114e-12,
+    "5350/5": 1.1674370606344533e-12,
+    "5758/5": 1.1675375390707884e-12,
+    "6712/5": 1.1673320433720703e-12,
+    "9202/4": 1.7239594126233185e-12,
+    "9514/4": 1.7282929005205908e-12,
+    "982/5": 1.077906596716905e-12
+  },
+  "samples": 2000,
+  "seed": 711309,
+  "selections": 63
+}

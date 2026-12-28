@@ -71,7 +71,7 @@ Finds a local stationary point from one seed without a global search.
 - **参数**　`range` Optional subinterval of the native domain.
 - **返回**　Local solution or no value for invalid data or nonconvergence.
 
-**测试调用**　[solid-patch-test.cc L3480](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3480)
+**测试调用**　[solid-patch-test.cc L3500](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3500)
 
 ```cpp
 LocalCurvePoint(flat, {}, .375);
@@ -92,7 +92,7 @@ Projects a point while distinguishing an empty result from a failed search.
 - **参数**　`target` Finite Cartesian test point.
 - **返回**　Completion status and optional closest point.
 
-**测试调用**　[solid-patch-test.cc L3481](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3481)
+**测试调用**　[solid-patch-test.cc L3501](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3501)
 
 ```cpp
 ProjectCurvePoint(flat, {});
@@ -113,7 +113,7 @@ Returns the closest point selected by a full-domain projection.
 - **参数**　`target` Finite query in model units.
 - **返回**　Closest point in the native domain or no value on invalid or unresolved input.
 
-**测试调用**　[solid-patch-test.cc L3425](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3425)
+**测试调用**　[solid-patch-test.cc L3445](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3445)
 
 ```cpp
 ClosestPoint(*circle, query);

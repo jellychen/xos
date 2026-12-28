@@ -150,10 +150,16 @@ public:
      * @brief Normalizes the global line parameter for subdivision.
      * @param surface Immutable tensor surface.
      * @param query Validated line, rectangle and ray controls.
-     * @param direction Unit line direction.
+     * @param direction Original segment derivative or unit line direction.
+     * @param chart Optional analytic roll frame used during the local Newton solve.
      */
-    LineSolver(const Surface& surface, const SurfaceLineQuery& query, Point direction) noexcept
+    LineSolver(
+        const Surface&           surface,
+        const SurfaceLineQuery&  query,
+        Point                    direction,
+        const Detail::RollChart* chart = nullptr) noexcept
         : surface_(surface),
+          chart_(chart),
           patch_(*surface.ControlNet()),
           origin_(query.through_),
           direction_(direction),
@@ -473,7 +479,7 @@ private:
      */
     void Visit(const Cell& cell, UV a, UV b, UV range, std::vector<Range>& hits) {
         const Detail::LineSolve local{
-            patch_, origin_, vector_, Point(range.x, a), Point(range.y, b), tolerance_};
+            patch_, origin_, vector_, Point(range.x, a), Point(range.y, b), tolerance_, chart_};
         std::array<Point, 4> seeds;
         const unsigned       count = local.Seeds(seeds);
         for (unsigned i = 0; i < count; ++i) {
@@ -985,18 +991,19 @@ private:
         ranges.resize(kept);
     }
 
-    const Surface&          surface_;
-    Detail::TensorEvaluator patch_;
-    Point                   origin_, direction_;
-    double                  scale_;
-    Point                   vector_;
-    double                  length_;
-    Point                   unit_;
-    double                  tolerance_;
-    UV                      low_, high_, naturalLow_, naturalHigh_;
-    std::optional<UV>       interval_;
-    bool                    ray_;
-    bool                    bilinear_;
+    const Surface&           surface_;
+    const Detail::RollChart* chart_;
+    Detail::TensorEvaluator  patch_;
+    Point                    origin_, direction_;
+    double                   scale_;
+    Point                    vector_;
+    double                   length_;
+    Point                    unit_;
+    double                   tolerance_;
+    UV                       low_, high_, naturalLow_, naturalHigh_;
+    std::optional<UV>        interval_;
+    bool                     ray_;
+    bool                     bilinear_;
 };
 }
 
@@ -1082,5 +1089,39 @@ bool IntersectSurfaceLine(
     const auto   d      = std::isfinite(length) && length > 0. ? std::optional(direction / length)
                                                                : UnitDirection(direction);
     return d && LineSolver(surface, query, *d).Solve(result);
+}
+
+/**
+ * @brief Intersects a bounded generator in its original unit interval.
+ * @param surface Tensor representation of the target roll.
+ * @param chart Analytic frame for position evaluation.
+ * @param origin First point of the generator.
+ * @param derivative Change over the whole unit interval.
+ * @param tolerance Positive model-space distance.
+ * @return Isolated crossing in the original parameter or no value on ambiguity or failure.
+ */
+std::optional<LineHit> Detail::IntersectRollSegment(
+    const Surface&   surface,
+    const RollChart& chart,
+    Point            origin,
+    Point            derivative,
+    double           tolerance) {
+    const auto*  net    = surface.ControlNet();
+    const double length = glm::length(derivative);
+    if (!net || !chart.Supports(*net) || !Finite(origin) || !(length > 0.) ||
+        !std::isfinite(length) || !(tolerance > 0.) || !std::isfinite(tolerance)) {
+        return {};
+    }
+    SurfaceLineQuery query{};
+    query.through_   = origin;
+    query.direction_ = derivative;
+    query.interval_  = UV(0., 1.);
+    query.tolerance_ = tolerance;
+    LineIntersections result;
+    if (!LineSolver(surface, query, derivative, &chart).Solve(result) ||
+        result.points_.size() != 1 || !result.intervals_.empty()) {
+        return {};
+    }
+    return result.points_.front();
 }
 }

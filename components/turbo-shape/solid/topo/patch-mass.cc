@@ -1,13 +1,21 @@
 /**
  * @file patch-mass.cc
- * @brief Integrates trimmed faces and closes each tolerance strip on the shared spatial edge.
+ * @brief Measures native UV fillets and the remaining exact or tolerance-closed faces.
  * @details C++20 adaptation of SolidCore geometry. See solid/NOTICE.
  */
 
 #include "patch-shell.h"
+#include "fillet-chart.h"
 #include "wall-trim.h"
 
+#include "solid/nurbs/basis-rows.h"
 #include "solid/nurbs/quadrature.h"
+#include "solid/surface/tensor-evaluator.h"
+#include "solid/query/face-integrals.h"
+#include "solid/query/drop-loop.h"
+#include "solid/blend/variable-chart.h"
+#include "solid/blend/variable-trace.h"
+#include "solid/query/drop-schedule.h"
 
 #include <algorithm>
 #include <array>
@@ -27,6 +35,112 @@ using Point = glm::dvec3;
  * @brief Area, volume, first moments, squared coordinates and products yz, zx, xy.
  */
 using Values = std::array<double, 11>;
+
+/**
+ * @brief Packs the Z-flux moments using the common shell origin.
+ * @param value Oriented face integral.
+ * @return Values in patch mass accumulation order.
+ */
+Values Contribution(const FaceIntegrals& value) noexcept {
+    Values part{value.area_, value.volume_};
+    for (unsigned j = 0; j < 3; ++j) {
+        const auto m    = value.moments_[4 + j];
+        part[2 + 3 * j] = m.x;
+        part[3 + 3 * j] = m.y;
+        part[4 + 3 * j] = m.z;
+    }
+    return part;
+}
+
+/**
+ * @brief Drops shared spatial edges on an outward polynomial band for boundary integration.
+ * @details Reversing V places the contact rail on the first row. The terminal
+ * intersection follows the cap march before the edge is stored in increasing V.
+ * @param shell Validated shell with all side maps already certified.
+ * @param face Index of the traced tensor patch.
+ * @param origin Common computation origin.
+ * @param chart Restricted native support retained by the fillet builder.
+ * @param estimate Area scale for quadrature.
+ * @return Complete integral or no value if projection or loop closure fails.
+ */
+std::optional<FaceIntegrals> ProjectedBand(
+    const Boundary&      shell,
+    unsigned             face,
+    Point                origin,
+    const VariableChart& chart,
+    double               estimate) {
+    const auto& g    = *shell.geometry_;
+    const auto& loop = shell.loops_[shell.faces_[face].first_];
+    if (loop.size_ < 3 || loop.size_ > 4) {
+        return {};
+    }
+    if (!g.reversed_[face]) {
+        return {};
+    }
+    const auto&    support       = chart.support_;
+    constexpr auto approximation = kVariableApproximation;
+    const auto     tolerance     = DropSchedule::Tolerance(support, approximation);
+    if (!tolerance) {
+        return {};
+    }
+    const auto&                         net = *support.ControlNet();
+    const auto                          u = chart.range_, v = net.basis_[1].Range();
+    std::array<std::optional<Curve>, 4> trims;
+    std::array<DropLoop, 4>             uses{};
+    unsigned                            first = 0;
+    for (unsigned j = 0; j < loop.size_; ++j) {
+        const auto  h    = loop.first_ + j;
+        const auto  side = g.sides_[h];
+        const auto  id   = shell.uses_[h].edge_;
+        const auto& edge = g.curves_[id];
+        if (!edge || side > 3) {
+            return {};
+        }
+        const bool backward = shell.edges_[id].x != h;
+        const auto opposite = shell.edges_[id][backward ? 0 : 1];
+        const bool cap      = side >= 2 && g.sides_[opposite] == 4;
+        const auto reversed = cap && backward ? edge->ReversedChecked() : std::optional<Curve>{};
+        if (cap && backward && !reversed) {
+            return {};
+        }
+        // Recover physical rail knots before the iso test. Using normalized
+        // knots changes the endpoint tangent scale on short terminal spans.
+        std::optional<Curve> rail;
+        if (side < 2) {
+            const auto full = support.IsoCurveChecked(1, v[1 - side]);
+            if (!full) {
+                return {};
+            }
+            rail = full->Segment(chart.contacts_.x, chart.contacts_.y);
+            if (!rail || !MatchBoundary(*edge, *rail, false, approximation)) {
+                return {};
+            }
+        }
+        const auto& curve = rail ? *rail : reversed ? *reversed : *edge;
+        const auto  spatial =
+            cap ? std::max(approximation, 2. * chart.gaps_[side - 2]) : approximation;
+        const auto uv =
+            spatial == approximation ? tolerance : DropSchedule::Tolerance(support, spatial);
+        if (!uv) {
+            return {};
+        }
+        trims[j] = DropSchedule::Project(
+            support, curve, curve.Space().Range(), {u.x, v.x}, {u.y, v.y}, *uv, spatial);
+        if (!trims[j]) {
+            return {};
+        }
+        uses[j] = {&*trims[j], backward && !cap};
+        if (side == unsigned(g.reversed_[face])) {
+            first = j;
+        }
+    }
+    std::rotate(uses.begin(), uses.begin() + first, uses.begin() + loop.size_);
+    const auto boundary = DropLoop::Orient(support, std::span(uses).first(loop.size_));
+    if (!boundary) {
+        return {};
+    }
+    return FaceIntegrals::Compute(support, *boundary, v.x, estimate, origin);
+}
 
 /**
  * @brief Adds a weighted group of integrals without intermediate heap storage.
@@ -84,7 +198,15 @@ bool Integrate(
             return false;
         }
         if (std::abs(high[j] - low[j]) > 2e-10 * scale[j] + noise[j] + 1e-14) {
-            return depth < 12 && Integrate(a, mid, eval, total, work, noise, depth + 1) &&
+            /*
+             * An eccentric conic concentrates speed variation near its short axis.
+             * Resolve that endpoint without relaxing the error test or work budget.
+             * Stop if rounding leaves no representable interior subdivision.
+             */
+            if (depth >= 20 || !(a < mid && mid < b)) {
+                return false;
+            }
+            return Integrate(a, mid, eval, total, work, noise, depth + 1) &&
                    Integrate(mid, b, eval, total, work, noise, depth + 1);
         }
     }
@@ -626,11 +748,36 @@ bool PlaneMass(
                 {glm::length(center[0]),
                      glm::length(shell.vertices_[use.vertex_] - origin),
                      glm::length(shell.vertices_[shell.uses_[use.next_].vertex_] - origin)});
-            const auto loss = 128. * std::numeric_limits<double>::epsilon() *
-                              (glm::length(origin) + arm) * arm / (extents.y - extents.x);
-            const auto noise = MomentNoise(loss, loss * arm, arm);
-            if (!Spans(curve->Space(), fan, sum, work, noise)) {
-                return false;
+            const auto noise = [&](double radius) {
+                const auto loss = 128. * std::numeric_limits<double>::epsilon() *
+                                  (glm::length(origin) + radius) * radius / (extents.y - extents.x);
+                return MomentNoise(loss, loss * radius, radius);
+            };
+            const auto before = sum;
+            if (!Spans(curve->Space(), fan, sum, work, noise(arm))) {
+                // A major arc can leave the ball through the two endpoints.
+                // With positive weights the rational basis is a convex
+                // combination of the Cartesian poles. Their furthest distance
+                // bounds the whole fan, including its interior parameter spans.
+                double radius = arm;
+                for (auto p : curve->Controls()) {
+                    if (!(p.w > 0.)) {
+                        return false;
+                    }
+                    const auto distance = glm::length(Point(p) / p.w - origin);
+                    if (!std::isfinite(distance)) {
+                        return false;
+                    }
+                    radius = std::max(radius, distance);
+                }
+                // Discard any completed spans and keep the original work cap.
+                sum                   = before;
+                const auto outerNoise = noise(radius);
+                if (!(radius > arm) ||
+                    !std::ranges::all_of(outerNoise, [](double v) { return std::isfinite(v); }) ||
+                    !Spans(curve->Space(), fan, sum, work, outerNoise)) {
+                    return false;
+                }
             }
         }
         if (!(l == f.first_ ? sum[0] > start : sum[0] < start)) {
@@ -801,9 +948,31 @@ double CurveLength(const Curve& curve) {
  * @return True for a finite positive volume, surface area and centroid.
  */
 bool MeasurePatches(BodyData& data) {
-    const auto& shell  = data.shell_;
-    const auto& g      = *shell.geometry_;
-    const auto  origin = shell.vertices_.front();
+    const auto& shell    = data.shell_;
+    const auto& g        = *shell.geometry_;
+    auto        origin   = shell.vertices_.front();
+    double      estimate = 0., epsilon = 0.;
+    /*
+     * A projected mitre is measured on its two original UV loops. Moving the
+     * origin with the edited first vertex would change their combined Z flux.
+     * Use the stock bounds for a stable, translation-local frame on every face.
+     */
+    const auto mitre = [&](const auto& edge) {
+        return g.sides_[edge.x] == kProfileArc && g.sides_[edge.y] == kProfileArc;
+    };
+    if (std::ranges::any_of(g.surfaces_, VariableChart::Find) ||
+        std::ranges::any_of(shell.edges_, mitre)) {
+        auto hi = origin;
+        for (auto p : shell.vertices_) {
+            origin = glm::min(origin, p);
+            hi     = glm::max(hi, p);
+        }
+        const auto   extent = hi - origin;
+        const double side   = std::max({extent.x, extent.y, extent.z});
+        estimate            = side * side / 100.;
+        epsilon             = std::max(
+            1.e-11 * glm::length(extent), 2.e-14 * std::max(glm::length(origin), glm::length(hi)));
+    }
     Values      total{};
     std::size_t work = 8u << 20;
     auto        mass = std::make_unique<PatchMass>();
@@ -820,12 +989,34 @@ bool MeasurePatches(BodyData& data) {
             Accumulate(total, part);
             continue;
         }
-        if (!net) {
-            const auto* wall = std::get_if<AxialForm>(surface.Form());
-            if (!(wall ? WallMass(shell, i, *wall, origin, part, work)
-                       : PlaneMass(shell, i, origin, part, work))) {
+        const auto* projected = VariableChart::Find(surface);
+        if (projected) {
+            const auto value = ProjectedBand(shell, i, origin, *projected, estimate);
+            if (!value) {
                 return false;
             }
+            part = Contribution(*value);
+        } else if (!net) {
+            const auto* wall = std::get_if<AxialForm>(surface.Form());
+            const auto  shared =
+                wall && epsilon > 0. ? FilletChart::SharedUse(shell, i, epsilon) : std::nullopt;
+            if (shared) {
+                const auto chart = FilletChart::Create(shell, *shared);
+                if (!chart) {
+                    return false;
+                }
+                const auto value = FaceIntegrals::Compute(
+                    chart->support_, chart->boundary_, chart->minimum_v_, estimate, origin);
+                if (!value) {
+                    return false;
+                }
+                part = Contribution(*value);
+            } else if (!(wall ? WallMass(shell, i, *wall, origin, part, work)
+                              : PlaneMass(shell, i, origin, part, work))) {
+                return false;
+            }
+        }
+        if (!net || projected) {
             mass->areas_.push_back(part[0]);
             Accumulate(total, part);
             continue;
@@ -850,36 +1041,43 @@ bool MeasurePatches(BodyData& data) {
         const double orientation = g.reversed_[i] ? -1. : 1.;
 
         /*
-         * The Z flux can vanish on vertical walls. At a pole one derivative
-         * also vanishes, but numerical noise still scales with the control
-         * hull. Bound cancellation in each moment using its physical units.
+         * A signed moment can cancel even on an ordinary bicubic patch,
+         * for example at the midplane of a variable-radius round. Bound
+         * roundoff with the local control hull, preserving the area test.
          */
-        Values      innerNoise{}, outerNoise{};
-        const auto* cylinder = surface.CylinderSupport();
-        if (g.ball_ || cylinder || loop.size_ == 3 || basis[1 - outer].Count() == 2) {
-            double arm = 0.;
-            if (cylinder) {
-                arm =
-                    glm::length(cylinder->origin_ - origin) + cylinder->height_ + cylinder->radius_;
-            } else {
-                for (const auto p : net->controls_) {
-                    arm = std::max(arm, glm::length(Point(p) / p.w - origin));
-                }
+        double arm = 0.;
+        if (const auto* cylinder = surface.CylinderSupport()) {
+            arm = glm::length(cylinder->origin_ - origin) + cylinder->height_ + cylinder->radius_;
+        } else {
+            for (const auto p : net->controls_) {
+                arm = std::max(arm, glm::length(Point(p) / p.w - origin));
             }
-            const auto span = basis[outer].Range(), cross = basis[1 - outer].Range();
-            const auto loss =
-                32. * std::numeric_limits<double>::epsilon() * arm * arm / (span.y - span.x);
-            outerNoise = MomentNoise(0., loss * arm, arm);
-            innerNoise = MomentNoise(0., loss * arm / (cross.y - cross.x), arm);
         }
-        const auto column = [&](double u, Values& values) {
+        const auto span = basis[outer].Range(), cross = basis[1 - outer].Range();
+        const auto loss =
+            32. * std::numeric_limits<double>::epsilon() * arm * arm / (span.y - span.x);
+        const auto outerNoise = MomentNoise(0., loss * arm, arm);
+        const auto innerNoise = MomentNoise(0., loss * arm / (cross.y - cross.x), arm);
+        // Each quadrature column uses the same U basis and visits V spans consecutively.
+        // Keep the evaluator local so neither the reduction order nor the shared surface changes.
+        TensorEvaluator evaluator(*net);
+        const auto      column = [&](double u, Values& values) {
             MassLine   line;
             const bool prepared = line.Prepare(*net, outer, u, origin, bool(g.ball_));
-            const auto density  = [&](double v, Values& sample) {
+            std::array<std::array<double, 17>, 3> rows;
+            std::size_t                           span = 0;
+            if (!prepared && !outer) {
+                span = basis[0].Span(u);
+                if (!FillShortRows<false, false>(basis[0], span, u, rows)) {
+                    return false;
+                }
+            }
+            const auto density = [&](double v, Values& sample) {
                 if (prepared) {
                     return line.Evaluate(v, outer ? -orientation : orientation, sample);
                 }
-                const auto jet = outer ? surface.Jet(v, u, 1) : surface.Jet(u, v, 1);
+                const auto jet =
+                    outer ? evaluator.Evaluate(v, u, false) : evaluator.Column(span, rows, v);
                 if (!jet) {
                     return false;
                 }

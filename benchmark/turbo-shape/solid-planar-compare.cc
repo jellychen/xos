@@ -10,6 +10,7 @@
 #include <SmEdge.h>
 #include <SmEdgeuse.h>
 #include <SmFace.h>
+#include <SmExtent3d.h>
 #include <SmLoop.h>
 #include <SmPlane.h>
 #include <SmRegion.h>
@@ -18,6 +19,7 @@
 #include <glm/glm.hpp>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -50,8 +52,9 @@ void Timing(Clock::time_point start, bool ok) {
  * @brief Reports native control coordinates and signed one-based input curve numbers.
  * @param rows Euclidean control polygons with weights.
  * @param time Whether to measure construction only.
+ * @param mode Single fitted rim, fixed support, or default multi-face constructor.
  */
-void Run(const std::vector<Row>& rows, bool time) {
+void Run(const std::vector<Row>& rows, bool time, std::string_view mode) {
     SmContext               context;
     std::unique_ptr<SmBrep> body(new (context) SmBrep());
     SmTArray<SmCurve*>      input;
@@ -64,7 +67,11 @@ void Run(const std::vector<Row>& rows, bool time) {
             points.Add(SmPoint3d(p[0], p[1], p[2]));
             weights.Add(p[3]);
         }
-        if (row.size() == 2) {
+        /*
+         * A retained sweep already owns its two spline poles. Reconstructing
+         * an analytic line would round its endpoint through a displacement.
+         */
+        if (row.size() == 2 && mode != "--spline") {
             SmBSplineCurve::CreateLineSegment(context, 3, points[0], points[1], curve);
         } else {
             knots.Add(0.);
@@ -87,13 +94,106 @@ void Run(const std::vector<Row>& rows, bool time) {
         if (!curve) {
             throw std::runtime_error("Invalid fixture");
         }
+        if (mode == "--spline") {
+            if (curve->GetNumberControlPoints() != row.size()) {
+                throw std::runtime_error("Input control count changed");
+            }
+            for (ULONG j = 0; j < row.size(); ++j) {
+                SmPoint3d pole;
+                double    w = 0.;
+                if (curve->GetControlPoint(SM_CP_HOMOGENEOUS_RATIONAL, j, pole, w) != SM_SUCCESS ||
+                    w != row[j][3] || pole.x != row[j][0] * w || pole.y != row[j][1] * w ||
+                    pole.z != row[j][2] * w) {
+                    throw std::runtime_error("Input spline changed");
+                }
+            }
+        }
         input.Add(curve);
     }
     SmTArray<SmFace*> faces;
     const auto        start = Clock::now();
-    const auto        ok    = body->CreatePlanarFacesWith3DCurves(
-                        body->GetInfiniteRegion(), input, .01, faces) == SM_SUCCESS &&
-                    faces.GetSize() > 0;
+    bool              ok    = false;
+    if (mode == "--fixed") {
+        std::array<double, 9> frame;
+        for (auto& x : frame) {
+            if (!(std::cin >> x)) {
+                throw std::runtime_error("Missing plane");
+            }
+        }
+        std::vector<int> directions(rows.size());
+        for (auto& direction : directions) {
+            if (!(std::cin >> direction) || std::abs(direction) != 1) {
+                throw std::runtime_error("Missing orientation");
+            }
+        }
+        SmTArray<SmCurve*>     sorted;
+        SmTArray<SmOrientType> turns;
+        for (ULONG k = 0; k < input.GetSize(); ++k) {
+            const auto j = directions.front() > 0 ? k : input.GetSize() - k - 1;
+            sorted.Add(input[j]);
+            turns.Add(directions[j] > 0 ? SM_OT_SAME : SM_OT_OPPOSITE);
+        }
+        const SmVector3d x(frame[3], frame[4], frame[5]), y(frame[6], frame[7], frame[8]);
+        const SmVector2d scale(
+            std::hypot(frame[3], frame[4], frame[5]), std::hypot(frame[6], frame[7], frame[8]));
+        double minU = 1.e30, minV = 1.e30, maxU = -1.e30, maxV = -1.e30;
+        for (const auto& row : rows) {
+            for (const auto& p : row) {
+                const auto parameter = [&](unsigned k) {
+                    double sum = 0., norm = 0.;
+                    for (unsigned j = 0; j < 3; ++j) {
+                        sum += (p[j] - frame[j]) * frame[k + j];
+                        norm += frame[k + j] * frame[k + j];
+                    }
+                    return sum / norm;
+                };
+                const double u = parameter(3), v = parameter(6);
+                minU = std::min(minU, u);
+                minV = std::min(minV, v);
+                maxU = std::max(maxU, u);
+                maxV = std::max(maxV, v);
+            }
+        }
+        const SmExtent2d domain(minU, minV, maxU, maxV);
+        auto*            plane =
+            new (context) SmPlane(SmPoint3d(frame[0], frame[1], frame[2]), x, y, scale, domain);
+        SmTArray<ULONG> lengths;
+        lengths.Add(input.GetSize());
+        SmTArray<SmPoint3d> points;
+        SmRegion*           region = nullptr;
+        SmShell*            shell  = nullptr;
+        SmFace*             face   = nullptr;
+        ok                         = plane->MakeNurb() == SM_SUCCESS &&
+             body->MakeFaceWithCurves(
+                 body->GetInfiniteRegion(),
+                 lengths,
+                 &sorted,
+                 nullptr,
+                 turns,
+                 points,
+                 plane,
+                 domain,
+                 SM_OT_SAME,
+                 region,
+                 shell,
+                 face) == SM_SUCCESS &&
+             face;
+        if (ok) {
+            faces.Add(face);
+        }
+    } else if (mode == "--single" || mode == "--spline") {
+        SmFace* face = nullptr;
+        ok = body->CreatePlanarFaceWith3DCurves(body->GetInfiniteRegion(), input, 1.e-5, face) ==
+                 SM_SUCCESS &&
+             face;
+        if (ok) {
+            faces.Add(face);
+        }
+    } else {
+        ok = body->CreatePlanarFacesWith3DCurves(body->GetInfiniteRegion(), input, .01, faces) ==
+                 SM_SUCCESS &&
+             faces.GetSize() > 0;
+    }
     if (time) {
         Timing(start, ok);
         return;
@@ -111,7 +211,13 @@ void Run(const std::vector<Row>& rows, bool time) {
         for (unsigned j = 0; j < 4; ++j) {
             SmPoint3d p;
             double    w = 0.;
-            plane->GetControlPoint(SM_CP_HOMOGENEOUS_RATIONAL, j % 2, j / 2, p, w);
+            if (mode == "--fixed") {
+                if (plane->EvaluatePointFast(SmPoint2d(j % 2, j / 2), p) != SM_SUCCESS) {
+                    throw std::runtime_error("Missing plane sample");
+                }
+            } else {
+                plane->GetControlPoint(SM_CP_HOMOGENEOUS_RATIONAL, j % 2, j / 2, p, w);
+            }
             std::cout << ' ' << p.x << ' ' << p.y << ' ' << p.z;
         }
         SmTArray<SmLoop*> loops;
@@ -128,6 +234,62 @@ void Run(const std::vector<Row>& rows, bool time) {
                 }
                 std::cout << ' '
                           << (uses[j]->GetOrientation() == SM_OT_SAME ? 1 : -1) * int(index + 1);
+            }
+        }
+        if (mode == "--single" || mode == "--spline" || mode == "--fixed") {
+            SmExtent3d box;
+            if (faces[i]->CalculateBoundingBox(box) != SM_SUCCESS) {
+                throw std::runtime_error("Missing face bounds");
+            }
+            const auto           origin = box.GetMid();
+            const auto           size   = box.GetSize();
+            const auto           side   = std::max({size.x, size.y, size.z});
+            double               area = 0., volume = 0.;
+            SmTArray<SmVector3d> moments;
+            if (faces[i]->ComputePreciseProperties(
+                    SM_OT_SAME,
+                    1.e-8,
+                    origin,
+                    side * side / 100.,
+                    0.,
+                    area,
+                    volume,
+                    moments,
+                    SM_PPF_AREA | SM_PPF_AREA_FIRST_MOMENTS) != SM_SUCCESS ||
+                area == 0.) {
+                throw std::runtime_error("Missing area or moments");
+            }
+            const auto center = origin + moments[0] / area;
+            std::cout << ' ' << std::abs(area) << ' ' << center.x << ' ' << center.y << ' '
+                      << center.z;
+            SmTArray<ULONG>               counts;
+            SmTArray<SmBSplineCurve*>     uv;
+            SmObjsDelete<SmBSplineCurve*> clean(&uv);
+            if (faces[i]->CreateOrientedTrimBoundary(context, TRUE, TRUE, counts, uv) !=
+                    SM_SUCCESS ||
+                counts.GetSize() != 1 || counts[0] != uv.GetSize()) {
+                throw std::runtime_error("Invalid UV boundary");
+            }
+            for (ULONG j = 0; j < uv.GetSize(); ++j) {
+                const auto*      curve = uv[j];
+                SmTArray<double> knots;
+                if (curve->GetKnotsAll(knots) != SM_SUCCESS) {
+                    throw std::runtime_error("Missing UV knots");
+                }
+                std::cout << ' ' << curve->GetDegree() << ' ' << curve->GetNumberControlPoints()
+                          << ' ' << knots.GetSize();
+                for (ULONG k = 0; k < knots.GetSize(); ++k) {
+                    std::cout << ' ' << knots[k];
+                }
+                for (ULONG k = 0; k < curve->GetNumberControlPoints(); ++k) {
+                    SmPoint3d point;
+                    double    weight = 0.;
+                    if (curve->GetControlPoint(SM_CP_HOMOGENEOUS_RATIONAL, k, point, weight) !=
+                        SM_SUCCESS) {
+                        throw std::runtime_error("Missing UV control point");
+                    }
+                    std::cout << ' ' << point.x << ' ' << point.y << ' ' << weight;
+                }
             }
         }
     }
@@ -349,7 +511,11 @@ int main(int argc, char** argv) {
             }
         }
         try {
+#ifdef TS_REFERENCE_SMLIB
+            Run(rows, mode == "--time", mode);
+#else
             Run(rows, mode == "--time");
+#endif
         } catch (const std::exception& e) {
             std::cerr << "Row " << index << " " << e.what() << '\n';
             return 2;

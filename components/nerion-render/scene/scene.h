@@ -392,6 +392,12 @@ public:
     float environment_intensity_{1};
 
     /**
+     * @brief Path radius for Ambient Occlusion nodes with an unlinked zero distance.
+     * @details Nonpositive values disable this inherited query without changing explicit radii.
+     */
+    float ambient_occlusion_distance_{10.f};
+
+    /**
      * @brief Allow concentrated HDR sources to cast soft shadows in high quality mode.
      * @details Set false to keep the full prefiltered sky without extra shadow tiles.
      * Scene and mesh shadow flags still apply. Live and box-projected probes are excluded.
@@ -439,6 +445,13 @@ public:
      * @brief Enable shadow passes for this scene. Each light and mesh opts in independently.
      */
     bool shadows_enabled_{};
+
+    /**
+     * @brief Include attenuation from each real-time volume to its direct lights.
+     * @details Uses the same local bounds as the view ray. Other shadow casters
+     * are not sampled by this approximation. Trace visibility is always integrated.
+     */
+    bool volume_shadows_enabled_{};
 
     /**
      * @brief Run image effects for Views of this scene, including per-View stack overrides.

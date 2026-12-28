@@ -9,11 +9,18 @@
 #include "buffer.h"
 #include "../operation.h"
 
-#if defined(XOS_ASM_ARCH_ALPHA64_FUNCTION_H) || defined(XOS_ASM_ARCH_LOONGARCH64_FUNCTION_H) || \
-    defined(XOS_ASM_ARCH_MIPS32_FUNCTION_H) || defined(XOS_ASM_ARCH_MIPS64_FUNCTION_H) ||       \
-    defined(XOS_ASM_ARCH_POWERPC32_FUNCTION_H) || defined(XOS_ASM_ARCH_POWERPC64_FUNCTION_H) || \
-    defined(XOS_ASM_ARCH_S390X_FUNCTION_H) || defined(XOS_ASM_ARCH_SPARC32_FUNCTION_H) ||       \
-    defined(XOS_ASM_ARCH_SPARC64_FUNCTION_H)
+#if defined(XOS_ASM_ARCH_LOONGARCH64_FUNCTION_H) || defined(XOS_ASM_ARCH_MIPS32_FUNCTION_H) || \
+    defined(XOS_ASM_ARCH_MIPS64_FUNCTION_H) || defined(XOS_ASM_ARCH_POWERPC32_FUNCTION_H) ||   \
+    defined(XOS_ASM_ARCH_POWERPC64_FUNCTION_H) || defined(XOS_ASM_ARCH_S390X_FUNCTION_H) ||    \
+    defined(XOS_ASM_ARCH_SPARC32_FUNCTION_H) || defined(XOS_ASM_ARCH_SPARC64_FUNCTION_H)
+#include "word-integer.h"
+#if (defined(XOS_ASM_ARCH_MIPS32_FUNCTION_H) || defined(XOS_ASM_ARCH_MIPS64_FUNCTION_H)) && \
+    defined(__mips_isa_rev) && __mips_isa_rev >= 1 && __mips_isa_rev < 6
+#include "mips-vector.h"
+#else
+#include "word-vector.h"
+#endif
+
 namespace XOS::ASM::Detail {
 
 /**
@@ -42,6 +49,14 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
     const auto     op     = ins.opcode_;
     const unsigned source = ins.left_ * 8;
     const unsigned dest   = ins.destination_ * 8;
+
+    /*
+     * Only an immediately adjacent vector store can reuse a packed result.
+     * Labels, calls and other operations must invalidate it before emission.
+     */
+    if (op != Opcode::V_STORE || (ins.value_ & 65535) != VectorLayout(16, 4)) {
+        out.vector_slot_ = 64;
+    }
     switch (op) {
     case Opcode::NOP:
     case Opcode::LABEL:        return;
@@ -73,6 +88,10 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
         }
         return;
     default:
+        if (op >= Opcode::V_COPY ? WordVector(out, ins) : WordInteger(out, ins)) {
+            return;
+        }
+
         /*
          * All indirect addresses are fixed during compilation, never looked up by opcode at
          * runtime.
@@ -82,7 +101,7 @@ inline void Emit(Buffer& out, const Instruction& ins, std::size_t target) noexce
         for (unsigned i = 0; i < 8; i += kWidth) {
             Literal(out, kFirst + 2 + i / kWidth, Part(ins.value_, i));
         }
-        Literal(out, kTarget, reinterpret_cast<Word>(Resolve(op)));
+        Literal(out, kTarget, out.HelperAddress(op));
         CallHelper(out);
     }
 }

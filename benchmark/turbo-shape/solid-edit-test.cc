@@ -216,7 +216,7 @@ bool Trial(unsigned i, bool emit, std::chrono::nanoseconds& elapsed) {
  * @brief Reduces a quartic roof whose first two derivatives vanish at the adjoining flat roof.
  * @return True when KEEP detects the curvature loss and explicit G0 still produces a solid.
  */
-bool Continuity() {
+bool CheckEditContinuity() {
     const std::array<Point, 12> p{
         {{0., 0., 0.},
          {1., 0., 0.},
@@ -325,7 +325,7 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    if (!Guards() || !Continuity()) {
+    if (!Guards() || !CheckEditContinuity()) {
         return 2;
     }
     if (emit) {

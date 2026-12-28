@@ -25,6 +25,11 @@ struct Channels {
     VertexProperty<Point>     base_;
 
     /**
+     * @brief Optional logical parent stencils for interpolated vertex attributes.
+     */
+    VertexProperty<Base::VertexStencil> origins_;
+
+    /**
      * @brief Crease lifetimes and permanent feature tags of the child.
      */
     VertexProperty<Scalar> corners_;
@@ -40,6 +45,7 @@ struct Channels {
         : color_(mesh.GetVertexProperty<glm::vec3>("v:topo:color")),
           mask_(mesh.GetVertexProperty<float>("v:sculpt:mask")),
           base_(mesh.GetVertexProperty<Point>("v:sculpt:base")),
+          origins_(mesh.GetVertexProperty<Base::VertexStencil>(Base::kVertexStencil)),
           corners_(mesh.GetVertexProperty<Scalar>("v:crease")),
           edges_(mesh.GetEdgeProperty<Scalar>("e:crease")),
           points_(mesh.GetVertexProperty<bool>("v:feature")),
@@ -102,6 +108,14 @@ struct Channels {
         mean(color_, center);
         mean(mask_, center);
         mean(base_, center);
+        if (origins_) {
+            std::vector<Base::VertexStencil> controls;
+            controls.reserve(ring.size());
+            for (auto h : ring) {
+                controls.push_back(origins_[vertex(mesh.NextHalfedge(h))]);
+            }
+            origins_.Set(center, Base::VertexStencil::Blend(controls));
+        }
         if (corners_) {
             corners_.Set(center, 0);
         }

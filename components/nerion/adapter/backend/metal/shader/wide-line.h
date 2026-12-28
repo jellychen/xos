@@ -273,6 +273,44 @@ vertex WideLineQuadVarying WideLineQuadVertex(
     device const auto& segment = lines[instance];
     float4 a = controls.transform * float4(float3(segment.start), 1.0);
     WideLineQuadVarying out{float4(2, 2, 2, 1), float3(0), float3(0), float3(0)};
+    // Editor cages use two triangles per edge. Preserve the projected depth slope
+    // across the expanded end caps so a sloping edge still sits on its surface.
+    if ((int(controls.raster.w) & 1024) != 0) {
+        float4 b = controls.transform * float4(float3(segment.end), 1.0);
+        if (a.z < 0.0 && b.z < 0.0) {
+            return out;
+        }
+        if (a.z < 0.0 || b.z < 0.0) {
+            float4 cut = a + (b - a) * (a.z / (a.z - b.z));
+            cut.z = 0.0;
+            if (a.z < 0.0) a = cut;
+            else b = cut;
+        }
+        if (min(a.w, b.w) <= 0.0) {
+            return out;
+        }
+        float3 first = a.xyz / a.w;
+        float3 last = b.xyz / b.w;
+        float2 delta = (last.xy - first.xy) * 0.5 / controls.raster.xy;
+        float squared = dot(delta, delta);
+        if (squared < 1e-10) {
+            return out;
+        }
+        float inverse = rsqrt(squared);
+        float2 axis = delta * inverse;
+        float extent = controls.raster.z + 1.0;
+        float side = (id & 1) == 0 ? -1.0 : 1.0;
+        float cap = id < 2 ? -1.0 : 1.0;
+        float4 clip = id < 2 ? a : b;
+        clip.xy += (axis * cap + float2(axis.y, -axis.x) * side) * extent * controls.raster.xy * clip.w;
+        float slope = (last.z - first.z) * inverse;
+        clip.z = clamp(clip.z + cap * 0.5 * extent * slope * clip.w, 0.0, clip.w);
+        out.position = clip;
+        out.strokeAxis = float3(axis, squared * inverse);
+        out.strokeStart = float3((first.xy * 0.5 + 0.5) / controls.raster.xy, 0.0);
+        out.strokeEnd = float3(0.0, 0.0, 0.0);
+        return out;
+    }
     // Constant clip Z and W mean both endpoints lie on the same side of the near plane.
     if (a.z < 0.0) {
         return out;
@@ -475,12 +513,21 @@ fragment float4 WideLineQuadFragment(
     }
     // This path has neither per-end vertex colors nor dash, world-width, or join varyings.
     float2 pixel = float2(in.position.x, 1.0 / controls.raster.y - in.position.y);
-    if (in.strokeAxis.z < 0.0) {
-        pixel = pixel.yx;
+    float coverage;
+    if ((int(controls.raster.w) & 1024) != 0) {
+        float2 relative = pixel - in.strokeStart.xy;
+        float along = clamp(dot(relative, in.strokeAxis.xy), 0.0, in.strokeAxis.z);
+        float radius = 0.5 * controls.raster.z;
+        float distanceToEdge = length(relative - along * in.strokeAxis.xy);
+        coverage = clamp(radius + 0.5 - distanceToEdge, 0.0, min(1.0, 2.0 * radius));
+    } else {
+        if (in.strokeAxis.z < 0.0) {
+            pixel = pixel.yx;
+        }
+        coverage = NxrQuadLineCoverage(in.strokeStart.xy - pixel, in.strokeEnd.xy - pixel,
+                                             0.5 * controls.raster.z, in.strokeAxis.xy, abs(in.strokeAxis.z),
+                                             float2(in.strokeStart.z, in.strokeEnd.z));
     }
-    float coverage = NxrQuadLineCoverage(in.strokeStart.xy - pixel, in.strokeEnd.xy - pixel,
-                                         0.5 * controls.raster.z, in.strokeAxis.xy, abs(in.strokeAxis.z),
-                                         float2(in.strokeStart.z, in.strokeEnd.z));
     if (coverage <= 0.0) {
         discard_fragment();
     }

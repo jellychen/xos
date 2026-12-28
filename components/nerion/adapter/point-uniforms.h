@@ -167,21 +167,26 @@ static_assert(sizeof(PointUniforms) == 128);
     PixelSize            size,
     const SceneLighting& lighting,
     float                hardwareDiameter) noexcept {
-    const auto& style = item.PointSettings();
-    const auto& tint  = item.MaterialColor();
-    auto        uv    = PackTextureUv(item.Material().map_, false);
-    uv[0].w           = style.alpha_test_;
-    const bool mapped = item.Material().map_ || style.alpha_map_;
-    const bool authoredUv = HasPointMapCoordinates(item);
+    const auto& style         = item.PointSettings();
+    const auto& tint          = item.MaterialColor();
+    auto        uv            = PackTextureUv(item.Material().map_, false);
+    uv[0].w                   = style.alpha_test_;
+    const bool mapped         = item.Material().map_ || style.alpha_map_;
+    const bool authoredUv     = HasPointMapCoordinates(item);
     const bool nativeSpriteUv = hardwareDiameter > 1 && mapped && !authoredUv;
-    uv[1].w           = float(
+    // A native unit point covers one sample. Radial fading would randomly erase it
+    // as the projected center crosses pixel corners during camera motion.
+    const bool disk = style.surface_marker_ && hardwareDiameter != 1;
+    uv[1].w         = float(
         unsigned(style.vertex_colors_) | (unsigned(item.Material().Transparent()) << 1) |
         (unsigned(mapped) << 2) | (unsigned(authoredUv) << 3) |
-        (unsigned(!item.Material().fog_) << 4) | (unsigned(nativeSpriteUv) << 5));
+        (unsigned(!item.Material().fog_) << 4) | (unsigned(nativeSpriteUv) << 5) |
+        (unsigned(disk) << 6) | (unsigned(item.reversed_depth_) << 7));
     // Orthographic cameras retain a fixed sprite size even when attenuation is requested.
     const float scale =
         style.attenuate_ && lighting.eye_direction_.w == 0 ? pass.logical_height_ * 0.5f : 0.0f;
-    const float diameter = hardwareDiameter > 0 ? hardwareDiameter : pass.pixel_ratio_ * style.size_;
+    const float diameter =
+        hardwareDiameter > 0 ? hardwareDiameter : pass.pixel_ratio_ * style.size_;
     return {
         ShiftClip(item.transform_, pass.clip_shift_),
         {           tint.r_,             tint.g_, tint.b_, tint.a_ * item.Material().Opacity()},

@@ -20,7 +20,6 @@ Encloses the polar map and all cubic errors within one native knot span.
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
-| `Detail` | `using UV = glm::dvec2` |  |
 | `Node` | `UV point_, rate_` |  |
 | `Node` | `double point_error_, rate_error_` |  |
 | `Spiral` | `const SheetChart& chart_` | 文件内部　 |

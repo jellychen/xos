@@ -67,10 +67,10 @@ Closes line intervals and attaches holes to their smallest enclosing exterior.
 - **参数**　`faces` Destination for completed faces. Discard all results on failure.
 - **返回**　True for disjoint simple cycles with resolvable containment.
 
-**内核调用**　[overlay.cc L267](../../../solid/boolean/overlay.cc#L267)
+**内核调用**　[sheet-imprint.cc L239](../../../solid/held/sheet-imprint.cc#L239)
 
 ```cpp
-decltype(auto) valueFromCall = contours.Trace(forward_, {}, {}, result);
+decltype(auto) result = contours.Trace(edges, plane, {}, faces);
 ```
 
 <a id="cc33"></a>

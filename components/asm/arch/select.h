@@ -41,10 +41,6 @@
 #include "powerpc32/encode.h"
 #elif defined(__sparc__)
 #include "sparc32/encode.h"
-#elif defined(__m68k__) && !defined(__mcoldfire__)
-#include "m68k/encode.h"
-#elif defined(__alpha__)
-#include "alpha64/encode.h"
 #else
 #include "unsupported/encode.h"
 #endif

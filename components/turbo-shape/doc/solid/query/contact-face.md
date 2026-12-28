@@ -97,7 +97,7 @@ decltype(auto) result = out.Spline(use);
 
 ### `XOS::TS::Solid::Detail::ContactFace::Properties`
 
-实现细节 · [contact-face.h L71](../../../solid/query/contact-face.h#L71) · [face-centroid.cc L284](../../../solid/query/face-centroid.cc#L284)
+实现细节 · [contact-face.h L71](../../../solid/query/contact-face.h#L71) · [face-centroid.cc L209](../../../solid/query/face-centroid.cc#L209)
 
 ```cpp
 [[nodiscard]] std::optional<std::pair<double, glm::dvec3>> Properties() const;

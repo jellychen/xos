@@ -267,11 +267,15 @@ bool Project(
  * @param nodes Monotone sampled map in edge order.
  * @param pieces Boundary Bezier spans in increasing coordinate order.
  * @param reversed Boundary direction.
+ * @param temporary True only when the returned knots are discarded after an affine gap test.
  * @return Breakpoint list, empty if the knots cannot be kept separate.
  */
-Nodes Crossings(const Nodes& nodes, std::span<const Curve> pieces, bool reversed) {
+Nodes Crossings(const Nodes& nodes, std::span<const Curve> pieces, bool reversed, bool temporary) {
+    // Two fitted knot sequences can interleave more closely than a stored map permits.
+    // Keep each distinct span for the affine proof, with room for its inverse-map rounding.
+    const auto   scale = 1. + std::max(std::abs(nodes.front().x), std::abs(nodes.back().x));
     const double spacing =
-        1e-12 * (1. + std::max(std::abs(nodes.front().x), std::abs(nodes.back().x)));
+        (temporary ? 16. * std::numeric_limits<double>::epsilon() : 1e-12) * scale;
     Nodes out;
     out.reserve(nodes.size() + pieces.size());
     out.push_back(nodes.front());
@@ -505,7 +509,7 @@ ParameterMap MatchBoundary(const Curve& edge, const Curve& iso, bool reversed, d
     if (pieces.empty() || sides.empty()) {
         return {};
     }
-    const auto direct = Crossings(endpoints, sides, reversed);
+    const auto direct = Crossings(endpoints, sides, reversed, true);
     const auto linear = Detail::SpanGap(pieces, sides, direct, rational);
     if (linear <= tolerance) {
         return {std::move(endpoints), linear};
@@ -524,7 +528,7 @@ ParameterMap MatchBoundary(const Curve& edge, const Curve& iso, bool reversed, d
         if (!Refine(spatial, boundary, samples, nodes, target, reversed)) {
             return {};
         }
-        auto       crossed = Crossings(nodes, sides, reversed);
+        auto       crossed = Crossings(nodes, sides, reversed, false);
         const auto bound   = Detail::SpanGap(pieces, sides, crossed);
         if (!std::isfinite(bound) || (!best && bound > 2. * kLimit) ||
             (best && bound >= .9 * best.gap_)) {

@@ -26,28 +26,29 @@ Temporary loop order, extrema and joining diagnostics for one construction.
 
 ## 函数索引
 
-- [`Order`](#h48) · [`PairEnds`](#cc37) · [`ExtendBox`](#cc83) · [`Accumulate`](#cc115)
+- [`Order`](#h49) · [`PairEnds`](#cc37) · [`ExtendBox`](#cc83) · [`Accumulate`](#cc115)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h48"></a>
+<a id="h49"></a>
 
 ### `XOS::TS::Solid::Detail::PlaneLoops::Order`
 
-实现细节 · [plane-loops.cc L159](../../../solid/construct/plane-loops.cc#L159) · [plane-loops.h L48](../../../solid/construct/plane-loops.h#L48)
+实现细节 · [plane-loops.cc L160](../../../solid/construct/plane-loops.cc#L160) · [plane-loops.h L49](../../../solid/construct/plane-loops.h#L49)
 
 ```cpp
-[[nodiscard]] bool Order(std::span<const Curve> edges);
+[[nodiscard]] bool Order(std::span<const Curve> edges, const PlanarChart* support = nullptr);
 ```
 
 Orders endpoint pairs, accumulates oriented plane samples and fits the shared support.
 - **参数**　`edges` Valid clamped spatial curves in input order.
+- **参数**　`support` Optional fixed support for retrimming an existing sheet.
 - **返回**　True when every curve belongs to one unambiguous planar cycle.
 
-**内核调用**　[planar-sheet.cc L166](../../../solid/construct/planar-sheet.cc#L166)
+**内核调用**　[planar-sheet.cc L213](../../../solid/construct/planar-sheet.cc#L213)
 
 ```cpp
-decltype(auto) result = loops.Order(sheet.edges_);
+decltype(auto) result = loops.Order(sheet.edges_, support);
 ```
 
 <a id="cc37"></a>
@@ -72,7 +73,7 @@ Finds reciprocal nearest neighbours within the feature tolerance using a sorted 
 - **参数**　`gap` Largest accepted endpoint residual.
 - **返回**　True for a unique pairing with no branching vertices.
 
-**内核调用**　[plane-loops.cc L204](../../../solid/construct/plane-loops.cc#L204)
+**内核调用**　[plane-loops.cc L205](../../../solid/construct/plane-loops.cc#L205)
 
 ```cpp
 PairEnds( points, extent.z > extent[xy] ? 2 : xy, std::max(kTolerance, radius / 1000.), mate_, residual_);
@@ -93,7 +94,7 @@ Bounds the two half polygons of a quadratic or cubic Bezier span.
 - **参数**　`low` Running lower corner.
 - **参数**　`high` Running upper corner.
 
-**内核调用**　[plane-loops.cc L180](../../../solid/construct/plane-loops.cc#L180)
+**内核调用**　[plane-loops.cc L181](../../../solid/construct/plane-loops.cc#L181)
 
 ```cpp
 ExtendBox(curve, low, high);
@@ -117,7 +118,7 @@ Adds the midpoint or closed-curve samples in directed order.
 - **参数**　`count` Number of samples.
 - **返回**　True if each evaluation succeeded.
 
-**内核调用**　[plane-loops.cc L227](../../../solid/construct/plane-loops.cc#L227)
+**内核调用**　[plane-loops.cc L230](../../../solid/construct/plane-loops.cc#L230)
 
 ```cpp
 Accumulate(edges[id], forward, local, base, count);

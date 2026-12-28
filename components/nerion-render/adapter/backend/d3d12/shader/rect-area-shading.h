@@ -49,6 +49,76 @@ NxrAreaFit NxrSampleAreaFit(NXR_RENDER_AREA_PARAMETERS float roughness, float co
     return fit;
 }
 
+/*
+ * Punctual reflections and refractions use the same filtered LTC matrix.
+ * Quantize the bilinear weights to eight fractional bits and round the
+ * filtered result to half precision. Polygon lights retain the full fit.
+ */
+float4 NxrDiskMatrix(float width, float horizon) {
+    float2 coords = round(saturate(float2(width, horizon)) * (63 * 256)) / 256.0;
+    int2 cell = min(int2(coords), int2(62, 62));
+    int i = cell.x + 64 * cell.y;
+    float2 f = coords - float2(cell);
+    float4 a = lerp(NxrAreaMatrix(i), NxrAreaMatrix(i + 1), f.x);
+    float4 b = lerp(NxrAreaMatrix(i + 64), NxrAreaMatrix(i + 65), f.x);
+    return f16tof32(f32tof16(lerp(a, b, f.y)));
+}
+
+/*
+ * Integrate the projected disk against the 64 positive-cosine samples.
+ * Interpolate the half-precision taps across the transformed horizon so
+ * a grazing light keeps the visible fraction of its solid angle.
+ */
+float NxrDiskResponse(float4 m, float x, float z) {
+    float2 q = m.xy * x + m.zw * z;
+    float inv = rsqrt(max(dot(q, q) + max(0.0, 1.0 - x * x - z * z), 1e-20));
+    float density = abs(m.x * m.w - m.y * m.z) * inv * inv * inv;
+    float u = round(saturate(0.5 + 0.5 * q.y * inv) * (63 * 256)) / 256.0;
+    float2 taps = f16tof32(f32tof16(max(0, (floor(u) + float2(0, 1)) * (2.0 / 63.0) - 1)));
+    float cosine = f16tof32(f32tof16(lerp(taps.x, taps.y, frac(u))));
+    return 0.318309886 * cosine * density / (1 + 1e-6 * density);
+}
+
+#ifdef NXR_RENDER_TRANSMISSION
+/*
+ * The LTC frame belongs to the exit point on the tangent sphere.
+ * A quantized normal is used for the entry crossing, except at exact
+ * poles where a half-texel offset would create an artificial azimuth.
+ */
+float4 TransmissionMatrix(float3 n, float3 eye, float ior, float blur,
+                          out float3 outward, out float3 axis) {
+    if (abs(n.z) < 1.0) {
+        float2 oct = n.xy / dot(abs(n), float3(1,1,1));
+        if (n.z < 0) {
+            float2 signs = float2(oct.x < 0 ? -1 : 1, oct.y < 0 ? -1 : 1);
+            oct = (1.0 - abs(oct.yx)) * signs;
+        }
+        float2 xy = round(32767.5 * (oct + 1)) * (2.0 / 65535.0) - 1;
+        float z = 1 - dot(abs(xy), float2(1,1));
+        n = normalize(float3(xy - sign(xy) * max(-z, 0), z));
+    }
+    float smoothness = saturate(1 - blur * blur);
+    float weight = smoothness * (sqrt(smoothness) + 1 - smoothness);
+    float3 ray = lerp(-n, refract(-eye, n, rcp(max(1e-5, ior))), weight);
+    float3 path = dot(ray, ray) > 1e-20 ? normalize(ray) : -n;
+    outward = normalize(reflect(n, path));
+    float3 tangent = eye - outward * dot(eye, outward);
+    axis = tangent * rsqrt(max(dot(tangent, tangent), 1e-12));
+    float c = saturate(dot(-n, path));
+    float cosine = sqrt(saturate(1 - ior * ior * (1 - c*c)));
+    return NxrDiskMatrix(blur, sqrt(1 - cosine));
+}
+#endif
+
+/*
+ * The emitter can remain visible from the second crossing while
+ * falling below the entry horizon. Fade each lobe in its original frame.
+ */
+float VisibleDisk(float4 m, float x, float z) {
+    float fade = saturate(1 + 10 * (z + 0.001));
+    return fade * NxrDiskResponse(m, x, z);
+}
+
 float2 NxrGgxPair(int i) {
     int texel = i >> 1;
     float4 packed = areaFit.Load(int3(texel & 63, 96 + (texel >> 6), 0));
@@ -87,15 +157,13 @@ struct NxrBoundary {
     float3 transmission;
 };
 
-NxrBoundary NxrGgxBoundary(NXR_RENDER_AREA_PARAMETERS float2 basis, float horizon,
-                           float roughness, float power, float3 tint, float3 through,
+NxrBoundary NxrGgxBoundary(float2 basis, float btdf, float power, float3 tint, float3 through,
                            bool multi) {
     NxrBoundary result;
     power = clamp(power, 0.0, 1.0);
     float3 white = float3(1.0, 1.0, 1.0);
     float3 f0 = clamp(tint * power, white * 0.0, white);
     float grazing = min(1.0, (2.33 / 0.33) * sqrt(power));
-    float btdf = power > 0.0 ? NxrGgxBtdf(NXR_RENDER_AREA_ARGUMENTS power, horizon, roughness) : 1.0;
     result.reflection = f0 * basis.x + grazing * basis.y;
     result.transmission = (white - f0) * through * btdf;
     if (multi && power > 0.0) {
@@ -125,6 +193,56 @@ NxrGraphLight NxrEmptyGraphLight() {
     return result;
 }
 
+/*
+ * RGB stores the integral on exit and A stores transmission on entry.
+ * Sample the two roughness planes surrounding the authored width.
+ */
+float4 NxrInterfaceTable(float2 coordinates, float width) {
+    const float2 dimensions = float2(64, 1088);
+    const float layer = min(16 * width, 15);
+    const float first = min(floor(layer), 14);
+    const float2 texel = saturate(coordinates) * 63 + float2(0.5, 64.5 + 64 * first);
+    return lerp(specularColorMap.SampleLevel(specularColorSampler, texel / dimensions, 0),
+        specularColorMap.SampleLevel(specularColorSampler, (texel + float2(0, 64)) / dimensions, 0),
+        layer - first);
+}
+
+float NxrInterfaceBtdf(float power, float horizon, float width, bool useTable) {
+    if (power <= 0) return 1;
+    if (useTable) return NxrInterfaceTable(float2(sqrt(sqrt(power)), horizon), width).a;
+    return NxrGgxBtdf(power, horizon, width);
+}
+
+#ifdef NXR_RENDER_TRANSMISSION
+float2 NxrGlassIntegral(float index, float nv, float width, bool multi) {
+    if (index == 1) return float2(0, 1);
+    const float2 dimensions = float2(64, 1088);
+    const float contrast = abs(index - 1) / (index + 1);
+    const float horizon = sqrt(saturate(1 - nv));
+    float2 coordinates = float2(sqrt(contrast), horizon);
+    if (index < 1) {
+        const float cosine = sqrt(1 - index * index);
+        const float distance = nv - cosine;
+        const float extent = distance > 0 ? 1 - cosine : cosine;
+        coordinates = float2(index * index, 0.5 + distance * 0.5 / max(extent, 1e-8));
+    }
+    float4 terms = NxrInterfaceTable(coordinates, width);
+    float edge = 1;
+    if (index > 1) {
+        const float2 uv = (float2(width, horizon) * 63 + 0.5) / dimensions;
+        terms.xy = specularColorMap.SampleLevel(specularColorSampler, uv, 0).xy;
+        terms.z = terms.w;
+        edge = saturate(contrast * (2.33 / 0.33));
+    }
+    const float power = contrast * contrast;
+    const float reflected = power * terms.x;
+    const float transmitted = (1 - power) * terms.z;
+    float2 result = float2(reflected + edge * terms.y, transmitted);
+    if (multi) result /= max(1e-6, reflected + terms.y + transmitted);
+    return result;
+}
+#endif
+
 NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, float metal,
                               float roughness, float nv, float power, float level,
                               float3 tint, float transmission, float3 tableValue) {
@@ -140,8 +258,8 @@ NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, 
     }
     // Direct lighting consumes the R10G10B10A2_UNORM closure payload.
     float deferredWidth = round(roughness * 1023.0) / 1023.0;
-    result.transform = NxrSampleAreaFit(NXR_RENDER_AREA_ARGUMENTS deferredWidth, nv).transform;
     float horizon = sqrt(1.0 - nv);
+    result.transform = NxrDiskMatrix(deferredWidth, horizon);
     float2 p = float2(roughness, horizon) * 31.0;
     int2 cell = min(int2(p), int2(30, 30));
     float2 t = p - float2(cell);
@@ -162,10 +280,8 @@ NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, 
             result.reflection /= max(white - loss * rho, white * 1e-6);
         }
     } else if (model == 3) {
-        NxrBoundary glass = NxrGgxBoundary(NXR_RENDER_AREA_ARGUMENTS basis, horizon,
-            roughness, power, white, white, multi);
-        result.reflection = base * glass.reflection;
-        result.transmission = base * glass.transmission;
+        result.reflection = max(0.0, base) * tableValue.x;
+        result.transmission = max(0.0, base) * tableValue.y;
     } else {
         if (metal > 0.0) {
             float3 conductor = rho * basis.x + basis.y;
@@ -178,16 +294,28 @@ NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, 
             conductor -= (white - tint) * atPeak * (17.6513846 * edge);
             result.reflection = metal * max(conductor, white * 0.0);
         }
+        /*
+         * The reflected and transmitted weights share their lookup at
+         * neutral specular level. Both determine the selected base lobe.
+         */
+        const float paintPower = saturate(power * level);
+        const bool useTable = tableValue.x >= 0;
+        float btdf = 1;
+        if (metal < 1 && (transmission > 0 || (multi && paintPower == power))) {
+            btdf = NxrInterfaceBtdf(power, horizon, roughness, useTable);
+        }
         if (metal < 1.0 && transmission < 1.0) {
-            NxrBoundary paint = NxrGgxBoundary(NXR_RENDER_AREA_ARGUMENTS basis, horizon,
-                roughness, power * level, tint, white * 0.0, multi);
+            float paintBtdf = btdf;
+            if (multi && paintPower != power) {
+                paintBtdf = NxrInterfaceBtdf(paintPower, horizon, roughness, useTable);
+            }
+            NxrBoundary paint = NxrGgxBoundary(basis, paintBtdf, paintPower, tint, white * 0.0, multi);
             result.reflection += (1.0 - metal) * (1.0 - transmission) * paint.reflection;
             float3 r = paint.reflection;
             result.diffuse = max(0.0, 1.0 - max(max(r.x, r.y), r.z));
         }
         if (metal < 1.0 && transmission > 0.0) {
-            NxrBoundary solid = NxrGgxBoundary(NXR_RENDER_AREA_ARGUMENTS basis, horizon,
-                roughness, power, tint, sqrt(rho), multi);
+            NxrBoundary solid = NxrGgxBoundary(basis, btdf, power, tint, sqrt(rho), multi);
             result.reflection += (1.0 - metal) * transmission * solid.reflection;
             result.transmission = (1.0 - metal) * solid.transmission;
         }
@@ -213,17 +341,6 @@ float3 NxrResolveDirect(float3 color, float3 light, bool twoInterfaces = false) 
     float3 radiance = floor(light / unit + 0.5);
     const float3 lighting = coefficient * radiance * (scale * unit / 1023.0);
     return twoInterfaces ? lighting * (coefficient * (scale / 1023.0)) : lighting;
-}
-
-// Differential solid angle under a linearly transformed cosine. Include
-// the cosine here because the transformed horizon need not be the surface horizon.
-float NxrDiskResponse(float4 m, float x, float nl) {
-    float u = m.x * x + m.z * nl;
-    float w = m.y * x + m.w * nl;
-    float length2 = u * u + w * w + max(0.0, 1.0 - x * x - nl * nl);
-    float projected = max(w, 0.0) * abs(m.x * m.w - m.y * m.z);
-    // Limit an unresolved mirror highlight to the solid angle of a 1 mrad disk.
-    return (0.318309886 * projected) / max(1e-20, length2 * length2 + 1e-6 * projected);
 }
 
 float3x3 NxrAreaFrame(float3 normal, float3 view) {

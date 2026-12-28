@@ -14,60 +14,15 @@
 
 ## 函数索引
 
-- [`Same`](#cc33) · [`Integrate`](#cc47) · [`Measure`](#cc113)
+- [`Measure`](#cc36)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc33"></a>
-
-### `XOS::TS::Solid::Same`
-
-文件内部 · [face-centroid.cc L33](../../../solid/query/face-centroid.cc#L33)
-
-```cpp
-bool Same(double a, double b) noexcept;
-```
-
-Tests SMLib's scaled limit on integration progress.
-- **参数**　`a` First abscissa.
-- **参数**　`b` Second abscissa.
-- **返回**　True for indistinguishable coordinates.
-
-**内核调用**　[face-centroid.cc L54](../../../solid/query/face-centroid.cc#L54)
-
-```cpp
-Same(a, b);
-```
-
-<a id="cc47"></a>
-
-### `XOS::TS::Solid::Integrate`
-
-文件内部 · [face-centroid.cc L47](../../../solid/query/face-centroid.cc#L47)
-
-```cpp
-std::optional<Moments> Integrate(double a, double b, double divisor, Moments floor, const auto& sample);
-```
-
-Advances all four components with a common adaptive step.
-- **参数**　`a` First parameter.
-- **参数**　`b` Last parameter.
-- **参数**　`divisor` Initial step divisor.
-- **参数**　`floor` Error scale minima for first moments and area.
-- **参数**　`sample` Function of the parameter alone.
-- **返回**　Integrated vector, absent when the step cannot advance.
-
-**内核调用**　[face-centroid.cc L158](../../../solid/query/face-centroid.cc#L158)
-
-```cpp
-Integrate(a, b, divisor, floor, sample);
-```
-
-<a id="cc113"></a>
+<a id="cc36"></a>
 
 ### `XOS::TS::Solid::Measure`
 
-文件内部 · [face-centroid.cc L113](../../../solid/query/face-centroid.cc#L113)
+文件内部 · [face-centroid.cc L36](../../../solid/query/face-centroid.cc#L36)
 
 ```cpp
 std::optional<std::pair<double, glm::dvec3>> Measure(const PlanarChart& chart,
@@ -83,7 +38,7 @@ Integrates either exact UV splines or edges of the retained planar snapshot.
 - **参数**　`box` Fixed-storage UV lines for a canonical box.
 - **返回**　Area and centroid, absent on a failed inner or outer step.
 
-**内核调用**　[face-centroid.cc L295](../../../solid/query/face-centroid.cc#L295)
+**内核调用**　[face-centroid.cc L220](../../../solid/query/face-centroid.cc#L220)
 
 ```cpp
 Measure(chart, {}, this);

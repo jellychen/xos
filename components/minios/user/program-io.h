@@ -6,6 +6,7 @@
 #ifndef MINIOS_USER_PROGRAM_IO_H
 #define MINIOS_USER_PROGRAM_IO_H
 
+#include "user/decimal.h"
 #include "user/include/unistd.h"
 
 #include <stdint.h>
@@ -56,8 +57,7 @@ namespace XOS::MiniOS::User {
     char* end  = digits + sizeof(digits);
     char* next = end;
     do {
-        *--next = static_cast<char>('0' + value % 10);
-        value /= 10;
+        *--next = static_cast<char>('0' + Detail::PopDigit(value));
     } while (value != 0);
     return WriteAll(fd, next, end - next);
 }

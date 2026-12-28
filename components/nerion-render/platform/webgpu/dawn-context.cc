@@ -15,6 +15,7 @@
 #include <mutex>
 #include <utility>
 #include <stdexcept>
+#include <string>
 
 namespace XOS::Nerion::Detail {
 
@@ -61,14 +62,28 @@ DawnContext::DawnContext() {
         info.backendType == wgpu::BackendType::Null) {
         throw std::runtime_error("No Dawn hardware adapter available");
     }
-    name_ = std::string_view{info.device};
+    adapter_type_ = info.adapterType;
+    name_         = std::string_view{info.device};
     if (name_.empty()) {
         name_ = std::string_view{info.description};
     }
     if (name_.empty()) {
         name_ = "Dawn GPU";
     }
-    device_ = adapter.CreateDevice();
+    /*
+     * Packed path scenes share one read-only storage binding. Request
+     * the actual hardware buffer limits, as on browser WebGPU. Requesting
+     * capacity does not allocate memory or enable optional GPU features.
+     */
+    wgpu::Limits           available{};
+    wgpu::Limits           requested{};
+    wgpu::DeviceDescriptor deviceDescriptor{};
+    if (adapter.GetLimits(&available)) {
+        requested.maxBufferSize               = available.maxBufferSize;
+        requested.maxStorageBufferBindingSize = available.maxStorageBufferBindingSize;
+        deviceDescriptor.requiredLimits       = &requested;
+    }
+    device_ = adapter.CreateDevice(&deviceDescriptor);
     if (!device_ || !device_.GetLimits(&limits_)) {
         throw std::runtime_error("Dawn device creation failed");
     }
@@ -100,7 +115,10 @@ wgpu::Buffer DawnContext::Buffer(wgpu::BufferUsage usage, std::size_t bytes, con
     const bool storage = (usage & wgpu::BufferUsage::Storage) != wgpu::BufferUsage::None;
     if (!bytes || bytes % 4 || bytes > limits_.maxBufferSize ||
         (storage && bytes > limits_.maxStorageBufferBindingSize)) {
-        throw std::length_error("Invalid Dawn buffer size");
+        throw std::length_error(
+            "Invalid Dawn buffer size " + std::to_string(bytes) + ", device limit " +
+            std::to_string(limits_.maxBufferSize) + ", storage binding limit " +
+            std::to_string(limits_.maxStorageBufferBindingSize));
     }
     wgpu::BufferDescriptor descriptor;
     descriptor.usage = data ? usage | wgpu::BufferUsage::CopyDst : usage;

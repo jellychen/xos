@@ -699,6 +699,26 @@ void CheckTensorKnotRemoval() {
                     !full.KnotRemovalError(axis, .25) && !full.RemoveKnot(axis, 1., 1, 1.),
                 "absent tensor knot and endpoint");
         }
+        const std::array keep{.5};
+        const auto       locked  = full.RemoveKnotsConstrained(1.e-8, keep, keep);
+        const auto       oneAxis = full.RemoveKnotsConstrained(1.e-8, keep, {});
+        const auto       shifted = full.Insert(0, .25).Insert(0, .75).RemoveKnotsConstrained(
+            1.e-8, full.ControlNet()->basis_[0].Knots(), keep);
+        Require(
+            locked && locked.ControlNet()->basis_ == full.ControlNet()->basis_ &&
+                locked.ControlNet()->controls_ == full.ControlNet()->controls_ && oneAxis &&
+                oneAxis.ControlNet()->basis_[0] == full.ControlNet()->basis_[0] &&
+                oneAxis.ControlNet()->basis_[1] == space && shifted &&
+                shifted.ControlNet()->basis_ == full.ControlNet()->basis_ &&
+                full.IsKnotRemovalWithin(oneAxis, 1.e-8),
+            "protected knots must survive rank refresh with full multiplicity");
+        Require(
+            !full.RemoveKnotsConstrained(1., std::array{.5, 0.}, {}) &&
+                !full.RemoveKnotsConstrained(1., {}, std::array{.25}) &&
+                !full.RemoveKnotsConstrained(
+                    1., {}, std::array{std::numeric_limits<double>::quiet_NaN()}) &&
+                !full.RemoveKnotsConstrained(1., keep, keep, 3),
+            "invalid tensor constraints");
         const auto clean = full.RemoveKnots(1.e-8);
         Require(
             clean && clean.ControlNet()->basis_ == base.ControlNet()->basis_ &&
@@ -4043,7 +4063,13 @@ void CheckBlends() {
     Require(
         full.Counts().faces_ == 26 && std::abs(full.Area() - (384. + 52. * kPi)) < 1.e-9,
         "sphere corners and cylinder strips");
-    CheckSweep(Chamfer(cube, all, 1.), 946.);
+    const auto capped = Chamfer(cube, all, 1.);
+    CheckSweep(capped, 1000. - 12. * 8. / 2. - 8. * 5. / 6.);
+    Require(
+        capped.Counts().faces_ == 26 && capped.Shell().edges_.size() == 48 &&
+            capped.Shell().vertices_.size() == 24 &&
+            std::abs(capped.Area() - (384. + 96. * std::sqrt(2.) + 4. * std::sqrt(3.))) < 1.e-9,
+        "SMLib planar chamfer corners");
     const auto mitre = Fillet(cube, std::array<std::size_t, 2>{0, 1}, 1.);
     CheckSweep(mitre, 1000. - 20. * kLoss + 5. / 3. - .5 * kPi);
     CheckSweep(Chamfer(cube, 0, 1.), 995.);
@@ -4644,7 +4670,7 @@ void CheckFrustum(unsigned i, bool samples) {
     const double small = .45 + .017 * (i % 83);
     const double large = small + .1 + .015 * (i % 79);
     const double a = i % 2 ? small : large, b = i % 2 ? large : small;
-    const double h    = .75 + .059 * (i % 101);
+    const double h      = .75 + .059 * (i % 101);
     const auto   body   = Frustum(a, b, h, frame);
     const auto   line   = RevolutionAxis(body);
     const auto   normal = glm::normalize(glm::cross(frame.du_, frame.dv_));

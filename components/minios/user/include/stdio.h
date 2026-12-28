@@ -8,6 +8,7 @@
 
 #include "user/include/features.h"
 
+#include "user/include/file-position.h"
 #include "user/include/sys/types.h"
 
 #include <stdarg.h>
@@ -22,9 +23,10 @@
 #define SEEK_END 2
 
 typedef struct MiniOSFile FILE;
-typedef off_t             fpos_t;
 
 MINIOS_POSIX_BEGIN
+
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_stdio
 
 /**
  * @brief Process standard streams, initially bound to descriptors zero through two.
@@ -41,6 +43,25 @@ extern FILE* const MiniOSDiagnostic;
  * @brief Opens a new stream or returns null with errno set.
  */
 FILE* fopen(const char* path, const char* mode) MINIOS_POSIX_NOEXCEPT;
+
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_memstream
+/**
+ * @brief Opens a bounded byte buffer without a file descriptor.
+ * @param buffer Borrowed storage, or null for an internally owned update buffer.
+ * @param capacity Buffer size in bytes.
+ * @param mode Read, write or append mode with optional update and binary flags.
+ * @return New stream or null on error.
+ */
+FILE* fmemopen(void* buffer, size_t capacity, const char* mode) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Opens a growable byte output stream.
+ * @param output Receives the buffer after flush or close. Free it after closing.
+ * @param size Receives the published length excluding the final null.
+ * @return New stream or null, leaving both outputs unchanged on failure.
+ */
+FILE* open_memstream(char** output, size_t* size) MINIOS_POSIX_NOEXCEPT;
+#endif
 
 /**
  * @brief Adopts the descriptor only on success, preserving contents and offset.
@@ -232,6 +253,57 @@ ssize_t getdelim(char** line, size_t* capacity, int delimiter, FILE* stream) MIN
  */
 ssize_t getline(char** line, size_t* capacity, FILE* stream) MINIOS_POSIX_NOEXCEPT;
 
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_scanf
+/**
+ * @brief Reads formatted fields from standard input.
+ * @param format Conversion directives and literals in the C locale.
+ * @return Assignment count, or EOF for an input failure before a conversion.
+ */
+int scanf(const char* format, ...) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads formatted fields from standard input.
+ * @param format Conversion directives and literals in the C locale.
+ * @param arguments Destination pointers in format order.
+ * @return Assignment count, or EOF for an input failure before a conversion.
+ */
+int vscanf(const char* format, va_list arguments) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads formatted fields from a locked byte stream.
+ * @param stream Live readable stream.
+ * @param format Conversion directives and literals in the C locale.
+ * @return Assignment count, or EOF for an input failure before a conversion.
+ */
+int fscanf(FILE* stream, const char* format, ...) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads formatted fields from a locked byte stream.
+ * @param stream Live readable stream.
+ * @param format Conversion directives and literals in the C locale.
+ * @param arguments Destination pointers in format order.
+ * @return Assignment count, or EOF for an input failure before a conversion.
+ */
+int vfscanf(FILE* stream, const char* format, va_list arguments) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads formatted fields from a byte string.
+ * @param text Null-terminated input, retained by the caller.
+ * @param format Conversion directives and literals in the C locale.
+ * @return Assignment count, or EOF for an input failure before a conversion.
+ */
+int sscanf(const char* text, const char* format, ...) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads formatted fields from a byte string.
+ * @param text Null-terminated input, retained by the caller.
+ * @param format Conversion directives and literals in the C locale.
+ * @param arguments Destination pointers in format order.
+ * @return Assignment count, or EOF for an input failure before a conversion.
+ */
+int vsscanf(const char* text, const char* format, va_list arguments) MINIOS_POSIX_NOEXCEPT;
+#endif
+
 /**
  * @brief Formats to standard output under one stream lock.
  */
@@ -295,6 +367,8 @@ int asprintf(char** result, const char* format, ...) MINIOS_POSIX_NOEXCEPT;
  * success.
  */
 int vasprintf(char** result, const char* format, va_list arguments) MINIOS_POSIX_NOEXCEPT;
+
+#endif
 
 /**
  * @brief Renames a file or directory within the mounted filesystem.

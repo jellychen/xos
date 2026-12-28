@@ -1,0 +1,4 @@
+program,symbol,ordinal,signature,inputs
+edges,warp.closest_point_edge_edge,0,"(p1, q1, p2, q2, epsilon)","p1=vec3f, q1=vec3f, p2=vec3f, q2=vec3f, epsilon=float32"
+triangles32,warp.intersect_tri_tri,0,"(v0, v1, v2, u0, u1, u2)","v0=vec3f, v1=vec3f, v2=vec3f, u0=vec3f, u1=vec3f, u2=vec3f"
+triangles64,warp.intersect_tri_tri,1,"(v0, v1, v2, u0, u1, u2)","v0=vec3d, v1=vec3d, v2=vec3d, u0=vec3d, u1=vec3d, u2=vec3d"

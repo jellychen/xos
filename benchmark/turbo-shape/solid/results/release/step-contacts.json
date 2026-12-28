@@ -1,0 +1,12 @@
+{
+  "documents_sha256": "6929347c043f1010b3c504a2fb1676dbd1765fac1669d3a3fdc3f7a252fd77fa",
+  "failures": {},
+  "max_relative_volume_delta": 6.305698119070088e-06,
+  "max_wall_distance": 1.1374233532693354e-14,
+  "shell_sha256": "acdb3f1ca90028a087d88a257a65d0cb73c350779a526d6b9f13fce6878f3386",
+  "valid": 1124,
+  "volume_outside_1e_7": 1122,
+  "wall_points": 1755432,
+  "worst_case": 497,
+  "worst_wall_case": 152
+}

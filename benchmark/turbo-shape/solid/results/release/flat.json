@@ -1,0 +1,493 @@
+{
+  "budgets": [
+    {
+      "limit": 25,
+      "native": 25,
+      "rust": 25,
+      "rust_unpaired": 3
+    },
+    {
+      "limit": 26,
+      "native": 26,
+      "rust": 26,
+      "rust_unpaired": 6
+    },
+    {
+      "limit": 27,
+      "native": 27,
+      "rust": 27,
+      "rust_unpaired": 6
+    },
+    {
+      "limit": 28,
+      "native": 28,
+      "rust": 28,
+      "rust_unpaired": 9
+    },
+    {
+      "limit": 29,
+      "native": 29,
+      "rust": 29,
+      "rust_unpaired": 12
+    },
+    {
+      "limit": 30,
+      "native": 30,
+      "rust": 30,
+      "rust_unpaired": 15
+    },
+    {
+      "limit": 31,
+      "native": 31,
+      "rust": 31,
+      "rust_unpaired": 18
+    },
+    {
+      "limit": 32,
+      "native": 32,
+      "rust": 32,
+      "rust_unpaired": 18
+    },
+    {
+      "limit": 33,
+      "native": 33,
+      "rust": 33,
+      "rust_unpaired": 21
+    },
+    {
+      "limit": 34,
+      "native": 34,
+      "rust": 34,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 35,
+      "native": 35,
+      "rust": 35,
+      "rust_unpaired": 21
+    },
+    {
+      "limit": 36,
+      "native": 36,
+      "rust": 36,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 37,
+      "native": 37,
+      "rust": 37,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 38,
+      "native": 38,
+      "rust": 38,
+      "rust_unpaired": 21
+    },
+    {
+      "limit": 39,
+      "native": 39,
+      "rust": 39,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 40,
+      "native": 40,
+      "rust": 40,
+      "rust_unpaired": 21
+    },
+    {
+      "limit": 41,
+      "native": 41,
+      "rust": 41,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 42,
+      "native": 42,
+      "rust": 42,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 43,
+      "native": 43,
+      "rust": 43,
+      "rust_unpaired": 21
+    },
+    {
+      "limit": 44,
+      "native": 44,
+      "rust": 44,
+      "rust_unpaired": 18
+    },
+    {
+      "limit": 45,
+      "native": 45,
+      "rust": 45,
+      "rust_unpaired": 15
+    },
+    {
+      "limit": 46,
+      "native": 46,
+      "rust": 46,
+      "rust_unpaired": 18
+    },
+    {
+      "limit": 47,
+      "native": 47,
+      "rust": 47,
+      "rust_unpaired": 18
+    },
+    {
+      "limit": 48,
+      "native": 48,
+      "rust": 48,
+      "rust_unpaired": 15
+    },
+    {
+      "limit": 49,
+      "native": 49,
+      "rust": 49,
+      "rust_unpaired": 12
+    },
+    {
+      "limit": 50,
+      "native": 50,
+      "rust": 50,
+      "rust_unpaired": 9
+    },
+    {
+      "limit": 51,
+      "native": 51,
+      "rust": 51,
+      "rust_unpaired": 6
+    },
+    {
+      "limit": 52,
+      "native": 52,
+      "rust": 52,
+      "rust_unpaired": 6
+    },
+    {
+      "limit": 53,
+      "native": 53,
+      "rust": 53,
+      "rust_unpaired": 3
+    },
+    {
+      "limit": 54,
+      "native": 54,
+      "rust": 54,
+      "rust_unpaired": 0
+    },
+    {
+      "limit": 55,
+      "native": 55,
+      "rust": 55,
+      "rust_unpaired": 3
+    },
+    {
+      "limit": 56,
+      "native": 56,
+      "rust": 56,
+      "rust_unpaired": 3
+    },
+    {
+      "limit": 57,
+      "native": 57,
+      "rust": 57,
+      "rust_unpaired": 6
+    },
+    {
+      "limit": 58,
+      "native": 58,
+      "rust": 58,
+      "rust_unpaired": 6
+    },
+    {
+      "limit": 59,
+      "native": 59,
+      "rust": 59,
+      "rust_unpaired": 6
+    },
+    {
+      "limit": 60,
+      "native": 60,
+      "rust": 60,
+      "rust_unpaired": 6
+    },
+    {
+      "limit": 61,
+      "native": 61,
+      "rust": 61,
+      "rust_unpaired": 6
+    },
+    {
+      "limit": 62,
+      "native": 62,
+      "rust": 62,
+      "rust_unpaired": 9
+    },
+    {
+      "limit": 63,
+      "native": 63,
+      "rust": 63,
+      "rust_unpaired": 9
+    },
+    {
+      "limit": 64,
+      "native": 64,
+      "rust": 64,
+      "rust_unpaired": 12
+    },
+    {
+      "limit": 65,
+      "native": 65,
+      "rust": 65,
+      "rust_unpaired": 12
+    },
+    {
+      "limit": 66,
+      "native": 66,
+      "rust": 66,
+      "rust_unpaired": 12
+    },
+    {
+      "limit": 67,
+      "native": 67,
+      "rust": 67,
+      "rust_unpaired": 15
+    },
+    {
+      "limit": 68,
+      "native": 68,
+      "rust": 68,
+      "rust_unpaired": 15
+    },
+    {
+      "limit": 69,
+      "native": 69,
+      "rust": 69,
+      "rust_unpaired": 18
+    },
+    {
+      "limit": 70,
+      "native": 70,
+      "rust": 70,
+      "rust_unpaired": 18
+    },
+    {
+      "limit": 71,
+      "native": 71,
+      "rust": 71,
+      "rust_unpaired": 21
+    },
+    {
+      "limit": 72,
+      "native": 72,
+      "rust": 72,
+      "rust_unpaired": 21
+    },
+    {
+      "limit": 73,
+      "native": 73,
+      "rust": 73,
+      "rust_unpaired": 21
+    },
+    {
+      "limit": 74,
+      "native": 74,
+      "rust": 74,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 75,
+      "native": 75,
+      "rust": 75,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 76,
+      "native": 76,
+      "rust": 76,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 77,
+      "native": 77,
+      "rust": 77,
+      "rust_unpaired": 27
+    },
+    {
+      "limit": 78,
+      "native": 78,
+      "rust": 78,
+      "rust_unpaired": 27
+    },
+    {
+      "limit": 79,
+      "native": 79,
+      "rust": 79,
+      "rust_unpaired": 30
+    },
+    {
+      "limit": 80,
+      "native": 80,
+      "rust": 80,
+      "rust_unpaired": 30
+    },
+    {
+      "limit": 81,
+      "native": 81,
+      "rust": 81,
+      "rust_unpaired": 33
+    },
+    {
+      "limit": 82,
+      "native": 82,
+      "rust": 82,
+      "rust_unpaired": 33
+    },
+    {
+      "limit": 83,
+      "native": 83,
+      "rust": 83,
+      "rust_unpaired": 33
+    },
+    {
+      "limit": 84,
+      "native": 84,
+      "rust": 84,
+      "rust_unpaired": 36
+    },
+    {
+      "limit": 85,
+      "native": 85,
+      "rust": 85,
+      "rust_unpaired": 33
+    },
+    {
+      "limit": 86,
+      "native": 86,
+      "rust": 86,
+      "rust_unpaired": 33
+    },
+    {
+      "limit": 87,
+      "native": 87,
+      "rust": 87,
+      "rust_unpaired": 33
+    },
+    {
+      "limit": 88,
+      "native": 88,
+      "rust": 88,
+      "rust_unpaired": 30
+    },
+    {
+      "limit": 89,
+      "native": 89,
+      "rust": 89,
+      "rust_unpaired": 33
+    },
+    {
+      "limit": 90,
+      "native": 90,
+      "rust": 90,
+      "rust_unpaired": 33
+    },
+    {
+      "limit": 91,
+      "native": 91,
+      "rust": 91,
+      "rust_unpaired": 33
+    },
+    {
+      "limit": 92,
+      "native": 92,
+      "rust": 92,
+      "rust_unpaired": 36
+    },
+    {
+      "limit": 93,
+      "native": 93,
+      "rust": 93,
+      "rust_unpaired": 36
+    },
+    {
+      "limit": 94,
+      "native": 94,
+      "rust": 94,
+      "rust_unpaired": 36
+    },
+    {
+      "limit": 95,
+      "native": 95,
+      "rust": 95,
+      "rust_unpaired": 33
+    },
+    {
+      "limit": 96,
+      "native": 96,
+      "rust": 96,
+      "rust_unpaired": 30
+    },
+    {
+      "limit": 97,
+      "native": 97,
+      "rust": 97,
+      "rust_unpaired": 30
+    },
+    {
+      "limit": 98,
+      "native": 98,
+      "rust": 98,
+      "rust_unpaired": 30
+    },
+    {
+      "limit": 99,
+      "native": 99,
+      "rust": 99,
+      "rust_unpaired": 27
+    },
+    {
+      "limit": 100,
+      "native": 100,
+      "rust": 100,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 101,
+      "native": 101,
+      "rust": 101,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 102,
+      "native": 102,
+      "rust": 102,
+      "rust_unpaired": 24
+    },
+    {
+      "limit": 103,
+      "native": 103,
+      "rust": 103,
+      "rust_unpaired": 27
+    },
+    {
+      "limit": 104,
+      "native": 104,
+      "rust": 104,
+      "rust_unpaired": 27
+    }
+  ],
+  "cases": 192,
+  "constrained_different": 79,
+  "native_unpaired_cases": 0,
+  "normal_packing_error": 2.956528155628746e-08,
+  "replays": 2,
+  "rust_unpaired_cases": 79,
+  "sha256": "6a0c26e5cea24fcaa9522920baeaee7776331fa5627acafc5f7f96bcf0a6b3ea",
+  "triangles": 91620,
+  "vertices": 60130
+}

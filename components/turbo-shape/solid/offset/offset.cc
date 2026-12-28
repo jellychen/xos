@@ -7,7 +7,9 @@
 #include "offset.h"
 
 #include "intersection.h"
+#include "solid/blend/rounded-stock.h"
 #include "solid/construct/revolve.h"
+#include "solid/topo/periodic-turn.h"
 #include "solid/topo/round-profile.h"
 
 #include <algorithm>
@@ -49,7 +51,14 @@ Flags Selection(const Body& body, std::span<const std::size_t> faces) {
         }
         flags[f] = 1;
     }
-    if (Detail::ReadRoundProfile(body)) {
+    if (Detail::ReadCompleteRoundProfile(body)) {
+        if (body.Shell().geometry_->turn_) {
+            Flags split{flags[0], flags[2], flags[1], flags[1]};
+            if (size == 4) {
+                split.insert(split.end(), 2, flags[3]);
+            }
+            return split;
+        }
         for (std::size_t i = 2; i < size; i += 2) {
             flags[i] = flags[i + 1] = flags[i] || flags[i + 1];
         }
@@ -83,6 +92,7 @@ std::vector<PlaneForm> Supports(const Body& body) {
 /**
  * @brief Re-intersects an offset cone or tube with its two end planes.
  * @param profile Certified axial charts.
+ * @param periodic Retain a single periodic chart for every cylindrical wall.
  * @param flags Flags of selected physical faces.
  * @param distance Signed offset.
  * @param wall Hold selected openings fixed and move their complement.
@@ -90,6 +100,7 @@ std::vector<PlaneForm> Supports(const Body& body) {
  */
 Body RoundOffset(
     const Detail::RoundProfile& profile,
+    bool                        periodic,
     const Flags&                flags,
     double                      distance,
     bool                        wall) {
@@ -110,6 +121,15 @@ Body RoundOffset(
         return {};
     }
     if (!wall) {
+        if (periodic) {
+            return Detail::PeriodicTurn::Create(
+                std::array{
+                    glm::dvec2(inner, 0.),
+                    glm::dvec2(first, 0.),
+                    glm::dvec2(first, high - low),
+                    glm::dvec2(inner, high - low)},
+                frame);
+        }
         return profile.inner_ ? Tube(first, inner, high - low, frame)
                               : Frustum(first, last, high - low, frame);
     }
@@ -160,9 +180,15 @@ Body RoundOffset(
  * @param faces Source face indices.
  * @param distance Signed thickness or distance.
  * @param wall Join the displaced layer at the selected openings.
+ * @param sources Optional scratch storage for wall origins.
  * @return New validated body on success.
  */
-Body Move(const Body& body, std::span<const std::size_t> faces, double distance, bool wall) {
+Body Move(
+    const Body&                  body,
+    std::span<const std::size_t> faces,
+    double                       distance,
+    bool                         wall,
+    std::vector<std::uint32_t>*  sources = nullptr) {
     if (!body || !ValidDistance(distance)) {
         return {};
     }
@@ -170,8 +196,21 @@ Body Move(const Body& body, std::span<const std::size_t> faces, double distance,
     if (flags.empty() || (wall && std::ranges::all_of(flags, [](auto f) { return f != 0; }))) {
         return {};
     }
-    if (const auto profile = Detail::ReadRoundProfile(body)) {
-        return RoundOffset(*profile, flags, distance, wall);
+    if (const auto profile = Detail::ReadCompleteRoundProfile(body)) {
+        return RoundOffset(*profile, bool(body.Shell().geometry_->turn_), flags, distance, wall);
+    }
+    if (!wall && faces.size() == 1) {
+        if (const auto stock = Detail::ReadRoundedStock(body)) {
+            const auto& geometry = *body.Shell().geometry_;
+            const auto* plane    = std::get_if<PlaneForm>(geometry.surfaces_[faces.front()].Form());
+            const int   axis     = stock->axis_;
+            if (!plane || glm::cross(plane->du_, plane->dv_)[axis] == 0.) {
+                return {};
+            }
+            const bool upper = plane->origin_[axis] == stock->high_[axis];
+            return stock->Resize(
+                axis, upper, plane->origin_[axis] + (upper ? distance : -distance));
+        }
     }
     if (body.Shell().geometry_) {
         return {};
@@ -186,7 +225,8 @@ Body Move(const Body& body, std::span<const std::size_t> faces, double distance,
         body,
         planes,
         wall ? std::span<const std::uint8_t>(flags) : std::span<const std::uint8_t>{},
-        distance < 0.);
+        distance < 0.,
+        sources);
 }
 
 /**
@@ -287,7 +327,9 @@ Body TransformFace(
     if (glm::length(rotate(n) - n) < 1e-14 && std::abs(glm::dot(n, delta)) < 1e-14) {
         return body;
     }
-    plane = {plane.origin_ + delta, rotate(plane.du_), rotate(plane.dv_)};
+    // SmBrep::LocalOperation reverses U when the support normals oppose.
+    const auto u = rotate(plane.du_);
+    plane        = {plane.origin_ + delta, glm::dot(n, rotate(n)) < 0. ? -u : u, rotate(plane.dv_)};
     return Detail::RebuildPlanes(body, planes, {}, false);
 }
 
@@ -323,7 +365,7 @@ Body Draft(
     if (!(std::abs(glm::dot(normal, pull)) >= 1e-12)) {
         return {};
     }
-    if (const auto profile = Detail::ReadRoundProfile(body)) {
+    if (const auto profile = Detail::ReadCompleteRoundProfile(body)) {
         return RoundDraft(*profile, flags, origin, normal, pull, angle);
     }
     if (body.Shell().geometry_) {
@@ -364,7 +406,23 @@ Body Draft(
  * @return An independent solid or an invalid body on refusal.
  */
 Body Shell(const Body& body, std::span<const std::size_t> open, double thickness) {
-    return Move(body, open, thickness, true);
+    return Detail::OffsetShell(body, open, thickness, nullptr);
+}
+
+/**
+ * @brief Creates a shell with the generating face id of each planar output.
+ * @param body Source solid.
+ * @param open Removed face indices.
+ * @param distance Signed displacement.
+ * @param sources Optional temporary list of original face ids in output order.
+ * @return Validated wall or an invalid body.
+ */
+Body Detail::OffsetShell(
+    const Body&                  body,
+    std::span<const std::size_t> open,
+    double                       distance,
+    std::vector<std::uint32_t>*  sources) {
+    return Move(body, open, distance, true, sources);
 }
 
 /**

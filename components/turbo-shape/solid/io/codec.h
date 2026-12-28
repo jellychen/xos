@@ -150,13 +150,15 @@ WriteMesh(const Base::MeshData& mesh, GeometryFormat format, std::string& output
  * @param output Destination replaced only on success.
  * @param sheets Optional independent circular surface models.
  * @param assembly Optional product graph referring to the solid array.
+ * @param loose Source of independent curves and surfaces in the same product.
  * @return True for a complete STEP file.
  */
 [[nodiscard]] bool WriteStepBodies(
     std::span<const Body>          bodies,
     std::string&                   output,
     std::span<const CircularSheet> sheets   = {},
-    const Assembly*                assembly = nullptr);
+    const Assembly*                assembly = nullptr,
+    const Geometry*                loose    = nullptr);
 
 /**
  * @brief Reads exact STEP spline geometry with references resolved before construction.

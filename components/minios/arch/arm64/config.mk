@@ -1,5 +1,6 @@
 board := virt
 platform := arm-common
+machine_name := aarch64
 triple := aarch64-none-elf
 cpu := -mcpu=cortex-a53 -mgeneral-regs-only
 # virt reserves the first MiB of RAM for its generated device tree.

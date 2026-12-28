@@ -2,10 +2,10 @@
 
 # sculpter/mask-mode
 
-[上一级](README.md) · [文档首页](../README.md) · [mask-mode.h](../../sculpter/mask-mode.h)
+[上一级](README.md) · [文档首页](../README.md) · [mask-mode.h](../../sculpter/session/mask-mode.h)
 
 ```cpp
-#include <sculpter/mask-mode.h>
+#include <sculpter/session/mask-mode.h>
 ```
 
 ## `XOS::TS::Sculpter::MaskMode`

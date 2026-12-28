@@ -5,6 +5,10 @@
  */
 
 #include "round-profile.h"
+#include "periodic-turn.h"
+
+#include <cmath>
+#include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid::Detail {
 
@@ -53,4 +57,79 @@ std::optional<RoundProfile> ReadRoundProfile(const Body& body) noexcept {
     return RoundProfile{outer, inner};
 }
 
+/**
+ * @brief Recognizes the deck, exterior wall, deck and optional bore of a periodic sweep.
+ * @details Only the verified complete-turn builder may generate a circular loop with a
+ * single vertex. Reject traced chamfers, skew or incomplete walls and other meridians.
+ * @param body Retained solid owning all borrowed analytic supports.
+ * @return Matched concentric cylinders or no value for a different support arrangement.
+ */
+std::optional<RoundProfile> ReadCompleteRoundProfile(const Body& body) noexcept {
+    const auto& shell = body.Shell();
+    const auto& g     = shell.geometry_;
+    if (!g || !g->turn_) {
+        return ReadRoundProfile(body);
+    }
+    const bool bore = shell.faces_.size() == 4;
+    if ((!bore && shell.faces_.size() != 3) || !g->turn_->Charts() ||
+        shell.vertices_.size() != (bore ? 4u : 2u) || shell.edges_.size() != (bore ? 6u : 3u)) {
+        return {};
+    }
+    const auto axis = [&](std::size_t f) -> const AxialForm* {
+        const auto& patch = g->surfaces_[f];
+        const auto* a     = patch.CylinderSupport();
+        if (!a || !(a->height_ > 0. && a->radius_ > 0.) || !patch.ControlNet() ||
+            bool(g->reversed_[f]) != (f == 3) || patch.Domain().range_[0] != glm::dvec2(0., 4.) ||
+            patch.Domain().range_[1] != glm::dvec2(0., a->height_)) {
+            return nullptr;
+        }
+        return a;
+    };
+    const auto* outer = axis(1);
+    const auto* inner = bore ? axis(3) : nullptr;
+    if (!outer || (bore && (!inner || !(inner->radius_ < outer->radius_) ||
+                            inner->origin_ != outer->origin_ || inner->z_ != outer->z_ ||
+                            inner->x_ != outer->x_ || inner->height_ != outer->height_))) {
+        return {};
+    }
+    for (std::size_t f : {0u, 2u}) {
+        const auto* cap = std::get_if<PlaneForm>(g->surfaces_[f].Form());
+        if (!cap || bool(g->reversed_[f]) != (f == 0) ||
+            shell.faces_[f].size_ != (bore ? 2u : 1u)) {
+            return {};
+        }
+        const auto center = outer->origin_ + (f ? outer->height_ : 0.) * outer->z_;
+        const auto normal = glm::cross(cap->du_, cap->dv_);
+        if (glm::length(normal - outer->z_) > 1.e-12 ||
+            std::abs(glm::dot(center - cap->origin_, outer->z_)) > g->gap_) {
+            return {};
+        }
+    }
+    return RoundProfile{outer, inner};
+}
+
+/**
+ * @brief Reads a meridian corner from either complete-turn incidence layout.
+ * @param body Recognized linear full turn.
+ * @param edge Physical edge or parameter seam.
+ * @return Corner index in meridian order or four on failure.
+ */
+unsigned RoundRim(const Body& body, std::size_t edge) noexcept {
+    const auto faces = body.EdgeFaces(edge);
+    if (!faces || faces->x == faces->y) {
+        return 4;
+    }
+    const auto  low = std::min(faces->x, faces->y), high = std::max(faces->x, faces->y);
+    const auto& g = body.Shell().geometry_;
+    if (g && g->turn_) {
+        if (high == 3 && (low == 0 || low == 2)) {
+            return low == 0 ? 0 : 3;
+        }
+        return (low == 0 && high == 1) ? 1 : (low == 1 && high == 2) ? 2 : 4;
+    }
+    if (low > 1 || high < 2) {
+        return 4;
+    }
+    return high < 4 ? 1 + low : 3 * low;
+}
 }

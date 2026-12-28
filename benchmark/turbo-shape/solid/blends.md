@@ -2,11 +2,17 @@
 
 [公开接口](../../../components/turbo-shape/solid/blend/blend.h) · [最近边](../../../components/turbo-shape/solid/topo/edge-pick.h) · [示例](../../../components/turbo-shape/doc/solid/guide.md) · [复测方法](README.md)
 
+[当前端口拓扑及 SMLib 对照](operations.md)核对了闭合圆边、周期接缝和有向环。下文原有分片差异记录对应早期归档。当前 10 万组独立积分结果见[压力测试](results/release/operations-stress.json)。
+
 ## 操作对应
 
 对照 [SolidCore 的选边与圆角接口](https://github.com/tangency-labs/solidcraft/blob/2e34587e1c246dbce92b509ae07a7022344798c8/solidcore/crates/solidcore-ops/src/blend.rs)。[Rust 参考进程](body-reference.rs) 在输入实体的记录次序下通过 `Query` 定位指定中点，调用 `blend_ordered`、`chamfer_first_faces_ordered` 和 `chamfer_sides_ordered`，启用全部上游修正，使用默认闭壳与斜接选项。[C++ 进程](body-compare.cc) 独立建模，按同一个空间坐标调用 `NearestEdge` 和 `BlendEdges`。两端不共享边号或加工结果。
 
-直边在法截面求出两侧的接触距离。作圆角时，以原始边为轴向，按球半径和楔角确定圆心的轨迹，沿直母线把有理圆弧投影到终止面。两条圆角相遇时复用同一条斜接曲线。正交三边等半径汇合时使用球面八分片，三条倒角用平面交点收口。圆形端口通过半径和高度平面上的截面修改再回转。所有面在独立候选上组装并接受闭壳检查。
+直边在法截面求出两侧的接触距离。作圆角时，以原始边为轴向，按球半径和楔角确定圆心的轨迹，沿直母线把有理圆弧投影到终止面。两条圆角相遇时复用同一条斜接曲线。正交三边等半径汇合时使用球面八分片，三条倒角按 SMLib 的三个循环端点建立平面封口。圆形端口通过半径和高度平面上的截面修改再回转。所有面在独立候选上组装并接受闭壳检查。
+
+## 更新后的三边倒角
+
+新分支的验收见[持有实体布尔与边编辑](operations.md)。每个角部单位立方体保留一块体积为 1/6 的四面体，切除部分的单轴一阶矩为 3/8。下方涉及三边倒角的 SolidCore 对照和计时来自旧版尖点分支，不能作为当前实现的一致性或加速证据。当前 `blends.py` 按平面封口计算独立积分，旧版 Rust 在这类角部会出现预期差异。
 
 ## 独立样本及原版对照
 

@@ -2425,7 +2425,7 @@ void VulkanScenePipeline::Draw(
             vkCmdBindVertexBuffers(commands, 0, 1, &endpointBuffer->buffer_, &offset);
             // Stroke instances share binding zero with ordinary mesh vertices.
             meshBinding         = {};
-            const auto vertices = WideLineVertexCount(controls);
+            const auto vertices = quad ? 4u : WideLineVertexCount(controls);
             draw.ForEachVisibleInstanceRange([&](std::uint32_t first, std::uint32_t count) {
                 vkCmdDraw(commands, vertices, count, 0, first);
             });

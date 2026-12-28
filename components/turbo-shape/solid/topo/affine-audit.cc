@@ -8,7 +8,9 @@
 #include "sweep-profile.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <numbers>
 #include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid::Detail {
@@ -150,6 +152,154 @@ bool Ordered(std::span<const Tensor* const> walls, Point axis, double epsilon) {
     }
     return true;
 }
+
+/**
+ * @brief Checks the topology and knot multiplicities of a complete two-span half wall.
+ * @param shell Reconstructed and bound shell.
+ * @param face Wall index in a paired outer or inner cycle.
+ * @return Verified net or null for a different trim arrangement.
+ */
+const Tensor* HalfWall(const Boundary& shell, unsigned face) noexcept {
+    const auto& g    = *shell.geometry_;
+    const auto& wall = shell.faces_[face];
+    const auto* net  = g.surfaces_[face].ControlNet();
+    if (!net || g.Band(face) || wall.size_ != 1 || net->basis_[0].Degree() != 2 ||
+        net->basis_[1].Degree() != 1 || net->basis_[0].Count() != 5 ||
+        net->basis_[1].Count() != 2) {
+        return nullptr;
+    }
+    const auto  knots = net->basis_[0].Knots();
+    const auto& ring  = shell.loops_[wall.first_];
+    if (!net->basis_[0].IsClamped() || !net->basis_[1].IsClamped() ||
+        !(knots[2] < knots[3] && knots[3] == knots[4] && knots[4] < knots[5]) || ring.size_ != 4) {
+        return nullptr;
+    }
+    unsigned mask = 0;
+    for (unsigned j = 0; j < 4; ++j) {
+        const auto  id    = ring.first_ + j;
+        const auto  mate  = shell.uses_[id].twin_;
+        const auto& other = shell.uses_[mate];
+        const auto  side  = g.sides_[id];
+        if (side > 3) {
+            return nullptr;
+        }
+        mask |= 1u << side;
+        if (side < 2) {
+            if (other.loop_ != shell.faces_[side].first_ + (face - 2) / 2) {
+                return nullptr;
+            }
+        } else if (
+            shell.loops_[other.loop_].face_ != (face ^ 1u) || g.sides_[mate] != (side ^ 1u)) {
+            return nullptr;
+        }
+    }
+    return mask == 15 ? net : nullptr;
+}
+
+/**
+ * @brief Tests all five weighted controls against one affine image of two rational quarter arcs.
+ * @param net Half wall with a linear axial basis.
+ * @param end Zero for the lower row, one for the upper row.
+ * @param center Common ellipse center.
+ * @param x First radius vector.
+ * @param y Second radius vector.
+ * @param epsilon Geometric resolution.
+ * @return True for the same positive quadratic arc throughout the row.
+ */
+bool MatchesRim(
+    const Tensor& net,
+    unsigned      end,
+    Point         center,
+    Point         x,
+    Point         y,
+    double        epsilon) noexcept {
+    const std::array offsets{x, x + y, y, y - x, -x};
+    for (unsigned i = 0; i < 5; ++i) {
+        const auto   h      = net.controls_[end * 5 + i];
+        const double weight = (i % 2) ? std::numbers::sqrt2 * .5 : 1.;
+        if (h.w != weight || !(glm::distance(Position(h), center + offsets[i]) <= epsilon)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Certifies the complete affine image of a two-chart frustum with an optional concentric
+ * bore.
+ * @param shell Candidate after edge, side and manifold checks.
+ * @param epsilon Geometric resolution.
+ * @return True when the two independent radius vectors stay separated at every height.
+ */
+bool EllipticWalls(const Boundary& shell, double epsilon) noexcept {
+    const auto  count = shell.faces_.size();
+    const auto& g     = *shell.geometry_;
+    if ((count != 4 && count != 6) || g.surfaces_[2].LinearSupport() ||
+        !(g.gap_ <= epsilon && g.uncertainty_ <= epsilon)) {
+        return false;
+    }
+    for (unsigned end = 0; end < 2; ++end) {
+        const auto& cap   = shell.faces_[end];
+        const auto* plane = std::get_if<PlaneForm>(g.surfaces_[end].Form());
+        if (!plane || cap.size_ != (count - 2) / 2) {
+            return false;
+        }
+        for (unsigned i = 0; i < cap.size_; ++i) {
+            if (shell.loops_[cap.first_ + i].size_ != 2) {
+                return false;
+            }
+        }
+    }
+    std::array<const Tensor*, 4> walls{};
+    for (unsigned face = 2; face < count; ++face) {
+        walls[face - 2]     = HalfWall(shell, face);
+        const bool reversed = bool(g.reversed_[2]) != (face >= 4);
+        if (!walls[face - 2] || bool(g.reversed_[face]) != reversed) {
+            return false;
+        }
+    }
+    const auto&  base   = walls[0]->controls_;
+    const auto   origin = .5 * (Position(base[0]) + Position(base[4]));
+    const auto   x = Position(base[0]) - origin, y = Position(base[2]) - origin;
+    const auto   normal   = glm::cross(x, y);
+    const double altitude = glm::length(normal) / (glm::length(x) + glm::length(y));
+    const auto   top      = .5 * (Position(base[5]) + Position(base[9]));
+    const double depth    = glm::dot(top - origin, normal) / glm::length(normal);
+    if (!(altitude > 128. * epsilon && (g.reversed_[2] ? -depth : depth) > 128. * epsilon)) {
+        return false;
+    }
+    for (unsigned end = 0; end < 2; ++end) {
+        const auto& plane     = std::get<PlaneForm>(*g.surfaces_[end].Form());
+        const auto  direction = glm::cross(plane.du_, plane.dv_);
+        const auto  axis      = top - origin;
+        const auto  outward   = g.reversed_[end] ? -direction : direction;
+        if (!(glm::dot(outward, end ? axis : -axis) > 0.)) {
+            return false;
+        }
+    }
+    /*
+     * Both end rows share the same positive weights. At every intermediate V
+     * the two radii therefore share one linearly interpolated positive scale.
+     * Strict containment at both ends certifies the complete bore.
+     */
+    for (unsigned end = 0; end < 2; ++end) {
+        const auto center = end ? top : origin;
+        double     outer  = 0.;
+        for (unsigned i = 0; i < count - 2; i += 2) {
+            const auto delta = Position(walls[i]->controls_[5 * end]) - center;
+            const auto scale = glm::dot(delta, x) / glm::dot(x, x);
+            if (!(scale * altitude > 128. * epsilon) ||
+                (i && !((outer - scale) * altitude > 128. * epsilon)) ||
+                !MatchesRim(*walls[i], end, center, scale * x, scale * y, epsilon) ||
+                !MatchesRim(*walls[i + 1], end, center, -scale * x, -scale * y, epsilon)) {
+                return false;
+            }
+            outer = scale;
+        }
+    }
+    return true;
+}
+
 }
 
 /**
@@ -161,6 +311,9 @@ bool Ordered(std::span<const Tensor* const> walls, Point axis, double epsilon) {
 bool IsSeparatedSkin(const Boundary& shell, double epsilon) {
     const auto& g     = *shell.geometry_;
     const auto  count = unsigned(shell.faces_.size());
+    if (EllipticWalls(shell, epsilon)) {
+        return true;
+    }
     if (count < 5 || g.gap_ > epsilon) {
         return false;
     }

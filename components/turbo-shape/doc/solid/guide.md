@@ -35,6 +35,97 @@ if (history.Commit(Solid::Extrude(plate, 3.))) {
 
 [实体逐项测试](../../../../benchmark/turbo-shape/solid/prisms.md) · [可运行示例](start.md)
 
+## 在草图上画剖面线
+
+`Hatching::ClipLineFamily` 按输入顺序处理多组平行线。角度单位为弧度，长度单位为毫米。正数表示画线，负数表示留空，零表示一个点，空序列表示实线。线段和点都使用草图坐标。
+
+```cpp
+#include "solid/solid.h"
+
+using namespace XOS::TS::Solid;
+
+auto SectionMarks() {
+    const auto disk = Hatching::DotRegion({0., 0.}, 13.);
+    const std::array<HatchFamily, 1> pattern{{
+        {.angle_ = .75, .delta_y_ = 2., .dashes_ = {3., -1., 0., -1.}}
+    }};
+    return Hatching::ClipLineFamily(pattern, ProfileRegion{disk.value()});
+}
+```
+
+`DotRegion` 的第二个参数是直径。圆盘由两个有向半圆组成，须在调用期间保留其存储。多边形边必须精确首尾相连，孔必须严格位于内部且互不相交。圆形外环只支持一个同心圆孔。成功时可返回空数组，拒绝时返回空的 `optional`，可通过第三个参数取得原因。见[原版对照](../../../../benchmark/turbo-shape/solid/hatch.md)。
+
+## 移动、镜像和缩放实体
+
+`HeldBody::Moved` 接受右手刚体变换，保留面、边和顶点编号。`Transformed` 还接受缩放、剪切和镜像，保持面序。矩阵按列存放，最后一列是位移。单位变换共享原快照。
+
+```cpp
+#include "solid/solid.h"
+
+std::optional<XOS::TS::Solid::HeldBody> MovePart() {
+    using namespace XOS::TS::Solid;
+    const auto source = HeldKernel::Hold(Box({40., 30., 4.}));
+    if (!source) {
+        return {};
+    }
+    glm::dmat4 map(1.);
+    map[3] = {12., 0., 5., 1.};
+    return source->Moved(map);
+}
+```
+
+返回空值时原件不变。对成功结果调用 `history.Commit(result->Native())` 可保存新版本。模型容差按 SMLib 的变换阶段重算，导出记录包含这项数据。球、圆柱、圆台和空心管支持非等比缩放、剪切和镜像。带独立倒角裁剪的周期壳仍有限制，详见[直接对照与适用范围](../../../../benchmark/turbo-shape/solid/placements.md)。
+
+## 拆面、翻面和重新缝合
+
+`HeldSheet` 保留原始曲面、裁剪和容差，通过独立的拓扑表记录面、边、点在原实体中的编号。查看开口时用 `Rims()`，每一项是一个有方向的自由边环。每对值给出局部边号和是否沿边的原方向。通过 `Incidence().Edges().Ids()[edge]` 可取得原边号。由 `Incidence().Faces().Ids()` 和 `Vertices().Ids()` 查原面和原顶点。
+
+```cpp
+using namespace XOS::TS::Solid;
+
+const auto box = HeldKernel::Hold(Box({4., 5., 6.}));
+if (box) {
+    const std::array<std::size_t, 1> faces{0};
+    const auto parts = HeldKernel::UnstitchFaces(*box, faces);
+    if (parts && parts->rest_) {
+        const auto preview = parts->rest_->Triangulate(.01);
+        const auto joined = HeldKernel::Stitch(*parts);
+        const auto solid = joined ? joined->ClosedBody() : std::nullopt;
+    }
+}
+```
+
+- `CopyFaces` 接受拾取点。已知编号时用 `CopyFacesByIndex`，可以避免为拾取生成显示网格。`RemoveFaces` 接受当前对象的局部面号，删除后保留开口。
+- `Unstitch` 按点拾取，`UnstitchFaces` 按编号选择。省略选区会拆出每一个面。`pieces_` 保存各个面，`rest_` 保存余下的片体。
+- `ReverseFaces` 只接收曲面，默认翻转全部。按编号使用 `ReverseFacesByIndex`。翻面保持 UV 和局部编号，改变显示法线和绕序。若只翻转连通片的一部分会破坏相邻面的定向，操作返回空值。
+- `Stitch(*parts)` 重新连接同一快照的原始共边，拒绝重复覆盖和夹点。此路径的共边间隙为零。完整覆盖且朝外时才能通过 `ClosedBody()` 取得实体。
+- 跨实体使用 `HeldKernel::Stitch(sheets, tolerance)`，其中 `sheets` 可以是 `std::vector<HeldSheet>`。目前只接受直边平面片组成的单个闭壳。若一个长边对应多个短边，内核会先分边。未闭合、非流形或无法维持平面精度时返回空值，不修改输入。
+- 跨实体时，正容差指定第一轮缝合距离，仍有开边时第二轮使用其 10 倍。非正值使用默认的 `2e-5` 和 `4e-4`。顶点比较还考虑默认局部容差。传入距离不能代替几何精度检查。
+- 合点时保留原支撑平面、各面的裁剪端点和配对后选定的空间直线。拓扑顶点与曲线端点可能有微小偏差。用 `ClosedBody()->Native().Check().largest_gap_` 读取最大间隙。`Check(CheckLevel::ALL, 0., tolerance)` 和 `Triangulate(tolerance)` 会拒绝超出指定精度的结果。变换后若新的局部容差容纳不了原间隙，变换失败，原快照不变。
+- 分边后用 `Shell().EdgePoint(edge, fraction)` 或 `EdgeCurve(edge)->Point(fraction)` 采样。两者沿保留下来的直线参数区间求值。直接对焊接顶点插值会混入合点偏差，即使无间隙也可能产生末位差异。
+- 缝合后 `Source()` 指向新实体，其原生面号按输入片体及片内局部面号排列。详见[原库差异](../../../../benchmark/turbo-shape/solid/sewing.md)。
+- 片体持有原始实体的只读引用计数句柄。源实体被撤销或替换后，已有片体仍然有效。保留一个面也会保留整份几何数据。详见[对照、夹点和性能记录](../../../../benchmark/turbo-shape/solid/sheet-edits.md)。
+
+## 消除共面分界边
+
+从当前 `HeldBody` 的边编号中选出要消除的分界边。只需要实体时，调用 `input.MergeFaces(edges)`。需要把已有选择迁移到结果上时，传入 `MergeHistory`。
+
+```cpp
+#include "solid/solid.h"
+
+using namespace XOS::TS::Solid;
+
+std::optional<HeldBody> JoinDivisions(const HeldBody& input,
+                                      std::span<const std::size_t> edges,
+                                      MergeHistory& history) {
+    return input.MergeFaces(edges, &history);
+}
+```
+
+- `history.faces_[f]` 是原面 `f` 的新面号。合并到同一面的原面得到同一个编号。连续直线段合并后，原边也可能得到同一个新编号。
+- `edges_` 和 `vertices_` 中的 `MergeHistory::removed_` 表示元素已删除。没有可合并的边、编号越界或验证失败时返回空值，输入和历史表保持原状。
+- 当前支持直边平面闭壳。若两个面围住通孔，需要同时选中它们之间的全部分界边。只选一边会留下支持边，操作会拒绝。详见[合面对照](../../../../benchmark/turbo-shape/solid/merge-faces.md)。
+
 ## 合并多张草图并检查镜面对称
 
 ```cpp
@@ -170,7 +261,7 @@ if (ball && ball.Check() && ellipsoid && ellipsoid.Check()) {
 }
 ```
 
-`Sphere` 返回以弧度求值的独立曲面。`Ball` 创建闭合实体，球心和正半径在放置前指定。矩阵用 GLM 列序，支持平移、旋转、各轴正缩放及其正交右手组合。变换后失去球面特性的椭球保留有理样条。剪切和镜像尚未接入。
+`Sphere` 返回以弧度求值的独立曲面。`Ball` 创建闭合实体，球心和正半径在放置前指定。矩阵用 GLM 列序，支持平移、旋转、非等比缩放、剪切和镜像。变换后无法确认为解析球面时，`ExactFace` 保留有理样条。负行列式会交换经线两侧的参数方向，渲染网格仍朝外。
 
 实体的唯一面用 `[0,1] × [0,1]` 参数域。唯一的空间边从南极指向北极，两次使用的方向相反。面不会把自己列为邻面。渲染时根据 `weld_` 识别两端和接缝处的共点，保留每个角自己的 UV。球体的控制网属于解析面的附属样条，可通过 `ExactFace(0)->Parameters()` 读取。`FaceNet` 按 SolidCore 规则只接受独立样条面。
 
@@ -200,6 +291,44 @@ std::optional<glm::dvec3> FirstSlip(const Body& body, std::size_t face) {
 
 读取失败原因见 `status_`，面是否满足未裁剪、夹持和非周期要求见 `editable_`。`ties_` 记录完整闭合接缝或退化到极点的边界上应一起移动的控制点。`near_truncated_` 表示近邻结果超过 1,000 对。`knots_.status_` 为 `KnotStatus::REMOVABLE` 时，`bound_` 给出联合删节点的位移上界。检查不会改动实体。替换已有支持面需调用 `Body::WithSurface` 并检查返回值。
 
+## 保存和恢复单个平面实体
+
+已有持有实体时，调用 `auto stored = body.Store()`。先检查可选值，再用 `auto restored = HeldKernel::Restore(*stored)` 恢复。完整的 [StoredBody](../../solid/held/stored-body.h) 保留本地编号映射和放置公差，和原版交换只使用 `version_` 与 `bytes_`。缓存不保存历史、颜色和渲染网格。只接受单个规范直边平面闭壳，可含孔环。曲面和多壳等未覆盖情况返回空值，见[双向读写与错误检查](../../../../benchmark/turbo-shape/solid/stored-checks.md)。
+
+[RunOnColumn](../../solid/held/run-on-column.h) 描述钻孔起点、方向、半径、轴向长度、查询盒、起始截距和安全间距。只有 `body.FacesClearOfRunOn(column)` 为真时，才可判定所有边界面都避开该延伸段。返回假包含几何可能接触、参数非法及未能证明分离。使用范围见[钻孔检查](../../../../benchmark/turbo-shape/solid/proof-run-on.md)。
+
+## 从三角网格恢复实体
+
+[mesh](../../solid/mesh/fit.h) 接受毫米坐标和从零开始的三角形索引。原网格保持不变。已知闭合时可以直接调用 `ReconstructMesh`。需要修复时先保留报告，检查边界，再决定是否提交历史。
+
+```cpp
+#include "solid/solid.h"
+
+using namespace XOS::TS::Solid;
+
+bool RestoreTetrahedron(BodyHistory& history) {
+    const glm::dvec3 points[] = {{0, 0, 0}, {3, 0, 0}, {0, 4, 0}, {0, 0, 5}};
+    const glm::uvec3 faces[] = {{0, 2, 1}, {0, 1, 3}, {0, 3, 2}};
+    auto repaired = RepairMesh(points, faces);
+    if (!repaired || !repaired->report_.Closed()) {
+        return false;
+    }
+    auto fit = ReconstructMesh(repaired->positions_, repaired->triangles_, .01);
+    return fit && fit->Single() && history.Commit(*fit->Single());
+}
+```
+
+这组输入缺少一面，修复后体积为 10 mm³。`Closed()` 只反映边的计数。重建还会检查顶点扇、几何接触和壳层的包含关系。多壳时应保留 `shells_` 和 `depth_`，用 `Volume()` 扣除空腔并加回其中的岛。`Single()` 在这种情况下返回空指针。参见[实测限制](../../../../benchmark/turbo-shape/solid/mesh-fit-results.md)。
+
+圆柱、同轴通管和混合截面中的整圆孔默认每个圆壁只有一个周期面。需要旧版分片面号时可传第四个参数 `RoundWalls::SPLIT`。切换表示后需重新拾取面。拟合保留直线和局部圆弧，圆弧至少需要五个采样点，整圆至少十二个。还会校验弦高、转向和径向误差。以毫米为单位降低公差会保留更多折线。[圆壁与孔板检查](../../../../benchmark/turbo-shape/solid/mesh-round-results.md)列出了采样误差及适用范围。
+
+## 编辑与验证持有的曲面
+
+- [HeldKernel::BlendBetween](../../solid/held/bridge.h) 默认在两条直轨、平面支撑、等阶 G1 至 G3、零拱度且未指定对齐点时采用 SMLib 横截面求解。需要重放 SolidCore 输入时指定 `BridgeMethod::STATIONS`。返回面片和边界偏差。
+- [HeldKernel::Morph](../../solid/held/morph.h) 通过参考面和控制面的对应参数变形。可选局部面，验证失败时保留原实体。
+- [HeldBody::Prove](../../solid/held/proof.h) 可重新核对全部或指定面的误差证明。检查时区分已证明、仅采样检查和未核实。
+- [FootBlendBody](../../solid/blend/foot-blend.h) 通过凹棱上的选取点、两侧脚长和有符号弓高生成独立焊脚。使用三维直线轮廓拉伸时，两个脚长按缝合时保留的支撑顺序分配。调用方决定是否合并到工件。
+
 ## 联合重建与单实体交换
 
 ```cpp
@@ -221,6 +350,25 @@ std::optional<std::string> RefitAndExport(const Body& body, std::size_t face) {
 
 `StepCrossing::Read(bytes)` 要求恰好一个支持的实体且放置为单位变换。用 `StepCrossing::Marks(body)` 获取原实体各面内部点和边参数中点，跨内核匹配时不要假定导入前后编号相同。`StepString(text)` 将有效 UTF-8 编成带引号的 STEP 字符串，非法字节返回空串。详见[对照结果](../../../../benchmark/turbo-shape/solid/refit.md)。
 
+## 求两张曲面的局部公共法线和距离
+
+`SolveSurfacePair` 接受两张 NURBS 张量面和各自的 UV 初值。默认在两个曲面的自然参数域内求公共法线。指定搜索范围时先给 U 区间，再给 V 区间。初值必须落在范围内。下面的函数返回两组 UV 和距离，求解失败时返回空值，原曲面保持不变。
+
+```cpp
+#include "solid/solid.h"
+
+namespace Solid = XOS::TS::Solid;
+
+auto LocalGap(const Solid::Surface& a, const Solid::Surface& b,
+              glm::dvec2 uvA, glm::dvec2 uvB) {
+    return Solid::SolveSurfacePair({a, uvA}, {b, uvB});
+}
+```
+
+`MINIMUM` 和 `MAXIMUM` 使用相同的驻点方程，允许返回受约束的边界候选。两者都只做局部搜索。需要多个候选时，从不同初值分别求解并检查边界。`DIRECTED` 还需要有限且非零的方向向量，返回从第一张面指向第二张面时的有符号距离。切换方向应重新求解。输入为解析面时先调用 `ToNurbs()`，再在转换后的参数域内选取初值。
+
+[公共法线对照记录](../../../../benchmark/turbo-shape/solid/surface-pairs.md)列出了普通张量面与保留解析位置的倒圆面的区别。
+
 ## 反转曲面方向
 
 对 NURBS 曲面调用 `ReversedChecked(0)` 反转 U，或 `ReversedChecked(1)` 反转 V。解析圆柱、球面和环面先用 `ToNurbs()` 转成张量面，参数取转换后曲面的 `Domain()`。反转一个方向时，规则点的法向也会翻转。
@@ -235,6 +383,26 @@ if (const auto flipped = patch.ReversedChecked(0)) {
 ```
 
 `ReversedData(axis)` 用于对照原始次数、节点和齐次控制网，可能包含无效节点。`Reversed(axis)` 在无法构造基函数时返回空曲面。`ReversedChecked(axis)` 还会检查两个方向的端部支撑和反转中的区间合并。失败时原曲面仍然有效。以上操作只处理支撑曲面，裁剪线、边的方向和实体拓扑需要单独处理。详见[曲面反转对照](../../../../benchmark/turbo-shape/solid/smlib-reversal.md)。
+
+## 只拉伸侧壁
+
+`HeldKernel::ExtrudeSheet` 接受开链和闭环。下面的折线生成两张共边的平面，底部与顶部均保持开口。
+
+```cpp
+#include "solid/solid.h"
+
+using namespace XOS::TS::Solid;
+
+std::optional<SweptSheet> MakeWalls() {
+    const std::array chains{SketchChain{
+        PlanarLine{glm::dvec2(0, 0), glm::dvec2(4, 0)},
+        PlanarLine{glm::dvec2(4, 0), glm::dvec2(4, 2)}
+    }};
+    return HeldKernel::ExtrudeSheet({}, chains, -1., 3.);
+}
+```
+
+用 `sheet->Sources()[face]` 读取生成该面的链号和段号。用 `sheet->Triangulate(.01)` 生成渲染数据，保留 `weld_` 供后续连接接缝。整圆生成两面，两个面指向同一条草图段。交叉、折返或无法排除几何接触时返回空值。详见[轮廓限制与参考差异](../../../../benchmark/turbo-shape/solid/swept-sheet.md)。
 
 ## 拉伸曲线轮廓与拔模
 
@@ -273,6 +441,22 @@ if (plate) {
 角度单位为弧度。按 SolidCore 的 `sweep::extrude` 约定，正角使材料向内收，外轮廓缩小、通孔变大。若对接 SolidCraft 上层的 `Taper.angle`，其正角向外，需要取反。拔模要求拉伸方向垂直于轮廓。弧线拔模支持相切的圆弧和直线，任意样条拔模和非相切圆弧转角尚未实现。构造时会拒绝夹点、过度偏移、开环和未通过几何验证的候选体。
 
 `WithHeight` 仅适用于可识别的正棱柱。修改曲线、斜向或拔模参数时，保留输入轮廓，重新调用构造函数，再用 `BodyHistory::Commit` 提交。详见[独立积分和原版对照](../../../../benchmark/turbo-shape/solid/extrusions.md)。
+
+## 沿折线生成管道控制笼
+
+```cpp
+#include "solid/solid.h"
+
+using namespace XOS::TS::Solid;
+const std::array<glm::dvec3, 3> path{{{0., 0., 0.}, {0., 0., 6.}, {2., 0., 10.}}};
+auto tube = PipeGeometry::Sweep(path, 0.5, 2, false, {true, true});
+if (tube) {
+    const auto& points = tube->cage_.points_;
+    const auto& quads  = tube->cage_.faces_;
+}
+```
+
+本例半径为 0.5，每个八分之一圆划分两段，两端封口。闭合路径应重复起点并将第四个参数置为 `true`。要连接三至六个端口时，保留未封口的端环 `ends_` 和方向 `tangents_`，用 `PipeGeometry::Junction` 构造接头。[控制笼对照](../../../../benchmark/turbo-shape/solid/pipe.md)说明拓扑检查范围。提交实体前还需验证自交、退化及水密性。
 
 ## 旋转截面生成车削件
 
@@ -444,6 +628,45 @@ if (const auto contacts = RegionContacts(bodies)) {
 [RegionContacts](../../solid/topo/region-contact.h) 按区域对升序返回最强接触。无效句柄返回空可选值，查询成功且没有记录时返回空列表。独立实体的面号互不相干。两个盒子的面贴合时，即使两张面完全重合，也只会报告能配对的边或顶点。不要用空结果判断空间分离。
 
 对规范编号的记录，传入 `RegionContacts(topology, points, intervals, sameCurve)`。坐标、参数区间按规范顶点号和边号排列。`sameCurve(a, b)` 负责精确比较原始曲线及可选 NURBS 数据。端点与区间逐位比较，顺序及正负零均保留。返回的序号跳过无限区域和空腔，从零开始。只有两区引用同一面记录才会返回 `ContactKind::FACE`。见[对照测试](../../../../benchmark/turbo-shape/solid/contacts.md)。
+
+## 细分显示网格的平直边
+
+```cpp
+#include "solid/solid.h"
+
+using namespace XOS::TS::Solid;
+
+const auto body = Box({2., 3., 4.});
+const auto coarse = body.Triangulate();
+const auto refined = SubdivideFlatEdges(coarse, body, 1., 4096);
+const auto& display = refined ? *refined : coarse;
+```
+
+传入同一实体版本生成的网格、目标边长和渲染顶点总预算。平面弦、圆柱轴向边和圆锥母线最多细分五轮。两侧都允许细分且预算足够时才拆开共边。不同面的中点可以具有不同的法向和 UV，位置通过 `weld_` 关联。原始索引和属性保留在数组前部。
+
+目标长度不保证达到。曲边需要调整原始三角化的弦高容差。网格未改变、输入无效或闭壳复核失败时都返回空可选值，调用方可以继续显示此前的有效版本。
+
+## 查询旋转轴、截面和视向轮廓
+
+```cpp
+#include "solid/solid.h"
+
+using namespace XOS::TS::Solid;
+
+const auto part = Frustum(2., 3., 4.);
+const auto axis = RevolutionAxis(part);
+const auto shared = CommonAxis(std::array<AxisFace, 2>{{{part, 0}, {part, 2}}});
+const PlaneForm section{{}, {1., 0., 0.}, {0., 0., 1.}};
+const auto wall = AxialFaceSection(part, 2, section);
+const auto cap = RevolvedFaceSection(part, 0, section);
+const auto outline = BodyQuery(part).OutlineStretches({0., 1., 0.}, 9.);
+```
+
+圆台的旋转轴原点现取锥顶，方向指向半径增大的一侧。上例锥顶为 `(0, 0, -8)`。需要底面中心时请使用构造平面的原点。多面共轴查询按选择顺序尝试候选轴，只有 `AxisStatus::ABOUT` 才表示命中。平面和球面可参与验证，不能单独确定旋转轴。
+
+`AxialFaceSection` 只处理回转壁，`RevolvedFaceSection` 也接受平面端盖。需要连接多面截线时，收集各面的结果再调用 `WeldSectionEnds` 并传入记录容差。
+
+`OutlineStretches` 接收朝向观察者的单位向量和正的模型尺寸，返回遮挡判断前的边段。每段带有快照边号、原生参数范围、两个端点和整边标记。它只查已有边，曲面内部的剪影线需要另行求解。空容器表示没有命中，空可选值表示输入无效或查询失败。
 
 ## 查询实体、射线和孔壁
 
@@ -708,7 +931,53 @@ if (cut && cut->size() == 1) {
 
 见[实体布尔与平面边界对照](../../../../benchmark/turbo-shape/solid/booleans.md)。回转面分片与上游存在差异，不应依靠边号或面号建立跨内核对应关系。
 
+## 持有实体的布尔和边编辑
+
+```cpp
+#include "solid/solid.h"
+#include <array>
+
+using namespace XOS::TS::Solid;
+auto a = HeldKernel::Hold(Box({10., 10., 10.}));
+auto b = HeldKernel::Hold(Box({4., 10., 10.}, {8., 0., 0.}));
+if (a && b) {
+    auto joined = HeldKernel::UnionAll(std::array{*a, *b});
+    auto cut = HeldKernel::Boolean(*a, *b, BoolOp::CUT);
+    const std::array picks{glm::dvec3(5., 0., 0.), glm::dvec3(0., 5., 0.),
+                           glm::dvec3(0., 0., 5.)};
+    auto capped = HeldKernel::Chamfer(*a, picks, 1.);
+}
+```
+
+布尔返回可选的实体数组。无值表示拒绝，空数组表示运算成功且没有剩余材料。多个分离实体各有一个句柄。仅共边或共点的并集会被拒绝。批量并集先按包围盒分组，再按空间顺序两两合并。独立组和配对使用模块的并行开关。
+
+所有选点均在原始实体上解析。重复命中同一条边、非有限坐标、超出拾取范围或无法形成闭合实体会返回无值。等距三边倒角用三个端点封出平面，按 SMLib 规则保留这个面。可用 `Fillet`、`FilletEach`、`FilletChord`、`ChamferSides` 选择等半径、逐边半径、固定弦长或双侧倒角。完整圆柱和圆管可用 `ChamferEnd`，将端面中心、朝外轴向、半径、径向退距和轴向深度传给 `EndChamfer`，内孔设 `bore_ = true`。任一失败均保留原始句柄。
+
 ## 点选边、倒圆与倒角
+
+凹棱上倒角超出支撑面的边界时，可调用 `HeldKernel::ChamferCarryingFace`。要按不同距离或角度指定另一侧，调用 `HeldKernel::ChamferSidesCarryingFace`，用 `flip` 交换首面。两者先试普通倒角，随后仅在[已支持的平面凹棱或浅槽](../../../../benchmark/turbo-shape/solid/carry-results.md)上尝试延伸。返回空值时保留原件。
+
+修改直边平面单壳的面环时，先对 `body.Export()` 调用 `BodyAssembly::FromRecord`，再将修改后的记录交给 `HeldKernel::Assemble`。返回值带新旧面、边和顶点的对应关系。可选传入原实体和面来源，具体见[沿对角线切分一个面](../../../../benchmark/turbo-shape/solid/assemble-checks.md)。
+
+需要分开准备和求值时，可用 `auto plan = body.DisplayPlan(0.02);`。成功后 `plan->Evaluate()` 生成显示网格，`plan->Node(face, node)` 只计算一个面内节点。两次调用均需检查返回值。支持范围、弦差及三角形顺序差异见[显示计划](../../../../benchmark/turbo-shape/solid/display-plan.md)。
+
+直边圆角还支持以下选法。各入口都有失败返回。保留原实体并检查返回值后再替换，失败时不要发布候选壳。详细范围见[倒圆复测](../../../../benchmark/turbo-shape/solid/round-checks.md)。
+
+| 目标 | 入口 | 已验证范围 |
+| --- | --- | --- |
+| 沿边改变半径 | `RadiusSpline::Through` 或 `Create`，再传入 `HeldKernel::FilletVariable` | 平面间直凸棱，起点由 `start` 指定，允许单端缩到零 |
+| 多段共线棱连续过渡 | `HeldKernel::FilletVariableChain` | 共线开链，按长度分配同一条规律 |
+| 靠墙处收窄 | `HeldKernel::FilletTapered` | 先尝试等半径，支持一条被内凹墙挡住的直棱。只求半径曲线可用 `FilletTaper::Fit` |
+| 接触处保持二阶连续 | `HeldKernel::FilletG2` | 平面之间的独立直凸棱，未实现共享角点的 G2 补面 |
+| 设定两侧接触距离 | `HeldKernel::FilletTwoDistances` | 独立直边和垂直端面，可交换两侧 |
+| 在平面环边上凸起一圈 | `HeldKernel::RaiseBand(body, at, width, height, outside, &history)` | 拾取有一个孔的平面。沿外环用 `true`，沿内环用 `false`。宽度和高度须大于 1e-6，历史仅在成功后写入 |
+| 三棱角点同时收口 | `HeldKernel::FilletG2Corners` | 圆弧或曲率截面，交点按 SMLib 六片补面。相邻截面达到 G2 不表示整个角点满足 G2 |
+| 倒圆时查询消失的棱 | `FilletRemoving` 或 `HeldKernel::FilletRemoving` | 适用于部分轴对齐长方体。成功后从 `body_` 取实体，从 `dropped_` 取按输入顺序保留的已消失拾取点 |
+| 三条棱在顶点前停止 | `FilletSetback` 或 `HeldKernel::FilletSetback` | 一次指定轴对齐盒体的一个三棱交点。部分方向可能返回失败 |
+
+`Body::FromPatches` 可以把同一条张量自然边依次接到多张相邻曲面。按面环的方向给出每个分段顶点，曲边为每段传入对应的 `CurveEdge`。各段须覆盖完整自然边并保持参数单调。三角化保留所有连接位置，在相邻支撑面间共用边界采样。原生缓存 `HeldBody::Store` 仍限已支持的平面实体，这类张量壳可用 STEP 交换。
+
+两条正交棱的逐边半径可用 `FilletRadii` 传入两对拾取点和半径。原点对齐的长方体按输入顺序建立两条导轨，并在两面间共用一条空间交线。保留选边顺序可重现相同计算路径。拟合过的圆柱面带有原始母线的信息，跨实体复用时会核对有效范围。见[箱体对照](../../../../benchmark/turbo-shape/solid/mitre-support.md)。
 
 ```cpp
 #include "solid/solid.h"
@@ -764,6 +1033,7 @@ const auto pipe = Solid::Thicken(Solid::CircularSheet{{}, 5., 3.}, 8., true);
 
 ## 检查实体与独立填充平面
 
+- `TriangulateUnion(regions)` 接受多个平面区域，每个区域由若干二维点环组成。各区域内绝对面积最大的环是外轮廓，其余环作为洞。结果保留输入点序号，并为用到的交点追加编号。相邻区域只在一点相碰导致边界夹点时会拒绝。先检查返回状态再使用三角形。[联合三角化验证](../../../../benchmark/turbo-shape/solid/planar-union.md)列出参考数据和编号差异。
 - `TriangulatePlanar(plate)` 直接返回 `points_` 和 `triangles_`。也可以传入一组二维环，第一个是外环。三角形逆时针，点编号按输入顺序，省略每个环末尾重复的闭合点。实体拉伸和单独填充都使用约束 Delaunay。自交、相切和嵌套孔会返回诊断。
 - `Body::FromFaces(vertices, faces)` 可构造非棱柱的平面闭壳。每个 [PlanarFace](../../solid/topo/planar-face.h) 用共享顶点编号表示一个外环和任意允许的内环。从实体外侧看，外环逆时针，内环顺时针。可以指定支撑平面，否则按环推导。每个面都保留独立的裁剪坐标。
 - `body.Counts()` 返回面、边和顶点数。按 `body.FaceLoops(face)` 查看外环与孔，`body.FaceEdges(face)` 直接按环顺序遍历该面的每条边。用 `body.EdgeVertices(use.edge_)` 或 `body.EdgeFaces(use.edge_)` 查询端点和相邻面。`body.LoopEdges(loop)` 按指定的环遍历有向边。返回的只读区间借用快照内存，使用期间需要保留实体对象。
@@ -1149,6 +1419,177 @@ if (line) {
 
 两侧均为拟合边时调用 `RationalRimGap`。每侧分片须无缝覆盖 [0, 1]，每片使用局部单位参数域，内节点满重。原生边允许普通内节点。两个布尔值分别表示是否反向，`work` 按引用扣减。视图借用节点和齐次控制点，调用期间必须保留原曲线。证明只约束对应参数的距离。缝合前仍需检查边方向、完整面环和壳体流形性。详见[边界测试](../../../../benchmark/turbo-shape/solid/rims.md)。
 
+## 持有、检查与交换实体
+
+```cpp
+using namespace XOS::TS::Solid;
+
+auto current = HeldKernel::Hold(Box({2., 3., 4.}));
+if (current) {
+    auto record = current->Export();
+    auto copy = HeldKernel::Import(record);
+    if (copy) {
+        const Body& solid = copy->body_.Native();
+        const auto edge = copy->edges_.at(0);
+        const auto endpoints = solid.EdgeVertices(edge);
+    }
+}
+```
+
+`HeldKernel` 在返回实体前执行完整检查。批量拉伸和旋转保留输入顺序，任意一项失败会放弃整批结果。正旋转角朝向草图法向，负角反向。拉伸的两个高度可以互换。多区域的并集拉伸使用 `ExtrudeMaterial`，从 `Pieces()` 读取各个连通体。
+
+`HeldBody` 可按值复制，底层共享不可变快照。借用 `Native()` 时保持句柄存活。`Export()` 会复制拓扑和容差，保留不可变精确曲面。导入返回新实体与原面号、边号到新编号的映射。记录仅用于进程内交换，不含建模历史、渲染缓存或持久化格式。几何字节数用于缓存预算，按每个实体的载荷计算，共享曲面在不同实体中会重复计费。
+
+## 接触、穿透与精确交换
+
+两个共面的箱体可以接触，同时内部互不重叠。以下示例要求两个结论都得到明确证实，然后按精确闭壳导出和重新导入。
+
+```cpp
+#include "solid/solid.h"
+
+using namespace XOS::TS::Solid;
+
+int main() {
+    const auto left = HeldKernel::Hold(Box({2., 2., 2.}));
+    const auto right = HeldKernel::Hold(Box({2., 2., 2.}, {2., 0., 0.}));
+    if (!left || !right) {
+        return 1;
+    }
+    if (left->Meets(*right, 1.e-5) != ContactVerdict::YES ||
+        left->InteriorsDisjoint(*right) != ContactVerdict::YES) {
+        return 2;
+    }
+    const auto shell = Backend::ExportExact(*left);
+    if (!shell || !Backend::ImportExact(shell->geometry_)) {
+        return 3;
+    }
+    return 0;
+}
+```
+
+- `Meets` 的距离容差使用模型单位。`InteriorsDisjoint` 允许边界接触。两者都可能返回 `UNDECIDED`、`UNSUPPORTED` 或 `INVALID`，调用方需保留这些状态。
+- `InteriorsDisjoint` 可检查平行于同一坐标轴的完整圆柱、套筒及轴对齐长方体。装配销孔时，只有 `YES` 能确认无材料重叠。`UNDECIDED` 可能包含真实干涉，不能直接放行。
+- `Penetration(other, tolerance, remaining)` 从 `std::size_t` 类型的剩余预算扣除工作量。只有 `status_ == DepthStatus::BRACKET` 时才能读取上下界。零深度不能证明两实体内部互不重叠。具体分支见[接触与预算](../../../../benchmark/turbo-shape/solid/contact-body.md)。
+- `Backend::Import` 和 `Backend::Export` 交换包含顶点公差的记录。精确闭壳接口保留解析支撑和已有裁剪曲线。可通过 [Backend::Supports](../../../../benchmark/turbo-shape/solid/backend-checks.md) 检查操作族支持程度，再通过 [HeldKernel::ContinuityLevels](../../../../benchmark/turbo-shape/solid/capabilities.md) 确认具体连续性等级。查询失败时不要自动降低要求。
+- [ImportCheckRun](../../../../benchmark/turbo-shape/solid/import-checks.md) 对导入快照做独立检查。`Wait()` 返回空指针表示没有完整结果，返回非空且长度为零的列表表示没有发现问题。缓存键需要和载荷格式版本一起管理。
+
+## 切线连续选边
+
+```cpp
+using namespace XOS::TS::Solid;
+
+auto held = HeldKernel::Hold(Box({8., 8., 8.}));
+if (held) {
+    const std::size_t seed = 0;
+    const BodyQuery query(held->Native());
+    const auto path = query.TangentEdgeString(seed, .5);
+    const auto selection = held->EdgeChain(std::array{seed}, {}, {.01, .005, true});
+}
+```
+
+需要有向路径时用 `TangentEdgeString`，角度单位为度，范围是开区间 (0, 90)。每项依次为边号和是否沿曲线正向行走。起始边按正向放入路径，两端都可以继续延伸，所以起始边可能在中间。长方体直角处停止，已倒圆的轮廓可连续通过多条边。
+
+多选时用 `EdgeChain`。第一组为起始边，第二组为跳过的边。最后三个参数依次控制连接角、平滑角和是否在折痕闭合处停止，两个角都用弧度。两接口都返回可选值，先检查是否成功再使用。[对照范围](../../../../benchmark/turbo-shape/solid/chains.md)列出了仍有顺序差异的情形。
+
+圆柱或圆管加工端口后，完整圆边的两个顶点编号可以相同，接缝的两个面编号也可以相同。应按半边及其对边判定方向。需要圆边上的位置可调用 `Shell().EdgePoint(edge, fraction)`。基础圆柱未加工时仍分片。
+
+## 圆柱端口倒角曲面
+
+已有圆柱时可从外圆边取完整倒角面。若已有尺寸，也可直接指定上端或下端。返回的曲面自带一条周向接缝，可以直接生成带 UV 和法线的预览网格。
+
+```cpp
+using namespace XOS::TS::Solid;
+
+const auto stock = Cylinder(5., 7.);
+const auto bevel = ChamferRimSurface(stock, 0, 1.);
+if (bevel) {
+    const auto mesh = bevel.Triangulate(.01);
+}
+
+const auto upper = ChamferRimSurface(5., 7., 1., true);
+```
+
+选同一外圆的两条半圆边会得到同一张面。圆管的外圆边也可选，倒角距离必须小于壁厚。选择内孔、圆锥台或纵向接缝会返回无效曲面。上端从柱壁走向端盖，下端从端盖走向柱壁。周向参数 U 使用追踪时的实际区间，可读 `Domain().range_[0]`。母线参数 V 为 0 到 1。
+
+已有同步交线数据时，用 `RailContact::On` 在两个原始支撑面上取点和一阶偏导，传入相对于同一追踪参数的 UV 速度。按参数递增组成 `RailStation` 数组，再调用 `LinearBlendSurface`。闭合轨迹需同时传首尾两个参数位置。
+
+需要取得倒角在柱壁和端盖上的裁剪曲线时，调用 `TraceChamferRim`。以下示例在同一追踪参数上分别求柱壁位置和倒角边位置。
+
+```cpp
+if (auto trace = TraceChamferRim(5., 7., 1., true)) {
+    const auto limits = trace->wall_uv_.Space().Range();
+    const double t = .5 * (limits.x + limits.y);
+    if (const auto uv = trace->wall_uv_.Point(t)) {
+        const auto onWall = trace->wall_.Point(uv->x, uv->y);
+        const auto onEdge = trace->sheet_.Point(t, trace->upper_ ? 0. : 1.);
+    }
+}
+```
+
+`wall_uv_` 的横坐标按圆柱周长展开，纵坐标是轴向高度。接缝处的两个横坐标分别为零和一周的长度。端盖使用 `cap_uv_` 与 `cap_`，对应倒角面的另一条边。两条曲线都沿倒角面的 U 递增。柱壁上的点与空间边上的点可能有微小间隙，不能把两个位置分别当成焊接顶点。
+
+这些接口保留原实体。需要按拾取点生成闭合实体时，用 `HeldKernel::Chamfer`。原点在零点、轴向为 +Z、起始半径沿 +X 的实心圆柱采用上述三次接触曲线。按边号调用的 `Solid::Chamfer` 保留解析回转面，两种表示的质量属性会有微小差异。详见[倒角曲面对照](../../../../benchmark/turbo-shape/solid/rails.md)。
+
+## 测量圆柱端口倒角
+
+`RimProperties::Compute` 在局部坐标系下测量完整候选面集。参数依次是原半径、总高度、下端退距和上端退距。退距为零表示该端不加工。以下示例只加工上端。
+
+```cpp
+using namespace XOS::TS::Solid;
+
+if (auto result = RimProperties::Compute(5., 7., 0., 1.)) {
+    const auto area = result->total_.area_;
+    const auto volume = result->total_.volume_;
+    const auto centroid = result->Centroid();
+}
+```
+
+`faces_` 保留每张面的面积、沿 Z 的有向体积贡献和八组三维矩。默认以毛坯包围盒最长边的平方除以 100 作为误差尺度。第五个参数可传入实际包围盒计算的面积尺度。两端都不加工、退距达到半径或两端切口相遇时返回空值。
+
+已有支撑面和定向 UV 样条时，可用 [FaceIntegrals::Compute](query/face-integrals.md) 单独求积。外环按参数平面的逆时针方向行进，内环反向。所有面须采用同一计算原点。单张面的有向体积可以为负，不能对各项取绝对值后再相加。
+
+只计算面积与面积一阶矩时，可把 `FaceProperty::AREA | FaceProperty::AREA_FIRST_MOMENTS` 作为 `FaceIntegrals::ComputeSelected` 的第一个参数。其余参数与 `Compute` 一致。成功后用 `origin + result->moments_[0] / result->area_` 求面心。未请求的字段为零。空选择、未知位或未闭合的裁剪环返回空值。详见[分组验证](../../../../benchmark/turbo-shape/solid/face-properties.md)。
+
+这些测量没有生成或修改 `Body`，也不验证缝合和水密性。详见[与 SMLib 的逐项对照](../../../../benchmark/turbo-shape/solid/rim-integrals.md)。
+
+内核另有[完整倒角实体的对照测试](../../../../benchmark/turbo-shape/solid/rim-shell.md)。它把定向裁剪环缝合后逐边检查间隙，再验证焊接网格。目前只验证了局部坐标系下的实心圆柱。对上述等距倒角，可用 `SaveGeometry` 和 `LoadGeometry` 在内存中交换 STEP，也可用 `SaveGeometryFile` 和 `LoadGeometryFile` 读写文件。专用读取只识别本内核写出的这类曲面和完整双侧参数曲线。见 [STEP 回读范围](../../../../benchmark/turbo-shape/solid/step-contacts.md)。
+
+## 投影实体边和曲线
+
+```cpp
+using namespace XOS::TS::Solid;
+
+const auto body = Box({2., 3., 4.});
+auto nets = kProjectionNetWork;
+auto images = ProjectedEdgeWithin(body, PlaneForm{}, 0, 1.e-6, 64, 1.e9, nets);
+```
+
+按当前实体快照的边号查询，目标平面使用正交单位轴。示例给出模型单位下的容差、每段样条控制点上限和坐标绝对值上界。多次调用可以共享剩余的 `nets`。只投影一条边可用 `ProjectedEdge`，省去最后一个参数。返回值缺失表示拒绝，空数组表示找不到该边或无法解析。成功时按遍历顺序返回图元，`SketchProjection` 的访问器也要处理 `CircularArc`。
+
+已有空间样条时，`ProjectCurve` 接收递增的原生参数区间、遍历方向和按遍历顺序排列的两个空间端点。反向遍历会反转控制点并反向取负节点。`ClassifyPieces` 将平面片段整理为草图图元。`ProjectedPart` 合并了正向投影和分类。需要共享工作量时可用相应的 `Within` 接口。
+
+`SplitSplineAt` 接受二维拾取点。忽略端点和重复切点，保留原参数区间。切分只返回新的样条段，不修改源实体或草图。
+
+## 整理投影轮廓
+
+```cpp
+using namespace XOS::TS::Solid;
+using P = glm::dvec2;
+
+std::vector<Outline::Piece> pieces{
+    PlanarLine{P{0., 0.}, P{4., 0.}},
+    PlanarLine{P{0., 2.}, P{4., 2.}},
+    PlanarLine{P{1., 0.}, P{1., 2.}}
+};
+Outline::MeetAtSharedEnds(pieces, 1.e-7);
+const auto bridges = Outline::InteriorLineIndexes(pieces, 1.e-7);
+auto strokes = Outline::DropCoincident(std::move(pieces), 1.e-7);
+```
+
+第三条线连接另外两条线的内部，`bridges` 内只有下标 2。该下标对应合并前的数组。需要保留原顺序时，先使用索引，再做去重。`MeetAtSharedEnds` 原地吸附开放端点，优先选用遍历时最先遇到的匹配点。
+
+`TidyStretch` 展开满足节点和权重条件的二次样条，去掉孤立点。`TidySilhouette` 保留原样条和点。两者都尝试把扁平二次曲线简化为线段，并拼接相邻的共圆弧。`Near` 按[原版的采样与容差](../../../../benchmark/turbo-shape/solid/strokes.md)查询邻近关系，对点和样条返回假。上述操作只作用于平面绘图，不能用于证明三维实体水密。
+
 ## 平面截交、射线拾取与草图投影
 
 ```cpp
@@ -1350,6 +1791,51 @@ if (wall && edge) {
 - `BoundTrimGap` 对正权、夹持、连续的有理张量积曲面及边计算整段误差上界。闭合方向要求两端控制点完全重合。超过容差、无法建立界或超出计算预算时返回空值。即使单边验证通过，发布闭壳前仍需检查各面裁剪、拓扑与自交。
 - 已有参数曲线时可用 `UVSpline::Create(knots, points)` 或 `UVSpline::Rational(knots, homogeneous)` 直接求值。有理控制点按 `(u*w, v*w, w)` 排列。`Jet(t, true)` 查询重复节点左侧导数。详见[圆角件参数曲线对照](../../../../benchmark/turbo-shape/solid/trims.md)。
 
+## 检查和转换 DXF 草图
+
+用 `DxfPath::PathShapes` 一次转换整条路径。输入沿用 `SketchSegment`，长度单位为毫米。调用时仍需保留高次贝塞尔控制点的存储。返回的图元拥有自己的控制点。
+
+```cpp
+#include <solid/io/dxf-path.h>
+#include <numbers>
+
+using namespace XOS::TS::Solid;
+
+std::string DescribePath() {
+    const std::array<SketchSegment, 2> path{
+        PlanarLine{glm::dvec2(0., 0.), glm::dvec2(2., 0.)},
+        CircularArc{{1., 0.}, 1., 0., std::numbers::pi}
+    };
+    const auto shapes = DxfPath::PathShapes(path, false, {DxfStyle::POLYLINE});
+    if (const auto* error = std::get_if<DxfRefusal>(&shapes)) {
+        return error->reason_;
+    }
+    const auto& entities = std::get<std::vector<DxfShape>>(shapes);
+    return std::to_string(entities.size());
+}
+```
+
+默认 `EXACT` 保留解析曲线和样条。`POLYLINE` 尝试将连续的直线和圆弧打包。`ARCS` 接收预先拟合的直线和圆弧。输入首尾相接并允许整圈识别时，将第二个参数设为 `true`。只做识别时可用 `RecognizedPath`，空的可选值表示没有识别成单个图元。若写出器会舍入坐标或角度，请在 `DxfOptions` 中提供确定性的写出再解码函数。
+
+`DxfPath::BulgedBounds` 对每个非零凸度包含整个支撑圆，适合保守裁剪。它返回的范围可以大于实际曲线的紧包围盒。路径转换返回内存图元，现有 `SaveGeometry` 的 DXF 曲线写出仍使用 SPLINE。见[逐项测试](../../../../benchmark/turbo-shape/solid/dxf.md)。
+
+## 停止导入和建模
+
+把 `Stop` 的副本交给工作线程，界面线程可随时调用 `job.Request()`。工作线程在下一个检查点停止，输入保持可用。每个新任务使用独立的 `Stop`。
+
+```cpp
+#include "solid/solid.h"
+
+using namespace XOS::TS::Solid;
+
+Geometry ReadStepFile(const std::filesystem::path& path, const Stop& job) {
+    const WorkScope task(job);
+    return LoadGeometryFile(path, GeometryFormat::STEP);
+}
+```
+
+读取取消时 `status_` 是 `ReadStatus::CANCELLED`。已接入的布尔和拉伸返回空可选值，拉伸片体的渲染结果标记为 `MeshStatus::CANCELLED`。需要显示 STEP 进度时，在任务内再安装持有 `Watch` 的作用域。可用 `CancelToken::AfterPolls(n)` 复现第 n 次检查时停止的操作。完整示例和当前接入范围见[任务取消与进度](../../../../benchmark/turbo-shape/solid/runtime.md)。
+
 ## 文件和内存
 
 ```cpp
@@ -1485,11 +1971,12 @@ if (triangles) {
 | [datum](../../solid/datum) | 点测量、直线求解、平面构造、路径与共享边定位 | GLM、PlaneForm、curve、Boundary |
 | [construct](../../solid/construct) | 解析面、Bezier 面、直纹面、挤出曲面、四边 Coons 补片、草图、约束 Delaunay、直棱柱、放样、点路径与螺旋扫掠 | curve、surface、topo |
 | [topo](../../solid/topo) | 不可变实体、平面与样条闭壳、圆形面片、参数边、质量属性、包围盒和流形检查 | 区域定义、曲线、曲面、显示结果声明 |
-| [blend](../../solid/blend) | 直边倒角和倒圆、相邻斜接、球面角部、端口回转 | construct、topo |
+| [blend](../../solid/blend) | 直边倒角和倒圆、凹棱焊脚、相邻斜接、球面角部、端口回转、倒角接触曲线和直纹面 | construct、topo |
 | [offset](../../solid/offset) | 开口抽壳、平面加厚、选面偏移、移动与拔模 | construct、topo |
 | [boolean](../../solid/boolean) | 实体与草图并交差、多区域拉伸、镜面对称判定、轴截面运算、平面整圆孔与凸台 | split、construct、topo |
 | [split](../../solid/split) | 平面求交、选面分割、有限片体切割、切口封闭和保留侧裁剪 | construct、topo |
 | [historical](../../solid/historical) | 提交、回退、重做与分支替换 | topo |
+| [mesh](../../solid/mesh) | 三角网格修复、解析面与平面分片重建、壳层包含关系 | GLM、topo、runtime |
 | [tessellation](../../solid/tessellation) | 参数矩形布点、弦高细化、绕序、极点、接缝、实体显示属性与原始面映射 | surface、nurbs、topo |
 | [io](../../solid/io) | 内存编解码、单文件读写、交换格式与点云 | curve、surface、topo、[Base 网格编解码](../../base/io/mesh)、C++20 |
 | [execution.h](../../solid/execution.h) | 同步的独立分区，共用线程开关 | 内核 base 或显式启用的 Common 调度器 |
@@ -1521,3 +2008,48 @@ if (triangles) {
 - `--turbo_shape_threads=y --common_onetbb=y` 通过 [Common Threading](../../../../common/threading/parallel.h) 使用 oneTBB，可用 `--tbb_root` 选择安装位置。独立配置只编译 Common 的并行调用文件。完整应用构建共享 Common 库。
 
 [回归测试](../../../../benchmark/turbo-shape/solid-test.cc) · [三方验证和实测](../../../../benchmark/turbo-shape/solid/README.md)
+
+## 选择螺纹、底孔和切削截面
+
+```cpp
+#include <solid/threads/drill.h>
+#include <solid/threads/fit.h>
+
+namespace Thread = XOS::TS::Solid::Threads;
+
+const auto m8 = Thread::Find("M8");
+if (m8) {
+    const auto drill = Thread::DefaultTapDrill(*m8);
+    const auto groove = Thread::BasicGroove(*m8, Thread::Side::INTERNAL);
+    if (drill && groove) {
+        const auto [points, width] = groove->Section(groove->crest_);
+        // M8 has a 6.8 mm default drill. Points are (radius, axial offset).
+    }
+}
+```
+
+`Thread::Fit(Thread::Item::ISO_METRIC_COARSE, 8., Thread::Side::INTERNAL)` 按公称大径选择规格。孔已经钻好时，可传入第四个参数 `Thread::FitRule::DRILL_ONLY` 按底孔直径匹配。英制系列的 `Designations` 保留表中的英寸，`Find` 和 `Fit` 的几何量使用毫米。圆牙 Knuckle 没有多边形刀具截面，`BasicGroove` 会返回空值。
+
+## 按公差等级生成刀具截面
+
+```cpp
+#include <solid/threads/class-limits.h>
+
+namespace Thread = XOS::TS::Solid::Threads;
+
+if (auto t = Thread::Find("M8-6H")) {
+    const Thread::Grade bore{t->class_, Thread::Side::INTERNAL};
+    const auto sizes = Thread::LimitsFor(*t, bore);
+    const auto range = Thread::TapDrillRange(*t, bore);
+    const auto cutter = Thread::ModelledGroove(*t, bore);
+    if (sizes && range && cutter) {
+        const auto diameters = sizes->Published();
+        const auto section = cutter->Section(cutter->crest_);
+        // The M8-6H bore accepts minor diameters from 6.647 to 6.912 mm.
+    }
+}
+```
+
+`Thread::Grades(*t)` 按目录顺序列出可选等级。等级包含内外侧，`6H` 与 `6h` 不可混用。手动创建的 `Grade` 借用标签字符串，查询期间请保留字符串。`Find` 保存标注里的等级和旋向，`M8xPh2.5P1.25-6H-LH` 对应两头左旋。解析成功后仍需按目标面选择内外侧，并检查公差或刀具查询是否有值。
+
+`native_` 使用标准原生单位。`Millimetres()` 将英寸乘 25.4 后保留精度，供刀具定位。`Published()` 将英制换算值按手册取四位小数，供底孔范围查询。已有极限数据的调用方仍可传入 `Limits`。锥管按量规检验，等级查询可能有底孔范围但无直径极限。上述接口不会切削实体。见[螺纹对照](../../../../benchmark/turbo-shape/solid/threads.md)。

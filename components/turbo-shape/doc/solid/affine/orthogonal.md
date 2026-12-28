@@ -10,7 +10,7 @@
 
 ## 函数索引
 
-- [`Unitize`](#h21) · [`OrthogonalFrame`](#h43)
+- [`Unitize`](#h21) · [`OrthogonalFrame`](#h30)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -18,30 +18,30 @@
 
 ### `XOS::TS::Solid::Detail::Unitize`
 
-实现细节 · [orthogonal.h L21](../../../solid/affine/orthogonal.h#L21)
+实现细节 · [orthogonal.cc L29](../../../solid/affine/orthogonal.cc#L29) · [orthogonal.h L21](../../../solid/affine/orthogonal.h#L21)
 
 ```cpp
-inline bool Unitize(glm::dvec3& v) noexcept;
+bool Unitize(glm::dvec3& v) noexcept;
 ```
 
 Applies the reference squared threshold before componentwise division.
 - **参数**　`v` Input vector replaced by its direction or positive Z for a near-zero input.
 - **返回**　False for a singular or nonfinite vector.
 
-**内核调用**　[orthogonal.h L44](../../../solid/affine/orthogonal.h#L44)
+**内核调用**　[orthogonal.cc L52](../../../solid/affine/orthogonal.cc#L52)
 
 ```cpp
 Unitize(x);
 ```
 
-<a id="h43"></a>
+<a id="h30"></a>
 
 ### `XOS::TS::Solid::Detail::OrthogonalFrame`
 
-实现细节 · [orthogonal.h L43](../../../solid/affine/orthogonal.h#L43)
+实现细节 · [orthogonal.cc L51](../../../solid/affine/orthogonal.cc#L51) · [orthogonal.h L30](../../../solid/affine/orthogonal.h#L30)
 
 ```cpp
-inline bool OrthogonalFrame(glm::dvec3& x, glm::dvec3& y, glm::dvec3& z) noexcept;
+bool OrthogonalFrame(glm::dvec3& x, glm::dvec3& y, glm::dvec3& z) noexcept;
 ```
 
 Builds a right-handed frame with the reference fallback axes.
@@ -50,8 +50,8 @@ Builds a right-handed frame with the reference fallback axes.
 - **参数**　`z` Resulting oriented normal.
 - **返回**　True when all directions are usable.
 
-**内核调用**　[meridian.cc L66](../../../solid/query/meridian.cc#L66)
+**内核调用**　[body-motion.cc L117](../../../solid/held/body-motion.cc#L117)
 
 ```cpp
-OrthogonalFrame(n, x, y);
+OrthogonalFrame(x, y, z);
 ```

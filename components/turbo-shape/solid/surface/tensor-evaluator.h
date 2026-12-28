@@ -20,10 +20,26 @@ class TensorEvaluator {
 public:
 
     /**
+     * @brief Native representation, independent of whether all weights happen to be one.
+     */
+    enum class Form {
+        Rational,
+        Polynomial
+    };
+
+    /**
      * @brief Borrows an immutable weighted control net for the duration of the search.
      * @param tensor Source tensor.
+     * @param form Request direct basis products only for an explicitly unweighted source.
      */
-    explicit TensorEvaluator(const Tensor& tensor) noexcept : tensor_(tensor) {
+    explicit TensorEvaluator(const Tensor& tensor, Form form = Form::Rational) noexcept;
+
+    /**
+     * @brief Identifies the source control net for analytic position evaluation.
+     * @return Borrowed tensor used by the derivative cache.
+     */
+    [[nodiscard]] const Tensor& Net() const noexcept {
+        return tensor_;
     }
 
     /**
@@ -42,8 +58,14 @@ public:
      * @param result Cartesian position.
      * @return True on success.
      */
-    [[nodiscard]] bool Position(glm::dvec2 uv, glm::dvec3& result) const noexcept {
-        return Position(tensor_, uv, result);
+    [[nodiscard]] bool Position(glm::dvec2 uv, glm::dvec3& result) const noexcept;
+
+    /**
+     * @brief Reports whether this evaluator uses native unweighted basis products.
+     * @return True for an explicitly polynomial support with unit weights.
+     */
+    [[nodiscard]] bool Polynomial() const noexcept {
+        return polynomial_;
     }
 
     /**
@@ -79,16 +101,28 @@ public:
     [[nodiscard]] std::optional<std::array<glm::dvec3, 3>> IsoJet(int axis, glm::dvec2 uv) noexcept;
 
     /**
+     * @brief Reduces first derivatives for a fixed U basis along a tensor column.
+     * @param span Active U span of the borrowed tensor.
+     * @param rows U basis values and first derivatives at this column.
+     * @param v Generator coordinate, clamped to the native domain.
+     * @return Jet in tensor reduction order, or no value for a nonfinite result.
+     */
+    [[nodiscard]] std::optional<SurfaceJet>
+    Column(std::size_t span, const std::array<std::array<double, 17>, 3>& rows, double v) noexcept;
+
+    /**
      * @brief Evaluates the end polynomial outside the domain during local point iteration.
      * @param u Native first coordinate.
      * @param v Native second coordinate.
      * @param second Include the second derivatives.
+     * @param lower Select the lower parameter interval independently at U and V knots.
      * @return Point and derivatives on the selected polynomial.
      */
-    [[nodiscard]] std::optional<SurfaceJet> Extrapolate(double u, double v, bool second) noexcept;
+    [[nodiscard]] std::optional<SurfaceJet>
+    Extrapolate(double u, double v, bool second, glm::bvec2 lower = glm::bvec2(false)) noexcept;
 
     /**
-     * @brief Evaluates the upper triangle of the rational derivative matrix using the SMLib NL_LEFT
+     * @brief Evaluates the upper triangle of the derivative matrix using the SMLib NL_LEFT
      * knot convention.
      * @param u Native first coordinate.
      * @param v Native second coordinate.
@@ -100,9 +134,12 @@ public:
     /**
      * @brief Evaluates the SMLib second-order path with nonzero tangent recovery.
      * @param uv Parameters inside the natural domain.
+     * @param lower Select the lower parameter interval on either knot line.
      * @return Repaired jet or no value when nearby tangents also vanish.
      */
-    [[nodiscard]] std::optional<SurfaceJet> NonzeroTangents(glm::dvec2 uv) noexcept;
+    [[nodiscard]] std::optional<SurfaceJet> NonzeroTangents(
+        glm::dvec2 uv,
+        glm::bvec2 lower = glm::bvec2(false)) noexcept;
 
     /**
      * @brief Reuses identical parameter rows across a tile without regrouping pole sums.
@@ -133,7 +170,8 @@ private:
     std::size_t                     u_span_ = 0, v_span_ = 0;
     std::optional<SurfaceJet>       last_;
     double                          last_u_ = 0., last_v_ = 0.;
-    bool                            second_ = false;
+    bool                            second_ = false, polynomial_ = false;
+    glm::bvec2                      last_lower_{false};
     std::array<glm::dvec4, 17 * 17> poles_;
 };
 

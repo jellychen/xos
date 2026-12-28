@@ -6,125 +6,123 @@
 #ifndef NXR_UI_VIEW_X_FILE_PICKER_DESIGN_H
 #define NXR_UI_VIEW_X_FILE_PICKER_DESIGN_H
 
-#include "view/attr/desktop-theme.h"
-#include "view/attr/theme.h"
+#include "dialog-theme.h"
 
 #include <array>
-#include <cstdio>
 #include <string_view>
 #include <utility>
 
 namespace XOS::UI::Detail {
 
-inline constexpr float kPickerRowHeight = 36;
+inline constexpr float kPickerRowHeight = 32;
 
 inline constexpr auto kPickerLayout = R"xml(
-<Flex background="@color/stage" width="100%" height="100%" clip-to-outline="true" corner-radius="12">
-  <Flex id="titlebar" window-drag="true" background="@color/chrome" height="40" flex-direction="row"
-        align-items="center" padding-left="12" padding-right="13">
-    <Button id="caption" style="PickerQuiet" enabled="false" text-align="left"
-            disabled-text-color="@color/ink" font-size="14" font-weight="600" height="32" icon-size="17" />
-    <Flex flex-grow="1" />
-    <Button id="close" style="PickerIcon" width="30" height="30" on-click="cancel" />
-  </Flex>
-  <Element id="titlebar-divider" height="1" background="@color/line" />
-  <Flex flex-direction="row" flex-basis="0" flex-grow="1" min-height="0">
-    <Flex width="168" flex-shrink="0" background="@color/shell" padding="10" gap="8">
-      <ScrollView id="sidebar-scroll" flex-basis="0" flex-grow="1" min-height="0">
-        <Flex gap="3">
-          <Label id="locations-label" style="PickerSection" text="Locations" margin-top="3" />
-          <Button id="recent-toggle" style="PickerPlace" on-click="recent-toggle" />
-          <Flex id="recent" gap="2" />
-          <Flex id="locations" gap="2" />
-          <Flex flex-direction="row" align-items="center" height="26" margin-top="12">
-            <Label id="bookmarks-label" style="PickerSection" text="Bookmarks" flex-grow="1" />
-            <Button id="bookmark" style="PickerIcon" width="26" height="25" on-click="bookmark" />
-          </Flex>
-          <Flex id="bookmarks" gap="2" />
-        </Flex>
-      </ScrollView>
-      <Element height="1" background="@color/line" />
-      <ScrollView id="volume-scroll" height="64" flex-shrink="0">
-        <Flex id="volumes" gap="2" />
-      </ScrollView>
+<Flex width="100%" height="100%" clip-to-outline="true" corner-radius="16" flex-direction="row">
+  <Flex id="sidebar" width="18.5%" min-width="164" max-width="216" flex-shrink="0"
+        background="@color/shell" padding-left="11">
+    <Flex id="titlebar" window-drag="true" height="52" flex-direction="row" align-items="center"
+          padding-left="8" padding-right="12" gap="8">
+      <Flex id="caption-art" width="23" height="23" />
+      <Label id="caption" font-size="15" font-weight="600" height="34" min-width="0" flex-shrink="1"/>
     </Flex>
-    <Element width="1" background="@color/line" />
-    <Flex flex-basis="0" flex-grow="1" min-width="0">
-      <Flex flex-direction="row" height="52" padding-horizontal="12" gap="9" align-items="center"
-            background="@color/toolbar">
-        <Flex flex-direction="row" align-items="center" gap="1" height="32">
-          <Button id="back" style="PickerIcon" width="28" on-click="back" />
-          <Button id="forward" style="PickerIcon" width="28" on-click="forward" />
-          <Element width="1" height="18" margin-horizontal="3" background="@color/line" />
-          <Button id="parent" style="PickerIcon" width="28" on-click="parent" />
-          <Button id="reload" style="PickerIcon" width="28" on-click="reload" />
+    <ScrollView id="sidebar-scroll" flex-basis="0" flex-grow="1" min-height="0"
+                scrollbar-thumb-color="@color/scroll-thumb" scrollbar-track-color="transparent">
+      <Flex padding-top="3" padding-right="11" padding-bottom="4">
+        <Label id="locations-label" style="PickerSection" />
+        <Button id="recent-toggle" style="PickerPlace" on-click="recent-toggle" />
+        <Flex id="recent" padding-left="10" />
+        <Label id="no-recent" style="PickerMeta" height="24" padding-left="21" />
+        <Flex id="locations" />
+        <Flex flex-direction="row" align-items="center" margin-top="12">
+          <Label id="bookmarks-label" style="PickerSection" flex-grow="1" />
+          <Button id="bookmark" style="DialogIcon" width="26" height="26" on-click="bookmark" />
         </Flex>
-        <Flex id="address" flex-direction="row" flex-basis="0" flex-grow="1" min-width="0" height="33"
-              background="@color/field" border-color="@color/field-line" border-width="hairline"
-              corner-radius="6" align-items="center" padding-horizontal="4">
-          <Flex id="breadcrumbs" flex-direction="row" flex-basis="0" flex-grow="1" min-width="0"
-                align-items="center" height="30" clip-to-outline="true" />
-          <TextField id="location" flex-basis="0" flex-grow="1" min-width="0" height="29"
-                     background="transparent" border-width="0" outline-width="0" corner-radius="4"
-                     on-key-command="location" />
-          <Button id="edit-path" style="PickerIcon" width="26" height="26" on-click="edit-path" />
+        <Flex id="bookmarks" />
+        <Flex id="volumes-section" margin-top="12">
+          <Label id="volumes-label" style="PickerSection" />
+          <Flex id="volumes" />
         </Flex>
-        <Flex id="search-field" flex-direction="row" width="145" height="33" align-items="center" corner-radius="6"
-              border-width="hairline" border-color="@color/field-line" background="@color/field">
-          <Button id="search-icon" style="PickerIcon" width="26" height="26" on-click="focus-query" />
-          <TextField id="query" flex-basis="0" flex-grow="1" min-width="0" height="29"
-                     padding-left="0" background="transparent" border-width="0" outline-width="0"
-                     corner-radius="4"
-                     on-text-changed="query" />
-        </Flex>
-        <Button id="new-folder" style="PickerButton" height="33" on-click="new-folder" />
       </Flex>
-      <Element height="1" background="@color/line" />
-      <Flex id="folder-form" flex-direction="row" height="43" padding-horizontal="12" gap="6"
-            align-items="center" background="@color/toolbar">
-        <TextField id="folder-name" height="32" flex-basis="0" flex-grow="1" min-width="0"
-                   on-key-command="create-folder" />
-        <Button id="cancel-folder" style="PickerButton" on-click="hide-folder-form" width="72" height="32"/>
-        <Button id="create-folder" style="PickerPrimary" on-click="create-folder" width="111" height="32"/>
+    </ScrollView>
+    <Element height="1" margin-right="11" background="@color/rule"/>
+    <Flex height="59" justify-content="center" padding-right="11">
+      <Button id="new-folder" style="DialogButton" icon-size="12" icon-gap="5"
+              width="100%" on-click="new-folder" />
+    </Flex>
+  </Flex>
+  <Element width="1" background="@color/sidebar-line"/>
+  <Flex flex-basis="0" flex-grow="1" min-width="0" background="@color/stage">
+    <Flex id="toolbar" window-drag="true" flex-direction="row" height="52" padding-horizontal="13"
+          gap="7" align-items="center">
+      <Flex flex-direction="row" align-items="center">
+        <Button id="back" style="DialogIcon" on-click="back" />
+        <Button id="forward" style="DialogIcon" on-click="forward" />
+        <Button id="parent" style="DialogIcon" on-click="parent" />
       </Flex>
-      <Flex flex-direction="row" flex-basis="0" flex-grow="1" min-height="0">
-        <Flex flex-basis="0" flex-grow="1" min-width="0">
-          <Flex id="columns" flex-direction="row" background="@color/panel" height="34">
-            <Button id="sort-name" style="PickerColumn" text-align="left" padding-left="19"
-                    flex-basis="0" flex-grow="1" min-width="0" on-click="sort-name" />
-            <Button id="sort-date" style="PickerColumn" width="129" text-align="left"
-                    on-click="sort-date" />
-            <Button id="sort-size" style="PickerColumn" width="76" text-align="right"
-                    on-click="sort-size" />
-          </Flex>
-          <Element height="1" background="@color/line" />
-          <Flex flex-basis="0" flex-grow="1" min-height="0" padding-top="5" padding-horizontal="8">
-            <ListView id="entries" flex-basis="0" flex-grow="1" min-height="0" row-height="36"
-                      scrollbar-gutter="stable" scrollbar-track-color="transparent" scrollbar-thumb-color="@color/scroll-thumb"
-                      scrollbar-thumb-hover-color="@color/thumb" />
-            <Label id="empty" flex-basis="0" flex-grow="1" text-align="center" text-color="@color/muted" />
-          </Flex>
-          <Element height="1" background="@color/line" />
-          <Flex flex-direction="row" height="31" padding-horizontal="18" gap="6" align-items="center">
-            <Label id="status" min-width="0" flex-basis="0" flex-grow="1" text-color="@color/muted"
-                   font-size="11" />
-            <CheckBox id="hidden" font-size="11" on-click="hidden" />
+      <Flex id="address" min-width="0" flex-basis="0" flex-grow="1" height="31" flex-direction="row"
+            corner-radius="9" align-items="center" padding-horizontal="3"
+            background="@color/recess" border-color="@color/field-line" border-width="hairline">
+        <Flex id="breadcrumbs" flex-direction="row" flex-basis="0" flex-grow="1" min-width="0"
+              align-items="center" height="32" clip-to-outline="true" />
+        <TextField id="location" style="DialogInlineInput" on-key-command="location" />
+        <Button id="edit-path" style="DialogIcon" width="26" height="26" icon-size="15" on-click="edit-path" />
+      </Flex>
+      <Flex flex-direction="row" align-items="center">
+        <Button id="reload" style="DialogIcon" on-click="reload" />
+        <Button id="toggle-preview" style="DialogIcon" icon-size="19" on-click="toggle-preview" />
+      </Flex>
+      <Flex id="search-field" flex-direction="row" width="22%" min-width="130" max-width="228"
+            height="31" align-items="center" corner-radius="8" padding-horizontal="4"
+            border-width="hairline" border-color="@color/field-line" background="@color/recess">
+        <Button id="search-icon" style="DialogIcon" width="28" height="26" on-click="focus-query" />
+        <TextField id="query" style="DialogInlineInput" padding-left="0" on-text-changed="query" />
+        <Button id="clear-query" style="DialogIcon" width="23" height="24" icon-size="16" on-click="clear-query" />
+      </Flex>
+      <Button id="close" style="DialogIcon" width="28" height="28" on-click="cancel" />
+    </Flex>
+    <Flex id="folder-form" flex-direction="row" height="48" padding-horizontal="17" gap="9"
+          align-items="center">
+      <TextField id="folder-name" style="DialogInput" on-key-command="create-folder" />
+      <Button id="cancel-folder" icon="close" icon-size="12" icon-gap="5" style="DialogButton" on-click="hide-folder-form" width="84" />
+      <Button id="create-folder" icon="check" icon-size="12" icon-gap="5" style="DialogPrimary" on-click="create-folder" width="118" />
+    </Flex>
+    <Flex flex-direction="row" flex-basis="0" flex-grow="1" min-height="0">
+      <Flex flex-basis="0" flex-grow="1" min-width="0">
+        <Flex id="columns" flex-direction="row" height="28" align-items="center">
+          <Button id="sort-name" style="PickerColumn" text-align="left" padding-left="23"
+                  flex-basis="0" flex-grow="1" min-width="0" on-click="sort-name" />
+          <Button id="sort-date" style="PickerColumn" width="122" padding-left="4" text-align="left" on-click="sort-date" />
+          <Button id="sort-size" style="PickerColumn" width="69" text-align="right" on-click="sort-size" />
+        </Flex>
+        <Element height="1" margin-horizontal="18" background="@color/rule" />
+        <Flex flex-basis="0" flex-grow="1" min-height="0" padding-top="4" padding-left="11">
+          <ListView id="entries" flex-basis="0" flex-grow="1" min-height="0"
+                    scrollbar-gutter="stable" scrollbar-track-color="transparent"
+                    scrollbar-thumb-color="@color/scroll-thumb" scrollbar-thumb-hover-color="@color/thumb" />
+          <Flex id="empty-state" position="absolute" left="11" right="11" top="4" bottom="0"
+                align-items="center" justify-content="center" gap="12">
+            <Flex id="empty-art" width="74" height="74" />
+            <Label id="empty" text-align="center" text-color="@color/muted" font-size="13" />
           </Flex>
         </Flex>
-        <Element width="1" background="@color/line" />
-        <Flex id="preview" width="223" flex-shrink="0" background="@color/panel" padding="13" gap="8">
-          <Label id="preview-label" style="PickerSection" padding-left="0" />
-          <Label id="preview-empty" text-color="@color/muted" wrap="true" font-size="12" margin-top="5" />
-          <ImageView id="thumbnail" width="100%" height="104" object-fit="cover" corner-radius="6"
-                     clip-to-outline="true" />
-          <Flex id="preview-details" gap="3">
-            <Label id="preview-name" font-size="15" font-weight="600" min-width="0" />
-            <Label id="preview-kind" font-size="11" text-color="@color/muted" />
-            <Element height="1" background="@color/line" margin-vertical="8" />
-            <Flex id="preview-dimensions" style="PickerDetail">
-              <Label id="dimensions-label" style="PickerMeta" flex-grow="1" />
-              <Label id="dimensions-value" style="PickerMetaValue" />
-            </Flex>
+        <Flex flex-direction="row" height="31" padding-horizontal="19" gap="6" align-items="center">
+          <Label id="status" min-width="0" flex-basis="0" flex-grow="1" text-color="@color/muted" font-size="12"/>
+          <CheckBox id="hidden" text-color="@color/muted" font-size="12" on-click="hidden" />
+        </Flex>
+      </Flex>
+      <Flex id="preview-pane" width="31%" min-width="204" max-width="302" flex-shrink="0" flex-direction="row">
+        <Element width="1" background="@color/rule" margin-top="6" margin-bottom="16" />
+        <Flex id="preview" min-width="0" flex-basis="0" flex-grow="1" padding-horizontal="16" padding-bottom="9">
+          <Label id="preview-label" style="PickerSection" height="28" padding-left="0" />
+          <Flex id="preview-art" width="100%" height="120" min-height="36"
+                flex-shrink="1" margin-top="6" margin-bottom="10"
+                align-items="center" justify-content="center" />
+          <Label id="preview-empty" text-color="@color/muted" wrap="true" font-size="13" text-align="center" />
+          <Flex id="preview-details" gap="2">
+            <Label id="preview-name" font-size="14" text-align="left" font-weight="600"
+                   text-overflow="filename" min-width="0" />
+            <Label id="preview-kind" font-size="12" text-align="left" text-color="@color/muted" />
+            <Element height="1" background="@color/rule" margin-vertical="10" />
             <Flex id="preview-size" style="PickerDetail">
               <Label id="size-label" style="PickerMeta" flex-grow="1" />
               <Label id="size-value" style="PickerMetaValue" />
@@ -133,31 +131,35 @@ inline constexpr auto kPickerLayout = R"xml(
               <Label id="modified-label" style="PickerMeta" flex-grow="1" />
               <Label id="modified-value" style="PickerMetaValue" />
             </Flex>
+            <Flex id="preview-dimensions" style="PickerDetail">
+              <Label id="dimensions-label" style="PickerMeta" flex-grow="1" />
+              <Label id="dimensions-value" style="PickerMetaValue" />
+            </Flex>
           </Flex>
         </Flex>
       </Flex>
     </Flex>
-  </Flex>
-  <Element height="1" background="@color/line" />
-  <Flex flex-direction="row" height="56" padding-horizontal="14" gap="11" align-items="center"
-        background="@color/chrome">
-    <ComboBox id="filter" height="34" width="140" icon-size="15" icon-gap="7" icon-position="leading"
-              text-align="left" padding-right="25" />
-    <Label id="filename-label" text-color="@color/muted" font-size="12" />
-    <TextField id="filename" flex-basis="0" flex-grow="1" min-width="0" height="34"
-               on-text-changed="filename" on-key-command="confirm" />
-    <Label id="selection-summary" flex-basis="0" flex-grow="1" min-width="0" text-color="@color/muted" />
-    <Button id="cancel" style="PickerButton" width="84" height="32" icon-size="14" icon-gap="6" on-click="cancel" />
-    <Button id="confirm" style="PickerPrimary" width="112" height="32" icon-size="15" icon-gap="6" on-click="confirm" />
+    <Element height="1" background="@color/rule" />
+    <Flex flex-direction="row" height="59" padding-horizontal="16" gap="9" align-items="center"
+          background="@color/chrome">
+      <Label id="filename-label" text-color="@color/muted" font-size="13" />
+      <TextField id="filename" style="DialogInput" on-text-changed="filename" on-key-command="confirm" />
+      <Label id="selection-summary" flex-basis="0" flex-grow="1" min-width="0" text-color="@color/muted" />
+      <ComboBox id="filter" height="32" width="118" icon-size="15" text-align="left"
+                corner-radius="9" font-size="13" padding-left="11" padding-right="26"
+                border-width="hairline" shadow="none" />
+      <Button id="cancel" icon="close" icon-size="12" icon-gap="5" style="DialogButton" width="84" margin-left="3" on-click="cancel" />
+      <Button id="confirm" icon="check" icon-size="12" icon-gap="5" style="DialogPrimary" width="100" on-click="confirm" />
+    </Flex>
   </Flex>
 </Flex>)xml";
 
 inline constexpr auto kPickerPlace = R"(<Button style="PickerPlace" />)";
 inline constexpr auto kPickerBreadcrumb =
-    R"(<Button style="PickerQuiet" text-align="left" height="27" min-width="0"
-               max-width="128" padding-horizontal="5" />)";
+    R"(<Button style="DialogQuiet" text-align="left" height="29" min-width="0"
+               max-width="144" flex-shrink="1" padding-horizontal="5" />)";
 inline constexpr auto kPickerSeparator =
-    R"(<Button style="PickerIcon" enabled="false" icon-size="11" width="14" flex-shrink="0" height="25" />)";
+    R"(<Button style="DialogIcon" enabled="false" icon-size="11" width="11" flex-shrink="0" height="25" />)";
 
 inline constexpr auto kPickerCaptions =
     std::to_array<std::pair<std::string_view, std::string_view>>({
@@ -170,8 +172,23 @@ inline constexpr auto kPickerCaptions =
         {                                 "Choose folder",                     "选择文件夹"},
         {                                        "Cancel",                           "取消"},
         {                                         "Close",                           "关闭"},
+        {"Favorites", "常用位置"},
+        {"Clear search", "清除搜索"},
+        {"Show preview", "显示预览"},
+        {"Hide preview", "隐藏预览"},
+        {"No recent folders", "暂无最近使用的文件夹"},
+        {"Pin this folder", "收藏此文件夹"},
+        {"Search", "搜索"},
+        {"Enter a file name", "输入文件名"},
+        {"Image", "图像"},
+        {"Vector image", "矢量图像"},
+        {"Source code", "源代码"},
+        {"Archive", "压缩文件"},
+        {"Document", "文稿"},
+        {"Audio", "音频"},
+        {"Video", "视频"},
         {                                     "Locations",                           "位置"},
-        {                                     "Bookmarks",                           "书签"},
+        {                                     "Bookmarks",                           "收藏夹"},
         {                                        "Recent",                       "最近使用"},
         {                               "Previous folder",                           "后退"},
         {                                   "Next folder",                           "前进"},
@@ -188,13 +205,13 @@ inline constexpr auto kPickerCaptions =
         {                                          "Name",                           "名称"},
         {                                      "Modified",                       "修改日期"},
         {                                          "Size",                           "大小"},
-        {                                  "Hidden files",                       "隐藏文件"},
+        {                                  "Hidden files",                       "显示隐藏文件"},
         {                                     "File name",                         "文件名"},
         {                                     "File type",                       "文件类型"},
         {                                     "All files",                       "所有文件"},
         {                                 "Allowed files",                       "可选文件"},
         {                                       "Preview",                           "预览"},
-        {              "Select a file to see its details",             "选择文件以查看预览"},
+        {              "Select a file to see its details",             "选择文件以查看详情"},
         {                                    "Dimensions",                           "尺寸"},
         {                                     "File size",                       "文件大小"},
         {                                        "Folder",                         "文件夹"},
@@ -220,184 +237,49 @@ inline constexpr auto kPickerCaptions =
 });
 
 inline constexpr auto kPickerIcons = std::to_array<std::pair<std::string_view, std::string_view>>({
-    {         "back",                              "m12 5-7 7 7 7M5 12h15"},
-    {      "forward",                              "m12 5 7 7-7 7M19 12H4"},
-    {       "parent",                              "m6 11 6-6 6 6M12 5v15"},
-    {       "reload",                     "M20 10a8 8 0 1 0-1 7M20 5v5h-5"},
-    {   "new-folder",             "M3 6h6l2 2h10v11H3zM12 10v7m-3.5-3.5h7"},
-    {      "caption",                "M3 7h7l2 2h9v3M3 7v12h15l3-7H7l-4 7"},
-    {        "close",                               "m6 6 12 12M18 6 6 18"},
-    {    "edit-path",              "m4 16-.5 4.5L8 20l12-12-4-4ZM14 6l4 4"},
-    {  "search-icon", "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-1.8 4.3 5 5"},
-    {"recent-toggle",   "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2"},
-    {       "folder",                                "M3 6h6l2 2h10v11H3z"},
-    {      "chevron",                                       "m9 5 7 7-7 7"},
-    {         "disk",               "M5 5h14l3 9v5H2v-5zM2 14h20m-5 2.5h2"},
-    {      "desktop",                       "M4 5h16v11H4zM12 16v4m-4 0h8"},
-    {    "documents",            "M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"},
-    {    "downloads",                 "M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"},
-    {         "home",                    "m3 10 9-7 9 7v10H3zM9 20v-7h6v7"},
-    {         "plus",                                   "M12 5v14M5 12h14"},
-    {        "minus",                                           "M5 12h14"},
-    {       "filter",                            "M4 5h16l-6 7v5l-4 2v-7z"},
-    {         "save",          "M5 3h12l3 3v15H4V4zM8 3v6h8V3M8 21v-8h8v8"},
-    {    "open-file",                "M3 7h7l2 2h9v3M3 7v12h15l3-7H7l-4 7"},
+    {"back",          "M15 4.5 7.5 12l7.5 7.5"},
+    {"forward",       "M9 4.5 16.5 12 9 19.5"},
+    {"parent",        "M5.5 11 12 4.5l6.5 6.5M12 5v15"},
+    {"reload",        "M19.5 9A7.9 7.9 0 1 0 20 14M19.5 3.5V9H14"},
+    {"toggle-preview","M5 4h14a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3ZM14.5 4v16"},
+    {"new-folder",    "M2 9V6a2 2 0 0 1 2-2h5l2.5 3H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9Zm10 2v6m-3-3h6"},
+    {"close",         "m6 6 12 12M18 6 6 18"},
+    {"edit-path",     "m4 16-1 5 5-1 13-13a1 1 0 0 0 0-1.5L18.5 3A1 1 0 0 0 17 3ZM14.5 5.5l4 4"},
+    {"search-icon",   "M17.25 10.25a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15.5 15.5l5 5"},
+    {"clear-query",   "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-12-3 6 6m0-6-6 6"},
+    {"recent-toggle", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 6.8v5.4l3.6 2.1"},
+    {"folder",        "M2 6.5A2.5 2.5 0 0 1 4.5 4H9l2.5 2.7h8A2.5 2.5 0 0 1 22 9.2v8.3a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 17.5ZM2 9.8h20"},
+    {"chevron",       "m9 5 7 7-7 7"},
+    {"disk",          "M2 14.5 5 5.7A2 2 0 0 1 7 4.3h10a2 2 0 0 1 2 1.4l3 8.8M4.5 13h15a2.5 2.5 0 0 1 2.5 2.5v2a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 17.5v-2A2.5 2.5 0 0 1 4.5 13ZM17 16.5h1.4"},
+    {"desktop",       "M4.5 4h15A2.5 2.5 0 0 1 22 6.5V14a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 14V6.5A2.5 2.5 0 0 1 4.5 4ZM12 17v3m-4 0h8"},
+    {"documents",     "M7 2.5h6.5l5.5 5.6v11.4a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM13 3v4a1.5 1.5 0 0 0 1.5 1.5h4M9 13h6m-6 4h4"},
+    {"downloads",     "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7.3v9m-3.6-3.5 3.6 3.6 3.6-3.6"},
+    {"home",          "m2 11 9-8a1.5 1.5 0 0 1 2 0l9 8M5 9v10a1.5 1.5 0 0 0 1.5 1.5H10v-6h4v6h3.5A1.5 1.5 0 0 0 19 19V9"},
+    {"star",          "m12 2.7 3 6 6.5 1-4.8 4.7 1.1 6.6-5.8-3.1-5.8 3.1 1.1-6.6-4.8-4.7 6.5-1Z"},
+    {"plus",          "M12 5v14M5 12h14"},
+    {"minus",         "M5 12h14"}
 });
 
-/** @brief Serialize an sRGB color as the theme's ARGB token. */
-inline std::string PickerColor(SkColor color) {
-    std::array<char, 10> hex{};
-    if (SkColorGetA(color) == 255) {
-        std::snprintf(hex.data(), hex.size(), "#%06X", static_cast<unsigned int>(color & 0xFFFFFF));
-    } else {
-        std::snprintf(hex.data(), hex.size(), "#%08X", static_cast<unsigned int>(color));
-    }
-    return hex.data();
-}
-
-/** @brief Mix native accent and surface colors to preserve the system selection hue. */
-inline SkColor MixPickerColor(SkColor surface, SkColor accent, unsigned weight) {
-    const auto mix = [weight](unsigned from, unsigned to) {
-        return (from * (100 - weight) + to * weight + 50) / 100;
-    };
-    return SkColorSetRGB(
-        mix(SkColorGetR(surface), SkColorGetR(accent)),
-        mix(SkColorGetG(surface), SkColorGetG(accent)),
-        mix(SkColorGetB(surface), SkColorGetB(accent)));
-}
-
-/** @brief Use system window and content colors when available, with neutral portable fallbacks. */
-inline void SetFilePickerColors(Theme& theme, WindowAppearance appearance) {
-    UpdateDesktopColors(theme, appearance);
-    const auto dark   = appearance.dark_;
-    const auto chrome = appearance.window_background_.value_or(dark ? 0xFF252629 : 0xFFF5F6F8);
-    const auto stage  = appearance.content_background_.value_or(dark ? 0xFF1E1E20 : SK_ColorWHITE);
-    const auto panel  = MixPickerColor(stage, chrome, 54);
-    const auto line   = MixPickerColor(
-        chrome, dark ? SK_ColorWHITE : SK_ColorBLACK, appearance.increased_contrast_ ? 42 : 11);
-    const auto set = [&](const char* name, SkColor color) {
-        theme.SetResource(std::string("color/") + name, PickerColor(color));
-    };
-    set("chrome", chrome);
-    set("shell", chrome);
-    set("toolbar", chrome);
-    set("panel", panel);
-    set("stage", stage);
-    set("field", dark ? MixPickerColor(chrome, SK_ColorWHITE, 6) : stage);
-    set("line", line);
-    set("field-line",
-        MixPickerColor(
-            chrome,
-            dark ? SK_ColorWHITE : SK_ColorBLACK,
-            appearance.increased_contrast_ ? 48 : 18));
-    set("scroll-thumb", dark ? 0x669EA0A7 : 0x66727783);
-    set("highlight", MixPickerColor(stage, appearance.accent_, dark ? 30 : 14));
-    set("picked-line", MixPickerColor(stage, appearance.accent_, dark ? 54 : 34));
-    const auto action = GetDesktopWhiteCaptionFill(appearance.accent_);
-    set("action", action);
-    set("action-text", SK_ColorWHITE);
-    set("action-hover", GetDesktopWhiteCaptionFill(MixPickerColor(action, SK_ColorWHITE, 6)));
-    set("action-pressed", MixPickerColor(action, SK_ColorBLACK, 13));
-    set("inactive-glyph", dark ? 0xFF767981 : 0xFF88919B);
-    theme.SetResource("color/picked-ink", "@color/ink");
-    theme.SetResource("color/mark", "@color/muted");
-}
-
-/** @brief Define the geometry and text hierarchy shared by the two palettes. */
+/** @brief Add navigation and file metadata styles to the shared picker controls. */
 inline void InstallFilePickerTheme(Theme& theme, WindowAppearance appearance) {
-    InstallDesktopTheme(theme, appearance);
-    SetFilePickerColors(theme, appearance);
-    theme.SetStyle(
-        "PickerButton",
-        {
-            {      "button-color", "@color/field"},
-            {     "corner-radius",            "8"},
-            {"padding-horizontal",            "9"},
-            {         "font-size",           "12"},
-            {            "shadow",         "none"},
-            {  "hover-background", "@color/hover"}
-    },
-        "DesktopButton");
-    theme.SetStyle(
-        "PickerQuiet",
-        {
-            {    "button-color", "transparent"},
-            {   "corner-radius",           "6"},
-            {       "font-size",          "12"},
-            {  "disabled-color", "transparent"},
-            {          "shadow",        "none"},
-            {"focus-ring-width",           "1"}
-    },
-        "DesktopQuiet");
-    theme.SetStyle(
-        "PickerIcon",
-        {
-            {         "icon-size", "16"},
-            {"padding-horizontal",  "0"},
-            {  "padding-vertical",  "0"}
-    },
-        "PickerQuiet");
-    theme.SetStyle(
-        "PickerPlace",
-        {
-            {             "width", "100%"},
-            {            "height",   "32"},
-            {         "icon-size",   "16"},
-            {          "icon-gap",    "9"},
-            {        "text-align", "left"},
-            {"padding-horizontal",    "8"}
-    },
-        "PickerQuiet");
-    theme.SetStyle(
-        "PickerPrimary",
-        {
-            {       "font-size",                    "12"},
-            {     "font-weight",                   "600"},
-            {          "shadow",                  "none"},
-            {   "corner-radius",                     "8"},
-            {   "pressed-color", "@color/action-pressed"},
-            {"hover-background",   "@color/action-hover"}
-    },
-        "DesktopPrimary");
-    theme.SetStyle(
-        "PickerColumn",
-        {
-            {         "icon-size",           "13"},
-            {          "icon-gap",            "4"},
-            {         "font-size",           "11"},
-            {        "text-color", "@color/muted"},
-            {       "font-weight",          "600"},
-            {     "corner-radius",            "0"},
-            {"padding-horizontal",            "0"}
-    },
-        "PickerQuiet");
-    theme.SetStyle(
-        "PickerSection",
-        {
-            {   "font-size",           "11"},
-            { "font-weight",          "600"},
-            {  "text-color", "@color/muted"},
-            {"padding-left",            "8"},
-            {      "height",           "23"}
+    InstallDialogTheme(theme, appearance);
+    theme.SetStyle("PickerPlace", {
+        {"width", "100%"}, {"height", "30"}, {"icon-size", "17"}, {"icon-gap", "8"},
+        {"text-align", "left"}, {"padding-horizontal", "10"}, {"corner-radius", "8"}
+    }, "DialogQuiet");
+    theme.SetStyle("PickerColumn", {
+        {"icon-size", "12"}, {"icon-gap", "4"}, {"icon-position", "trailing"},
+        {"font-size", "12"}, {"text-color", "@color/muted"}, {"font-weight", "500"},
+        {"corner-radius", "6"}, {"padding-horizontal", "0"}, {"height", "28"}
+    }, "DialogQuiet");
+    theme.SetStyle("PickerSection", {
+        {"font-size", "12"}, {"font-weight", "600"}, {"text-color", "@color/muted"},
+        {"padding-left", "10"}, {"height", "24"}
     });
-    theme.SetStyle(
-        "PickerMeta",
-        {
-            { "font-size",           "11"},
-            {"text-color", "@color/muted"}
-    });
-    theme.SetStyle(
-        "PickerMetaValue",
-        {
-            { "font-size",         "11"},
-            {"text-color", "@color/ink"}
-    });
-    theme.SetStyle(
-        "PickerDetail",
-        {
-            {        "height",     "20"},
-            {"flex-direction",    "row"},
-            {   "align-items", "center"}
+    theme.SetStyle("PickerMeta", {{"font-size", "12"}, {"text-color", "@color/muted"}});
+    theme.SetStyle("PickerMetaValue", {{"font-size", "12"}, {"text-color", "@color/ink"}});
+    theme.SetStyle("PickerDetail", {
+        {"height", "22"}, {"flex-direction", "row"}, {"align-items", "center"}
     });
 }
 

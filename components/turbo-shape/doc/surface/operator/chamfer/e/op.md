@@ -44,9 +44,16 @@ Applies chamfer editing operations to the active mesh.
 | `BevelOptions` | `std::optional<unsigned> material_` | Optional unsigned material slot for the newly constructed strip and corner caps. |
 | `BevelOptions` | `bool mark_seam_ = false` | Mark the two outer rails as UV seams or sharp features. |
 | `BevelOptions` | `bool mark_sharp_ = false` |  |
+| `BevelOptions` | `bool smooth_junctions_ = false` | 保留二次曲线边带，优化等宽正交三边交汇处的内部顶点。 |
 | `OP` | `const Mesh* mesh_ = nullptr` | 私有　Surface mesh used by the current operation. |
 | `OP` | `std::vector<Edge> selected_edges_` | 私有　Selected edges in storage order. |
 | `OP` | `XOS::TS::Base::SparseMask selected_edges_mask_` | 私有　Selected edges mask. |
+
+## 角点和限位
+
+Sr3D 开启 `smooth_junctions_`。只有三条边带与同一个正交坐标系内的二次曲线吻合时才调整内部点。边界顶点、面连接和奇数段中心三角形不变。自定义轮廓、非正交角点和其他价数继续使用原补面。
+
+`clamp_overlap_` 会检查重建边沿原方向的剩余长度。即使两个端点在横向错开，也会在投影长度耗尽前停止。对凹多边形，额外求凹点运动轨迹与同一面上非邻接边的首次接触。交叉边环则逐段检查边带内部截面的纵向投影。任意两张非相邻面之间仍可能相撞。参考 [Blender BMesh 倒角实现](https://github.com/blender/blender/blob/main/source/blender/bmesh/tools/bmesh_bevel.cc) 中的角点分类和局部碰撞处理。
 
 ## 函数索引
 

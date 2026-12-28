@@ -23,15 +23,37 @@ A rectangular sampling plan. All primitive and spline paths share the index buil
 
 ## 函数索引
 
-- [`Fits`](#h36) · [`Allocate`](#h43) · [`Connect`](#h50) · [`SampleAxial`](#h61) · [`SamplePatch`](#h76) · [`Ends`](#cc24)
+- [`Initial`](#h37) · [`Fits`](#h44) · [`Allocate`](#h51) · [`Connect`](#h58) · [`SampleAxial`](#h69) · [`SamplePatch`](#h84)
+- [`Ends`](#cc24)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h36"></a>
+<a id="h37"></a>
+
+### `XOS::TS::Solid::Detail::Grid::Initial`
+
+实现细节 · [adaptive-grid.cc L25](../../../solid/tessellation/adaptive-grid.cc#L25) · [grid.h L37](../../../solid/tessellation/grid.h#L37)
+
+```cpp
+[[nodiscard]] std::vector<double> Initial(const Surface& surface, int d) const;
+```
+
+Lists mandatory stations on one parameter axis before adaptive refinement.
+- **参数**　`surface` Native support.
+- **参数**　`d` Zero for U or one for V.
+- **返回**　Sorted knot and span samples, empty for disconnected parameter spans.
+
+**内核调用**　[adaptive-grid.cc L171](../../../solid/tessellation/adaptive-grid.cc#L171)
+
+```cpp
+decltype(auto) result = grid.Initial(surface, 0);
+```
+
+<a id="h44"></a>
 
 ### `XOS::TS::Solid::Detail::Grid::Fits`
 
-实现细节 · [grid.cc L34](../../../solid/tessellation/grid.cc#L34) · [grid.h L36](../../../solid/tessellation/grid.h#L36)
+实现细节 · [grid.cc L34](../../../solid/tessellation/grid.cc#L34) · [grid.h L44](../../../solid/tessellation/grid.h#L44)
 
 ```cpp
 [[nodiscard]] bool Fits(const TessellationOptions& options) const noexcept;
@@ -47,11 +69,11 @@ Checks count arithmetic before any allocation.
 decltype(auto) result = grid.Fits(options);
 ```
 
-<a id="h43"></a>
+<a id="h51"></a>
 
 ### `XOS::TS::Solid::Detail::Grid::Allocate`
 
-实现细节 · [grid.cc L52](../../../solid/tessellation/grid.cc#L52) · [grid.h L43](../../../solid/tessellation/grid.h#L43)
+实现细节 · [grid.cc L52](../../../solid/tessellation/grid.cc#L52) · [grid.h L51](../../../solid/tessellation/grid.h#L51)
 
 ```cpp
 void Allocate(RenderMesh& mesh, const TessellationOptions& options) const;
@@ -67,11 +89,11 @@ Creates one display vertex for each UV station, including seam copies.
 grid.Allocate(mesh, options);
 ```
 
-<a id="h50"></a>
+<a id="h58"></a>
 
 ### `XOS::TS::Solid::Detail::Grid::Connect`
 
-实现细节 · [grid.cc L66](../../../solid/tessellation/grid.cc#L66) · [grid.h L50](../../../solid/tessellation/grid.h#L50)
+实现细节 · [grid.cc L66](../../../solid/tessellation/grid.cc#L66) · [grid.h L58](../../../solid/tessellation/grid.h#L58)
 
 ```cpp
 [[nodiscard]] MeshStatus Connect(RenderMesh& mesh) const;
@@ -81,17 +103,17 @@ Creates canonical position indices, winding and pole fans.
 - **参数**　`mesh` Populated display streams.
 - **返回**　Success or the reason connectivity cannot be published.
 
-**内核调用**　[ball-mesh.cc L111](../../../solid/tessellation/ball-mesh.cc#L111)
+**内核调用**　[ball-mesh.cc L121](../../../solid/tessellation/ball-mesh.cc#L121)
 
 ```cpp
 decltype(auto) result = grid.Connect(mesh);
 ```
 
-<a id="h61"></a>
+<a id="h69"></a>
 
 ### `XOS::TS::Solid::Detail::SampleAxial`
 
-实现细节 · [axial-mesh.cc L28](../../../solid/tessellation/axial-mesh.cc#L28) · [grid.h L61](../../../solid/tessellation/grid.h#L61)
+实现细节 · [axial-mesh.cc L28](../../../solid/tessellation/axial-mesh.cc#L28) · [grid.h L69](../../../solid/tessellation/grid.h#L69)
 
 ```cpp
 MeshStatus SampleAxial(const AxialForm& form,
@@ -113,11 +135,11 @@ Tessellates exact axial primitives using analytic circular chord bounds.
 Detail::SampleAxial(*axial, grid, options, mesh);
 ```
 
-<a id="h76"></a>
+<a id="h84"></a>
 
 ### `XOS::TS::Solid::Detail::SamplePatch`
 
-实现细节 · [adaptive-grid.cc L152](../../../solid/tessellation/adaptive-grid.cc#L152) · [grid.h L76](../../../solid/tessellation/grid.h#L76)
+实现细节 · [adaptive-grid.cc L152](../../../solid/tessellation/adaptive-grid.cc#L152) · [grid.h L84](../../../solid/tessellation/grid.h#L84)
 
 ```cpp
 MeshStatus SamplePatch(const Surface& surface,

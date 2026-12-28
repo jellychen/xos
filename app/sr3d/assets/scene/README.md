@@ -1,0 +1,1 @@
+The inspection sample uses a local render of the Dragon scan from the Stanford Computer Graphics Laboratory, https://graphics.stanford.edu/data/3Dscanrep/. The mesh layers, defects and proposed fill illustrate the interface. No original scan is distributed. Replace this sample and derivative imagery or obtain permission from Stanford before commercial distribution.

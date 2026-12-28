@@ -46,7 +46,7 @@ Subdivides an unstructured boundary using its positive homogeneous control hull.
 - **参数**　`options` Maximum chord deviation and triangle budget.
 - **返回**　True after adding all interior stations.
 
-**内核调用**　[patch-mesh.cc L72](../../../solid/tessellation/patch-mesh.cc#L72)
+**内核调用**　[patch-mesh.cc L76](../../../solid/tessellation/patch-mesh.cc#L76)
 
 ```cpp
 TraceProfile(*g.curves_[e], edge, seams, options);
@@ -74,7 +74,7 @@ Triangulates one stepped cylindrical wall and samples its shared flat rim.
 - **参数**　`mesh` Packed destination, including weld and face attributes.
 - **返回**　Success for a complete strip without skipped profile edges.
 
-**内核调用**　[patch-mesh.cc L381](../../../solid/tessellation/patch-mesh.cc#L381)
+**内核调用**　[patch-mesh.cc L451](../../../solid/tessellation/patch-mesh.cc#L451)
 
 ```cpp
 MeshProfile(shell, i, seams, options, mesh);

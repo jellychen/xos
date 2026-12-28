@@ -19,37 +19,19 @@ Keeps the generating sphere and its placement to revalidate the whole rational f
 | `BallForm` | `glm::dvec3 center_` | Original center in model units. |
 | `BallForm` | `double radius_` | Original positive radius. |
 | `BallForm` | `glm::dmat4 place_` | Resolved placement axes with their scale and translation. |
+| `BallForm` | `bool revolution_ = false` | Whether reflection retained a revolution surface without a sphere tag. |
 
 ## 函数索引
 
-- [`Patch`](#h41) · [`Support`](#h47) · [`Closed`](#h54) · [`Mesh`](#h62)
+- [`Support`](#h46) · [`Closed`](#h53) · [`Mesh`](#h61)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h41"></a>
-
-### `XOS::TS::Solid::Detail::BallForm::Patch`
-
-实现细节 · [ball.cc L245](../../../solid/construct/ball.cc#L245) · [ball-form.h L41](../../../solid/topo/ball-form.h#L41)
-
-```cpp
-[[nodiscard]] Surface Patch() const;
-```
-
-Creates the weighted biquadratic sphere with unit parameter domains.
-- **返回**　Owned patch or invalid surface on an unresolved axis or pole.
-
-**内核调用**　[ball.cc L325](../../../solid/construct/ball.cc#L325)
-
-```cpp
-decltype(auto) result = form.Patch();
-```
-
-<a id="h47"></a>
+<a id="h46"></a>
 
 ### `XOS::TS::Solid::Detail::BallForm::Support`
 
-实现细节 · [ball.cc L263](../../../solid/construct/ball.cc#L263) · [ball-form.h L47](../../../solid/topo/ball-form.h#L47)
+实现细节 · [ball.cc L316](../../../solid/construct/ball.cc#L316) · [ball-form.h L46](../../../solid/topo/ball-form.h#L46)
 
 ```cpp
 [[nodiscard]] std::optional<AxialForm> Support() const noexcept;
@@ -58,17 +40,17 @@ decltype(auto) result = form.Patch();
 Recovers a spherical support when the placement preserves radii up to scale.
 - **返回**　Exact analytic tag or no tag for an ellipsoid.
 
-**内核调用**　[ball.cc L377](../../../solid/construct/ball.cc#L377)
+**内核调用**　[ball.cc L436](../../../solid/construct/ball.cc#L436)
 
 ```cpp
 decltype(auto) result = form.Support();
 ```
 
-<a id="h54"></a>
+<a id="h53"></a>
 
 ### `XOS::TS::Solid::Detail::BallForm::Closed`
 
-实现细节 · [ball.cc L283](../../../solid/construct/ball.cc#L283) · [ball-form.h L54](../../../solid/topo/ball-form.h#L54)
+实现细节 · [ball.cc L338](../../../solid/construct/ball.cc#L338) · [ball-form.h L53](../../../solid/topo/ball-form.h#L53)
 
 ```cpp
 [[nodiscard]] bool Closed(const Boundary& shell) const;
@@ -78,17 +60,17 @@ Checks regular placement and canonical seam incidence including both singular en
 - **参数**　`shell` Candidate boundary with its own geometry tables.
 - **返回**　True only for a valid two-pole boundary.
 
-**内核调用**　[boundary.cc L25](../../../solid/topo/boundary.cc#L25)
+**内核调用**　[patch-shell.cc L591](../../../solid/topo/patch-shell.cc#L591)
 
 ```cpp
-decltype(auto) result = geometry_->ball_->Closed(*this);
+decltype(auto) result = ball.Closed(shell);
 ```
 
-<a id="h62"></a>
+<a id="h61"></a>
 
 ### `XOS::TS::Solid::Detail::BallForm::Mesh`
 
-实现细节 · [ball-mesh.cc L46](../../../solid/tessellation/ball-mesh.cc#L46) · [ball-form.h L62](../../../solid/topo/ball-form.h#L62)
+实现细节 · [ball-mesh.cc L47](../../../solid/tessellation/ball-mesh.cc#L47) · [ball-form.h L61](../../../solid/topo/ball-form.h#L61)
 
 ```cpp
 [[nodiscard]] RenderMesh Mesh(double tolerance, const glm::dvec3& origin) const;
@@ -99,7 +81,7 @@ Evaluates the full sphere in its placed coordinate system for rendering.
 - **参数**　`origin` Local origin for packed vertices.
 - **返回**　Outward welded mesh or a diagnostic without partial geometry.
 
-**内核调用**　[body-mesh.cc L52](../../../solid/tessellation/body-mesh.cc#L52)
+**内核调用**　[body-mesh.cc L57](../../../solid/tessellation/body-mesh.cc#L57)
 
 ```cpp
 decltype(auto) result = g->ball_->Mesh(tolerance, origin);

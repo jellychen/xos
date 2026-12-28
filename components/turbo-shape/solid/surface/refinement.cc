@@ -7,6 +7,7 @@
 #include "surface.h"
 
 #include "solid/execution.h"
+#include "solid/held/proof-definition.h"
 #include "solid/nurbs/refinement.h"
 
 namespace XOS::TS::Solid {
@@ -64,7 +65,11 @@ Surface Surface::Insert(unsigned axis, double t) const {
     if (!basis) {
         return {};
     }
-    return Refine(*net, axis, edit, std::move(*basis));
+    auto refined = Refine(*net, axis, edit, std::move(*basis));
+    if (const auto* claim = Detail::ProofDefinition::Find(*this)) {
+        return claim->Bind(refined);
+    }
+    return refined;
 }
 
 /**
@@ -84,7 +89,11 @@ Surface Surface::Segment(unsigned axis, double start, double end) const {
     if (!basis) {
         return {};
     }
-    return Refine(*net, axis, edit, std::move(*basis));
+    auto part = Refine(*net, axis, edit, std::move(*basis));
+    if (const auto* claim = Detail::ProofDefinition::Find(*this)) {
+        return claim->Bind(part);
+    }
+    return part;
 }
 
 /**

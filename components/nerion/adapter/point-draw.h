@@ -43,6 +43,11 @@ struct PointDraw {
     bool force_quads_{};
 
     /**
+     * @brief Render an antialiased disk and prefer depth sampling before sprite expansion.
+     */
+    bool surface_marker_{};
+
+    /**
      * @brief Extra map whose green channel multiplies coverage.
      */
     std::shared_ptr<const Texture> alpha_map_;

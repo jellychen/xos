@@ -15,6 +15,8 @@
 #include <deque>
 #include <vector>
 
+class SkTypeface;
+
 namespace skia::textlayout {
 class ParagraphBuilder;
 struct ParagraphStyle;
@@ -115,6 +117,9 @@ public:
      * @return True when the size was accepted.
      */
     [[nodiscard]] bool SetFontSize(float size) noexcept;
+
+    /** @brief Use a physical face for single-line text. Null restores theme resolution. */
+    void SetSingleLineFont(sk_sp<SkTypeface> face, bool centered = false);
 
     /**
      * @brief Set the insertion bar width, independently of the display scale.
@@ -1037,6 +1042,8 @@ private:
      * @brief Optional preferred family, weight and slant for editor text and preedit.
      */
     std::unique_ptr<Detail::TextAppearance> appearance_;
+    sk_sp<SkTypeface> single_line_face_;
+    bool center_line_ = false;
 
     /**
      * @brief Shared value callback safe against replacement during delivery.

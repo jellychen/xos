@@ -5,11 +5,13 @@
  */
 
 #include "patch-shell.h"
+#include "planar-seam.h"
 #include "affine-audit.h"
 #include "helix-audit.h"
 #include "ruled-separation.h"
 #include "skin-separation.h"
 #include "axial-separation.h"
+#include "fillet-separation.h"
 #include "wall-trim.h"
 
 #include "solid/surface/revolved-patch.h"
@@ -18,13 +20,15 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <map>
 #include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid {
 
 namespace Detail {
 namespace {
-using Point = glm::dvec3;
+using Point     = glm::dvec3;
+using SeamHulls = std::map<unsigned, std::vector<glm::dvec4>>;
 
 /**
  * @brief Convex control hull and candidate separating directions in a local frame.
@@ -122,20 +126,62 @@ bool Regular(const Tensor& net, FaceHull& hull, double epsilon, std::size_t& wor
 }
 
 /**
+ * @brief Bounds an angularly monotone cylinder profile by its endpoint tangents.
+ * @details The base spans the complete longitude interval certified by BindProfile.
+ * Extruding its tangent triangle encloses every rail and all points between the rails.
+ * @param shell Validated wall trims and shared positions.
+ * @param face Index of the profiled wall.
+ * @param wall Rephased circular support.
+ * @param hull Receives the six support bounds and the candidate separating axes.
+ * @return False if the interval needs a half-cylinder bound instead.
+ */
+bool EncloseProfile(const Boundary& shell, unsigned face, const AxialForm& wall, FaceHull& hull) {
+    const auto& loop = shell.loops_[shell.faces_[face].first_];
+    const auto& g    = *shell.geometry_;
+    for (unsigned id = loop.first_; id < loop.first_ + loop.size_; ++id) {
+        if (g.sides_[id] != kProfileBase) {
+            continue;
+        }
+        const auto ray = [&](unsigned use) {
+            const auto p = shell.vertices_[shell.uses_[use].vertex_] - wall.origin_;
+            return glm::normalize(p - glm::dot(p, wall.z_) * wall.z_);
+        };
+        const auto a = ray(id), b = ray(shell.uses_[id].next_);
+        const auto divisor = 1. + glm::dot(a, b);
+        if (!(divisor > .5)) {
+            return false;
+        }
+        const auto apex = (a + b) / divisor;
+        hull.axes_      = {a, b, wall.z_};
+        for (unsigned j = 0; j < 2; ++j) {
+            const auto center =
+                wall.origin_ - shell.vertices_.front() + (j * wall.height_) * wall.z_;
+            for (const auto point : {a, apex, b}) {
+                hull.points_.push_back(center + wall.radius_ * point);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+/**
  * @brief Builds an enclosing control hull for either a plane or a tensor face.
  * @param shell Bound incidence.
  * @param face Face being checked.
  * @param hull Local control points and separating axes.
+ * @param refined Certified spline hulls after subdivision.
  * @param epsilon Absolute numerical resolution.
  * @param work Remaining comparison budget.
  * @return True if a regular support is available.
  */
 bool Enclose(
-    const Boundary& shell,
-    unsigned        face,
-    FaceHull&       hull,
-    double          epsilon,
-    std::size_t&    work) {
+    const Boundary&  shell,
+    unsigned         face,
+    FaceHull&        hull,
+    const SeamHulls& refined,
+    double           epsilon,
+    std::size_t&     work) {
     const auto& g      = *shell.geometry_;
     const auto& f      = shell.faces_[face];
     const auto& origin = shell.vertices_.front();
@@ -148,7 +194,11 @@ bool Enclose(
             if (!net) {
                 hull.points_.push_back(shell.vertices_[use.vertex_] - origin);
                 if (const auto& curve = g.curves_[use.edge_]) {
-                    for (const auto p : curve->Controls()) {
+                    const auto it    = refined.find(use.edge_);
+                    const auto poles = it == refined.end()
+                                           ? curve->Controls()
+                                           : std::span<const glm::dvec4>(it->second);
+                    for (const auto p : poles) {
                         hull.points_.push_back(Point(p) / p.w - origin);
                     }
                 }
@@ -214,7 +264,8 @@ bool Enclose(
         const auto y       = glm::cross(axis->z_, axis->x_);
         hull.axes_         = {axis->x_, y, axis->z_};
         const bool profile = g.sides_[shell.loops_[f.first_].first_] >= kProfileBase;
-        for (unsigned j = 0; j < 2; ++j) {
+        const bool bounded = profile && EncloseProfile(shell, face, *axis, hull);
+        for (unsigned j = 0; !bounded && j < 2; ++j) {
             const auto center = (axis->origin_ - origin) + j * axis->height_ * axis->z_;
             const auto radius = j ? axis->end_radius_ : axis->radius_;
             // Profile frames place the entire half-turn opposite positive X.
@@ -666,28 +717,53 @@ bool ValidatePatches(const Boundary& shell) {
     const auto& g      = *shell.geometry_;
     const auto  size   = glm::length(hi - lo);
     const auto epsilon = std::max(1e-11 * size, 2e-14 * std::max(glm::length(lo), glm::length(hi)));
+    std::size_t             work = 64u << 20;
+    SeamHulls               refined;
+    std::vector<glm::uvec2> partitions;
+    for (unsigned e = 0; e < shell.edges_.size(); ++e) {
+        const auto pair = shell.edges_[e];
+        if (!g.curves_[e] || g.curves_[e]->Controls().size() <= 2 || g.sides_[pair.x] != 4 ||
+            g.sides_[pair.y] != 4) {
+            continue;
+        }
+        const auto              a = shell.loops_[shell.uses_[pair.x].loop_].face_;
+        const auto              b = shell.loops_[shell.uses_[pair.y].loop_].face_;
+        std::vector<glm::dvec4> poles;
+        if (!std::get_if<PlaneForm>(g.surfaces_[a].Form()) ||
+            !std::get_if<PlaneForm>(g.surfaces_[b].Form()) ||
+            !PlanarPartition(shell, e, epsilon, work, poles)) {
+            return false;
+        }
+        if (!poles.empty()) {
+            refined.emplace(e, std::move(poles));
+        }
+        partitions.emplace_back(std::min(a, b), std::max(a, b));
+    }
     /*
      * Synchronized screw and affine skins can fold over their global
      * projection. Prove the motion from the actual controls first.
      */
-    if (IsSeparatedHelix(shell, epsilon) || IsSeparatedSkin(shell, epsilon)) {
+    if (partitions.empty() &&
+        (IsSeparatedHelix(shell, epsilon) || IsSeparatedSkin(shell, epsilon))) {
         return bool(MeshPatches(shell, size * .004, shell.vertices_.front()));
     }
 
-    std::size_t           work = 64u << 20;
     std::vector<FaceHull> hulls(shell.faces_.size());
     for (unsigned i = 0; i < hulls.size(); ++i) {
-        if (!Enclose(shell, i, hulls[i], epsilon, work)) {
+        if (!Enclose(shell, i, hulls[i], refined, epsilon, work)) {
             return false;
         }
         for (unsigned j = 0; j < i; ++j) {
             if (!NestedWalls(g.surfaces_[j], g.surfaces_[i], 2. * (epsilon + g.gap_)) &&
                 !ClosesWall(shell, i, j) && !ClosesWall(shell, j, i) &&
                 !Separate(shell, hulls[j], hulls[i], epsilon, work) &&
+                std::ranges::find(partitions, glm::uvec2(j, i)) == partitions.end() &&
                 !AxialSeparation(shell, i, j, epsilon, work) &&
+                !IsFilletMitre(shell, i, j, epsilon) &&
                 !InsideProfile(shell, i, j, epsilon, work) &&
                 !InsideProfile(shell, j, i, epsilon, work) &&
                 !SeparateSkin(shell, i, j, epsilon, work) &&
+                !SeparateSeam(shell, i, j, epsilon, work) &&
                 !SeparateRuled(g.surfaces_[i], g.surfaces_[j], 4. * (epsilon + g.gap_), work)) {
                 return false;
             }

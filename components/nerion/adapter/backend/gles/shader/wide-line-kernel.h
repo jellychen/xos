@@ -288,6 +288,45 @@ void main() {
     strokeAxis = vec3(0.0);
     strokeStart = vec3(0.0);
     strokeEnd = vec3(0.0);
+    // Editor cages use two triangles per edge. Preserve the projected depth slope
+    // across the expanded end caps so a sloping edge still sits on its surface.
+    if ((int(lineRaster.w) & 1024) != 0) {
+        vec4 b = lineTransform * vec4(endPosition, 1.0);
+        if (a.z < 0.0 && b.z < 0.0) {
+            return;
+        }
+        if (a.z < 0.0 || b.z < 0.0) {
+            vec4 cut = a + (b - a) * (a.z / (a.z - b.z));
+            cut.z = 0.0;
+            if (a.z < 0.0) a = cut;
+            else b = cut;
+        }
+        if (min(a.w, b.w) <= 0.0) {
+            return;
+        }
+        vec3 first = a.xyz / a.w;
+        vec3 last = b.xyz / b.w;
+        vec2 delta = (last.xy - first.xy) * 0.5 / lineRaster.xy;
+        float squared = dot(delta, delta);
+        if (squared < 1e-10) {
+            return;
+        }
+        float inverse = inversesqrt(squared);
+        vec2 axis = delta * inverse;
+        float extent = lineRaster.z + 1.0;
+        float side = (id & 1) == 0 ? -1.0 : 1.0;
+        float cap = id < 2 ? -1.0 : 1.0;
+        vec4 clip = id < 2 ? a : b;
+        clip.xy += (axis * cap + vec2(axis.y, -axis.x) * side) * extent * lineRaster.xy * clip.w;
+        float slope = (last.z - first.z) * inverse;
+        clip.z = clamp(clip.z + cap * 0.5 * extent * slope * clip.w, 0.0, clip.w);
+        clip.z = 2.0 * clip.z - clip.w;
+        gl_Position = clip;
+        strokeAxis = vec3(axis, squared * inverse);
+        strokeStart = vec3((first.xy * 0.5 + 0.5) / lineRaster.xy, 0.0);
+        strokeEnd = vec3(0.0, 0.0, 0.0);
+        return;
+    }
     // The draw classifier guarantees constant clip Z and W along each source segment.
     if (a.z < 0.0) {
         return;
@@ -460,12 +499,21 @@ void main() {
     int flags = LineFlags();
     #ifdef NXR_WIDE_LINE_QUAD
     vec2 pixel = gl_FragCoord.xy;
-    if (strokeAxis.z < 0.0) {
-        pixel = pixel.yx;
+    float coverage;
+    if ((int(lineRaster.w) & 1024) != 0) {
+        vec2 relative = pixel - strokeStart.xy;
+        float along = clamp(dot(relative, strokeAxis.xy), 0.0, strokeAxis.z);
+        float radius = 0.5 * lineRaster.z;
+        float distanceToEdge = length(relative - along * strokeAxis.xy);
+        coverage = clamp(radius + 0.5 - distanceToEdge, 0.0, min(1.0, 2.0 * radius));
+    } else {
+        if (strokeAxis.z < 0.0) {
+            pixel = pixel.yx;
+        }
+        coverage = NxrQuadLineCoverage(strokeStart.xy - pixel, strokeEnd.xy - pixel,
+                                             0.5 * lineRaster.z, strokeAxis.xy, abs(strokeAxis.z),
+                                             vec2(strokeStart.z, strokeEnd.z));
     }
-    float coverage = NxrQuadLineCoverage(strokeStart.xy - pixel, strokeEnd.xy - pixel,
-                                         0.5 * lineRaster.z, strokeAxis.xy, abs(strokeAxis.z),
-                                         vec2(strokeStart.z, strokeEnd.z));
     if (coverage <= 0.0) {
         discard;
     }

@@ -12,6 +12,7 @@
 #include "include/core/SkPoint.h"
 
 #include <optional>
+#include <string_view>
 
 namespace XOS::UI {
 
@@ -22,6 +23,22 @@ class Element;
  */
 class MenuWindow final {
 public:
+
+    /** Keyboard traversal and activation routing for menus attached to command bars. */
+    struct Navigation {
+        bool select_first_ = false;
+        bool select_last_ = false;
+        std::function<bool(bool forward)> adjacent_;
+        std::function<void(std::string_view name)> invoked_;
+    };
+
+    [[nodiscard]] static bool Open(Element& anchor, std::vector<MenuItem> items,
+                                   std::optional<SkPoint> position, const MenuStyle& style,
+                                   Navigation navigation);
+
+    /** Use the owning window's palette, contrast and motion preferences. */
+    [[nodiscard]] static bool Open(
+        Element& anchor, std::vector<MenuItem> items, std::optional<SkPoint> position = {});
 
     /**
      * @brief Show entries from a point in a visible element, or below the element.
@@ -34,8 +51,8 @@ public:
     [[nodiscard]] static bool Open(
         Element&               anchor,
         std::vector<MenuItem>  items,
-        std::optional<SkPoint> position = {},
-        const MenuStyle&       style    = {});
+        std::optional<SkPoint> position,
+        const MenuStyle&       style);
 
     /**
      * @brief Dismiss this anchor's menu and any child menus.

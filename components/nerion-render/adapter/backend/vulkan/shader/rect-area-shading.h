@@ -69,6 +69,74 @@ NxrAreaFit NxrSampleAreaFit(NXR_RENDER_AREA_PARAMETERS float roughness, float co
     return fit;
 }
 
+/*
+ * Sample the packed LTC coefficients for both punctual light lobes with
+ * eight fractional filter bits. Pack the bilinear result once to match
+ * the image precision without native 16-bit arithmetic in SPIR-V.
+ */
+vec4 VkDiskMatrix(vec2 uv) {
+    vec2 at = roundEven(clamp(uv, 0.0, 1.0) * (63.0 * 256.0)) / 256.0;
+    ivec2 cell = min(ivec2(at), ivec2(62));
+    int offset = 64 * cell.y + cell.x;
+    vec2 f = at - vec2(cell);
+    vec4 a = mix(NxrAreaMatrix(offset), NxrAreaMatrix(offset + 1), f.x);
+    vec4 b = mix(NxrAreaMatrix(offset + 64), NxrAreaMatrix(offset + 65), f.x);
+    vec4 m = mix(a, b, f.y);
+    return vec4(unpackHalf2x16(packHalf2x16(m.xy)), unpackHalf2x16(packHalf2x16(m.zw)));
+}
+
+/*
+ * Recover the exit normal of a tangent sphere from the encoded shading
+ * normal. Keep exact poles on-axis at normal incidence. Use the original
+ * camera vector for the LTC basis and the refracted ray for the LUT row.
+ */
+vec4 VkTransmissionFit(vec3 n, vec3 v, float index, float blur, out vec3 outward, out vec3 axis) {
+    if (abs(n.z) < 1.0) {
+        vec2 uv = n.xy / dot(abs(n), vec3(1));
+        if (n.z < 0.0) {
+            uv = (1.0 - abs(uv.yx)) * mix(vec2(-1), vec2(1), greaterThanEqual(uv, vec2(0)));
+        }
+        vec2 xy = 2.0 * unpackUnorm2x16(packUnorm2x16(uv * 0.5 + 0.5)) - 1.0;
+        float z = 1.0 - dot(abs(xy), vec2(1));
+        n = normalize(vec3(xy - sign(xy) * max(-z, 0.0), z));
+    }
+    float t = clamp(1.0 - blur * blur, 0.0, 1.0);
+    vec3 ray = mix(-n, refract(-v, n, 1.0 / max(1e-5, index)), t * (sqrt(t) + 1.0 - t));
+    vec3 path = dot(ray, ray) > 1e-20 ? normalize(ray) : -n;
+    outward = normalize(reflect(n, path));
+    vec3 tangent = v - outward * dot(v, outward);
+    axis = tangent * inversesqrt(max(dot(tangent, tangent), 1e-12));
+    float c = clamp(dot(-n, path), 0.0, 1.0);
+    float cosine = sqrt(clamp(1.0 - index * index * (1.0 - c * c), 0.0, 1.0));
+
+    return VkDiskMatrix(vec2(blur, sqrt(1.0 - cosine)));
+}
+
+/*
+ * The zero-area row of the clipped sphere integral stores 64 positive
+ * cosine samples. Filter in the transformed frame so directions on either
+ * side of its horizon see the same transition as the half-float lookup.
+ */
+float NxrDiskResponse(vec4 m, float x, float z) {
+    vec2 q = m.xy * x + m.zw * z;
+    float inv = inversesqrt(max(dot(q, q) + max(0.0, 1.0 - x * x - z * z), 1e-20));
+    float density = abs(m.x * m.w - m.y * m.z) * inv * inv * inv;
+    float u = roundEven(clamp(0.5 + 0.5 * q.y * inv, 0.0, 1.0) * (63.0 * 256.0)) / 256.0;
+    vec2 ends = (floor(u) + vec2(0, 1)) * (2.0 / 63.0) - 1.0;
+    vec2 taps = unpackHalf2x16(packHalf2x16(max(ends, vec2(0))));
+    float integral = unpackHalf2x16(packHalf2x16(vec2(mix(taps.x, taps.y, fract(u))))).x;
+    return 0.318309886 * integral * density / (1.0 + 1e-6 * density);
+}
+
+/*
+ * Use the physical hemisphere for visibility. An LTC fit may map a
+ * light from behind the surface to a positive transformed cosine.
+ */
+float VkVisibleLight(vec4 m, float x, float z) {
+    float facing = clamp(1.0 + 10.0 * (z + 0.001), 0.0, 1.0);
+    return facing * NxrDiskResponse(m, x, z);
+}
+
 vec2 NxrGgxPair(int i) {
     return unpackHalf2x16(dfgTable[64 + (i >> 2)][i & 3]);
 }
@@ -105,15 +173,13 @@ struct NxrBoundary {
     float3 transmission;
 };
 
-NxrBoundary NxrGgxBoundary(NXR_RENDER_AREA_PARAMETERS float2 basis, float horizon,
-                           float roughness, float power, float3 tint, float3 through,
+NxrBoundary NxrGgxBoundary(float2 basis, float btdf, float power, float3 tint, float3 through,
                            bool multi) {
     NxrBoundary result;
     power = clamp(power, 0.0, 1.0);
     float3 white = float3(1.0, 1.0, 1.0);
     float3 f0 = clamp(tint * power, white * 0.0, white);
     float grazing = min(1.0, (2.33 / 0.33) * sqrt(power));
-    float btdf = power > 0.0 ? NxrGgxBtdf(NXR_RENDER_AREA_ARGUMENTS power, horizon, roughness) : 1.0;
     result.reflection = f0 * basis.x + grazing * basis.y;
     result.transmission = (white - f0) * through * btdf;
     if (multi && power > 0.0) {
@@ -143,9 +209,54 @@ NxrGraphLight NxrEmptyGraphLight() {
     return result;
 }
 
+/*
+ * Reserve the first 64 rows for the reflection basis. The remaining
+ * sixteen planes interpolate perceptual roughness in the shader.
+ */
+vec4 VkInterfaceFit(vec2 coords, float width) {
+    float z = min(16.0 * width, 15.0);
+    float plane = min(14.0, floor(z));
+    vec2 atlas = vec2(64.0, 1088.0);
+    vec2 uv = (clamp(coords, 0.0, 1.0) * 63.0 + 0.5 + vec2(0, 64.0 * (1.0 + plane))) / atlas;
+    vec4 first = textureLod(specularColorMap, uv, 0.0);
+    vec4 other = textureLod(specularColorMap, uv + vec2(0, 1.0 / 17.0), 0.0);
+    return mix(first, other, z - plane);
+}
+
+float VkIntegratedBtdf(NXR_RENDER_AREA_PARAMETERS float power, float horizon, float width,
+                       bool useGrid) {
+    if (power <= 0.0) return 1.0;
+    if (useGrid) return VkInterfaceFit(vec2(sqrt(sqrt(power)), horizon), width).w;
+    return NxrGgxBtdf(NXR_RENDER_AREA_ARGUMENTS power, horizon, width);
+}
+
+vec2 VkGlassWeights(float ior, float width, float nv, bool multi) {
+    if (ior == 1.0) return vec2(0, 1);
+    float amplitude = abs(ior - 1.0) / (ior + 1.0);
+    vec2 coords = vec2(sqrt(amplitude), sqrt(1.0 - nv));
+    if (ior < 1.0) {
+        float critical = sqrt(max(0.0, 1.0 - ior * ior));
+        float shift = nv - critical;
+        float radius = shift > 0.0 ? 1.0 - critical : critical;
+        coords = vec2(ior * ior, 0.5 + 0.5 * shift / max(radius, 1e-8));
+    }
+    vec4 fit = VkInterfaceFit(coords, width);
+    float grazing = 1.0;
+    if (ior > 1.0) {
+        vec2 base = (vec2(width, coords.y) * 63.0 + 0.5) / vec2(64, 1088);
+        fit.xy = textureLod(specularColorMap, base, 0.0).xy;
+        fit.z = fit.w;
+        grazing = min(1.0, amplitude * (2.33 / 0.33));
+    }
+    float power = amplitude * amplitude;
+    vec2 lobes = vec2(power * fit.x + grazing * fit.y, (1.0 - power) * fit.z);
+    if (multi) lobes /= max(1e-6, power * fit.x + fit.y + lobes.y);
+    return lobes;
+}
+
 NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, float metal,
                               float roughness, float nv, float power, float level,
-                              float3 tint, float transmission, bool layered) {
+                              float3 tint, float transmission, bool useGrid, float surfaceIor) {
     NxrGraphLight result = NxrEmptyGraphLight();
     float3 white = float3(1.0, 1.0, 1.0);
     if (code == 9) {
@@ -156,20 +267,30 @@ NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, 
     if (code == 0 || code == 4) {
         return result;
     }
-    // Use the ten-bit reflection parameter that survives deferred packing.
+    /*
+     * Only the matrix lookup uses the ten-bit roughness stored for deferred
+     * reflection. Keep the original width for the split-sum weights.
+     */
     float packedWidth = roundEven(roughness * 1023.0) / 1023.0;
-    result.transform = NxrSampleAreaFit(NXR_RENDER_AREA_ARGUMENTS packedWidth, nv).transform;
     float horizon = sqrt(1.0 - nv);
+    result.transform = VkDiskMatrix(vec2(packedWidth, horizon));
+    if (code == 3 || code == 7) {
+        vec2 lobes = VkGlassWeights(surfaceIor, roughness, nv, code == 3);
+        result.diffuse = 0.0;
+        result.reflection = max(base, vec3(0)) * lobes.x;
+        result.transmission = max(base, vec3(0)) * lobes.y;
+        return result;
+    }
     float2 p = float2(roughness, horizon) * 31.0;
     int2 cell = min(int2(p), int2(30, 30));
     float2 t = p - float2(cell);
     int first = cell.x + 32 * cell.y;
     vec3 integration = vec3(0);
-    if (layered) {
-        vec2 lookupUv = (vec2(roughness, horizon) * 63.0 + 0.5) / 64.0;
+    if (useGrid) {
+        vec2 lookupUv = (vec2(roughness, horizon) * 63.0 + 0.5) / vec2(64.0, 1088.0);
         integration = textureLod(specularColorMap, lookupUv, 0.0).rgb;
     }
-    float2 basis = layered ? integration.xy : mix(
+    float2 basis = useGrid ? integration.xy : mix(
         mix(NxrGgxPair(NXR_RENDER_AREA_ARGUMENTS first),
             NxrGgxPair(NXR_RENDER_AREA_ARGUMENTS first + 1), t.x),
         mix(NxrGgxPair(NXR_RENDER_AREA_ARGUMENTS first + 32),
@@ -184,11 +305,6 @@ NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, 
         if (multi) {
             result.reflection /= max(white - loss * rho, white * 1e-6);
         }
-    } else if (model == 3) {
-        NxrBoundary glass = NxrGgxBoundary(NXR_RENDER_AREA_ARGUMENTS basis, horizon,
-            roughness, power, white, white, multi);
-        result.reflection = base * glass.reflection;
-        result.transmission = base * glass.transmission;
     } else {
         if (metal > 0.0) {
             float3 conductor = rho * basis.x + basis.y;
@@ -196,21 +312,32 @@ NxrGraphLight NxrGraphWeights(NXR_RENDER_AREA_PARAMETERS int code, float3 base, 
                 conductor /= max(white - loss * (rho + (white - rho) / 21.0), white * 1e-6);
             }
             // At cos(theta) = 1/7 the edge correction peaks at (6/7)^6 / 7.
-            float edge = layered ? integration.z : NxrGgxBilinear(NXR_RENDER_AREA_ARGUMENTS 2048 + first, 32, t);
+            float edge = useGrid ? integration.z : NxrGgxBilinear(NXR_RENDER_AREA_ARGUMENTS 2048 + first, 32, t);
             float3 atPeak = rho + (white - rho) * 0.462664366;
             conductor -= (white - tint) * atPeak * (17.6513846 * edge);
             result.reflection = metal * max(conductor, white * 0.0);
         }
+        /*
+         * One optical table lookup suffices when both lobes use the
+         * original index. Skip it entirely for single-scatter reflection.
+         */
+        float btdf = 1.0;
+        float adjusted = clamp(power * level, 0.0, 1.0);
+        if (metal < 1.0 && (transmission > 0.0 || (multi && adjusted == power))) {
+            btdf = VkIntegratedBtdf(NXR_RENDER_AREA_ARGUMENTS power, horizon, roughness, useGrid);
+        }
         if (metal < 1.0 && transmission < 1.0) {
-            NxrBoundary paint = NxrGgxBoundary(NXR_RENDER_AREA_ARGUMENTS basis, horizon,
-                roughness, power * level, tint, white * 0.0, multi);
+            float paintBtdf = btdf;
+            if (multi && adjusted != power) {
+                paintBtdf = VkIntegratedBtdf(NXR_RENDER_AREA_ARGUMENTS adjusted, horizon, roughness, useGrid);
+            }
+            NxrBoundary paint = NxrGgxBoundary(basis, paintBtdf, adjusted, tint, white * 0.0, multi);
             result.reflection += (1.0 - metal) * (1.0 - transmission) * paint.reflection;
             float3 r = paint.reflection;
             result.diffuse = max(0.0, 1.0 - max(max(r.x, r.y), r.z));
         }
         if (metal < 1.0 && transmission > 0.0) {
-            NxrBoundary solid = NxrGgxBoundary(NXR_RENDER_AREA_ARGUMENTS basis, horizon,
-                roughness, power, tint, sqrt(rho), multi);
+            NxrBoundary solid = NxrGgxBoundary(basis, btdf, power, tint, sqrt(rho), multi);
             result.reflection += (1.0 - metal) * transmission * solid.reflection;
             result.transmission = (1.0 - metal) * solid.transmission;
         }
@@ -243,17 +370,6 @@ float3 VkResolveLighting(float3 color, float3 light, bool throughVolume) {
 
 vec3 NxrResolveDirect(vec3 color, vec3 light) {
     return VkResolveLighting(color, light, false);
-}
-
-// Differential solid angle under a linearly transformed cosine. Include
-// the cosine here because the transformed horizon need not be the surface horizon.
-float NxrDiskResponse(float4 m, float x, float nl) {
-    float u = m.x * x + m.z * nl;
-    float w = m.y * x + m.w * nl;
-    float length2 = u * u + w * w + max(0.0, 1.0 - x * x - nl * nl);
-    float projected = max(w, 0.0) * abs(m.x * m.w - m.y * m.z);
-    // Limit an unresolved mirror highlight to the solid angle of a 1 mrad disk.
-    return (0.318309886 * projected) / max(1e-20, length2 * length2 + 1e-6 * projected);
 }
 
 float3x3 NxrAreaFrame(float3 normal, float3 view) {

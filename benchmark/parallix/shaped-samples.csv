@@ -1,0 +1,507 @@
+label,symbol,ordinal,signature,inputs
+floatmat.2.add.mm,warp.add,58,"(a, b)","a=mat22f, b=mat22f"
+floatmat.2.sub.mm,warp.sub,54,"(a, b)","a=mat22f, b=mat22f"
+floatmat.2.neg.m,warp.neg,58,(x),x=mat22f
+floatmat.2.pos.m,warp.pos,58,(x),x=mat22f
+floatmat.2.cw_mul.mm,warp.cw_mul,41,"(a, b)","a=mat22f, b=mat22f"
+floatmat.2.cw_div.mm,warp.cw_div,41,"(a, b)","a=mat22f, b=mat22f"
+floatmat.2.ddot.mm,warp.ddot,4,"(a, b)","a=mat22f, b=mat22f"
+floatmat.2.trace.m,warp.trace,4,(a),a=mat22f
+floatmat.2.transpose.m,warp.transpose,4,(a),a=mat22f
+floatmat.2.get_diag.m,warp.get_diag,4,(mat),mat=mat22f
+floatmat.2.mul.sm,warp.mul,103,"(a, b)","a=float32, b=mat22f"
+floatmat.2.mul.ms,warp.mul,116,"(a, b)","a=mat22f, b=float32"
+floatmat.2.div.ms,warp.div,91,"(a, b)","a=mat22f, b=float32"
+floatmat.2.div.sm,warp.div,104,"(a, b)","a=float32, b=mat22f"
+floatmat.2.mul.mv,warp.mul,129,"(a, b)","a=mat22f, b=vec2f"
+floatmat.2.mul.vm,warp.mul,142,"(a, b)","a=vec2f, b=mat22f"
+floatmat.2.mul.mm,warp.mul,155,"(a, b)","a=mat22f, b=mat22f"
+floatmat.2.lerp.mms,warp.lerp,22,"(a, b, t)","a=mat22f, b=mat22f, t=float32"
+floatmat.2.isfinite.m,warp.isfinite,26,(a),a=mat22f
+floatmat.2.isinf.m,warp.isinf,26,(a),a=mat22f
+floatmat.2.isnan.m,warp.isnan,26,(a),a=mat22f
+floatmat.2.determinant.m,warp.determinant,1,(a),a=mat22f
+floatmat.2.inverse.m,warp.inverse,1,(a),a=mat22f
+floatmat.3.add.mm,warp.add,59,"(a, b)","a=mat33f, b=mat33f"
+floatmat.3.sub.mm,warp.sub,55,"(a, b)","a=mat33f, b=mat33f"
+floatmat.3.neg.m,warp.neg,59,(x),x=mat33f
+floatmat.3.pos.m,warp.pos,59,(x),x=mat33f
+floatmat.3.cw_mul.mm,warp.cw_mul,42,"(a, b)","a=mat33f, b=mat33f"
+floatmat.3.cw_div.mm,warp.cw_div,42,"(a, b)","a=mat33f, b=mat33f"
+floatmat.3.ddot.mm,warp.ddot,5,"(a, b)","a=mat33f, b=mat33f"
+floatmat.3.trace.m,warp.trace,5,(a),a=mat33f
+floatmat.3.transpose.m,warp.transpose,5,(a),a=mat33f
+floatmat.3.get_diag.m,warp.get_diag,5,(mat),mat=mat33f
+floatmat.3.mul.sm,warp.mul,104,"(a, b)","a=float32, b=mat33f"
+floatmat.3.mul.ms,warp.mul,117,"(a, b)","a=mat33f, b=float32"
+floatmat.3.div.ms,warp.div,92,"(a, b)","a=mat33f, b=float32"
+floatmat.3.div.sm,warp.div,105,"(a, b)","a=float32, b=mat33f"
+floatmat.3.mul.mv,warp.mul,130,"(a, b)","a=mat33f, b=vec3f"
+floatmat.3.mul.vm,warp.mul,143,"(a, b)","a=vec3f, b=mat33f"
+floatmat.3.mul.mm,warp.mul,156,"(a, b)","a=mat33f, b=mat33f"
+floatmat.3.lerp.mms,warp.lerp,23,"(a, b, t)","a=mat33f, b=mat33f, t=float32"
+floatmat.3.isfinite.m,warp.isfinite,27,(a),a=mat33f
+floatmat.3.isinf.m,warp.isinf,27,(a),a=mat33f
+floatmat.3.isnan.m,warp.isnan,27,(a),a=mat33f
+floatmat.3.determinant.m,warp.determinant,5,(a),a=mat33f
+floatmat.3.inverse.m,warp.inverse,5,(a),a=mat33f
+floatmat.4.add.mm,warp.add,60,"(a, b)","a=mat44f, b=mat44f"
+floatmat.4.sub.mm,warp.sub,56,"(a, b)","a=mat44f, b=mat44f"
+floatmat.4.neg.m,warp.neg,60,(x),x=mat44f
+floatmat.4.pos.m,warp.pos,60,(x),x=mat44f
+floatmat.4.cw_mul.mm,warp.cw_mul,43,"(a, b)","a=mat44f, b=mat44f"
+floatmat.4.cw_div.mm,warp.cw_div,43,"(a, b)","a=mat44f, b=mat44f"
+floatmat.4.ddot.mm,warp.ddot,6,"(a, b)","a=mat44f, b=mat44f"
+floatmat.4.trace.m,warp.trace,6,(a),a=mat44f
+floatmat.4.transpose.m,warp.transpose,6,(a),a=mat44f
+floatmat.4.get_diag.m,warp.get_diag,6,(mat),mat=mat44f
+floatmat.4.mul.sm,warp.mul,105,"(a, b)","a=float32, b=mat44f"
+floatmat.4.mul.ms,warp.mul,118,"(a, b)","a=mat44f, b=float32"
+floatmat.4.div.ms,warp.div,93,"(a, b)","a=mat44f, b=float32"
+floatmat.4.div.sm,warp.div,106,"(a, b)","a=float32, b=mat44f"
+floatmat.4.mul.mv,warp.mul,131,"(a, b)","a=mat44f, b=vec4f"
+floatmat.4.mul.vm,warp.mul,144,"(a, b)","a=vec4f, b=mat44f"
+floatmat.4.mul.mm,warp.mul,157,"(a, b)","a=mat44f, b=mat44f"
+floatmat.4.lerp.mms,warp.lerp,24,"(a, b, t)","a=mat44f, b=mat44f, t=float32"
+floatmat.4.isfinite.m,warp.isfinite,28,(a),a=mat44f
+floatmat.4.isinf.m,warp.isinf,28,(a),a=mat44f
+floatmat.4.isnan.m,warp.isnan,28,(a),a=mat44f
+floatmat.4.determinant.m,warp.determinant,9,(a),a=mat44f
+floatmat.4.inverse.m,warp.inverse,9,(a),a=mat44f
+floatmat.6.add.mm,warp.add,61,"(a, b)","a=matrix(shape=(6, 6), dtype=float32), b=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.sub.mm,warp.sub,57,"(a, b)","a=matrix(shape=(6, 6), dtype=float32), b=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.neg.m,warp.neg,61,(x),"x=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.pos.m,warp.pos,61,(x),"x=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.cw_mul.mm,warp.cw_mul,44,"(a, b)","a=matrix(shape=(6, 6), dtype=float32), b=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.cw_div.mm,warp.cw_div,44,"(a, b)","a=matrix(shape=(6, 6), dtype=float32), b=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.ddot.mm,warp.ddot,7,"(a, b)","a=matrix(shape=(6, 6), dtype=float32), b=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.trace.m,warp.trace,7,(a),"a=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.transpose.m,warp.transpose,7,(a),"a=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.get_diag.m,warp.get_diag,7,(mat),"mat=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.mul.sm,warp.mul,106,"(a, b)","a=float32, b=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.mul.ms,warp.mul,119,"(a, b)","a=matrix(shape=(6, 6), dtype=float32), b=float32"
+floatmat.6.div.ms,warp.div,94,"(a, b)","a=matrix(shape=(6, 6), dtype=float32), b=float32"
+floatmat.6.div.sm,warp.div,107,"(a, b)","a=float32, b=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.mul.mv,warp.mul,132,"(a, b)","a=matrix(shape=(6, 6), dtype=float32), b=vector(length=6, dtype=float32)"
+floatmat.6.mul.vm,warp.mul,145,"(a, b)","a=vector(length=6, dtype=float32), b=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.mul.mm,warp.mul,158,"(a, b)","a=matrix(shape=(6, 6), dtype=float32), b=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.lerp.mms,warp.lerp,25,"(a, b, t)","a=matrix(shape=(6, 6), dtype=float32), b=matrix(shape=(6, 6), dtype=float32), t=float32"
+floatmat.6.isfinite.m,warp.isfinite,29,(a),"a=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.isinf.m,warp.isinf,29,(a),"a=matrix(shape=(6, 6), dtype=float32)"
+floatmat.6.isnan.m,warp.isnan,29,(a),"a=matrix(shape=(6, 6), dtype=float32)"
+vectorgrad.float16.2.abs.v,warp.abs,13,(x),x=vec2h
+vectorgrad.float16.2.add.vv,warp.add,13,"(a, b)","a=vec2h, b=vec2h"
+vectorgrad.float16.2.cw_div.vv,warp.cw_div,0,"(a, b)","a=vec2h, b=vec2h"
+vectorgrad.float16.2.cw_mul.vv,warp.cw_mul,0,"(a, b)","a=vec2h, b=vec2h"
+vectorgrad.float16.2.diag.v,warp.diag,0,(vec),vec=vec2h
+vectorgrad.float16.2.div.sv,warp.div,50,"(a, b)","a=float16, b=vec2h"
+vectorgrad.float16.2.div.vs,warp.div,13,"(a, b)","a=vec2h, b=float16"
+vectorgrad.float16.2.dot.vv,warp.dot,0,"(a, b)","a=vec2h, b=vec2h"
+vectorgrad.float16.2.length.v,warp.length,0,(a),a=vec2h
+vectorgrad.float16.2.length_sq.v,warp.length_sq,0,(a),a=vec2h
+vectorgrad.float16.2.lerp.vvs,warp.lerp,5,"(a, b, t)","a=vec2h, b=vec2h, t=float16"
+vectorgrad.float16.2.max.v,warp.max,50,(a),a=vec2h
+vectorgrad.float16.2.max.vv,warp.max,13,"(a, b)","a=vec2h, b=vec2h"
+vectorgrad.float16.2.min.v,warp.min,50,(a),a=vec2h
+vectorgrad.float16.2.min.vv,warp.min,13,"(a, b)","a=vec2h, b=vec2h"
+vectorgrad.float16.2.mul.sv,warp.mul,50,"(a, b)","a=float16, b=vec2h"
+vectorgrad.float16.2.mul.vs,warp.mul,13,"(a, b)","a=vec2h, b=float16"
+vectorgrad.float16.2.neg.v,warp.neg,13,(x),x=vec2h
+vectorgrad.float16.2.normalize.v,warp.normalize,0,(a),a=vec2h
+vectorgrad.float16.2.outer.vv,warp.outer,0,"(a, b)","a=vec2h, b=vec2h"
+vectorgrad.float16.2.pos.v,warp.pos,13,(x),x=vec2h
+vectorgrad.float16.2.sub.vv,warp.sub,13,"(a, b)","a=vec2h, b=vec2h"
+vectorgrad.float16.3.abs.v,warp.abs,14,(x),x=vec3h
+vectorgrad.float16.3.add.vv,warp.add,14,"(a, b)","a=vec3h, b=vec3h"
+vectorgrad.float16.3.cw_div.vv,warp.cw_div,1,"(a, b)","a=vec3h, b=vec3h"
+vectorgrad.float16.3.cw_mul.vv,warp.cw_mul,1,"(a, b)","a=vec3h, b=vec3h"
+vectorgrad.float16.3.diag.v,warp.diag,1,(vec),vec=vec3h
+vectorgrad.float16.3.div.sv,warp.div,51,"(a, b)","a=float16, b=vec3h"
+vectorgrad.float16.3.div.vs,warp.div,14,"(a, b)","a=vec3h, b=float16"
+vectorgrad.float16.3.dot.vv,warp.dot,1,"(a, b)","a=vec3h, b=vec3h"
+vectorgrad.float16.3.length.v,warp.length,1,(a),a=vec3h
+vectorgrad.float16.3.length_sq.v,warp.length_sq,1,(a),a=vec3h
+vectorgrad.float16.3.lerp.vvs,warp.lerp,6,"(a, b, t)","a=vec3h, b=vec3h, t=float16"
+vectorgrad.float16.3.max.v,warp.max,51,(a),a=vec3h
+vectorgrad.float16.3.max.vv,warp.max,14,"(a, b)","a=vec3h, b=vec3h"
+vectorgrad.float16.3.min.v,warp.min,51,(a),a=vec3h
+vectorgrad.float16.3.min.vv,warp.min,14,"(a, b)","a=vec3h, b=vec3h"
+vectorgrad.float16.3.mul.sv,warp.mul,51,"(a, b)","a=float16, b=vec3h"
+vectorgrad.float16.3.mul.vs,warp.mul,14,"(a, b)","a=vec3h, b=float16"
+vectorgrad.float16.3.neg.v,warp.neg,14,(x),x=vec3h
+vectorgrad.float16.3.normalize.v,warp.normalize,1,(a),a=vec3h
+vectorgrad.float16.3.outer.vv,warp.outer,1,"(a, b)","a=vec3h, b=vec3h"
+vectorgrad.float16.3.pos.v,warp.pos,14,(x),x=vec3h
+vectorgrad.float16.3.sub.vv,warp.sub,14,"(a, b)","a=vec3h, b=vec3h"
+vectorgrad.float16.3.cross.vv,warp.cross,0,"(a, b)","a=vec3h, b=vec3h"
+vectorgrad.float16.3.skew.v,warp.skew,0,(vec),vec=vec3h
+vectorgrad.float16.4.abs.v,warp.abs,15,(x),x=vec4h
+vectorgrad.float16.4.add.vv,warp.add,15,"(a, b)","a=vec4h, b=vec4h"
+vectorgrad.float16.4.cw_div.vv,warp.cw_div,2,"(a, b)","a=vec4h, b=vec4h"
+vectorgrad.float16.4.cw_mul.vv,warp.cw_mul,2,"(a, b)","a=vec4h, b=vec4h"
+vectorgrad.float16.4.diag.v,warp.diag,2,(vec),vec=vec4h
+vectorgrad.float16.4.div.sv,warp.div,52,"(a, b)","a=float16, b=vec4h"
+vectorgrad.float16.4.div.vs,warp.div,15,"(a, b)","a=vec4h, b=float16"
+vectorgrad.float16.4.dot.vv,warp.dot,2,"(a, b)","a=vec4h, b=vec4h"
+vectorgrad.float16.4.length.v,warp.length,2,(a),a=vec4h
+vectorgrad.float16.4.length_sq.v,warp.length_sq,2,(a),a=vec4h
+vectorgrad.float16.4.lerp.vvs,warp.lerp,7,"(a, b, t)","a=vec4h, b=vec4h, t=float16"
+vectorgrad.float16.4.max.v,warp.max,52,(a),a=vec4h
+vectorgrad.float16.4.max.vv,warp.max,15,"(a, b)","a=vec4h, b=vec4h"
+vectorgrad.float16.4.min.v,warp.min,52,(a),a=vec4h
+vectorgrad.float16.4.min.vv,warp.min,15,"(a, b)","a=vec4h, b=vec4h"
+vectorgrad.float16.4.mul.sv,warp.mul,52,"(a, b)","a=float16, b=vec4h"
+vectorgrad.float16.4.mul.vs,warp.mul,15,"(a, b)","a=vec4h, b=float16"
+vectorgrad.float16.4.neg.v,warp.neg,15,(x),x=vec4h
+vectorgrad.float16.4.normalize.v,warp.normalize,2,(a),a=vec4h
+vectorgrad.float16.4.outer.vv,warp.outer,2,"(a, b)","a=vec4h, b=vec4h"
+vectorgrad.float16.4.pos.v,warp.pos,15,(x),x=vec4h
+vectorgrad.float16.4.sub.vv,warp.sub,15,"(a, b)","a=vec4h, b=vec4h"
+vectorgrad.float16.6.abs.v,warp.abs,16,(x),"x=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.add.vv,warp.add,16,"(a, b)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.cw_div.vv,warp.cw_div,3,"(a, b)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.cw_mul.vv,warp.cw_mul,3,"(a, b)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.diag.v,warp.diag,3,(vec),"vec=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.div.sv,warp.div,53,"(a, b)","a=float16, b=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.div.vs,warp.div,16,"(a, b)","a=vector(length=6, dtype=float16), b=float16"
+vectorgrad.float16.6.dot.vv,warp.dot,3,"(a, b)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.length.v,warp.length,3,(a),"a=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.length_sq.v,warp.length_sq,3,(a),"a=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.lerp.vvs,warp.lerp,8,"(a, b, t)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16), t=float16"
+vectorgrad.float16.6.max.v,warp.max,53,(a),"a=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.max.vv,warp.max,16,"(a, b)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.min.v,warp.min,53,(a),"a=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.min.vv,warp.min,16,"(a, b)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.mul.sv,warp.mul,53,"(a, b)","a=float16, b=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.mul.vs,warp.mul,16,"(a, b)","a=vector(length=6, dtype=float16), b=float16"
+vectorgrad.float16.6.neg.v,warp.neg,16,(x),"x=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.normalize.v,warp.normalize,3,(a),"a=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.outer.vv,warp.outer,3,"(a, b)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.pos.v,warp.pos,16,(x),"x=vector(length=6, dtype=float16)"
+vectorgrad.float16.6.sub.vv,warp.sub,16,"(a, b)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16)"
+spatial.float16.spatial_vector.vv,warp.spatial_vector,1,"(w, v, dtype=None)","w=vector(length=3, dtype=warp._src.types.Float), v=vector(length=3, dtype=warp._src.types.Float), dtype=warp._src.types.Float"
+spatial.float16.spatial_vector.ssssss,warp.spatial_vector,2,"(wx, wy, wz, vx, vy, vz, dtype=None)","wx=warp._src.types.Float, wy=warp._src.types.Float, wz=warp._src.types.Float, vx=warp._src.types.Float, vy=warp._src.types.Float, vz=warp._src.types.Float, dtype=warp._src.types.Float"
+spatial.float16.spatial_top.x,warp.spatial_top,0,(svec),"svec=vector(length=6, dtype=float16)"
+spatial.float16.spatial_bottom.x,warp.spatial_bottom,0,(svec),"svec=vector(length=6, dtype=float16)"
+spatial.float16.spatial_dot.xx,warp.spatial_dot,0,"(a, b)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16)"
+spatial.float16.spatial_cross.xx,warp.spatial_cross,0,"(a, b)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16)"
+spatial.float16.spatial_cross_dual.xx,warp.spatial_cross_dual,0,"(a, b)","a=vector(length=6, dtype=float16), b=vector(length=6, dtype=float16)"
+spatial.float16.spatial_adjoint.mm,warp.spatial_adjoint,0,"(r, s)","r=matrix(shape=(3, 3), dtype=warp._src.types.Float), s=matrix(shape=(3, 3), dtype=warp._src.types.Float)"
+vectorgrad.float32.2.abs.v,warp.abs,17,(x),x=vec2f
+vectorgrad.float32.2.add.vv,warp.add,17,"(a, b)","a=vec2f, b=vec2f"
+vectorgrad.float32.2.cw_div.vv,warp.cw_div,4,"(a, b)","a=vec2f, b=vec2f"
+vectorgrad.float32.2.cw_mul.vv,warp.cw_mul,4,"(a, b)","a=vec2f, b=vec2f"
+vectorgrad.float32.2.diag.v,warp.diag,4,(vec),vec=vec2f
+vectorgrad.float32.2.div.sv,warp.div,54,"(a, b)","a=float32, b=vec2f"
+vectorgrad.float32.2.div.vs,warp.div,17,"(a, b)","a=vec2f, b=float32"
+vectorgrad.float32.2.dot.vv,warp.dot,4,"(a, b)","a=vec2f, b=vec2f"
+vectorgrad.float32.2.length.v,warp.length,4,(a),a=vec2f
+vectorgrad.float32.2.length_sq.v,warp.length_sq,4,(a),a=vec2f
+vectorgrad.float32.2.lerp.vvs,warp.lerp,9,"(a, b, t)","a=vec2f, b=vec2f, t=float32"
+vectorgrad.float32.2.max.v,warp.max,54,(a),a=vec2f
+vectorgrad.float32.2.max.vv,warp.max,17,"(a, b)","a=vec2f, b=vec2f"
+vectorgrad.float32.2.min.v,warp.min,54,(a),a=vec2f
+vectorgrad.float32.2.min.vv,warp.min,17,"(a, b)","a=vec2f, b=vec2f"
+vectorgrad.float32.2.mul.sv,warp.mul,54,"(a, b)","a=float32, b=vec2f"
+vectorgrad.float32.2.mul.vs,warp.mul,17,"(a, b)","a=vec2f, b=float32"
+vectorgrad.float32.2.neg.v,warp.neg,17,(x),x=vec2f
+vectorgrad.float32.2.normalize.v,warp.normalize,4,(a),a=vec2f
+vectorgrad.float32.2.outer.vv,warp.outer,4,"(a, b)","a=vec2f, b=vec2f"
+vectorgrad.float32.2.pos.v,warp.pos,17,(x),x=vec2f
+vectorgrad.float32.2.sub.vv,warp.sub,17,"(a, b)","a=vec2f, b=vec2f"
+vectorgrad.float32.3.abs.v,warp.abs,18,(x),x=vec3f
+vectorgrad.float32.3.add.vv,warp.add,18,"(a, b)","a=vec3f, b=vec3f"
+vectorgrad.float32.3.cw_div.vv,warp.cw_div,5,"(a, b)","a=vec3f, b=vec3f"
+vectorgrad.float32.3.cw_mul.vv,warp.cw_mul,5,"(a, b)","a=vec3f, b=vec3f"
+vectorgrad.float32.3.diag.v,warp.diag,5,(vec),vec=vec3f
+vectorgrad.float32.3.div.sv,warp.div,55,"(a, b)","a=float32, b=vec3f"
+vectorgrad.float32.3.div.vs,warp.div,18,"(a, b)","a=vec3f, b=float32"
+vectorgrad.float32.3.dot.vv,warp.dot,5,"(a, b)","a=vec3f, b=vec3f"
+vectorgrad.float32.3.length.v,warp.length,5,(a),a=vec3f
+vectorgrad.float32.3.length_sq.v,warp.length_sq,5,(a),a=vec3f
+vectorgrad.float32.3.lerp.vvs,warp.lerp,10,"(a, b, t)","a=vec3f, b=vec3f, t=float32"
+vectorgrad.float32.3.max.v,warp.max,55,(a),a=vec3f
+vectorgrad.float32.3.max.vv,warp.max,18,"(a, b)","a=vec3f, b=vec3f"
+vectorgrad.float32.3.min.v,warp.min,55,(a),a=vec3f
+vectorgrad.float32.3.min.vv,warp.min,18,"(a, b)","a=vec3f, b=vec3f"
+vectorgrad.float32.3.mul.sv,warp.mul,55,"(a, b)","a=float32, b=vec3f"
+vectorgrad.float32.3.mul.vs,warp.mul,18,"(a, b)","a=vec3f, b=float32"
+vectorgrad.float32.3.neg.v,warp.neg,18,(x),x=vec3f
+vectorgrad.float32.3.normalize.v,warp.normalize,5,(a),a=vec3f
+vectorgrad.float32.3.outer.vv,warp.outer,5,"(a, b)","a=vec3f, b=vec3f"
+vectorgrad.float32.3.pos.v,warp.pos,18,(x),x=vec3f
+vectorgrad.float32.3.sub.vv,warp.sub,18,"(a, b)","a=vec3f, b=vec3f"
+vectorgrad.float32.3.cross.vv,warp.cross,1,"(a, b)","a=vec3f, b=vec3f"
+vectorgrad.float32.3.skew.v,warp.skew,1,(vec),vec=vec3f
+vectorgrad.float32.4.abs.v,warp.abs,19,(x),x=vec4f
+vectorgrad.float32.4.add.vv,warp.add,19,"(a, b)","a=vec4f, b=vec4f"
+vectorgrad.float32.4.cw_div.vv,warp.cw_div,6,"(a, b)","a=vec4f, b=vec4f"
+vectorgrad.float32.4.cw_mul.vv,warp.cw_mul,6,"(a, b)","a=vec4f, b=vec4f"
+vectorgrad.float32.4.diag.v,warp.diag,6,(vec),vec=vec4f
+vectorgrad.float32.4.div.sv,warp.div,56,"(a, b)","a=float32, b=vec4f"
+vectorgrad.float32.4.div.vs,warp.div,19,"(a, b)","a=vec4f, b=float32"
+vectorgrad.float32.4.dot.vv,warp.dot,6,"(a, b)","a=vec4f, b=vec4f"
+vectorgrad.float32.4.length.v,warp.length,6,(a),a=vec4f
+vectorgrad.float32.4.length_sq.v,warp.length_sq,6,(a),a=vec4f
+vectorgrad.float32.4.lerp.vvs,warp.lerp,11,"(a, b, t)","a=vec4f, b=vec4f, t=float32"
+vectorgrad.float32.4.max.v,warp.max,56,(a),a=vec4f
+vectorgrad.float32.4.max.vv,warp.max,19,"(a, b)","a=vec4f, b=vec4f"
+vectorgrad.float32.4.min.v,warp.min,56,(a),a=vec4f
+vectorgrad.float32.4.min.vv,warp.min,19,"(a, b)","a=vec4f, b=vec4f"
+vectorgrad.float32.4.mul.sv,warp.mul,56,"(a, b)","a=float32, b=vec4f"
+vectorgrad.float32.4.mul.vs,warp.mul,19,"(a, b)","a=vec4f, b=float32"
+vectorgrad.float32.4.neg.v,warp.neg,19,(x),x=vec4f
+vectorgrad.float32.4.normalize.v,warp.normalize,6,(a),a=vec4f
+vectorgrad.float32.4.outer.vv,warp.outer,6,"(a, b)","a=vec4f, b=vec4f"
+vectorgrad.float32.4.pos.v,warp.pos,19,(x),x=vec4f
+vectorgrad.float32.4.sub.vv,warp.sub,19,"(a, b)","a=vec4f, b=vec4f"
+vectorgrad.float32.6.abs.v,warp.abs,20,(x),"x=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.add.vv,warp.add,20,"(a, b)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.cw_div.vv,warp.cw_div,7,"(a, b)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.cw_mul.vv,warp.cw_mul,7,"(a, b)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.diag.v,warp.diag,7,(vec),"vec=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.div.sv,warp.div,57,"(a, b)","a=float32, b=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.div.vs,warp.div,20,"(a, b)","a=vector(length=6, dtype=float32), b=float32"
+vectorgrad.float32.6.dot.vv,warp.dot,7,"(a, b)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.length.v,warp.length,7,(a),"a=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.length_sq.v,warp.length_sq,7,(a),"a=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.lerp.vvs,warp.lerp,12,"(a, b, t)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32), t=float32"
+vectorgrad.float32.6.max.v,warp.max,57,(a),"a=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.max.vv,warp.max,20,"(a, b)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.min.v,warp.min,57,(a),"a=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.min.vv,warp.min,20,"(a, b)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.mul.sv,warp.mul,57,"(a, b)","a=float32, b=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.mul.vs,warp.mul,20,"(a, b)","a=vector(length=6, dtype=float32), b=float32"
+vectorgrad.float32.6.neg.v,warp.neg,20,(x),"x=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.normalize.v,warp.normalize,7,(a),"a=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.outer.vv,warp.outer,7,"(a, b)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.pos.v,warp.pos,20,(x),"x=vector(length=6, dtype=float32)"
+vectorgrad.float32.6.sub.vv,warp.sub,20,"(a, b)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32)"
+spatial.float32.spatial_vector.vv,warp.spatial_vector,1,"(w, v, dtype=None)","w=vector(length=3, dtype=warp._src.types.Float), v=vector(length=3, dtype=warp._src.types.Float), dtype=warp._src.types.Float"
+spatial.float32.spatial_vector.ssssss,warp.spatial_vector,2,"(wx, wy, wz, vx, vy, vz, dtype=None)","wx=warp._src.types.Float, wy=warp._src.types.Float, wz=warp._src.types.Float, vx=warp._src.types.Float, vy=warp._src.types.Float, vz=warp._src.types.Float, dtype=warp._src.types.Float"
+spatial.float32.spatial_top.x,warp.spatial_top,1,(svec),"svec=vector(length=6, dtype=float32)"
+spatial.float32.spatial_bottom.x,warp.spatial_bottom,1,(svec),"svec=vector(length=6, dtype=float32)"
+spatial.float32.spatial_dot.xx,warp.spatial_dot,1,"(a, b)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32)"
+spatial.float32.spatial_cross.xx,warp.spatial_cross,1,"(a, b)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32)"
+spatial.float32.spatial_cross_dual.xx,warp.spatial_cross_dual,1,"(a, b)","a=vector(length=6, dtype=float32), b=vector(length=6, dtype=float32)"
+spatial.float32.spatial_adjoint.mm,warp.spatial_adjoint,0,"(r, s)","r=matrix(shape=(3, 3), dtype=warp._src.types.Float), s=matrix(shape=(3, 3), dtype=warp._src.types.Float)"
+spatial.float32.velocity_at_point.xv,warp.velocity_at_point,0,"(qd, r)","qd=vector(length=6, dtype=float32), r=vec3f"
+spatial.float32.transform_twist.tx,warp.transform_twist,0,"(t, x)","t=transformf, x=vector(length=6, dtype=float32)"
+spatial.float32.transform_wrench.tx,warp.transform_wrench,0,"(t, x)","t=transformf, x=vector(length=6, dtype=float32)"
+spatial.float32.spatial_vector.zero,warp.spatial_vector,0,(dtype=None),dtype=warp._src.types.Float
+doublemat.2.add.mm,warp.add,62,"(a, b)","a=mat22d, b=mat22d"
+doublemat.2.sub.mm,warp.sub,58,"(a, b)","a=mat22d, b=mat22d"
+"doublemat.2.neg.m","warp.neg",62,(x),x=mat22d
+doublemat.2.pos.m,warp.pos,62,(x),x=mat22d
+doublemat.2.cw_mul.mm,warp.cw_mul,45,"(a, b)","a=mat22d, b=mat22d"
+doublemat.2.cw_div.mm,warp.cw_div,45,"(a, b)","a=mat22d, b=mat22d"
+doublemat.2.ddot.mm,warp.ddot,8,"(a, b)","a=mat22d, b=mat22d"
+doublemat.2.trace.m,warp.trace,8,(a),a=mat22d
+"doublemat.2.transpose.m","warp.transpose",8,(a),a=mat22d
+doublemat.2.get_diag.m,warp.get_diag,8,(mat),mat=mat22d
+doublemat.2.mul.sm,warp.mul,107,"(a, b)","a=float64, b=mat22d"
+doublemat.2.mul.ms,warp.mul,120,"(a, b)","a=mat22d, b=float64"
+doublemat.2.div.ms,warp.div,95,"(a, b)","a=mat22d, b=float64"
+doublemat.2.div.sm,warp.div,108,"(a, b)","a=float64, b=mat22d"
+doublemat.2.mul.mv,warp.mul,133,"(a, b)","a=mat22d, b=vec2d"
+doublemat.2.mul.vm,warp.mul,146,"(a, b)","a=vec2d, b=mat22d"
+doublemat.2.mul.mm,warp.mul,159,"(a, b)","a=mat22d, b=mat22d"
+doublemat.2.lerp.mms,warp.lerp,26,"(a, b, t)","a=mat22d, b=mat22d, t=float64"
+"doublemat.2.isfinite.m","warp.isfinite",30,(a),a=mat22d
+"doublemat.2.isinf.m","warp.isinf",30,(a),a=mat22d
+"doublemat.2.isnan.m","warp.isnan",30,(a),a=mat22d
+"doublemat.2.determinant.m","warp.determinant",2,(a),a=mat22d
+"doublemat.2.inverse.m","warp.inverse",2,(a),a=mat22d
+doublemat.3.add.mm,warp.add,63,"(a, b)","a=mat33d, b=mat33d"
+doublemat.3.sub.mm,warp.sub,59,"(a, b)","a=mat33d, b=mat33d"
+"doublemat.3.neg.m","warp.neg",63,(x),x=mat33d
+doublemat.3.pos.m,warp.pos,63,(x),x=mat33d
+doublemat.3.cw_mul.mm,warp.cw_mul,46,"(a, b)","a=mat33d, b=mat33d"
+doublemat.3.cw_div.mm,warp.cw_div,46,"(a, b)","a=mat33d, b=mat33d"
+doublemat.3.ddot.mm,warp.ddot,9,"(a, b)","a=mat33d, b=mat33d"
+doublemat.3.trace.m,warp.trace,9,(a),a=mat33d
+"doublemat.3.transpose.m","warp.transpose",9,(a),a=mat33d
+doublemat.3.get_diag.m,warp.get_diag,9,(mat),mat=mat33d
+doublemat.3.mul.sm,warp.mul,108,"(a, b)","a=float64, b=mat33d"
+doublemat.3.mul.ms,warp.mul,121,"(a, b)","a=mat33d, b=float64"
+doublemat.3.div.ms,warp.div,96,"(a, b)","a=mat33d, b=float64"
+doublemat.3.div.sm,warp.div,109,"(a, b)","a=float64, b=mat33d"
+doublemat.3.mul.mv,warp.mul,134,"(a, b)","a=mat33d, b=vec3d"
+doublemat.3.mul.vm,warp.mul,147,"(a, b)","a=vec3d, b=mat33d"
+doublemat.3.mul.mm,warp.mul,160,"(a, b)","a=mat33d, b=mat33d"
+doublemat.3.lerp.mms,warp.lerp,27,"(a, b, t)","a=mat33d, b=mat33d, t=float64"
+"doublemat.3.isfinite.m","warp.isfinite",31,(a),a=mat33d
+"doublemat.3.isinf.m","warp.isinf",31,(a),a=mat33d
+"doublemat.3.isnan.m","warp.isnan",31,(a),a=mat33d
+"doublemat.3.determinant.m","warp.determinant",6,(a),a=mat33d
+"doublemat.3.inverse.m","warp.inverse",6,(a),a=mat33d
+doublemat.4.add.mm,warp.add,64,"(a, b)","a=mat44d, b=mat44d"
+doublemat.4.sub.mm,warp.sub,60,"(a, b)","a=mat44d, b=mat44d"
+"doublemat.4.neg.m","warp.neg",64,(x),x=mat44d
+doublemat.4.pos.m,warp.pos,64,(x),x=mat44d
+doublemat.4.cw_mul.mm,warp.cw_mul,47,"(a, b)","a=mat44d, b=mat44d"
+doublemat.4.cw_div.mm,warp.cw_div,47,"(a, b)","a=mat44d, b=mat44d"
+doublemat.4.ddot.mm,warp.ddot,10,"(a, b)","a=mat44d, b=mat44d"
+doublemat.4.trace.m,warp.trace,10,(a),a=mat44d
+"doublemat.4.transpose.m","warp.transpose",10,(a),a=mat44d
+doublemat.4.get_diag.m,warp.get_diag,10,(mat),mat=mat44d
+doublemat.4.mul.sm,warp.mul,109,"(a, b)","a=float64, b=mat44d"
+doublemat.4.mul.ms,warp.mul,122,"(a, b)","a=mat44d, b=float64"
+doublemat.4.div.ms,warp.div,97,"(a, b)","a=mat44d, b=float64"
+doublemat.4.div.sm,warp.div,110,"(a, b)","a=float64, b=mat44d"
+doublemat.4.mul.mv,warp.mul,135,"(a, b)","a=mat44d, b=vec4d"
+doublemat.4.mul.vm,warp.mul,148,"(a, b)","a=vec4d, b=mat44d"
+doublemat.4.mul.mm,warp.mul,161,"(a, b)","a=mat44d, b=mat44d"
+doublemat.4.lerp.mms,warp.lerp,28,"(a, b, t)","a=mat44d, b=mat44d, t=float64"
+"doublemat.4.isfinite.m","warp.isfinite",32,(a),a=mat44d
+"doublemat.4.isinf.m","warp.isinf",32,(a),a=mat44d
+"doublemat.4.isnan.m","warp.isnan",32,(a),a=mat44d
+"doublemat.4.determinant.m","warp.determinant",10,(a),a=mat44d
+"doublemat.4.inverse.m","warp.inverse",10,(a),a=mat44d
+doublemat.6.add.mm,warp.add,65,"(a, b)","a=matrix(shape=(6, 6), dtype=float64), b=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.sub.mm,warp.sub,61,"(a, b)","a=matrix(shape=(6, 6), dtype=float64), b=matrix(shape=(6, 6), dtype=float64)"
+"doublemat.6.neg.m","warp.neg",65,(x),"x=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.pos.m,warp.pos,65,(x),"x=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.cw_mul.mm,warp.cw_mul,48,"(a, b)","a=matrix(shape=(6, 6), dtype=float64), b=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.cw_div.mm,warp.cw_div,48,"(a, b)","a=matrix(shape=(6, 6), dtype=float64), b=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.ddot.mm,warp.ddot,11,"(a, b)","a=matrix(shape=(6, 6), dtype=float64), b=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.trace.m,warp.trace,11,(a),"a=matrix(shape=(6, 6), dtype=float64)"
+"doublemat.6.transpose.m","warp.transpose",11,(a),"a=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.get_diag.m,warp.get_diag,11,(mat),"mat=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.mul.sm,warp.mul,110,"(a, b)","a=float64, b=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.mul.ms,warp.mul,123,"(a, b)","a=matrix(shape=(6, 6), dtype=float64), b=float64"
+doublemat.6.div.ms,warp.div,98,"(a, b)","a=matrix(shape=(6, 6), dtype=float64), b=float64"
+doublemat.6.div.sm,warp.div,111,"(a, b)","a=float64, b=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.mul.mv,warp.mul,136,"(a, b)","a=matrix(shape=(6, 6), dtype=float64), b=vector(length=6, dtype=float64)"
+doublemat.6.mul.vm,warp.mul,149,"(a, b)","a=vector(length=6, dtype=float64), b=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.mul.mm,warp.mul,162,"(a, b)","a=matrix(shape=(6, 6), dtype=float64), b=matrix(shape=(6, 6), dtype=float64)"
+doublemat.6.lerp.mms,warp.lerp,29,"(a, b, t)","a=matrix(shape=(6, 6), dtype=float64), b=matrix(shape=(6, 6), dtype=float64), t=float64"
+"doublemat.6.isfinite.m","warp.isfinite",33,(a),"a=matrix(shape=(6, 6), dtype=float64)"
+"doublemat.6.isinf.m","warp.isinf",33,(a),"a=matrix(shape=(6, 6), dtype=float64)"
+"doublemat.6.isnan.m","warp.isnan",33,(a),"a=matrix(shape=(6, 6), dtype=float64)"
+vectorgrad.float64.2.abs.v,warp.abs,21,(x),x=vec2d
+vectorgrad.float64.2.add.vv,warp.add,21,"(a, b)","a=vec2d, b=vec2d"
+vectorgrad.float64.2.cw_div.vv,warp.cw_div,8,"(a, b)","a=vec2d, b=vec2d"
+vectorgrad.float64.2.cw_mul.vv,warp.cw_mul,8,"(a, b)","a=vec2d, b=vec2d"
+vectorgrad.float64.2.diag.v,warp.diag,8,(vec),vec=vec2d
+vectorgrad.float64.2.div.sv,warp.div,58,"(a, b)","a=float64, b=vec2d"
+vectorgrad.float64.2.div.vs,warp.div,21,"(a, b)","a=vec2d, b=float64"
+vectorgrad.float64.2.dot.vv,warp.dot,8,"(a, b)","a=vec2d, b=vec2d"
+"vectorgrad.float64.2.length.v","warp.length",8,(a),a=vec2d
+"vectorgrad.float64.2.length_sq.v","warp.length_sq",8,(a),a=vec2d
+vectorgrad.float64.2.lerp.vvs,warp.lerp,13,"(a, b, t)","a=vec2d, b=vec2d, t=float64"
+vectorgrad.float64.2.max.v,warp.max,58,(a),a=vec2d
+vectorgrad.float64.2.max.vv,warp.max,21,"(a, b)","a=vec2d, b=vec2d"
+"vectorgrad.float64.2.min.v","warp.min",58,(a),a=vec2d
+"vectorgrad.float64.2.min.vv","warp.min",21,"(a, b)","a=vec2d, b=vec2d"
+vectorgrad.float64.2.mul.sv,warp.mul,58,"(a, b)","a=float64, b=vec2d"
+vectorgrad.float64.2.mul.vs,warp.mul,21,"(a, b)","a=vec2d, b=float64"
+"vectorgrad.float64.2.neg.v","warp.neg",21,(x),x=vec2d
+"vectorgrad.float64.2.normalize.v","warp.normalize",8,(a),a=vec2d
+vectorgrad.float64.2.outer.vv,warp.outer,8,"(a, b)","a=vec2d, b=vec2d"
+vectorgrad.float64.2.pos.v,warp.pos,21,(x),x=vec2d
+vectorgrad.float64.2.sub.vv,warp.sub,21,"(a, b)","a=vec2d, b=vec2d"
+"vectorgrad.float64.2.isfinite.v","warp.isfinite",13,(a),a=vec2d
+"vectorgrad.float64.2.isinf.v","warp.isinf",13,(a),a=vec2d
+"vectorgrad.float64.2.isnan.v","warp.isnan",13,(a),a=vec2d
+"vectorgrad.float64.2.argmin.v","warp.argmin",8,(a),a=vec2d
+vectorgrad.float64.2.argmax.v,warp.argmax,8,(a),a=vec2d
+vectorgrad.float64.2.mod.vv,warp.mod,21,"(a, b)","a=vec2d, b=vec2d"
+"vectorgrad.float64.2.sign.v","warp.sign",21,(x),x=vec2d
+vectorgrad.float64.3.abs.v,warp.abs,22,(x),x=vec3d
+vectorgrad.float64.3.add.vv,warp.add,22,"(a, b)","a=vec3d, b=vec3d"
+vectorgrad.float64.3.cw_div.vv,warp.cw_div,9,"(a, b)","a=vec3d, b=vec3d"
+vectorgrad.float64.3.cw_mul.vv,warp.cw_mul,9,"(a, b)","a=vec3d, b=vec3d"
+vectorgrad.float64.3.diag.v,warp.diag,9,(vec),vec=vec3d
+vectorgrad.float64.3.div.sv,warp.div,59,"(a, b)","a=float64, b=vec3d"
+vectorgrad.float64.3.div.vs,warp.div,22,"(a, b)","a=vec3d, b=float64"
+vectorgrad.float64.3.dot.vv,warp.dot,9,"(a, b)","a=vec3d, b=vec3d"
+"vectorgrad.float64.3.length.v","warp.length",9,(a),a=vec3d
+"vectorgrad.float64.3.length_sq.v","warp.length_sq",9,(a),a=vec3d
+vectorgrad.float64.3.lerp.vvs,warp.lerp,14,"(a, b, t)","a=vec3d, b=vec3d, t=float64"
+vectorgrad.float64.3.max.v,warp.max,59,(a),a=vec3d
+vectorgrad.float64.3.max.vv,warp.max,22,"(a, b)","a=vec3d, b=vec3d"
+"vectorgrad.float64.3.min.v","warp.min",59,(a),a=vec3d
+"vectorgrad.float64.3.min.vv","warp.min",22,"(a, b)","a=vec3d, b=vec3d"
+vectorgrad.float64.3.mul.sv,warp.mul,59,"(a, b)","a=float64, b=vec3d"
+vectorgrad.float64.3.mul.vs,warp.mul,22,"(a, b)","a=vec3d, b=float64"
+"vectorgrad.float64.3.neg.v","warp.neg",22,(x),x=vec3d
+"vectorgrad.float64.3.normalize.v","warp.normalize",9,(a),a=vec3d
+vectorgrad.float64.3.outer.vv,warp.outer,9,"(a, b)","a=vec3d, b=vec3d"
+vectorgrad.float64.3.pos.v,warp.pos,22,(x),x=vec3d
+vectorgrad.float64.3.sub.vv,warp.sub,22,"(a, b)","a=vec3d, b=vec3d"
+vectorgrad.float64.3.cross.vv,warp.cross,2,"(a, b)","a=vec3d, b=vec3d"
+vectorgrad.float64.3.skew.v,warp.skew,2,(vec),vec=vec3d
+"vectorgrad.float64.3.isfinite.v","warp.isfinite",14,(a),a=vec3d
+"vectorgrad.float64.3.isinf.v","warp.isinf",14,(a),a=vec3d
+"vectorgrad.float64.3.isnan.v","warp.isnan",14,(a),a=vec3d
+"vectorgrad.float64.3.argmin.v","warp.argmin",9,(a),a=vec3d
+vectorgrad.float64.3.argmax.v,warp.argmax,9,(a),a=vec3d
+vectorgrad.float64.3.mod.vv,warp.mod,22,"(a, b)","a=vec3d, b=vec3d"
+"vectorgrad.float64.3.sign.v","warp.sign",22,(x),x=vec3d
+vectorgrad.float64.4.abs.v,warp.abs,23,(x),x=vec4d
+vectorgrad.float64.4.add.vv,warp.add,23,"(a, b)","a=vec4d, b=vec4d"
+vectorgrad.float64.4.cw_div.vv,warp.cw_div,10,"(a, b)","a=vec4d, b=vec4d"
+vectorgrad.float64.4.cw_mul.vv,warp.cw_mul,10,"(a, b)","a=vec4d, b=vec4d"
+vectorgrad.float64.4.diag.v,warp.diag,10,(vec),vec=vec4d
+vectorgrad.float64.4.div.sv,warp.div,60,"(a, b)","a=float64, b=vec4d"
+vectorgrad.float64.4.div.vs,warp.div,23,"(a, b)","a=vec4d, b=float64"
+vectorgrad.float64.4.dot.vv,warp.dot,10,"(a, b)","a=vec4d, b=vec4d"
+"vectorgrad.float64.4.length.v","warp.length",10,(a),a=vec4d
+"vectorgrad.float64.4.length_sq.v","warp.length_sq",10,(a),a=vec4d
+vectorgrad.float64.4.lerp.vvs,warp.lerp,15,"(a, b, t)","a=vec4d, b=vec4d, t=float64"
+vectorgrad.float64.4.max.v,warp.max,60,(a),a=vec4d
+vectorgrad.float64.4.max.vv,warp.max,23,"(a, b)","a=vec4d, b=vec4d"
+"vectorgrad.float64.4.min.v","warp.min",60,(a),a=vec4d
+"vectorgrad.float64.4.min.vv","warp.min",23,"(a, b)","a=vec4d, b=vec4d"
+vectorgrad.float64.4.mul.sv,warp.mul,60,"(a, b)","a=float64, b=vec4d"
+vectorgrad.float64.4.mul.vs,warp.mul,23,"(a, b)","a=vec4d, b=float64"
+"vectorgrad.float64.4.neg.v","warp.neg",23,(x),x=vec4d
+"vectorgrad.float64.4.normalize.v","warp.normalize",10,(a),a=vec4d
+vectorgrad.float64.4.outer.vv,warp.outer,10,"(a, b)","a=vec4d, b=vec4d"
+vectorgrad.float64.4.pos.v,warp.pos,23,(x),x=vec4d
+vectorgrad.float64.4.sub.vv,warp.sub,23,"(a, b)","a=vec4d, b=vec4d"
+"vectorgrad.float64.4.isfinite.v","warp.isfinite",15,(a),a=vec4d
+"vectorgrad.float64.4.isinf.v","warp.isinf",15,(a),a=vec4d
+"vectorgrad.float64.4.isnan.v","warp.isnan",15,(a),a=vec4d
+"vectorgrad.float64.4.argmin.v","warp.argmin",10,(a),a=vec4d
+vectorgrad.float64.4.argmax.v,warp.argmax,10,(a),a=vec4d
+vectorgrad.float64.4.mod.vv,warp.mod,23,"(a, b)","a=vec4d, b=vec4d"
+"vectorgrad.float64.4.sign.v","warp.sign",23,(x),x=vec4d
+vectorgrad.float64.6.abs.v,warp.abs,24,(x),"x=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.add.vv,warp.add,24,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.cw_div.vv,warp.cw_div,11,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.cw_mul.vv,warp.cw_mul,11,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.diag.v,warp.diag,11,(vec),"vec=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.div.sv,warp.div,61,"(a, b)","a=float64, b=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.div.vs,warp.div,24,"(a, b)","a=vector(length=6, dtype=float64), b=float64"
+vectorgrad.float64.6.dot.vv,warp.dot,11,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+"vectorgrad.float64.6.length.v","warp.length",11,(a),"a=vector(length=6, dtype=float64)"
+"vectorgrad.float64.6.length_sq.v","warp.length_sq",11,(a),"a=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.lerp.vvs,warp.lerp,16,"(a, b, t)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64), t=float64"
+vectorgrad.float64.6.max.v,warp.max,61,(a),"a=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.max.vv,warp.max,24,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+"vectorgrad.float64.6.min.v","warp.min",61,(a),"a=vector(length=6, dtype=float64)"
+"vectorgrad.float64.6.min.vv","warp.min",24,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.mul.sv,warp.mul,61,"(a, b)","a=float64, b=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.mul.vs,warp.mul,24,"(a, b)","a=vector(length=6, dtype=float64), b=float64"
+"vectorgrad.float64.6.neg.v","warp.neg",24,(x),"x=vector(length=6, dtype=float64)"
+"vectorgrad.float64.6.normalize.v","warp.normalize",11,(a),"a=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.outer.vv,warp.outer,11,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.pos.v,warp.pos,24,(x),"x=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.sub.vv,warp.sub,24,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+"vectorgrad.float64.6.isfinite.v","warp.isfinite",16,(a),"a=vector(length=6, dtype=float64)"
+"vectorgrad.float64.6.isinf.v","warp.isinf",16,(a),"a=vector(length=6, dtype=float64)"
+"vectorgrad.float64.6.isnan.v","warp.isnan",16,(a),"a=vector(length=6, dtype=float64)"
+"vectorgrad.float64.6.argmin.v","warp.argmin",11,(a),"a=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.argmax.v,warp.argmax,11,(a),"a=vector(length=6, dtype=float64)"
+vectorgrad.float64.6.mod.vv,warp.mod,24,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+"vectorgrad.float64.6.sign.v","warp.sign",24,(x),"x=vector(length=6, dtype=float64)"
+spatial.float64.spatial_vector.vv,warp.spatial_vector,1,"(w, v, dtype=None)","w=vector(length=3, dtype=warp._src.types.Float), v=vector(length=3, dtype=warp._src.types.Float), dtype=warp._src.types.Float"
+spatial.float64.spatial_vector.ssssss,warp.spatial_vector,2,"(wx, wy, wz, vx, vy, vz, dtype=None)","wx=warp._src.types.Float, wy=warp._src.types.Float, wz=warp._src.types.Float, vx=warp._src.types.Float, vy=warp._src.types.Float, vz=warp._src.types.Float, dtype=warp._src.types.Float"
+spatial.float64.spatial_top.x,warp.spatial_top,2,(svec),"svec=vector(length=6, dtype=float64)"
+spatial.float64.spatial_bottom.x,warp.spatial_bottom,2,(svec),"svec=vector(length=6, dtype=float64)"
+spatial.float64.spatial_dot.xx,warp.spatial_dot,2,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+spatial.float64.spatial_cross.xx,warp.spatial_cross,2,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+spatial.float64.spatial_cross_dual.xx,warp.spatial_cross_dual,2,"(a, b)","a=vector(length=6, dtype=float64), b=vector(length=6, dtype=float64)"
+"spatial.float64.spatial_adjoint.mm","warp.spatial_adjoint",0,"(r, s)","r=matrix(shape=(3, 3), dtype=warp._src.types.Float), s=matrix(shape=(3, 3), dtype=warp._src.types.Float)"

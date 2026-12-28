@@ -124,6 +124,12 @@ struct PointsMaterial {
     bool force_quads_{};
 
     /**
+     * @brief Draw a round surface marker with procedural coverage and prefer center depth testing.
+     * @details Backends without a readable scene depth use fixed-function depth testing.
+     */
+    bool surface_marker_{};
+
+    /**
      * @brief Optional application data. Starts empty and is ignored by the renderer.
      * @details Assign a copyable value and read it with std::any_cast<T>(&user_data_).
      */

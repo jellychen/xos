@@ -5,7 +5,9 @@
  */
 
 #include "render-mesh.h"
+#include "solid/runtime/work-scope.h"
 #include "solid/topo/ball-form.h"
+#include "solid/topo/periodic-turn.h"
 #include "solid/topo/patch-shell.h"
 
 #include <algorithm>
@@ -48,8 +50,14 @@ RenderMesh Body::Triangulate(double tolerance, const glm::dvec3& origin) const {
         !std::isfinite(glm::length(origin))) {
         return {};
     }
+    if (WorkScope::Cancelled()) {
+        return Failure(MeshStatus::CANCELLED);
+    }
     if (const auto& g = data_->shell_.geometry_; g && g->ball_) {
         return g->ball_->Mesh(tolerance, origin);
+    }
+    if (const auto& g = data_->shell_.geometry_; g && g->turn_) {
+        return g->turn_->Mesh(tolerance, origin);
     }
     if (data_->shell_.geometry_) {
         return Detail::MeshPatches(data_->shell_, tolerance, origin);

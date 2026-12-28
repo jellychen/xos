@@ -35,7 +35,7 @@ Computes the active coefficients with division before multiplication.
 - **参数**　`start` First contributing control.
 - **返回**　False on invalid input or a knot interval below the N_BasisEval limit.
 
-**内核调用**　[tensor-point.cc L166](../../../solid/surface/tensor-point.cc#L166)
+**内核调用**　[tensor-point.cc L191](../../../solid/surface/tensor-point.cc#L191)
 
 ```cpp
 Coefficients(net.basis_[0], uv.x, u, x);
@@ -57,7 +57,7 @@ Evaluates the degree-one recurrence on its sole span.
 - **参数**　`values` Two local basis values in increasing control order.
 - **返回**　False for a nonfinite parameter or unresolved interior interval.
 
-**内核调用**　[tensor-point.cc L154](../../../solid/surface/tensor-point.cc#L154)
+**内核调用**　[tensor-point.cc L179](../../../solid/surface/tensor-point.cc#L179)
 
 ```cpp
 LinearWeights(net.basis_[0].Range(), uv.x, u);
@@ -80,7 +80,7 @@ Accumulates each homogeneous V sum in increasing row order.
 - **参数**　`v` V coefficients.
 - **参数**　`columns` Homogeneous intermediate values.
 
-**内核调用**　[tensor-point.cc L170](../../../solid/surface/tensor-point.cc#L170)
+**内核调用**　[tensor-point.cc L195](../../../solid/surface/tensor-point.cc#L195)
 
 ```cpp
 Contract(net, x, y, v, columns);
@@ -103,7 +103,7 @@ Completes the U sum and projects once using the reciprocal weight.
 - **参数**　`result` Cartesian output.
 - **返回**　True for a finite Cartesian point.
 
-**内核调用**　[tensor-point.cc L162](../../../solid/surface/tensor-point.cc#L162)
+**内核调用**　[tensor-point.cc L187](../../../solid/surface/tensor-point.cc#L187)
 
 ```cpp
 Project(block, u, 1, result);

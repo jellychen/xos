@@ -279,11 +279,11 @@ bool Parallel(const AxialForm& axis) noexcept {
  */
 std::optional<RoundTrim> RoundTrim::Read(const ContactFace& face) {
     const auto& profile = face.index_.round_;
-    if (!profile || profile->inner_ || face.face_ > 1) {
+    if (!profile || profile->inner_ || face.index_.RoundSlot(face.face_) > 1) {
         return {};
     }
     const auto& axis = *profile->outer_;
-    const bool  top  = face.face_ == 1;
+    const bool  top  = face.face_ != 0;
     if (!(axis.height_ > 0. && axis.radius_ > ZoneTolerance() &&
           axis.end_radius_ > ZoneTolerance())) {
         return {};

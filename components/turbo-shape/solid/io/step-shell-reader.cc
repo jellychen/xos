@@ -4,10 +4,12 @@
  * @details C++20 adaptation of SolidCore geometry. See solid/NOTICE.
  */
 
+#include "step-contact.h"
 #include "step-rim.h"
 #include "step-sheet.h"
 #include "step-space.h"
 
+#include "solid/runtime/work-scope.h"
 #include "solid/surface/cylinder.h"
 
 #include <algorithm>
@@ -25,6 +27,84 @@ using EdgeTable   = std::unordered_map<unsigned, const CurveEdge*>;
 using Ring        = std::vector<std::uint32_t>;
 using Identifiers = std::unordered_set<unsigned>;
 using View        = std::string_view;
+
+/**
+ * @brief Reads only the explicit members of a geometric set, excluding B-rep support records.
+ * @param model Indexed STEP document.
+ * @param id Set in a three-dimensional product representation.
+ * @param scale Representation length factor in millimeters.
+ * @param used Shared record ownership check.
+ * @param budget Remaining spline control budget.
+ * @param result Transactional import destination.
+ * @return Failure if any member cannot be preserved.
+ */
+ReadStatus ReadSet(
+    const StepModel& model,
+    unsigned         id,
+    double           scale,
+    Identifiers&     used,
+    std::size_t&     budget,
+    Geometry&        result) {
+    const auto row = model.Get(id);
+    StepCursor fields(row.fields_);
+    View       items;
+    if (!fields.Label() || !fields.Group(items) || !fields.Done()) {
+        return ReadStatus::INVALID;
+    }
+    StepCursor list(items);
+    StepSpace  space(model, scale);
+    do {
+        if (WorkScope::Cancelled()) {
+            return ReadStatus::CANCELLED;
+        }
+        unsigned member;
+        if (!list.Reference(member) || !used.insert(member).second) {
+            return ReadStatus::INVALID;
+        }
+        const auto entity = model.Get(member);
+        View       args;
+        const bool axial =
+            entity.type_ == "SPHERICAL_SURFACE" || entity.type_ == "TOROIDAL_SURFACE";
+        const bool surface = axial || entity.Part("B_SPLINE_SURFACE_WITH_KNOTS", args);
+        if (surface && row.type_ == "GEOMETRIC_CURVE_SET") {
+            return ReadStatus::INVALID;
+        }
+        if (axial) {
+            StepCursor input(entity.fields_);
+            unsigned   placement;
+            glm::dmat4 matrix;
+            AxialForm  form{};
+            form.kind_ = entity.type_ == "TOROIDAL_SURFACE" ? AxialKind::TORUS : AxialKind::SPHERE;
+            if (!input.Label() || !input.Reference(placement) ||
+                model.Get(placement).type_ != "AXIS2_PLACEMENT_3D" ||
+                !space.Frame(placement, matrix) || !input.Take(",") ||
+                !Number(input.Next(), form.radius_) ||
+                (form.kind_ == AxialKind::TORUS &&
+                 (!input.Take(",") || !Number(input.Next(), form.end_radius_))) ||
+                !input.Done()) {
+                return ReadStatus::INVALID;
+            }
+            form.origin_ = glm::dvec3(matrix[3]);
+            form.x_      = glm::dvec3(matrix[0]);
+            form.z_      = glm::dvec3(matrix[2]);
+            form.radius_ *= scale;
+            form.end_radius_ *= scale;
+            auto patch = Surface::Axial(form);
+            if (!patch) {
+                return ReadStatus::INVALID;
+            }
+            result.surfaces_.push_back(std::move(patch));
+        } else {
+            if (!surface && !entity.Part("B_SPLINE_CURVE_WITH_KNOTS", args)) {
+                return ReadStatus::UNSUPPORTED;
+            }
+            if (!space.SplineEntity(member, surface, budget, result)) {
+                return ReadStatus::INVALID;
+            }
+        }
+    } while (list.Take(","));
+    return list.Done() ? ReadStatus::SUCCESS : ReadStatus::INVALID;
+}
 
 /**
  * @brief Shared STEP edge with native endpoints and the surfaces using it.
@@ -93,9 +173,19 @@ public:
         if (!closed.Label() || !closed.Group(ids) || !closed.Done()) {
             return ReadStatus::INVALID;
         }
+        if (!faceted && !flip && !model_.Patches().empty()) {
+            const auto status = ReadStepContacts(model_, space_, ids, used_, budget_, bodies);
+            if (status != ReadStatus::EMPTY) {
+                return status;
+            }
+        }
         StepCursor              list(ids);
         std::vector<PlanarFace> faces;
+        std::size_t             visited = 0;
         do {
+            if (++visited % 64 == 0 && WorkScope::Cancelled()) {
+                return ReadStatus::CANCELLED;
+            }
             unsigned face;
             if (!list.Reference(face) || !used_.insert(face).second) {
                 return ReadStatus::INVALID;
@@ -400,8 +490,8 @@ private:
             }
             const auto start = net.controls_.begin() + 2 * row;
             Tensor     part{
-                    {net.basis_[0],                     rail},
-                    {        start, start + 2 * rail.Count()}
+                {net.basis_[0],                     rail},
+                {        start, start + 2 * rail.Count()}
             };
             row += rail.Count() - 1;
             const auto next = j + 1 == count ? ids[c] : ExtraEdge();
@@ -1155,9 +1245,24 @@ ReadStatus ReadStepBodies(std::string_view bytes, Geometry& result) {
     result.circular_sheets_.reserve(model.OpenShells().size());
     result.bodies_.reserve(
         model.Roots().size() - std::min(model.Roots().size(), model.OpenShells().size()));
+    if (!WorkScope::Report("reading", bytes.size(), bytes.size())) {
+        return ReadStatus::CANCELLED;
+    }
+    std::size_t converted = 0;
     for (const auto& [id, scale] : model.Roots()) {
+        if (!WorkScope::Report("converting", converted++, model.Roots().size())) {
+            return ReadStatus::CANCELLED;
+        }
+        const auto type = model.Get(id).type_;
+        if (type == "GEOMETRIC_SET" || type == "GEOMETRIC_CURVE_SET") {
+            const auto group = ReadSet(model, id, scale, used, budget, result);
+            if (group != ReadStatus::SUCCESS) {
+                return group;
+            }
+            continue;
+        }
         const auto read =
-            model.Get(id).type_ == "SHELL_BASED_SURFACE_MODEL"
+            type == "SHELL_BASED_SURFACE_MODEL"
                 ? ReadStepSheet(model, id, scale, used, result.circular_sheets_.emplace_back())
                 : ShellReader(model, scale, model.AngleScale(id), used, budget)
                       .Read(id, result.bodies_);
@@ -1174,6 +1279,10 @@ ReadStatus ReadStepBodies(std::string_view bytes, Geometry& result) {
         if (!used.contains(shell)) {
             return ReadStatus::UNSUPPORTED;
         }
+    }
+    if (!WorkScope::Report("converting", converted, model.Roots().size()) ||
+        WorkScope::Cancelled()) {
+        return ReadStatus::CANCELLED;
     }
     return ReadStatus::SUCCESS;
 }

@@ -10,6 +10,8 @@
 #include "grid.h"
 #include "solid/topo/boundary.h"
 
+#include <span>
+
 namespace XOS::TS::Solid {
 
 namespace Detail {
@@ -28,9 +30,28 @@ struct PatchTile {
     RenderMesh mesh_;
 
     /**
+     * @brief Spatial error reserved for merging close display samples before alignment.
+     */
+    double station_error_ = 0.;
+
+    /**
      * @brief Requests resampling when neighboring faces introduce grid lines.
      */
     bool dirty_ = false;
+
+    /**
+     * @brief True when a natural side is shared by several spatial edges.
+     */
+    bool partitioned_ = false;
+
+    /**
+     * @brief Restricts the grid line to the stations belonging to one use.
+     * @param geometry Immutable boundary maps.
+     * @param use Edge use on this tile.
+     * @return Increasing stations including both exact end vertices, empty on a missing split.
+     */
+    [[nodiscard]] std::span<const double> Stations(const TrimGeometry& geometry, unsigned use)
+        const noexcept;
 };
 
 /**
@@ -68,10 +89,10 @@ struct PatchTile {
  * @param use Tensor-side use.
  * @return Native sampling line.
  */
-[[nodiscard]] inline const std::vector<double>&
+[[nodiscard]] inline std::span<const double>
 SideLine(const Boundary& shell, const std::vector<PatchTile>& tiles, unsigned use) noexcept {
     const auto face = shell.loops_[shell.uses_[use].loop_].face_;
-    return tiles[face].lines_[shell.geometry_->sides_[use] < 2 ? 0 : 1];
+    return tiles[face].Stations(*shell.geometry_, use);
 }
 }
 

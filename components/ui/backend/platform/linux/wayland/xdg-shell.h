@@ -25,6 +25,22 @@ extern const wl_interface kDecorationManagerInterface;
 extern const wl_interface kDialogManagerInterface;
 
 /**
+ * @brief Optional xdg-toplevel-drag-v1 factory advertised by desktop compositors.
+ */
+extern const wl_interface kDragManagerInterface;
+
+/**
+ * @brief Attach a window before starting a data device drag.
+ * @param manager Bound drag manager.
+ * @param source Unused data source.
+ * @param toplevel Native window being moved.
+ * @param grip Press offset from the top left in surface units.
+ * @return Owned drag proxy or null on allocation failure.
+ */
+[[nodiscard]] wl_proxy* AttachDrag(
+    wl_proxy* manager, wl_data_source* source, wl_proxy* toplevel, SkPoint grip);
+
+/**
  * @brief Attach a modal hint to an already parented top-level window.
  * @param manager Borrowed dialog manager, or null on older compositors.
  * @param toplevel Borrowed xdg_toplevel with an owner.

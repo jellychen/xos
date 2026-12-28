@@ -22,16 +22,16 @@ Convex control hull and candidate separating directions in a local frame.
 
 ## 函数索引
 
-- [`Regular`](#cc58) · [`Enclose`](#cc133) · [`NestedWalls`](#cc248) · [`ClosesWall`](#cc285) · [`InwardSector`](#cc323) · [`InsideProfile`](#cc390)
-- [`SeparateCorners`](#cc467) · [`Separate`](#cc563)
+- [`Regular`](#cc59) · [`EncloseProfile`](#cc135) · [`Enclose`](#cc174) · [`NestedWalls`](#cc290) · [`ClosesWall`](#cc327) · [`InwardSector`](#cc365)
+- [`InsideProfile`](#cc432) · [`SeparateCorners`](#cc509) · [`Separate`](#cc605)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="cc58"></a>
+<a id="cc59"></a>
 
 ### `XOS::TS::Solid::Detail::Regular`
 
-文件内部 · [patch-audit.cc L58](../../../solid/topo/patch-audit.cc#L58)
+文件内部 · [patch-audit.cc L59](../../../solid/topo/patch-audit.cc#L59)
 
 ```cpp
 bool Regular(const Tensor& net, FaceHull& hull, double epsilon, std::size_t& work);
@@ -45,17 +45,41 @@ With separable positive weights each rational partial derivative lies in the con
 - **参数**　`work` Remaining direction comparisons.
 - **返回**　False for an uncertified chart, including unsupported coupled weights.
 
-**内核调用**　[patch-audit.cc L181](../../../solid/topo/patch-audit.cc#L181)
+**内核调用**　[patch-audit.cc L222](../../../solid/topo/patch-audit.cc#L222)
 
 ```cpp
 Regular(*net, hull, epsilon, work);
 ```
 
-<a id="cc133"></a>
+<a id="cc135"></a>
+
+### `XOS::TS::Solid::Detail::EncloseProfile`
+
+文件内部 · [patch-audit.cc L135](../../../solid/topo/patch-audit.cc#L135)
+
+```cpp
+bool EncloseProfile(const Boundary& shell, unsigned face, const AxialForm& wall, FaceHull& hull);
+```
+
+Bounds an angularly monotone cylinder profile by its endpoint tangents.
+The base spans the complete longitude interval certified by BindProfile. Extruding its tangent triangle encloses every rail and all points between the rails.
+- **参数**　`shell` Validated wall trims and shared positions.
+- **参数**　`face` Index of the profiled wall.
+- **参数**　`wall` Rephased circular support.
+- **参数**　`hull` Receives the six support bounds and the candidate separating axes.
+- **返回**　False if the interval needs a half-cylinder bound instead.
+
+**内核调用**　[patch-audit.cc L258](../../../solid/topo/patch-audit.cc#L258)
+
+```cpp
+EncloseProfile(shell, face, *axis, hull);
+```
+
+<a id="cc174"></a>
 
 ### `XOS::TS::Solid::Detail::Enclose`
 
-文件内部 · [patch-audit.cc L133](../../../solid/topo/patch-audit.cc#L133)
+文件内部 · [patch-audit.cc L174](../../../solid/topo/patch-audit.cc#L174)
 
 ```cpp
 bool Enclose(const Boundary& shell, unsigned face, FaceHull& hull, double epsilon, std::size_t& work);
@@ -69,17 +93,17 @@ Builds an enclosing control hull for either a plane or a tensor face.
 - **参数**　`work` Remaining comparison budget.
 - **返回**　True if a regular support is available.
 
-**内核调用**　[patch-audit.cc L680](../../../solid/topo/patch-audit.cc#L680)
+**内核调用**　[patch-audit.cc L722](../../../solid/topo/patch-audit.cc#L722)
 
 ```cpp
 Enclose(shell, i, hulls[i], epsilon, work);
 ```
 
-<a id="cc248"></a>
+<a id="cc290"></a>
 
 ### `XOS::TS::Solid::Detail::NestedWalls`
 
-文件内部 · [patch-audit.cc L248](../../../solid/topo/patch-audit.cc#L248)
+文件内部 · [patch-audit.cc L290](../../../solid/topo/patch-audit.cc#L290)
 
 ```cpp
 bool NestedWalls(const Surface& a, const Surface& b, double margin);
@@ -92,17 +116,17 @@ Distance from the inner axis to the outer line is convex in height. Its endpoint
 - **参数**　`margin` Clearance required for rounding and trim discrepancies.
 - **返回**　True only when one entire chart lies strictly inside both radii of the other wall.
 
-**内核调用**　[patch-audit.cc L684](../../../solid/topo/patch-audit.cc#L684)
+**内核调用**　[patch-audit.cc L726](../../../solid/topo/patch-audit.cc#L726)
 
 ```cpp
 NestedWalls(g.surfaces_[j], g.surfaces_[i], 2. * (epsilon + g.gap_));
 ```
 
-<a id="cc285"></a>
+<a id="cc327"></a>
 
 ### `XOS::TS::Solid::Detail::ClosesWall`
 
-文件内部 · [patch-audit.cc L285](../../../solid/topo/patch-audit.cc#L285)
+文件内部 · [patch-audit.cc L327](../../../solid/topo/patch-audit.cc#L327)
 
 ```cpp
 bool ClosesWall(const Boundary& shell, unsigned face, unsigned other) noexcept;
@@ -115,17 +139,17 @@ Every ruling between distinct rays of a positive cone lies inside the cone excep
 - **参数**　`other` Candidate ruled tensor surface.
 - **返回**　True for matching opposite rails and linear interpolation across them.
 
-**内核调用**　[patch-audit.cc L685](../../../solid/topo/patch-audit.cc#L685)
+**内核调用**　[patch-audit.cc L727](../../../solid/topo/patch-audit.cc#L727)
 
 ```cpp
 ClosesWall(shell, i, j);
 ```
 
-<a id="cc323"></a>
+<a id="cc365"></a>
 
 ### `XOS::TS::Solid::Detail::InwardSector`
 
-文件内部 · [patch-audit.cc L323](../../../solid/topo/patch-audit.cc#L323)
+文件内部 · [patch-audit.cc L365](../../../solid/topo/patch-audit.cc#L365)
 
 ```cpp
 bool InwardSector(const Boundary& shell, const AxialForm& wall, unsigned other, double epsilon);
@@ -139,17 +163,17 @@ At each height the squared distance to the external axis is constant plus a cosi
 - **参数**　`epsilon` Positional clearance.
 - **返回**　True for a sector with no second contact in its interior.
 
-**内核调用**　[patch-audit.cc L403](../../../solid/topo/patch-audit.cc#L403)
+**内核调用**　[patch-audit.cc L445](../../../solid/topo/patch-audit.cc#L445)
 
 ```cpp
 InwardSector(shell, *wall, other, epsilon);
 ```
 
-<a id="cc390"></a>
+<a id="cc432"></a>
 
 ### `XOS::TS::Solid::Detail::InsideProfile`
 
-文件内部 · [patch-audit.cc L390](../../../solid/topo/patch-audit.cc#L390)
+文件内部 · [patch-audit.cc L432](../../../solid/topo/patch-audit.cc#L432)
 
 ```cpp
 bool InsideProfile(const Boundary& shell,
@@ -168,17 +192,17 @@ Cylinder contact is allowed on certified boundary arcs and generators. Every oth
 - **参数**　`work` Remaining boundary checks.
 - **返回**　True when no plane interior point can cross the wall.
 
-**内核调用**　[patch-audit.cc L688](../../../solid/topo/patch-audit.cc#L688)
+**内核调用**　[patch-audit.cc L731](../../../solid/topo/patch-audit.cc#L731)
 
 ```cpp
 InsideProfile(shell, i, j, epsilon, work);
 ```
 
-<a id="cc467"></a>
+<a id="cc509"></a>
 
 ### `XOS::TS::Solid::Detail::SeparateCorners`
 
-文件内部 · [patch-audit.cc L467](../../../solid/topo/patch-audit.cc#L467)
+文件内部 · [patch-audit.cc L509](../../../solid/topo/patch-audit.cc#L509)
 
 ```cpp
 bool SeparateCorners(const Boundary& shell, const FaceHull& a, const FaceHull& b, double epsilon);
@@ -191,17 +215,17 @@ Separates the nonincident corners of two oblique quadrilateral hulls.
 - **参数**　`epsilon` Required clearance away from the shared point or edge.
 - **返回**　True if the only possible contact is their common topological boundary.
 
-**内核调用**　[patch-audit.cc L640](../../../solid/topo/patch-audit.cc#L640)
+**内核调用**　[patch-audit.cc L682](../../../solid/topo/patch-audit.cc#L682)
 
 ```cpp
 SeparateCorners(shell, a, b, epsilon);
 ```
 
-<a id="cc563"></a>
+<a id="cc605"></a>
 
 ### `XOS::TS::Solid::Detail::Separate`
 
-文件内部 · [patch-audit.cc L563](../../../solid/topo/patch-audit.cc#L563)
+文件内部 · [patch-audit.cc L605](../../../solid/topo/patch-audit.cc#L605)
 
 ```cpp
 bool Separate(const Boundary& shell,
@@ -219,7 +243,7 @@ Tests for strict separation except at incident hull boundaries.
 - **参数**　`work` Remaining projection budget.
 - **返回**　False when the two hulls have no verified separating direction.
 
-**内核调用**　[patch-audit.cc L686](../../../solid/topo/patch-audit.cc#L686)
+**内核调用**　[patch-audit.cc L728](../../../solid/topo/patch-audit.cc#L728)
 
 ```cpp
 Separate(shell, hulls[j], hulls[i], epsilon, work);

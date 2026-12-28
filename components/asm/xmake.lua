@@ -19,8 +19,17 @@ option("asm_stub")
     set_description("Disable executable memory for restricted environments")
 option_end()
 
+option("asm_verify_passes")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable intermediate ASM program checks in the randomized benchmark")
+option_end()
+
 target("asm")
     set_kind("static")
+    if has_config("asm_verify_passes") then
+        add_defines("XOS_ASM_VERIFY_PASSES", {public = true})
+    end
     add_files("asm.cc", "compile.cc", "compiler.cc", "operation.cc", "translation.cc", "platform.cc", "system-support.cc")
     add_files("opt/*.cc")
     add_includedirs("..", {public = true})

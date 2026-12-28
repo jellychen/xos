@@ -2,6 +2,7 @@
 
 import json
 import runpy
+import shutil
 import statistics
 import sys
 import time
@@ -9,6 +10,163 @@ from pathlib import Path
 
 import bpy
 import numpy as np
+
+
+def compare_quality(destination, samples, captures):
+    """Measure both timed images against one independent higher-SPP Cycles render."""
+    first = captures[0]
+    packet = json.loads((first / "scene.json").read_bytes())
+    device = json.loads((first / "metrics.json").read_bytes())["backend"]
+    if (samples <= 24 or packet["samples"] != 16 or packet["denoise"]
+            or device == "EEVEE"):
+        raise ValueError("Use strictly more samples for a linear, undenoised path reference")
+    for folder in captures:
+        if any((first / name).read_bytes() != (folder / name).read_bytes()
+               for name in ("scene.json", "scene.bin")):
+            raise ValueError(f"Different geometry, materials or sampling settings in {folder}")
+        extra = folder / "extra"
+        extra_packet = json.loads((extra / "scene.json").read_bytes())
+        if (extra_packet != dict(packet, samples=24)
+                or (first / "scene.bin").read_bytes() != (extra / "scene.bin").read_bytes()):
+            raise ValueError(f"Only sample count may change in {extra}")
+    # An independent scramble prevents either 16-SPP estimate from sharing
+    # a deterministic prefix of the higher-sample Cycles sequence.
+    packet["samples"] = samples
+    packet["seed"] = (packet["seed"] ^ 0x56A24C3D) & 0x7fffffff
+    destination.mkdir(exist_ok=True)
+    (destination / "scene.json").write_text(json.dumps(packet), encoding="utf-8")
+    shutil.copyfile(first / "scene.bin", destination / "scene.bin")
+    host = runpy.run_path(str(Path(__file__).with_name("reference") / "render.py"))
+    host["render"](destination, device)
+    size = int(np.prod(packet["size"]))
+
+    def read(path):
+        """Reject empty or invalid frames and preserve the original linear HDR range."""
+        pixels = np.fromfile(path, "<f4").reshape(size, 4).astype(np.float64)
+        if not np.isfinite(pixels).all() or pixels[:, :3].mean() <= 0:
+            raise ValueError(f"Invalid path-tracing frame {path}")
+        return pixels
+
+    reference = read(destination / "frame.bin")
+
+    def error(path):
+        """Compute RGB and coverage differences separately without post-processing."""
+        delta = read(path) - reference
+        rgb = delta[:, :3]
+        return dict(mae=float(np.abs(rgb).mean()), rmse=float(np.sqrt(np.mean(rgb**2))),
+                    max=float(np.abs(rgb).max()), alphaMaximum=float(np.abs(delta[:, 3]).max()))
+
+    for folder in captures:
+        path = folder / "metrics.json"
+        stats = json.loads(path.read_bytes())
+        if (stats["backend"] == "EEVEE" or stats["bounces"] != packet["bounces"]
+                or stats["size"] != packet["size"] or stats["version"] != bpy.app.version_string):
+            raise ValueError(f"Unmatched path comparison at {path}")
+        trials = json.loads((folder / "extra/native-trials.json").read_bytes())
+        if (trials["paths"] != size * 24 or trials["device"] != stats["nativeMeasurements"]["device"]
+                or trials["gpuIntegration"] != stats["nativeMeasurements"]["gpuIntegration"]
+                or len(trials["trials"]) != 5 or statistics.median(trials["trials"]) != trials["median"]
+                or any(not np.isfinite(t) or t <= 0 for t in trials["trials"])):
+            raise ValueError(f"Invalid additional sampling run in {folder}")
+        cycles = error(folder / "frame.bin")
+        extra = error(folder / "extra/native.bin")
+        meets = all(extra[key] <= cycles[key] for key in ("mae", "rmse", "alphaMaximum"))
+        stats["quality"] = dict(samples=samples, seed=packet["seed"], backend=device,
+                                native=error(folder / "native.bin"), cycles=cycles,
+                                extra=extra, extraSamples=24, extraMeasurements=trials,
+                                extraSpeedup=stats["cycles"] / trials["median"], meetsError=meets)
+        path.write_text(json.dumps(stats), encoding="utf-8")
+        print(folder.name, stats["quality"], flush=True)
+
+
+def compare_lighting(destination, captures, volume=False):
+    """Render a shared Cycles control for a fixed lighting or absorption scene."""
+    first = captures[0]
+    packet = json.loads((first / "scene.json").read_bytes())
+    if packet["samples"] != 1 or packet["denoise"] or packet["size"] != [1280, 720]:
+        raise ValueError("Expected a single-sample live scene")
+    if volume and (packet["bounces"] not in (0, 2) or len(packet["materials"]) != 144
+                   or not all("volume" in graph[-1]["links"] for graph in packet["graphs"])):
+        raise ValueError("Expected 144 closed, absorbing boxes")
+    common = ("scene.json", "scene.bin") if volume else ("scene.json", "scene.bin", "frame.bin")
+    for folder in captures:
+        if any((first / name).read_bytes() != (folder / name).read_bytes() for name in common):
+            raise ValueError(f"Live scene or EEVEE target changed for {folder.name}")
+    destination.mkdir(exist_ok=True)
+    packet["samples"] = 128
+    (destination / "scene.json").write_text(json.dumps(packet), encoding="utf-8")
+    shutil.copyfile(first / "scene.bin", destination / "scene.bin")
+    host = runpy.run_path(str(Path(__file__).with_name("reference") / "render.py"))
+    host["render"](destination, "CPU")
+    size = int(np.prod(packet["size"]))
+
+    def read(path):
+        pixels = np.fromfile(path, "<f4").reshape(size, 4)[:, :3]
+        if not np.isfinite(pixels).all() or pixels.mean() < 0.01:
+            raise ValueError(f"Empty lighting frame {path}")
+        return np.clip(pixels, 0, 1)
+
+    reference = read(destination / "frame.bin")
+    single = None
+    if volume and packet["bounces"] == 2:
+        study = runpy.run_path(str(Path(__file__).with_name("volume-audit.py")))
+        single = study["single_absorber"](destination, host)
+
+    def difference(path):
+        delta = read(path) - reference
+        return dict(mae=float(np.abs(delta).mean()), rmse=float(np.sqrt(np.mean(delta**2))),
+                    max=float(np.abs(delta).max()))
+
+    for folder in captures:
+        path = folder / "metrics.json"
+        stats = json.loads(path.read_bytes())
+        if stats["backend"] != "EEVEE" or (not volume and "screenControl" not in stats):
+            raise ValueError("Missing paired EEVEE lighting measurements")
+        source = "linear.bin" if stats.get("linearReadback") else "native.bin"
+        control = dict(samples=packet["samples"], bounces=packet["bounces"],
+                       version=bpy.app.version_string, eevee=difference(folder / "frame.bin"),
+                       native=difference(folder / source))
+        if volume:
+            if single:
+                control["singleAbsorber"] = single
+            stats["cyclesVolume"] = control
+        else:
+            control["nativeOff"] = difference(folder / "screen-off.bin")
+            stats["cyclesLighting"] = control
+        print(folder.name, control, flush=True)
+        path.write_text(json.dumps(stats), encoding="utf-8")
+
+
+def screen_controls(root, scene, host, packet, candidate, reference):
+    """Hold the final pose fixed and measure both screen-lighting switches independently."""
+    if not scene.eevee.use_raytracing:
+        raise ValueError("Expected an EEVEE reference with ray tracing enabled")
+    scene.eevee.use_raytracing = False
+    try:
+        host["capture"](scene, packet, root / "ray-off")
+    finally:
+        scene.eevee.use_raytracing = True
+
+    def read_rgb(name):
+        rgb = np.fromfile(root / name, "<f4").reshape(len(candidate), 4)[:, :3]
+        if not np.isfinite(rgb).all() or rgb.mean() < 0.01:
+            raise ValueError(f"Invalid lighting control {name}")
+        return rgb
+
+    def difference(native, target):
+        diff = native - target
+        return dict(mae=float(np.abs(diff).mean()), rmse=float(np.sqrt(np.mean(diff**2))),
+                    max=float(np.abs(diff).max()))
+
+    direct = read_rgb("screen-off.bin")
+    if direct.min() < 0 or direct.max() > 1:
+        raise ValueError("Expected a linear RGBA8 readback")
+    ray_off = np.clip(read_rgb("ray-off.bin"), 0, 1)
+    return dict(nativeOff=difference(direct, reference),
+                eeveeOff=difference(candidate, ray_off),
+                bothOff=difference(direct, ray_off),
+                nativeChanged=int(np.any(candidate != direct, axis=1).sum()),
+                eeveeChanged=int(np.any(reference != ray_off, axis=1).sum()))
 
 
 def compare_baked_ies(root, scene, host, packet, candidate):
@@ -62,7 +220,31 @@ def compare_baked_ies(root, scene, host, packet, candidate):
                 max=float(np.abs(delta).max()), peak=peak, resolution=512)
 
 
-def compare(root, backend):
+def compare_programs(root, shared):
+    """Check both schedules on identical input packets, including the alpha channel."""
+    folder = root / "independent"
+    if any((folder / name).read_bytes() != (root / name).read_bytes()
+           for name in ("scene.json", "scene.bin")):
+        raise ValueError(f"Independent material inputs changed in {root}")
+    control = json.loads((folder / "native-trials.json").read_bytes())
+    trials = control["trials"]
+    if (control.get("independentPrograms") is not True
+            or shared.get("independentPrograms") is not False
+            or any(control[key] != shared[key] for key in ("device", "gpuIntegration", "paths"))
+            or len(trials) != 5 or any(not np.isfinite(t) or t <= 0 for t in trials)
+            or statistics.median(trials) != control["median"]):
+        raise ValueError(f"Unmatched path programs, device or timings in {root}")
+    size = int(np.prod(json.loads((root / "scene.json").read_bytes())["size"]))
+    original, linked = (np.fromfile(path / "native.bin", "<f4").reshape(size, 4)
+                        for path in (folder, root))
+    difference = np.abs(original - linked)
+    if not np.isfinite(difference).all() or np.any(difference > 2.e-5 * np.maximum(1., np.abs(original))):
+        raise ValueError(f"Shared path output changed in {root}, maximum {difference.max()}")
+    return dict(measurements=control, speedup=control["median"] / shared["median"],
+                changed=int(np.any(difference != 0, axis=1).sum()), maximum=float(difference.max()))
+
+
+def compare(root, backend, control=False):
     """Exclude process startup, scene import and EXR I/O from Cycles timings."""
     module = Path(__file__).resolve().parent
     host = runpy.run_path(str(module / "reference/render.py"))
@@ -82,9 +264,14 @@ def compare(root, backend):
     packet = json.loads((root / "scene.json").read_text(encoding="utf-8"))
     device = (root / "device.txt").read_text(encoding="utf-8")
     size = np.prod(packet["size"])
+    # Dawn keeps the original display capture and performs a separate linear
+    # readback of the restored frame outside the timed loop.
+    programs = root / "programs.json"
+    linear_readback = (backend == "EEVEE" and programs.is_file()
+                       and json.loads(programs.read_bytes()).get("linearReadback", False))
     candidate, reference = (
         np.fromfile(root / name, "<f4").reshape(size, 4)[:, :3]
-        for name in ("native.bin", "frame.bin")
+        for name in ("linear.bin" if linear_readback else "native.bin", "frame.bin")
     )
     if backend == "EEVEE":
         reference = np.clip(reference, 0, 1)
@@ -97,6 +284,12 @@ def compare(root, backend):
              "size": packet["size"], "samples": packet["samples"], "bounces": packet["bounces"],
              "mae": float(mae), "rmse": float(rmse), "max": float(np.max(np.abs(delta)))}
     if backend == "EEVEE":
+        if linear_readback:
+            stats["linearReadback"] = True
+        timing = root / "timing.json"
+        if timing.exists() and json.loads(timing.read_text(encoding="utf-8")).get("imageLitSpheres"):
+            stats["screenControl"] = screen_controls(root, scene, host, packet, candidate, reference)
+            print("Screen-lighting controls", stats["screenControl"])
         if any(node["type"] == "iesTexture" for graph in packet["graphs"] for node in graph):
             stats["iesBaked"] = compare_baked_ies(root, scene, host, packet, candidate)
             print(f"EEVEE with Cycles IES bake MAE {stats['iesBaked']['mae']:.6f}")
@@ -106,6 +299,21 @@ def compare(root, backend):
               f"means {candidate.mean():.6f}/{reference.mean():.6f}")
         return
     native = float((root / "native.txt").read_text(encoding="utf-8"))
+    measurements = root / "native-trials.json"
+    if measurements.is_file():
+        recorded = json.loads(measurements.read_bytes())
+        trials = recorded["trials"]
+        if (len(trials) != len(durations) or any(not np.isfinite(t) or t <= 0 for t in trials)
+                or statistics.median(trials) != recorded["median"]
+                or not np.isclose(native, recorded["median"], rtol=1e-5)
+                or recorded["paths"] != int(size) * packet["samples"]
+                or recorded["gpuIntegration"] != (backend != "CPU")):
+            raise ValueError("Inconsistent native device, paths or timing samples")
+        native = recorded["median"]
+        stats["nativeMeasurements"] = recorded
+    if control:
+        stats["programControl"] = compare_programs(root, stats["nativeMeasurements"])
+        print("Independent path programs", stats["programControl"], flush=True)
     cycles = statistics.median(durations)
     stats.update(native=native, cycles=cycles, speedup=cycles / native, trials=durations)
     (root / "metrics.json").write_text(json.dumps(stats), encoding="utf-8")
@@ -117,5 +325,14 @@ def compare(root, backend):
 
 
 if __name__ == "__main__":
-    folder, kind = sys.argv[sys.argv.index("--") + 1:]
-    compare(Path(folder), kind)
+    folder, kind, *captures = sys.argv[sys.argv.index("--") + 1:]
+    if kind == "QUALITY" and len(captures) >= 2:
+        compare_quality(Path(folder), int(captures[0]), list(map(Path, captures[1:])))
+    elif kind in ("LIGHTING", "VOLUME") and captures:
+        compare_lighting(Path(folder), list(map(Path, captures)), volume=kind == "VOLUME")
+    elif captures == ["CONTROL"] and kind in ("METALRT", "METAL", "CPU", "CUDA"):
+        compare(Path(folder), kind, control=True)
+    elif captures or kind in ("LIGHTING", "VOLUME"):
+        raise ValueError("Unexpected lighting comparison arguments")
+    else:
+        compare(Path(folder), kind)

@@ -22,8 +22,17 @@ public:
     enum class Kind {
         BOX,
         SPHERE,
-        CAPSULE
+        CAPSULE,
+        AUTO_BOX
     };
+
+    /**
+     * @brief Fit a box to this node's own geometry when attaching it to the solver.
+     * @return Automatic box description. Geometry-free nodes use a centered unit cube.
+     */
+    [[nodiscard]] static Collider AutoBox() noexcept {
+        return {Kind::AUTO_BOX, {}};
+    }
 
     /**
      * @brief Create a box using full X, Y, and Z lengths in world units.
@@ -71,7 +80,7 @@ private:
     }
 
     /**
-     * @brief Primitive type retained for scene-to-Bullet conversion.
+     * @brief Primitive type retained for scene-to-Jolt conversion.
      */
     Kind kind_;
 

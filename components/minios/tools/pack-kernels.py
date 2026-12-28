@@ -67,9 +67,10 @@ def bundle(build):
         "MiniOS QEMU boot images\n\n"
         "Install QEMU system emulation for the target CPU and put it on PATH.\n"
         "From this directory run sh run.sh arm64 or substitute a target listed below.\n"
-        "The monitor accepts info, mem and halt. On arm64 enter sh for the user shell,\n"
-        "then try echo hello | wc -c and exit. Other targets can use run hello.\n"
+        "The monitor accepts info, mem and halt. On each full image enter sh,\n"
+        "then try uname -a, echo hello | wc -c and exit.\n"
         "Use sh run.sh armv6-192k for the compact profile with 192 KiB of RAM.\n"
+        "This profile omits the user shell and utilities. Try run hello instead.\n"
         "Networking is disconnected. Changes to the RAM filesystem are temporary.\n"
         "The emulator and compilers are not bundled. Use Ctrl-C to stop QEMU from the terminal.\n\n"
         "Boot files by target\n" + "\n".join(sizes) + "\n").encode()

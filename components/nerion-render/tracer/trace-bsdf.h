@@ -54,10 +54,14 @@ SampleTraceReflection(const TraceSurface& surface, glm::vec3 view, glm::vec3 ran
  * @param surface Material parameters and oriented normals.
  * @param view Unit direction toward the preceding path point.
  * @param random Three independent uniform samples in [0, 1).
+ * @param slopeSelector Independent uniform variate for Beckmann glass, ignored otherwise.
  * @return Direction and any discrete event weight, with zero direction for a rejected sample.
  */
-[[nodiscard]] TraceScatterSample
-SampleTraceDielectric(const TraceSurface& surface, glm::vec3 view, glm::vec3 random) noexcept;
+[[nodiscard]] TraceScatterSample SampleTraceDielectric(
+    const TraceSurface& surface,
+    glm::vec3           view,
+    glm::vec3           random,
+    float               slopeSelector) noexcept;
 
 }  // namespace XOS::Nerion::Detail
 

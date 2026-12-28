@@ -13,6 +13,7 @@
 #include "common/strings/utf8.h"
 
 #include "include/core/SkCanvas.h"
+#include "include/core/SkFontMetrics.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkString.h"
 #include "include/core/SkTypeface.h"
@@ -49,6 +50,7 @@ constexpr char kLinkColorAttribute[]         = "link-color";
  */
 constexpr char kClip[]         = "clip";
 constexpr char kEllipsis[]     = "ellipsis";
+constexpr char kFilename[]     = "filename";
 constexpr char kLeftText[]     = "left";
 constexpr char kCenter[]       = "center";
 constexpr char kRightText[]    = "right";
@@ -261,10 +263,10 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
         return true;
     }
     if (name == kTextOverflowAttribute) {
-        if (value != kClip && value != kEllipsis) {
-            return false;
-        }
-        SetTextEllipsis(value == kEllipsis);
+        if (value == kClip) SetTextOverflow(TextOverflow::CLIP);
+        else if (value == kEllipsis) SetTextOverflow(TextOverflow::ELLIPSIS);
+        else if (value == kFilename) SetTextOverflow(TextOverflow::FILENAME);
+        else return false;
         return true;
     }
     if (name == kTextColorAttribute || name == kDisabledTextColorAttribute) {
@@ -272,9 +274,7 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
             if (name == kTextColorAttribute) {
                 SetTextColor(*color);
             } else {
-                if (disabled_text_color_ == *color) return true;
-                disabled_text_color_ = *color;
-                Invalidate();
+                SetDisabledInk(*color);
             }
             return true;
         }
@@ -283,6 +283,14 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
     if (name == kFontSizeAttribute) {
         const auto size = Detail::ParseNumber(value);
         return size && SetFontSize(*size);
+    }
+    if (name == "text-vertical-align") {
+        if (value != "ink-center" && value != "center") {
+            return false;
+        }
+        ink_center_ = value == "ink-center";
+        Invalidate();
+        return true;
     }
     if (name == kTextAlignAttribute) {
         const auto previous = alignment_;
@@ -399,11 +407,14 @@ SkColor Label::GetTextColor() const noexcept {
  * @param enabled True to indicate truncated content with an ellipsis.
  */
 void Label::SetTextEllipsis(bool enabled) noexcept {
-    if (text_ellipsis_ != enabled) {
-        text_ellipsis_ = enabled;
-        paragraph_.reset();
-        Invalidate();
-    }
+    SetTextOverflow(enabled ? TextOverflow::ELLIPSIS : TextOverflow::CLIP);
+}
+
+void Label::SetTextOverflow(TextOverflow overflow) noexcept {
+    if (overflow_ == overflow || overflow > TextOverflow::FILENAME) return;
+    overflow_ = overflow;
+    paragraph_.reset();
+    Invalidate();
 }
 
 /**
@@ -631,7 +642,8 @@ void Label::DrawText(SkCanvas& canvas, const SkRect& bounds, bool centerHorizont
     if (bounds.isEmpty()) {
         return;
     }
-    EnsureParagraph(wrap_ || text_ellipsis_ ? std::max(1.f, bounds.width()) : kNaturalTextWidth);
+    EnsureParagraph(wrap_ || overflow_ != TextOverflow::CLIP
+                        ? std::max(1.f, bounds.width()) : kNaturalTextWidth);
     if (!paragraph_) {
         return;
     }
@@ -646,8 +658,38 @@ void Label::DrawText(SkCanvas& canvas, const SkRect& bounds, bool centerHorizont
         (alignment_ == Alignment::AUTOMATIC && centerHorizontally)) {
         x = bounds.centerX() - width / 2;
     }
-    paragraph_->paint(
-        &canvas, x, std::max(bounds.top(), bounds.centerY() - paragraph_->getHeight() / 2));
+    auto midpoint = paragraph_->getHeight() * .5f;
+    if (ink_center_ && !wrap_) {
+        // Resolve the actual shaped glyphs, including fallback fonts, once per layout.
+        if (!ink_midpoint_) {
+            SkRect ink = SkRect::MakeEmpty();
+            // Units such as px and Latin descenders must not move neighboring baselines.
+            const char lead      = text_.empty() ? 0 : text_.front();
+            const bool capHeight = (lead >= 'A' && lead <= 'Z') || (lead >= '0' && lead <= '9');
+            paragraph_->extendedVisit([&](int, const auto* run) {
+                if (!run || !run->count || ink_midpoint_) {
+                    return;
+                }
+                if (capHeight) {
+                    SkFontMetrics metrics;
+                    run->font.getMetrics(&metrics);
+                    if (metrics.fCapHeight > 0) {
+                        ink_midpoint_ =
+                            run->origin.y() + run->positions[0].y() - metrics.fCapHeight * .5f;
+                        return;
+                    }
+                }
+                for (int i = 0; i < run->count; ++i) {
+                    ink.join(run->bounds[i].makeOffset(0, run->origin.y() + run->positions[i].y()));
+                }
+            });
+            if (!ink_midpoint_) {
+                ink_midpoint_ = ink.isEmpty() ? midpoint : ink.centerY();
+            }
+        }
+        midpoint = *ink_midpoint_;
+    }
+    paragraph_->paint(&canvas, x, std::max(bounds.top(), bounds.centerY() - midpoint));
 }
 
 /**
@@ -659,7 +701,13 @@ void Label::EnsureParagraph(float width) const {
     const bool isLink    = !GetLinkTarget().empty();
     const auto ink = GetTextColor();
     const auto color = IsEnabled() ? (isLink ? link_color_ : ink)
-        : disabled_text_color_.value_or(IsContentOnly() ? SkColorSetA(ink, SkColorGetA(ink) * 115 / 255) : ink);
+        : DisabledInk(IsContentOnly() ? SkColorSetA(ink, SkColorGetA(ink) * 115 / 255) : ink);
+    // Fractional bounds of a centered caption can round down by a pixel in SkParagraph.
+    // Reuse a fitting natural line across width and color changes instead of ellipsizing it.
+    if (!wrap_ && paragraph_ && paragraph_direction_ == direction && natural_size_.width() >= 0 &&
+        natural_size_.width() <= width + .001f) {
+        width = kNaturalTextWidth;
+    }
     if (paragraph_direction_ != direction || paragraph_color_ != color) {
         paragraph_.reset();
         paragraph_direction_ = direction;
@@ -668,6 +716,7 @@ void Label::EnsureParagraph(float width) const {
     if (paragraph_) {
         if (paragraph_width_ != width) {
             paragraph_->layout(width);
+            ink_midpoint_.reset();
             paragraph_width_ = width;
         }
         return;
@@ -696,8 +745,19 @@ void Label::EnsureParagraph(float width) const {
                                                            : skia::textlayout::TextAlign::kLeft);
     if (!wrap_) {
         style.setMaxLines(1);
-        if (text_ellipsis_) {
-            style.setEllipsis(SkString(kEllipsisText));
+        if (overflow_ != TextOverflow::CLIP) {
+            SkString marker(kEllipsisText);
+            if (overflow_ == TextOverflow::FILENAME) {
+                // Let SkParagraph choose the truncation point at a shaped cluster boundary.
+                const std::string_view name = text_;
+                const auto dot = name.rfind('.');
+                if (dot != name.npos && dot > 0 && name.size() - dot <= 9 &&
+                    Common::IsAsciiAlnum(name.substr(dot + 1))) {
+                    marker.append(" ");  // Separate the ellipsis from the extension's dot.
+                    marker.append(name.data() + dot, name.size() - dot);
+                }
+            }
+            style.setEllipsis(marker);
         }
     }
     auto builder = skia::textlayout::ParagraphBuilder::make(
@@ -705,6 +765,7 @@ void Label::EnsureParagraph(float width) const {
     if (builder) {
         builder->addText(text_.data(), text_.size());
         paragraph_ = builder->Build();
+        ink_midpoint_.reset();
         paragraph_->layout(width);
         paragraph_width_ = width;
     }

@@ -42,7 +42,7 @@ Builds a positive uniform scale about a stationary point.
 - **参数**　`factor` Positive scale ratio.
 - **返回**　Finite placement or no result for an invalid scale.
 
-**测试调用**　[solid-patch-test.cc L1534](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1534)
+**测试调用**　[solid-patch-test.cc L1554](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1554)
 
 ```cpp
 Scaling({}, factor);
@@ -62,7 +62,7 @@ Inverts an affine placement after testing relative thickness.
 - **参数**　`map` GLM placement with translation in the last column.
 - **返回**　Inverse or no result for a nonfinite, projective or poorly conditioned map.
 
-**测试调用**　[solid-patch-test.cc L1542](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1542)
+**测试调用**　[solid-patch-test.cc L1562](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1562)
 
 ```cpp
 Inverse(m);
@@ -82,7 +82,7 @@ Inverts an affine placement without the relative thickness threshold.
 - **参数**　`map` GLM placement.
 - **返回**　Finite inverse or no result if nonsingularity cannot be established.
 
-**测试调用**　[solid-patch-test.cc L1542](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1542)
+**测试调用**　[solid-patch-test.cc L1562](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1562)
 
 ```cpp
 InverseUnchecked(m);
@@ -104,7 +104,7 @@ Tests for rigid motion including reflections.
 - **参数**　`affineTolerance` Positive homogeneous entry tolerance.
 - **返回**　True for a finite rigid placement within the two strict tolerances.
 
-**测试调用**　[solid-patch-test.cc L1540](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1540)
+**测试调用**　[solid-patch-test.cc L1560](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1560)
 
 ```cpp
 IsRigid(m, 1.e-9, 1.e-12);

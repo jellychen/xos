@@ -1,0 +1,22 @@
+{
+  "accepted": 2858,
+  "bodies": 4000,
+  "candidates": 2917,
+  "initial_outside": 539,
+  "input_sha256": "f575f14baf4ca8053efe040d573e76b5f06098b6e8cf3dc7aee3134efb8396d6",
+  "known_gap_rejections": 14,
+  "native_sha256": "6a6b5fd491a1180ce316f0aa71de6faa421e85b2c13b6eb50cf0c5f55a6d4998",
+  "normal_improved": 1516,
+  "normal_solved": 1555,
+  "output_sha256": "6fe7398883afca40f0e249796c8499e17a451e0f064ccd8b1eb8a71dba9b216e",
+  "plane_improved": 1317,
+  "plane_solved": 1333,
+  "reference": "3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "rejected": 59,
+  "rejection_bodies": 17,
+  "rolls": 8000,
+  "sanitized": "6fe7398883afca40f0e249796c8499e17a451e0f064ccd8b1eb8a71dba9b216e",
+  "serial": "6fe7398883afca40f0e249796c8499e17a451e0f064ccd8b1eb8a71dba9b216e",
+  "tbb": "6fe7398883afca40f0e249796c8499e17a451e0f064ccd8b1eb8a71dba9b216e",
+  "trace_sha256": "744aa72549af4cd0b73242bc072ff17587be3dede8d2165e2681e698a7c809a6"
+}

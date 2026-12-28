@@ -12,7 +12,9 @@
 #include "environment-shadow-shading.h"
 #include "matcap-shading.h"
 #include "material-program.h"
+#include "closure-occlusion.h"
 #include "closure-program.h"
+#include "closure-raycast.h"
 #include "direct-sample.h"
 #include "pbr-shading.h"
 #include "punctual-light-shading.h"
@@ -31,6 +33,7 @@
 
 #include <string>
 #include <bit>
+#include <optional>
 
 namespace XOS::Nerion::Detail {
 
@@ -39,10 +42,14 @@ namespace XOS::Nerion::Detail {
  * @param response Material program layout or null for a shared library.
  * @param interpret Share a register interpreter across heterogeneous programs.
  * @param layered Evaluate independent SVM closures in a single forward draw.
+ * @param screenOutputs One attachment mask for a material library, empty for the device library.
  * @return MSL declarations and entry points for the forward stages.
  */
-inline std::string
-MetalLitShaderSource(const ViewResponse* response, bool interpret, bool layered) {
+inline std::string MetalLitShaderSource(
+    const ViewResponse*     response,
+    bool                    interpret,
+    bool                    layered,
+    std::optional<unsigned> screenOutputs = std::nullopt) {
     // Convert Metal's down-screen Y derivative into the common up-screen convention.
     std::string source = R"msl(
 #if __METAL_VERSION__ >= 230
@@ -129,7 +136,9 @@ float NxrReadBlockerDepth(depth2d<float> shadowMap, float2 uv) {
         .append(kMetalLitLightingType)
         .append(kMetalShadowLightingType)
         .append(kMetalLitNormalFunctions)
-        .append(MetalMaterialFunctions(response, interpret))
+        .append(MetalMaterialFunctions(response, interpret, layered))
+        .append(layered ? kMetalClosureOcclusion : "")
+        .append(layered ? kMetalClosureRaycast : "")
         .append(layered ? MetalClosureProgram() : "")
         .append(kMetalMaterialDataSampling)
         .append(kMetalPbrShadingFunctions)
@@ -154,7 +163,7 @@ float2 NxrAreaFresnel(constant uint* areaWords, int index) {
 }
 )msl")
         .append(kMetalRectAreaShading)
-        .append(layered ? kMetalDirectSample : "")
+        .append(kMetalDirectSample)
         .append(kMetalShadowLightingFunctions)
         .append(kMetalRectAreaContribution)
         .append(kMetalEnvironmentShadowShading)
@@ -427,7 +436,13 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
     constexpr std::string_view macros[] = {
         "NXR_RENDER_RECORD_REFLECTION", "NXR_RENDER_RECORD_DIFFUSE", "NXR_RENDER_RECORD_AMBIENT"};
     constexpr std::string_view responses[] = {"specular", "diffuseResponse", "ambientResponse"};
-    for (unsigned mask = 0; mask < 8; ++mask) {
+    /*
+     * Generated programs need only the requested attachment layout. The fixed device
+     * library serves every view, including views with different screen lighting passes.
+     */
+    const unsigned first = screenOutputs.value_or(0);
+    const unsigned end   = screenOutputs ? first + 1 : 8;
+    for (unsigned mask = first; mask < end; ++mask) {
         // A negative roughness marks sources whose emission is evaluated in world space.
         std::string outputs =
             mask ? "{color, float4(normal, material[5].z > 0.0 ? -roughness : roughness)" : "color";
@@ -466,7 +481,12 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
         }
     }
 
-    // Sky has no sampled coverage or surface response, regardless of the guide layout.
+    /*
+     * Sky entry points always come from the fixed device library.
+     */
+    if (screenOutputs) {
+        return source;
+    }
     for (unsigned count = 0; count <= 3; ++count) {
         source.append("fragment ")
             .append(count ? "ScreenSurfaceOutput" + std::to_string(count) : "float4")

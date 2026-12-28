@@ -25,6 +25,7 @@ class ViewEvent;
 class ViewFactory;
 class ThemeBindings;
 class ThemeSession;
+class Bindings;
 using LayoutComponents = std::map<std::string, LayoutNode, std::less<>>;
 
 /**
@@ -83,6 +84,9 @@ struct LayoutOptions {
 
     /** Optional local templates. Expanded only during BuildLayout. */
     const LayoutComponents* components_ = nullptr;
+
+    /** Shared model, selection, command and drag bindings for both layout sources. */
+    std::shared_ptr<Bindings> bindings_;
 };
 
 /**

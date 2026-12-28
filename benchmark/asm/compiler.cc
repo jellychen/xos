@@ -10,6 +10,7 @@
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -17,10 +18,10 @@ using namespace XOS::ASM;
 using enum Opcode;
 
 /**
- * @brief One coverage bit for every opcode and the required execution mode.
+ * @brief One source occurrence count for every opcode and the required execution mode.
  */
-bool covered[static_cast<unsigned>(V_FDIV) + 1]{};
-bool native = false;
+unsigned covered[static_cast<unsigned>(V_FDIV) + 1]{};
+bool     native = false;
 
 /**
  * @brief Verify every case with the optimizer disabled and at each enabled level.
@@ -77,7 +78,7 @@ void Verify(
         }
     }
     for (const auto& ins : program) {
-        covered[static_cast<unsigned>(ins.opcode_)] = true;
+        ++covered[static_cast<unsigned>(ins.opcode_)];
     }
 }
 
@@ -609,6 +610,51 @@ void Atomics(Opcode start) {
  */
 void Vectors() {
     /*
+     * Exercise different indices in every lane, including a large invalid index.
+     */
+    constexpr auto                     kWords = VectorLayout(16, 4);
+    std::array<std::uint32_t, 4>       values{11, 22, 33, 44}, indices{3, 0, 0x40000001, 2};
+    const std::array<std::uint32_t, 4> shuffled{44, 11, 0, 33};
+    const auto                         halves = std::bit_cast<std::array<Word, 2>>(shuffled);
+    const auto                         x      = reinterpret_cast<Word>(values.data());
+    const auto                         y      = reinterpret_cast<Word>(indices.data());
+    Verify(
+        {
+            {V_LOAD, 4, 0, 0, kWords},
+            {V_LOAD, 6, 1, 0, kWords},
+            {V_SHUFFLE, 4, 4, 6, kWords},
+            {XOR, 2, 4, 5},
+            {RETURN, 0, 2}
+    },
+        halves[0] ^ halves[1],
+        __LINE__,
+        {x, y});
+    Verify(
+        {
+            {V_LOAD, 4, 0, 0, kWords},
+            {V_LOAD, 6, 1, 0, kWords},
+            {V_SHUFFLE, 6, 4, 6, kWords},
+            {RETURN, 0, 7}
+    },
+        halves[1],
+        __LINE__,
+        {x, y});
+
+    /*
+     * A scalar write to one half must preserve the other half.
+     */
+    Verify(
+        {
+            {V_COPY, 4, 0, 0, kWords},
+            {MOVE, 4, 2},
+            {ADD, 2, 4, 5},
+            {RETURN, 0, 2}
+    },
+        45,
+        __LINE__,
+        {1, 42, 3});
+
+    /*
      * Use all supported vector widths, including a full eight-register result.
      */
     for (unsigned size : {8, 16, 32, 64}) {
@@ -727,14 +773,17 @@ void Invalid(std::initializer_list<Instruction> program) {
 int main(int argc, [[maybe_unused]] char** argv) {
     native = CompileFunction({{RETURN}}).GetStatus() == Status::READY;
     Check(argc == 1 || native, __LINE__);
-    Scalars();
-    Control();
-    MemoryForms();
-    Atomics<std::uint8_t>(ATOMIC_LOAD8);
-    Atomics<std::uint16_t>(ATOMIC_LOAD16);
-    Atomics<std::uint32_t>(ATOMIC_LOAD32);
-    Atomics<Word>(ATOMIC_LOAD64);
-    Vectors();
+    const unsigned rounds = argc == 2 && !std::strcmp(argv[1], "--stress") ? 100 : 1;
+    for (unsigned round = 0; round < rounds; ++round) {
+        Scalars();
+        Control();
+        MemoryForms();
+        Atomics<std::uint8_t>(ATOMIC_LOAD8);
+        Atomics<std::uint16_t>(ATOMIC_LOAD16);
+        Atomics<std::uint32_t>(ATOMIC_LOAD32);
+        Atomics<Word>(ATOMIC_LOAD64);
+        Vectors();
+    }
     Invalid({});
     Invalid({{NOP}});
     Invalid({{JUMP}, {RETURN}});
@@ -761,14 +810,15 @@ int main(int argc, [[maybe_unused]] char** argv) {
     });
     Invalid({{static_cast<Opcode>(65535)}, {RETURN}});
     for (unsigned i = 0; i < std::size(covered); ++i) {
-        if (!covered[i]) {
+        if (covered[i] < rounds) {
             std::fprintf(stderr, "Missing opcode %u\n", i);
             return 2;
         }
     }
     std::printf(
-        "%zu opcodes checked at all 4 levels (%s)\n",
+        "%zu opcodes checked at all 4 levels x %u rounds (%s)\n",
         std::size(covered),
+        rounds,
         native ? "native and portable" : "portable");
     return 0;
 }

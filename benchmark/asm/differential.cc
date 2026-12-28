@@ -8,6 +8,7 @@
 #include <atomic>
 #include <bit>
 #include <cstdio>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -30,9 +31,10 @@ Word Next(Word& state) noexcept {
 /**
  * @brief Checks concurrent calls with separate frames and one shared atomic counter.
  * @param level Policy for the shared compiled function.
+ * @param scale Multiplier applied to the baseline iteration count.
  * @return True if all increments are visible and no frame leaked across threads.
  */
-bool Concurrent(Optimization level) {
+bool Concurrent(Optimization level, unsigned scale) {
     /*
      * All threads borrow the same mapping. Finish every call before releasing it.
      */
@@ -54,7 +56,7 @@ bool Concurrent(Optimization level) {
              * The observed old values must sum to the triangular number below.
              */
             Word total = 0;
-            for (unsigned j = 0; j < 4096; ++j) {
+            for (unsigned j = 0; j < 4096 * scale; ++j) {
                 total += increment(reinterpret_cast<Word>(&counter), 1, 0, 0);
             }
             sum.fetch_add(total);
@@ -63,15 +65,16 @@ bool Concurrent(Optimization level) {
     for (auto& worker : workers) {
         worker.join();
     }
-    return counter == 16384 && sum.load() == counter * (counter - 1) / 2;
+    return counter == 16384 * scale && sum.load() == counter * (counter - 1) / 2;
 }
 
 /**
  * @brief Compares control flow, live writes and numeric results at one optimization level.
  * @param level Policy for every function compiled in this run.
+ * @param repetitions Number of baseline input batches to check.
  * @return Zero for successful comparisons or the first failing case.
  */
-int Verify(Optimization level) {
+int Verify(Optimization level, unsigned repetitions) {
     Function<Word(Word, Word, Word)> mix("return ((arg0+arg1)*arg2)^(arg0>>arg1);", level);
     Function<Word(Word, Word)>       branch(
         "if(arg0<arg1){return arg0+arg1;}else{return arg0-arg1;}", level);
@@ -93,7 +96,7 @@ int Verify(Optimization level) {
         return 1;
     }
     Word state = 0x4d595df4d0f33173ULL;
-    for (unsigned i = 0; i < 65536; ++i) {
+    for (unsigned i = 0; i < 65536 * repetitions; ++i) {
         /*
          * Use modular arithmetic in the oracle to avoid signed overflow in the test.
          */
@@ -119,7 +122,7 @@ int Verify(Optimization level) {
             return 6;
         }
     }
-    if (!Concurrent(level)) {
+    if (!Concurrent(level, repetitions)) {
         return 7;
     }
     return 0;
@@ -129,25 +132,31 @@ int Verify(Optimization level) {
 
 /**
  * @brief Repeats the independent reference workload for every optimization policy.
+ * @param argc Argument count including the executable name.
+ * @param argv Borrowed command-line arguments selecting the test mode.
  * @return Zero on success or an explicitly unavailable native backend.
  */
-int main() {
+int main(int argc, char** argv) {
+    const unsigned scale = argc == 2 && !std::strcmp(argv[1], "--stress") ? 100 : 1;
     if (IsCurrentSystemSupported() != XOS::SystemSupport::SUPPORTED) {
         std::puts("Native differential tests unavailable");
-        return 0;
+        return scale == 1 ? 0 : 1;
     }
     for (auto level :
          {Optimization::NONE,
           Optimization::FAST,
           Optimization::BALANCED,
           Optimization::AGGRESSIVE}) {
-        const int result = Verify(level);
+        const int result = Verify(level, scale);
         if (result) {
             std::fprintf(
                 stderr, "Failure at level %u case %d\n", static_cast<unsigned>(level), result);
             return result;
         }
     }
-    std::puts("4 levels x 327680 differential checks and 16384 concurrent increments passed");
+    std::printf(
+        "4 levels x %u differential checks and %u concurrent increments passed\n",
+        327680 * scale,
+        16384 * scale);
     return 0;
 }

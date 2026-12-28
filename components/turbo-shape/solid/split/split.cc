@@ -8,8 +8,11 @@
 #include "division.h"
 #include "imprint.h"
 #include "plane-cut.h"
+#include "roll-cut.h"
 #include "round.h"
+#include "ruled-cut.h"
 #include "sheet.h"
+#include "solid/blend/rounded-stock.h"
 #include "solid/topo/components.h"
 #include "solid/topo/incidence.h"
 
@@ -158,6 +161,40 @@ using Faces = std::vector<PlanarFace>;
         }
         if (sheet) {
             return std::nullopt;
+        }
+        /*
+         * A regenerated stock has no face ancestry map. Only the plain split
+         * can use it, and both halves must preserve volume and first moments.
+         */
+        if (!record) {
+            const auto frame = CutFrame(tool);
+            if (!frame) {
+                return std::nullopt;
+            }
+            if (const auto stock = ReadRoundedStock(body)) {
+                const auto normal = glm::cross(frame->du_, frame->dv_);
+                for (int i = 0; i < 3; ++i) {
+                    const auto position = frame->origin_[i];
+                    if (normal[i] == 0. || normal[(i + 1) % 3] != 0. || normal[(i + 2) % 3] != 0. ||
+                        !(stock->low_[i] < position && position < stock->high_[i])) {
+                        continue;
+                    }
+                    auto parts = SplitRoundedStock(*stock, i, position, normal[i] > 0.);
+                    if (parts && Conserved(body, *parts)) {
+                        return parts;
+                    }
+                    return std::nullopt;
+                }
+                auto parts = SplitObliqueRoll(*stock, *frame);
+                if (parts && Conserved(body, *parts)) {
+                    return parts;
+                }
+                return std::nullopt;
+            }
+            auto parts = SplitRuled(body.Shell(), *frame);
+            if (parts && Conserved(body, *parts)) {
+                return parts;
+            }
         }
         bool missed = false;
         auto round  = Detail::SplitRound(body, tool, missed);

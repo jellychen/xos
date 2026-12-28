@@ -8,7 +8,7 @@
 
 ## 函数索引
 
-- [`Knots`](#cc22) · [`Array`](#cc50) · [`StepAxial`](#cc160)
+- [`Knots`](#cc22) · [`Array`](#cc50) · [`StepAxial`](#cc162)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -28,7 +28,7 @@ Writes distinct knots or their run lengths in STEP order.
 - **参数**　`counts` True to emit multiplicities.
 - **参数**　`comma` Whether this list follows a preceding field.
 
-**内核调用**　[step-writer.cc L137](../../../solid/io/step-writer.cc#L137)
+**内核调用**　[step-writer.cc L139](../../../solid/io/step-writer.cc#L139)
 
 ```cpp
 Knots(out, *v, counts);
@@ -50,17 +50,17 @@ Transposes U-fastest controls into STEP columns directly in the output.
 - **参数**　`height` V control count, one for a curve.
 - **参数**　`emit` Writes an item given its row-major index.
 
-**内核调用**　[step-writer.cc L145](../../../solid/io/step-writer.cc#L145)
+**内核调用**　[step-writer.cc L147](../../../solid/io/step-writer.cc#L147)
 
 ```cpp
 Array(out, width, height, [&](std::size_t i) { out.Real(controls[i].w); });
 ```
 
-<a id="cc160"></a>
+<a id="cc162"></a>
 
 ### `XOS::TS::Solid::Detail::StepAxial`
 
-文件内部 · [step-writer.cc L160](../../../solid/io/step-writer.cc#L160)
+文件内部 · [step-writer.cc L162](../../../solid/io/step-writer.cc#L162)
 
 ```cpp
 bool StepAxial(Text& out, std::size_t& next, const AxialForm& form);
@@ -72,7 +72,7 @@ Writes an analytic sphere or torus without approximating its parameterization.
 - **参数**　`form` Analytic surface in its placed frame.
 - **返回**　False if a finite extent or a trim would be lost.
 
-**内核调用**　[step-writer.cc L220](../../../solid/io/step-writer.cc#L220)
+**内核调用**　[step-writer.cc L222](../../../solid/io/step-writer.cc#L222)
 
 ```cpp
 StepAxial(out, next, *axial);

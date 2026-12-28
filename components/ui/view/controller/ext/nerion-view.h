@@ -76,6 +76,14 @@ public:
     [[nodiscard]] Nerion::Isolated* GetRenderer() const noexcept;
 
     /**
+     * @brief Retain a bounded image of the last submission and retire full-size targets.
+     * @param limit Maximum preview dimensions in pixels on the owning UI device.
+     * @return A texture for the same device, or empty if no frame was presented.
+     * @details Call on the UI thread when unmounting. The next paint restores the scene.
+     */
+    [[nodiscard]] sk_sp<SkImage> SuspendWithPreview(SkISize limit);
+
+    /**
      * @brief Return diagnostics for the most recent failed paint. Invalidate retries it.
      * @return Diagnostic borrowed until the next invalidation or paint.
      */

@@ -82,6 +82,38 @@ void Object3D::SetOpacity(float opacity) {
 }
 
 /**
+ * @brief Fit the collider at registration so parent scale is already available.
+ * @param options Validated motion, material and filtering settings for this element.
+ */
+void Object3D::SetPhysics(const RigidBodyOptions& options) {
+    SetPhysics(Collider::AutoBox(), options);
+}
+
+/**
+ * @brief Register a stationary obstacle with automatically measured bounds.
+ */
+void Object3D::SetStaticPhysics() {
+    SetPhysics({.motion_ = RigidBodyOptions::Motion::STATIC});
+}
+
+/**
+ * @brief Keep the complete configuration while the node is out of the simulation.
+ * @param enabled Create defaults on first use or restore a previously configured body.
+ */
+void Object3D::SetPhysicsEnabled(bool enabled) {
+    if (!physics_) {
+        if (enabled) {
+            SetPhysics();
+        }
+        return;
+    }
+    if (physics_->enabled_ != enabled) {
+        physics_->enabled_ = enabled;
+        MarkPhysicsChanged();
+    }
+}
+
+/**
  * @brief Author a centered collider and body settings for this node.
  * @details A Scene-owned world reconciles edits before stepping or querying. With a standalone
  * world, call PhysicsWorld::SyncScene after editing properties or scene membership.
@@ -103,7 +135,7 @@ void Object3D::SetPhysics(const Collider& collider, const RigidBodyOptions& opti
 }
 
 /**
- * @brief Remove the authored body. The next SyncScene detaches it from Bullet.
+ * @brief Remove the authored body. The next SyncScene detaches it from Jolt.
  */
 void Object3D::ClearPhysics() noexcept {
     if (physics_) {

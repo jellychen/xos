@@ -22,8 +22,8 @@ Borrowed reference resolver for one STEP representation context.
 ## 函数索引
 
 - [`TrimStepCurve`](#h23) · [`StepSpace`](#h37) · [`Point`](#h47) · [`Plane`](#h55) · [`Frame`](#h63) · [`SplineEntity`](#h74)
-- [`Circle`](#h83) · [`Wall`](#h93) · [`ScrewWall`](#h109) · [`Arc`](#h120) · [`Carrier`](#h132) · [`SplitTurn`](#h142)
-- [`Edge`](#h153) · [`Radial`](#h169) · [`Placement`](#h177) · [`Components`](#cc32) · [`Direction`](#cc52) · [`Line`](#cc80)
+- [`Circle`](#h88) · [`Wall`](#h98) · [`ScrewWall`](#h114) · [`Arc`](#h125) · [`Carrier`](#h137) · [`SplitTurn`](#h147)
+- [`Edge`](#h158) · [`Radial`](#h174) · [`Placement`](#h182) · [`Components`](#cc32) · [`Direction`](#cc52) · [`Line`](#cc80)
 - [`Matches`](#cc113)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
@@ -44,7 +44,7 @@ Trims a clamped spatial spline to an increasing STEP edge interval.
 - **参数**　`end` Position of the last vertex in curve order.
 - **返回**　Bounded curve in its native coordinates, including unwrapped seam intervals.
 
-**内核调用**　[step-shell-reader.cc L139](../../../solid/io/step-shell-reader.cc#L139)
+**内核调用**　[step-shell-reader.cc L151](../../../solid/io/step-shell-reader.cc#L151)
 
 ```cpp
 TrimStepCurve(std::move(data.curves_.front()), points_[a], points_[b]);
@@ -107,10 +107,10 @@ Resolves an orthonormal support from PLANE and AXIS2_PLACEMENT_3D.
 - **参数**　`plane` Native origin and normalized basis.
 - **返回**　True for a supported finite frame.
 
-**内核调用**　[step-sheet.cc L99](../../../solid/io/step-sheet.cc#L99)
+**内核调用**　[step-contact.cc L244](../../../solid/io/step-contact.cc#L244)
 
 ```cpp
-decltype(auto) result = space_.Plane(support, plane);
+decltype(auto) result = space.Plane(id, actual);
 ```
 
 <a id="h63"></a>
@@ -138,10 +138,14 @@ decltype(auto) result = second.Frame(b, secondFrame);
 
 ### `XOS::TS::Solid::Detail::StepSpace::SplineEntity`
 
-实现细节 · [step-reader.cc L360](../../../solid/io/step-reader.cc#L360) · [step-space.h L74](../../../solid/io/step-space.h#L74)
+实现细节 · [step-reader.cc L363](../../../solid/io/step-reader.cc#L363) · [step-space.h L74](../../../solid/io/step-space.h#L74)
 
 ```cpp
-[[nodiscard]] bool SplineEntity(unsigned id, bool surface, std::size_t& budget, Geometry& result) const;
+[[nodiscard]] bool SplineEntity(unsigned id,
+    bool surface,
+    std::size_t& budget,
+    Geometry& result,
+    bool parameter = false) const;
 ```
 
 Reads an exact STEP spline in this representation's length units.
@@ -149,19 +153,20 @@ Reads an exact STEP spline in this representation's length units.
 - **参数**　`surface` Require a surface when true, a spatial curve otherwise.
 - **参数**　`budget` Remaining control point budget, shared across all roots.
 - **参数**　`result` Private workspace receiving exactly one spline on success.
+- **参数**　`parameter` Require two unscaled parameter coordinates per control.
 - **返回**　False on malformed references, incompatible types or excess data.
 
-**内核调用**　[step-shell-reader.cc L526](../../../solid/io/step-shell-reader.cc#L526)
+**内核调用**　[step-contact.cc L249](../../../solid/io/step-contact.cc#L249)
 
 ```cpp
-decltype(auto) result = space_.SplineEntity(support, true, budget_, data);
+decltype(auto) result = space.SplineEntity(id, true, budget, data);
 ```
 
-<a id="h83"></a>
+<a id="h88"></a>
 
 ### `XOS::TS::Solid::Detail::StepSpace::Circle`
 
-实现细节 · [step-space.cc L163](../../../solid/io/step-space.cc#L163) · [step-space.h L83](../../../solid/io/step-space.h#L83)
+实现细节 · [step-space.cc L163](../../../solid/io/step-space.cc#L163) · [step-space.h L88](../../../solid/io/step-space.h#L88)
 
 ```cpp
 [[nodiscard]] bool Circle(unsigned id, PlaneForm& frame, double& radius) const noexcept;
@@ -179,11 +184,11 @@ Resolves a full analytic circle with its own placement and units.
 decltype(auto) result = space_.Circle(curve, frame, rim.radius_);
 ```
 
-<a id="h93"></a>
+<a id="h98"></a>
 
 ### `XOS::TS::Solid::Detail::StepSpace::Wall`
 
-实现细节 · [step-space.cc L324](../../../solid/io/step-space.cc#L324) · [step-space.h L93](../../../solid/io/step-space.h#L93)
+实现细节 · [step-space.cc L324](../../../solid/io/step-space.cc#L324) · [step-space.h L98](../../../solid/io/step-space.h#L98)
 
 ```cpp
 [[nodiscard]] Surface Wall(unsigned id,
@@ -199,17 +204,17 @@ Resolves a cylindrical or conical support against one unwrapped rectangular trim
 - **参数**　`reversed` Whether this face uses the back of the support.
 - **返回**　Bounded native chart or an empty surface for unsupported trims.
 
-**内核调用**　[step-shell-reader.cc L691](../../../solid/io/step-shell-reader.cc#L691)
+**内核调用**　[step-shell-reader.cc L703](../../../solid/io/step-shell-reader.cc#L703)
 
 ```cpp
 decltype(auto) result = space_.Wall(support, ring, points_, face.reversed_);
 ```
 
-<a id="h109"></a>
+<a id="h114"></a>
 
 ### `XOS::TS::Solid::Detail::StepSpace::ScrewWall`
 
-实现细节 · [step-space.cc L448](../../../solid/io/step-space.cc#L448) · [step-space.h L109](../../../solid/io/step-space.h#L109)
+实现细节 · [step-space.cc L448](../../../solid/io/step-space.cc#L448) · [step-space.h L114](../../../solid/io/step-space.h#L114)
 
 ```cpp
 [[nodiscard]] Surface ScrewWall(unsigned id, const Curve& left, const Curve& right, bool reversed) const;
@@ -222,17 +227,17 @@ Recovers a cylinder bounded by two translated rational screw traces.
 - **参数**　`reversed` Whether the face normal points toward the cylinder axis.
 - **返回**　Exact tensor chart or an empty surface on a placement, radius or orientation mismatch.
 
-**内核调用**　[step-shell-reader.cc L307](../../../solid/io/step-shell-reader.cc#L307)
+**内核调用**　[step-shell-reader.cc L319](../../../solid/io/step-shell-reader.cc#L319)
 
 ```cpp
 decltype(auto) result = space_.ScrewWall(support, a->second->curve_, b->second->curve_, face.reversed_);
 ```
 
-<a id="h120"></a>
+<a id="h125"></a>
 
 ### `XOS::TS::Solid::Detail::StepSpace::Arc`
 
-实现细节 · [step-space.cc L193](../../../solid/io/step-space.cc#L193) · [step-space.h L120](../../../solid/io/step-space.h#L120)
+实现细节 · [step-space.cc L193](../../../solid/io/step-space.cc#L193) · [step-space.h L125](../../../solid/io/step-space.h#L125)
 
 ```cpp
 [[nodiscard]] std::optional<Curve> Arc(unsigned id,
@@ -250,17 +255,17 @@ Restricts an analytic circular edge between distinct topological vertices.
 - **参数**　`uniform` Rephase a spline boundary into equal circular spans.
 - **返回**　Exact bounded curve or failure.
 
-**内核调用**　[step-shell-reader.cc L148](../../../solid/io/step-shell-reader.cc#L148)
+**内核调用**　[step-shell-reader.cc L160](../../../solid/io/step-shell-reader.cc#L160)
 
 ```cpp
 decltype(auto) result = space_.Arc(edge.curve_, points_[a], points_[b]);
 ```
 
-<a id="h132"></a>
+<a id="h137"></a>
 
 ### `XOS::TS::Solid::Detail::StepSpace::Carrier`
 
-实现细节 · [step-space.cc L253](../../../solid/io/step-space.cc#L253) · [step-space.h L132](../../../solid/io/step-space.h#L132)
+实现细节 · [step-space.cc L253](../../../solid/io/step-space.cc#L253) · [step-space.h L137](../../../solid/io/step-space.h#L137)
 
 ```cpp
 [[nodiscard]] bool Carrier(unsigned& id) const noexcept;
@@ -270,17 +275,17 @@ Resolves the spatial basis of a wrapped edge, independently of stored UV curves.
 - **参数**　`id` Input curve identifier replaced by its three-dimensional basis.
 - **返回**　True for a bounded wrapper chain ending at a real curve record.
 
-**内核调用**　[step-shell-reader.cc L1045](../../../solid/io/step-shell-reader.cc#L1045)
+**内核调用**　[step-shell-reader.cc L1057](../../../solid/io/step-shell-reader.cc#L1057)
 
 ```cpp
 decltype(auto) result = space_.Carrier(edge.curve_);
 ```
 
-<a id="h142"></a>
+<a id="h147"></a>
 
 ### `XOS::TS::Solid::Detail::StepSpace::SplitTurn`
 
-实现细节 · [step-space.cc L292](../../../solid/io/step-space.cc#L292) · [step-space.h L142](../../../solid/io/step-space.h#L142)
+实现细节 · [step-space.cc L292](../../../solid/io/step-space.cc#L292) · [step-space.h L147](../../../solid/io/step-space.h#L147)
 
 ```cpp
 [[nodiscard]] std::optional<std::pair<Curve, Curve>> SplitTurn(unsigned id,
@@ -294,17 +299,17 @@ Splits a full circle or clamped closed spline at its opposite parameter.
 - **参数**　`budget` Remaining control budget across all roots.
 - **返回**　Two bounded curves in increasing order, or failure for a nonperiodic edge.
 
-**内核调用**　[step-shell-reader.cc L1070](../../../solid/io/step-shell-reader.cc#L1070)
+**内核调用**　[step-shell-reader.cc L1082](../../../solid/io/step-shell-reader.cc#L1082)
 
 ```cpp
 decltype(auto) result = space_.SplitTurn(edge.curve_, points_[edge.start_], budget_);
 ```
 
-<a id="h153"></a>
+<a id="h158"></a>
 
 ### `XOS::TS::Solid::Detail::StepSpace::Edge`
 
-实现细节 · [step-space.cc L622](../../../solid/io/step-space.cc#L622) · [step-space.h L153](../../../solid/io/step-space.h#L153)
+实现细节 · [step-space.cc L622](../../../solid/io/step-space.cc#L622) · [step-space.h L158](../../../solid/io/step-space.h#L158)
 
 ```cpp
 [[nodiscard]] bool Edge(unsigned id,
@@ -322,17 +327,17 @@ Checks an EDGE_CURVE's endpoints and direction against its geometric support.
 - **参数**　`interval` Receives the native linear parameter range on explicit lines.
 - **返回**　True for a consistent 3D line or a uniquely determined plane intersection.
 
-**内核调用**　[step-shell-reader.cc L158](../../../solid/io/step-shell-reader.cc#L158)
+**内核调用**　[step-shell-reader.cc L170](../../../solid/io/step-shell-reader.cc#L170)
 
 ```cpp
 decltype(auto) result = space_.Edge(edge.curve_, points_[a], points_[b], edge.supports_, interval);
 ```
 
-<a id="h169"></a>
+<a id="h174"></a>
 
 ### `XOS::TS::Solid::Detail::StepSpace::Radial`
 
-私有 · [step-space.cc L174](../../../solid/io/step-space.cc#L174) · [step-space.h L169](../../../solid/io/step-space.h#L169)
+私有 · [step-space.cc L174](../../../solid/io/step-space.cc#L174) · [step-space.h L174](../../../solid/io/step-space.h#L174)
 
 ```cpp
 [[nodiscard]] bool Radial(StepCursor fields, PlaneForm& frame, double& radius) const noexcept;
@@ -350,11 +355,11 @@ Reads a placement and a positive radius in the model's length units.
 decltype(auto) result = Radial(model_.Args(id, "CIRCLE"), frame, radius);
 ```
 
-<a id="h177"></a>
+<a id="h182"></a>
 
 ### `XOS::TS::Solid::Detail::StepSpace::Placement`
 
-私有 · [step-space.cc L591](../../../solid/io/step-space.cc#L591) · [step-space.h L177](../../../solid/io/step-space.h#L177)
+私有 · [step-space.cc L591](../../../solid/io/step-space.cc#L591) · [step-space.h L182](../../../solid/io/step-space.h#L182)
 
 ```cpp
 [[nodiscard]] bool Placement(unsigned frame, PlaneForm& plane) const noexcept;

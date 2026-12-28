@@ -102,11 +102,25 @@ struct PolygonMap {
     std::unordered_map<uint32_t, std::array<uint32_t, 3>> cap_samples_;
 
     /**
+     * @brief Other source triangle supplying a corner after a coplanar diagonal change.
+     */
+    std::unordered_map<uint32_t, uint32_t> paired_charts_;
+
+    /**
      * @brief Checks raw ranges and records UV offsets without normalizing a single ring.
      * @param soup Original buffers to triangulate.
      * @return False on invalid positions, missing storage or unsupported attribute lengths.
      */
     [[nodiscard]] bool ReadLayout(const Soup& soup);
+
+    /**
+     * @brief Cancels exact out-and-back walks in the last imported ring.
+     * @param indices Original corner-to-vertex map.
+     * @param begin First working corner of this source ring.
+     * @param face Original face number for chart alignment.
+     * @return Number of redundant corners removed from the working stream.
+     */
+    size_t TrimSpurs(std::span<const uint32_t> indices, size_t begin, uint32_t face);
 
     /**
      * @brief Finds a cyclic copy or registers the ring at the specified offset.
@@ -123,9 +137,14 @@ struct PolygonMap {
      * @param soup Immutable input buffers.
      * @param report Diagnostics on original indices.
      * @param options Model-space length and area thresholds.
+     * @param slivers Sorted ids of redundant strips certified on a private retry.
      * @return False for unreadable or unrepresentable incidence.
      */
-    [[nodiscard]] bool Build(const Soup& soup, Report& report, const Options& options);
+    [[nodiscard]] bool Build(
+        const Soup&               soup,
+        Report&                   report,
+        const Options&            options,
+        std::span<const uint32_t> slivers = {});
 
     /**
      * @brief Exports final indexed polygons and transfers supported attributes.

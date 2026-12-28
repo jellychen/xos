@@ -1,0 +1,48 @@
+{
+  "examples": [],
+  "groups": {
+    "offset": {
+      "accepted": 16666,
+      "exact": 16666,
+      "poles": 1279656,
+      "rows": 16666
+    },
+    "polynomial": {
+      "accepted": 16667,
+      "exact": 16667,
+      "poles": 1286684,
+      "rows": 16667
+    },
+    "profile": {
+      "accepted": 16667,
+      "exact": 16667,
+      "poles": 1266992,
+      "rows": 16667
+    },
+    "rational": {
+      "accepted": 16667,
+      "exact": 16667,
+      "poles": 1274259,
+      "rows": 16667
+    },
+    "stationary": {
+      "accepted": 16666,
+      "exact": 16666,
+      "poles": 1277852,
+      "rows": 16666
+    },
+    "trajectory": {
+      "accepted": 16667,
+      "exact": 16667,
+      "poles": 1270990,
+      "rows": 16667
+    }
+  },
+  "rows": 100000,
+  "sha256": {
+    "input": "18622abc374eb1f5631701bc4cdfc993c6f58d218fe1b7b8f880659b2023ff8b",
+    "parallel": "b3676a7ade865b0e9756c24c4ea1e8a2a420ee2383d9d5f2ae74e0f5ecc83cb7",
+    "serial": "b3676a7ade865b0e9756c24c4ea1e8a2a420ee2383d9d5f2ae74e0f5ecc83cb7",
+    "smlib": "b3676a7ade865b0e9756c24c4ea1e8a2a420ee2383d9d5f2ae74e0f5ecc83cb7"
+  }
+}

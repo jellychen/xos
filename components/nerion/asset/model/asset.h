@@ -15,6 +15,8 @@
 #include <string>
 #include <string_view>
 
+namespace XOS::TS::Solid { struct Geometry; }
+
 namespace XOS::Nerion {
 
 class Mesh;
@@ -51,6 +53,9 @@ struct ModelAsset {
      * control them. Empty for assets without authored variants.
      */
     std::shared_ptr<const Detail::MaterialVariantSet> material_variants_{};
+
+    /** @brief Immutable source bodies, placements, patches and curves retained by the CAD loader. */
+    std::shared_ptr<const TS::Solid::Geometry> cad_{};
 
     /**
      * @brief Find an animation clip by its exported name.

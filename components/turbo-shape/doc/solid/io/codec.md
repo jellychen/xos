@@ -118,7 +118,7 @@ Detects supported binary and textual mesh signatures.
 - **参数**　`bytes` Complete candidate, including any zero bytes.
 - **返回**　Selected mesh encoding or AUTO.
 
-**内核调用**　[geometry.cc L46](../../../solid/io/geometry.cc#L46)
+**内核调用**　[geometry.cc L48](../../../solid/io/geometry.cc#L48)
 
 ```cpp
 Detail::DetectMesh(bytes);
@@ -138,7 +138,7 @@ Identifies a discrete mesh encoding.
 - **参数**　`format` Candidate type.
 - **返回**　True if handled by the mesh path.
 
-**内核调用**　[geometry.cc L78](../../../solid/io/geometry.cc#L78)
+**内核调用**　[geometry.cc L80](../../../solid/io/geometry.cc#L80)
 
 ```cpp
 Detail::MeshEncoding(format);
@@ -159,7 +159,7 @@ Validates and publishes mesh data from a complete document.
 - **参数**　`result` Candidate geometry with selected encoding.
 - **返回**　Whole-file status.
 
-**内核调用**　[geometry.cc L85](../../../solid/io/geometry.cc#L85)
+**内核调用**　[geometry.cc L87](../../../solid/io/geometry.cc#L87)
 
 ```cpp
 Detail::ReadMesh(bytes, candidate);
@@ -181,7 +181,7 @@ Writes a single mesh without implicit conversion of exact geometry.
 - **参数**　`output` Byte string replaced only on success.
 - **返回**　True if the mesh and all its channels could be written.
 
-**内核调用**　[geometry.cc L158](../../../solid/io/geometry.cc#L158)
+**内核调用**　[geometry.cc L165](../../../solid/io/geometry.cc#L165)
 
 ```cpp
 Detail::WriteMesh(data.mesh_, format, output);
@@ -202,7 +202,7 @@ Reads independent IGES curves and surfaces from fixed-column records.
 - **参数**　`result` Private candidate.
 - **返回**　Whole-document status.
 
-**内核调用**　[geometry.cc L89](../../../solid/io/geometry.cc#L89)
+**内核调用**　[geometry.cc L91](../../../solid/io/geometry.cc#L91)
 
 ```cpp
 Detail::ReadIges(bytes, candidate);
@@ -223,7 +223,7 @@ Encodes IGES 126 and 128 spline entities.
 - **参数**　`output` Buffer replaced on success.
 - **返回**　False on a lossy conversion or size overflow.
 
-**内核调用**　[geometry.cc L168](../../../solid/io/geometry.cc#L168)
+**内核调用**　[geometry.cc L175](../../../solid/io/geometry.cc#L175)
 
 ```cpp
 Detail::WriteIges(data, output);
@@ -233,7 +233,7 @@ Detail::WriteIges(data, output);
 
 ### `XOS::TS::Solid::Detail::WriteStep`
 
-实现细节 · [codec.h L129](../../../solid/io/codec.h#L129) · [step-writer.cc L206](../../../solid/io/step-writer.cc#L206)
+实现细节 · [codec.h L129](../../../solid/io/codec.h#L129) · [step-writer.cc L208](../../../solid/io/step-writer.cc#L208)
 
 ```cpp
 bool WriteStep(const Geometry& data, std::string& output);
@@ -244,7 +244,7 @@ Writes independent spline and analytic entities as STEP Part 21 records.
 - **参数**　`output` Destination replaced after successful encoding.
 - **返回**　True only when the entire set can be represented.
 
-**内核调用**　[geometry.cc L171](../../../solid/io/geometry.cc#L171)
+**内核调用**　[geometry.cc L178](../../../solid/io/geometry.cc#L178)
 
 ```cpp
 Detail::WriteStep(data, output);
@@ -265,7 +265,7 @@ Writes exact curves as ASCII DXF splines.
 - **参数**　`output` Destination replaced after successful encoding.
 - **返回**　True only when all curves fit the format and no surfaces would be lost.
 
-**内核调用**　[geometry.cc L173](../../../solid/io/geometry.cc#L173)
+**内核调用**　[geometry.cc L180](../../../solid/io/geometry.cc#L180)
 
 ```cpp
 Detail::WriteDxf(data, output);
@@ -275,7 +275,7 @@ Detail::WriteDxf(data, output);
 
 ### `XOS::TS::Solid::Detail::ReadStepBodies`
 
-实现细节 · [codec.h L145](../../../solid/io/codec.h#L145) · [step-shell-reader.cc L1147](../../../solid/io/step-shell-reader.cc#L1147)
+实现细节 · [codec.h L145](../../../solid/io/codec.h#L145) · [step-shell-reader.cc L1159](../../../solid/io/step-shell-reader.cc#L1159)
 
 ```cpp
 ReadStatus ReadStepBodies(std::string_view bytes, Geometry& result);
@@ -286,7 +286,7 @@ Reads explicit planar shells and validates the complete set of body roots.
 - **参数**　`result` Private candidate discarded on any error.
 - **返回**　Whole-document status.
 
-**内核调用**　[step-reader.cc L397](../../../solid/io/step-reader.cc#L397)
+**内核调用**　[step-reader.cc L419](../../../solid/io/step-reader.cc#L419)
 
 ```cpp
 ReadStepBodies(bytes, result);
@@ -296,7 +296,7 @@ ReadStepBodies(bytes, result);
 
 ### `XOS::TS::Solid::Detail::WriteStepBodies`
 
-实现细节 · [codec.h L155](../../../solid/io/codec.h#L155) · [step-shell-writer.cc L750](../../../solid/io/step-shell-writer.cc#L750)
+实现细节 · [codec.h L155](../../../solid/io/codec.h#L155) · [step-shell-writer.cc L843](../../../solid/io/step-shell-writer.cc#L843)
 
 ```cpp
 bool WriteStepBodies(std::span<const Body> bodies,
@@ -312,7 +312,7 @@ Encodes exact planar bodies in a common millimeter context.
 - **参数**　`assembly` Optional product graph referring to the solid array.
 - **返回**　True for a complete STEP file.
 
-**内核调用**　[geometry.cc L185](../../../solid/io/geometry.cc#L185)
+**内核调用**　[geometry.cc L192](../../../solid/io/geometry.cc#L192)
 
 ```cpp
 Detail::WriteStepBodies(std::span(&body, 1), output);
@@ -322,7 +322,7 @@ Detail::WriteStepBodies(std::span(&body, 1), output);
 
 ### `XOS::TS::Solid::Detail::ReadStep`
 
-实现细节 · [codec.h L167](../../../solid/io/codec.h#L167) · [step-reader.cc L385](../../../solid/io/step-reader.cc#L385)
+实现细节 · [codec.h L167](../../../solid/io/codec.h#L167) · [step-reader.cc L400](../../../solid/io/step-reader.cc#L400)
 
 ```cpp
 ReadStatus ReadStep(std::string_view bytes, Geometry& result);
@@ -333,7 +333,7 @@ Reads exact STEP spline geometry with references resolved before construction.
 - **参数**　`result` Private candidate.
 - **返回**　Final status.
 
-**内核调用**　[geometry.cc L87](../../../solid/io/geometry.cc#L87)
+**内核调用**　[geometry.cc L89](../../../solid/io/geometry.cc#L89)
 
 ```cpp
 Detail::ReadStep(bytes, candidate);
@@ -354,7 +354,7 @@ Reads ASCII DXF model-space entities.
 - **参数**　`result` Private candidate.
 - **返回**　Final status.
 
-**内核调用**　[geometry.cc L91](../../../solid/io/geometry.cc#L91)
+**内核调用**　[geometry.cc L93](../../../solid/io/geometry.cc#L93)
 
 ```cpp
 Detail::ReadDxf(bytes, candidate);

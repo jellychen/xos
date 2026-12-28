@@ -164,7 +164,7 @@ TurnsAbout(wall, {p, -z}, 1.e-9, h);
 
 ### `XOS::TS::Solid::ExtendedLevels`
 
-头文件接口 · [face-surface.h L145](../../../solid/query/face-surface.h#L145) · [meeting-levels.cc L241](../../../solid/query/meeting-levels.cc#L241)
+头文件接口 · [face-surface.h L145](../../../solid/query/face-surface.h#L145) · [meeting-levels.cc L243](../../../solid/query/meeting-levels.cc#L243)
 
 ```cpp
 std::vector<double> ExtendedLevels(const FaceSurface& surface,
@@ -188,7 +188,7 @@ ExtendedLevels(a, {}, points);
 
 ### `XOS::TS::Solid::MeetingLevels`
 
-头文件接口 · [face-surface.h L157](../../../solid/query/face-surface.h#L157) · [meeting-levels.cc L255](../../../solid/query/meeting-levels.cc#L255)
+头文件接口 · [face-surface.h L157](../../../solid/query/face-surface.h#L157) · [meeting-levels.cc L257](../../../solid/query/meeting-levels.cc#L257)
 
 ```cpp
 std::vector<double> MeetingLevels(const FaceSurface& surface,
@@ -212,7 +212,7 @@ MeetingLevels(a, {}, points);
 
 ### `XOS::TS::Solid::MeetingLevelsOnAxis`
 
-头文件接口 · [face-surface.h L168](../../../solid/query/face-surface.h#L168) · [meeting-levels.cc L268](../../../solid/query/meeting-levels.cc#L268)
+头文件接口 · [face-surface.h L168](../../../solid/query/face-surface.h#L168) · [meeting-levels.cc L270](../../../solid/query/meeting-levels.cc#L270)
 
 ```cpp
 std::optional<std::vector<double>> MeetingLevelsOnAxis(const FaceSurface& surface,

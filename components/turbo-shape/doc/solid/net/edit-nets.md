@@ -23,7 +23,6 @@ Per-face scratch data kept separate from the immutable source.
 | `Picked` | `std::array<std::vector<std::pair<Axis, bool>>, 2> links_` |  |
 | `Picked` | `Surface surface_` | Verified replacement support and its report. |
 | `Picked` | `FaceEdited report_` |  |
-| `Solid` | `using Picks = std::map<std::size_t, Picked>` |  |
 | `Solid` | `using Edges = std::map<std::size_t, glm::uvec2>` |  |
 | `Solid` | `using Held = std::map<std::size_t, Row>` |  |
 

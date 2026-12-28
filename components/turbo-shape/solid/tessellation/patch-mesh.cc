@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid {
@@ -31,7 +32,7 @@ constexpr unsigned kMissing = UINT32_MAX;
  * @param tiles Aligned sampling grids.
  * @param options Chord and allocation limits.
  * @param seams Output shared positions and edge indices.
- * @return False for a missing parameter or an unsupported free spline between planes.
+ * @return False for a missing parameter or an unsupported seam.
  */
 bool Trace(
     const Boundary&               shell,
@@ -47,8 +48,11 @@ bool Trace(
         auto&      edge = seams.edges_[e];
         edge.push_back(shell.uses_[pair.x].vertex_);
         if (g.sides_[use] < 4) {
-            const auto& line = SideLine(shell, tiles, use);
-            const auto& map  = g.maps_[use];
+            const auto line = SideLine(shell, tiles, use);
+            if (line.size() < 2) {
+                return false;
+            }
+            const auto& map = g.maps_[use];
             const auto  a = map.nodes_.front(), b = map.nodes_.back();
             edge.reserve(line.size());
             for (std::size_t j = 1; j + 1 < line.size(); ++j) {
@@ -68,7 +72,8 @@ bool Trace(
                 return false;
             }
         } else if (g.curves_[e] && g.curves_[e]->Controls().size() != 2) {
-            if (std::max(g.sides_[pair.x], g.sides_[pair.y]) < kProfileArc ||
+            const bool planar = g.sides_[pair.x] == 4 && g.sides_[pair.y] == 4;
+            if ((!planar && std::max(g.sides_[pair.x], g.sides_[pair.y]) < kProfileArc) ||
                 !TraceProfile(*g.curves_[e], edge, seams, options)) {
                 return false;
             }
@@ -81,23 +86,31 @@ bool Trace(
 /**
  * @brief Maps one complete tensor side to its canonical seam indices.
  * @param tile Candidate tensor grid.
- * @param side Iso-parametric side.
+ * @param g Validated parameter maps.
+ * @param use Directed edge on this side.
  * @param forward Whether its parameters increase with the shared edge.
  * @param edge Weld IDs of the edge.
  * @param ids Source ID of each canonical grid corner.
  * @return True if both ends and every shared station agree.
  */
 bool BindSide(
-    const PatchTile& tile,
-    unsigned         side,
-    bool             forward,
-    const Indices&   edge,
-    Indices&         ids) {
+    const PatchTile&    tile,
+    const TrimGeometry& g,
+    unsigned            use,
+    bool                forward,
+    const Indices&      edge,
+    Indices&            ids) {
     const auto width = tile.lines_[0].size(), height = tile.lines_[1].size();
-    if (edge.size() != (side < 2 ? width : height)) {
+    const auto side     = g.sides_[use];
+    const auto stations = tile.Stations(g, use);
+    if (edge.size() != stations.size() || stations.size() < 2) {
         return false;
     }
-    const auto start = side == 1 ? width * (height - 1) : side == 3 ? width - 1 : 0;
+    const auto offset = std::size_t(stations.data() - tile.lines_[side < 2 ? 0 : 1].data());
+    const auto start  = (side == 1   ? width * (height - 1)
+                         : side == 3 ? width - 1
+                                     : 0) +
+                        offset * (side < 2 ? 1 : width);
     for (std::size_t i = 0; i < edge.size(); ++i) {
         const auto local  = start + i * (side < 2 ? 1 : width);
         const auto id     = edge[forward ? i : edge.size() - 1 - i];
@@ -136,7 +149,8 @@ bool AppendPatch(
         const auto& nodes = g.maps_[use].nodes_;
         if (!BindSide(
                 tile,
-                g.sides_[use],
+                g,
+                use,
                 nodes.back().y > nodes.front().y,
                 seams.edges_[shell.uses_[use].edge_],
                 ids)) {
@@ -202,6 +216,58 @@ void ExpandBoundary(
 }
 
 /**
+ * @brief Removes exactly straight packed stations from a failed fill's constraint list.
+ * @details A curved trim can round onto the tangent line at the preceding edge.
+ * Projection into a rotated UV frame can then produce a spurious narrow ear.
+ * Keep all original boundary links so ExpandBoundary restores every station.
+ * @param positions Packed positions of this plane, in local numbering.
+ * @param loops Projected rings to compact in place.
+ * @param anchors Retained corners in ring order.
+ * @param links Retained and original successor indices.
+ * @return True when at least one forward collinear station could be omitted.
+ */
+bool CompactStraight(
+    std::span<const glm::vec3>            positions,
+    std::vector<std::vector<glm::dvec2>>& loops,
+    Indices&                              anchors,
+    std::span<glm::uvec2>                 links) {
+    const auto old = anchors;
+    anchors.clear();
+    std::size_t start = 0;
+    for (auto& ring : loops) {
+        const auto first = anchors.size(), n = ring.size();
+        if (n < 3) {
+            return false;
+        }
+        auto        previous = Point(positions[old[start + n - 1]]);
+        std::size_t kept     = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto id      = old[start + i];
+            const auto current = Point(positions[id]);
+            const auto next    = Point(positions[old[start + (i + 1) % n]]);
+            const auto a = current - previous, b = next - current;
+            previous    = current;
+            links[id].x = kMissing;
+            if (glm::dot(a, b) > 0. && glm::cross(a, b) == Point(0.)) {
+                continue;
+            }
+            if (kept) {
+                links[anchors.back()].x = id;
+            }
+            anchors.push_back(id);
+            ring[kept++] = ring[i];
+        }
+        if (kept < 3) {
+            return false;
+        }
+        ring.resize(kept);
+        links[anchors.back()].x = anchors[first];
+        start += n;
+    }
+    return old.size() != anchors.size();
+}
+
+/**
  * @brief Fills a planar neighbor using the very same edge samples as the incident grids.
  * @param shell Native geometry.
  * @param face Plane index.
@@ -263,7 +329,8 @@ bool AppendPlane(const Boundary& shell, unsigned face, const Seams& seams, Rende
                     anchors.push_back(n);
                     loops[i].push_back(coordinates.back());
                 }
-                mesh.deviation_ = std::max(mesh.deviation_, glm::length(local - Point(packed)));
+                const auto error = glm::length(local - Point(packed));
+                mesh.deviation_  = std::max(mesh.deviation_, error + seams.deviation_);
                 mesh.positions_.push_back(packed);
                 mesh.normals_.push_back(normal);
                 mesh.weld_.push_back(id);
@@ -272,7 +339,11 @@ bool AppendPlane(const Boundary& shell, unsigned face, const Seams& seams, Rende
         links[anchors.back()].x = start;
         links.back().y          = start;
     }
-    const auto fill = TriangulatePlanar(loops);
+    auto fill = TriangulatePlanar(loops);
+    if (fill.status_ == BodyStatus::TOPOLOGY &&
+        CompactStraight(std::span(mesh.positions_).subspan(base), loops, anchors, links)) {
+        fill = TriangulatePlanar(loops);
+    }
     if (!fill || fill.points_.size() != anchors.size()) {
         return false;
     }
@@ -290,13 +361,15 @@ bool AppendPlane(const Boundary& shell, unsigned face, const Seams& seams, Rende
     return true;
 }
 
+}
+
 /**
  * @brief Checks welded vertex fans, connectivity and geometric contacts after float rounding.
  * @param mesh Complete provisional buffers. Weld indices become actual vertex indices.
  * @param count Number of canonical positions.
  * @return True only for an oriented and embedded packed triangle boundary.
  */
-bool Audit(RenderMesh& mesh, unsigned count) {
+bool AuditPackedShell(RenderMesh& mesh, unsigned count) {
     if (mesh.weld_.size() != mesh.positions_.size() ||
         mesh.normals_.size() != mesh.positions_.size() ||
         mesh.uvs_.size() != mesh.positions_.size() ||
@@ -342,7 +415,6 @@ bool Audit(RenderMesh& mesh, unsigned count) {
     }
     return SeparatedShell(points, triangles, {}, 0.);
 }
-}
 
 /**
  * @brief Tessellates an exact shell without exposing any incomplete result.
@@ -375,6 +447,7 @@ RenderMesh MeshPatches(const Boundary& shell, double tolerance, const Point& ori
     }
     RenderMesh mesh;
     mesh.origin_ = origin;
+
     for (unsigned i = 0; i < tiles.size(); ++i) {
         const auto first = shell.loops_[shell.faces_[i].first_].first_;
         if (g.sides_[first] >= kProfileBase) {
@@ -401,7 +474,7 @@ RenderMesh MeshPatches(const Boundary& shell, double tolerance, const Point& ori
     if (!(mesh.deviation_ <= tolerance)) {
         return fail(MeshStatus::PRECISION);
     }
-    if (!Audit(mesh, next)) {
+    if (!AuditPackedShell(mesh, next)) {
         return fail(MeshStatus::TOPOLOGY);
     }
     mesh.status_ = MeshStatus::SUCCESS;

@@ -36,7 +36,21 @@ struct Section {
      */
     double     area_ = 0., perimeter_ = 0., epsilon_ = 0., clearance_ = 0.;
     glm::dvec2 centroid_{};
+
+    /**
+     * @brief For a directed line sweep, one bit per station selecting the second wall
+     * for ordered support queries. Empty for sketches without original spatial lines.
+     */
+    std::vector<std::uint64_t> sweep_order_;
 };
+
+/**
+ * @brief Checks planar chains for contacts using ordered segment bounds.
+ * @param section Valid nonzero segments with successor indices. A self-index ends an open
+ * chain. On success clearance is reduced to the nearest nonincident feature.
+ * @return True when chains are simple and separated beyond the requested resolution.
+ */
+[[nodiscard]] bool Separated(Section& section);
 
 /**
  * @brief Checks the profile, including orientation, separation, nesting and moments.

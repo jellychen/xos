@@ -72,7 +72,7 @@ Intersects infinite line or circle supports without trimming.
 - **参数**　`b` Second support.
 - **返回**　Ordered intersections, empty for unsupported or coincident supports.
 
-**测试调用**　[solid-patch-test.cc L1810](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1810)
+**测试调用**　[solid-patch-test.cc L1830](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1830)
 
 ```cpp
 SegmentCrossings(remote.front(), disk.front());
@@ -96,7 +96,7 @@ Finds the smallest gap between bounded lines and arcs.
 - **参数**　`tolerance` Positive spatial slack for accepting support hits.
 - **返回**　Gap or no value on unsupported input.
 
-**测试调用**　[solid-patch-test.cc L1813](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1813)
+**测试调用**　[solid-patch-test.cc L1833](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1833)
 
 ```cpp
 LoopDistance(remote, disk, 1.e-9);
@@ -120,7 +120,7 @@ Classifies the first loop against the second by gap, coverage and parity.
 - **参数**　`tolerance` Positive spatial slack.
 - **返回**　Directed placement or no decision.
 
-**测试调用**　[solid-patch-test.cc L1821](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1821)
+**测试调用**　[solid-patch-test.cc L1841](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1841)
 
 ```cpp
 LoopPlacement(arch, disk, 1.e-8);
@@ -141,7 +141,7 @@ Detects contacts other than expected neighboring endpoints.
 - **参数**　`tolerance` Positive spatial slack.
 - **返回**　Whether a nonjoint contact exists, absent for unsupported input.
 
-**测试调用**　[solid-patch-test.cc L1808](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1808)
+**测试调用**　[solid-patch-test.cc L1828](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1828)
 
 ```cpp
 LoopCrossesItself(bow, 1.e-8);

@@ -40,38 +40,61 @@ Scratch state for one local minimum search.
 
 ## 函数索引
 
-- [`PolygonGuess`](#h28) · [`MinimizePoint`](#h40) · [`Converged`](#cc48) · [`Projection`](#cc67) · [`Run`](#cc83) · [`Evaluate`](#cc116)
-- [`Step`](#cc140) · [`Adjust`](#cc178) · [`Pushing`](#cc230) · [`OnBoundary`](#cc257) · [`Snap`](#cc281) · [`IsoMinimum`](#cc305)
-- [`Boundary`](#cc357) · [`Bracket`](#cc397) · [`Search`](#cc438) · [`Advance`](#cc478)
+- [`PolygonGuess`](#h30) · [`PolygonLegGuess`](#h40) · [`MinimizePoint`](#h52) · [`Converged`](#cc48) · [`Projection`](#cc67) · [`Run`](#cc83)
+- [`Evaluate`](#cc116) · [`Step`](#cc140) · [`Adjust`](#cc178) · [`Pushing`](#cc230) · [`OnBoundary`](#cc257) · [`Snap`](#cc281)
+- [`IsoMinimum`](#cc305) · [`Boundary`](#cc357) · [`Bracket`](#cc397) · [`Search`](#cc438) · [`Advance`](#cc478)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h28"></a>
+<a id="h30"></a>
 
 ### `XOS::TS::Solid::Detail::PolygonGuess`
 
-实现细节 · [point-solve.h L28](../../../solid/query/point-solve.h#L28) · [polygon-guess.cc L95](../../../solid/query/polygon-guess.cc#L95)
+实现细节 · [point-solve.h L30](../../../solid/query/point-solve.h#L30) · [polygon-guess.cc L96](../../../solid/query/polygon-guess.cc#L96)
 
 ```cpp
-glm::dvec2 PolygonGuess(const Tensor& tensor, glm::dvec3 target) noexcept;
+glm::dvec2 PolygonGuess(const Tensor& tensor, glm::dvec3 target, double* distance = nullptr) noexcept;
 ```
 
 Builds the regular open-net seed from both triangles of each control quad.
 - **参数**　`tensor` Validated control net.
 - **参数**　`target` Cartesian test point.
+- **参数**　`distance` Optional distance to the selected control triangle.
 - **返回**　Interpolated Greville parameters of the nearest triangle.
 
-**内核调用**　[surface-line.cc L778](../../../solid/query/surface-line.cc#L778)
+**内核调用**　[drop-origin.cc L309](../../../solid/query/drop-origin.cc#L309)
 
 ```cpp
-Detail::PolygonGuess(tensor, point);
+PolygonGuess(net, target, &gap);
 ```
 
 <a id="h40"></a>
 
+### `XOS::TS::Solid::Detail::PolygonLegGuess`
+
+实现细节 · [point-solve.h L40](../../../solid/query/point-solve.h#L40) · [polygon-guess.cc L140](../../../solid/query/polygon-guess.cc#L140)
+
+```cpp
+glm::dvec2 PolygonLegGuess(TensorEvaluator& patch, glm::dvec3 target, double loose) noexcept;
+```
+
+Estimates open-chart parameters along the nearest control vertex's incident legs.
+- **参数**　`patch` Polynomial support.
+- **参数**　`target` Cartesian start point.
+- **参数**　`loose` Distance threshold for terminating a tied row search.
+- **返回**　Greville parameters shifted towards the two adjacent control stations.
+
+**内核调用**　[drop-origin.cc L313](../../../solid/query/drop-origin.cc#L313)
+
+```cpp
+PolygonLegGuess(patch, target, loose);
+```
+
+<a id="h52"></a>
+
 ### `XOS::TS::Solid::Detail::MinimizePoint`
 
-实现细节 · [point-solve.cc L536](../../../solid/query/point-solve.cc#L536) · [point-solve.h L40](../../../solid/query/point-solve.h#L40)
+实现细节 · [point-solve.cc L536](../../../solid/query/point-solve.cc#L536) · [point-solve.h L52](../../../solid/query/point-solve.h#L52)
 
 ```cpp
 std::optional<PointMinimum> MinimizePoint(TensorEvaluator& patch,
@@ -91,7 +114,7 @@ Runs the bounded minimum branch of LocalPointSolve_1.
 - **参数**　`bilinear` True for a two by two control net.
 - **返回**　Last local candidate or no value on evaluation failure.
 
-**测试调用**　[solid-patch-test.cc L5910](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5910)
+**测试调用**　[solid-patch-test.cc L5936](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L5936)
 
 ```cpp
 Detail::MinimizePoint(patch, origin, seed, low, high, false);

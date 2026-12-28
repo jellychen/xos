@@ -80,7 +80,7 @@ std::optional<glm::dvec2> Center(glm::dvec2 b, glm::dvec2 c) noexcept {
  * @param x Initial radial direction.
  * @param last Last radial vector.
  * @param axis Oriented unit normal.
- * @return Increasing arc angle in radians after the native degree round trip.
+ * @return Increasing arc angle in degrees.
  */
 double Sweep(glm::dvec3 x, glm::dvec3 last, glm::dvec3 axis) noexcept {
     const auto   a  = glm::cross(glm::cross(axis, x), axis);
@@ -104,7 +104,7 @@ double Sweep(glm::dvec3 x, glm::dvec3 last, glm::dvec3 axis) noexcept {
     } else if (degrees < 0.) {
         degrees += 360.;
     }
-    return degrees * (std::numbers::pi / 180.);
+    return degrees;
 }
 
 }
@@ -127,9 +127,26 @@ std::optional<SpatialArc> RecognizeCircle(const Curve& curve, double scale) noex
         return {};
     }
     const double tolerance = scale * 100. * 1.e-12 * (1. + Magnitude(*middle));
-    if (!std::isfinite(tolerance)) {
+    double       degrees;
+    return Detail::CircleAtTolerance(curve, tolerance, degrees);
+}
+
+/**
+ * @brief Fits the reference three samples and verifies the remaining circle samples.
+ * @param curve Native homogeneous spline.
+ * @param tolerance Absolute distance threshold.
+ * @param degrees Recovered sweep before the radian conversion.
+ * @return Oriented circle parameters or no value for failed recognition.
+ */
+std::optional<SpatialArc>
+Detail::CircleAtTolerance(const Curve& curve, double tolerance, double& degrees) noexcept {
+    if (curve.Space().Degree() != 2 || !curve.Space().IsClamped() || !(tolerance >= 0.) ||
+        !std::isfinite(tolerance)) {
         return {};
     }
+
+    const auto range  = curve.Space().Range();
+    const auto sample = [&](double f) { return curve.Point(range.x + f * (range.y - range.x)); };
 
     /*
      * Test the Euclidean control box before evaluating the three candidate samples.
@@ -194,7 +211,8 @@ std::optional<SpatialArc> RecognizeCircle(const Curve& curve, double scale) noex
     if (!Detail::OrthogonalFrame(x, y, z)) {
         return {};
     }
-    const auto angle = Sweep(x, end, z);
+    degrees          = Sweep(x, end, z);
+    const auto angle = degrees * (std::numbers::pi / 180.);
     auto       axis  = glm::cross(x, y);
     if (!Detail::Unitize(axis) || !std::isfinite(angle) || !std::isfinite(sum)) {
         return {};

@@ -409,7 +409,9 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     if (alphaHash) {
         float threshold = NxrAlphaHashThreshold(input.hashPosition);
         if (!nxrPbrMaterial && (materialMaps & 1048576) != 0) {
-            // Matcap reads its alpha map in its own shading function.
+            /*
+             * View-space materials sample opacity inside their shared coverage path.
+             */
             rasterCoverage.w = threshold;
         } else {
             if (!nxrPbrMaterial && material[2].w >= 0.0 && (materialMaps & 8) != 0) {
@@ -476,7 +478,8 @@ inline constexpr auto kMetalLitShadingBody = R"shader(
     }
     if (!nxrPbrMaterial && (materialMaps & 1048576) != 0) {
         // The default zero response buffers preserve the baked shading under screen lighting.
-        const float4 color = NxrMatcapColor(NXR_MATCAP_ARGUMENTS base, worldPosition, normal,
+        const float4 color = NxrViewColor(NXR_MATCAP_ARGUMENTS base, worldPosition, normal,
+            material[2], lighting.eyeDirection.w > 0.0,
             NXR_MAP_UV(4), input.position, lighting.worldToView, lighting.raster.fog, materialMaps,
             material[7].w, material[3].z, material[5].x > 0.0, rasterCoverage);
         NXR_OUTPUT(color);

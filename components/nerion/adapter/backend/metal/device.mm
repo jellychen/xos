@@ -396,7 +396,7 @@ private:
         bool hdr, unsigned screenOutputs, unsigned samples);
 
     /**
-     * @brief Resolve the native pipeline for untextured MeshNormalMaterial color.
+     * @brief Resolve the reduced normal or studio pipeline for untextured surfaces.
      * @param hdr Whether the target stores extended linear values.
      * @param blend Fixed-function blending selected by the draw.
      * @param samples Actual raster sample count.
@@ -404,11 +404,18 @@ private:
      * @param colorWrite Whether the pipeline writes color.
      * @param custom Optional custom blending state.
      * @param alphaCoverage Whether fragment alpha controls the multisample mask.
-     * @return Cached pipeline with the normal-only vertex and fragment stages.
+     * @param inspect Apply solid studio lighting to the normal instead of encoding it.
+     * @return Cached pipeline sharing the position and normal vertex stage.
      */
     [[nodiscard]] id<MTLRenderPipelineState> NormalPipeline(
-        bool hdr, MaterialBlendMode blend, unsigned samples, bool instanced, bool colorWrite,
-        const MaterialCustomBlend* custom, bool alphaCoverage);
+        bool                       hdr,
+        MaterialBlendMode          blend,
+        unsigned                   samples,
+        bool                       instanced,
+        bool                       colorWrite,
+        const MaterialCustomBlend* custom,
+        bool                       alphaCoverage,
+        bool                       inspect);
 
     /**
      * @brief Rasterize the depth atlas into a texture readable by the color pass.
@@ -536,9 +543,11 @@ private:
      * @brief Reuse a target's depth image until its extent changes.
      * @param target Render target receiving the pass output.
      * @param frame Recorded frame and the resources referenced by its passes.
+     * @param readable Request GPU sampling in a subsequent marker encoder.
      * @return The resolved Metal texture, or nil when unavailable.
      */
-    [[nodiscard]] id<MTLTexture> DepthTexture(unsigned target, const Frame& frame);
+    [[nodiscard]] id<MTLTexture>
+    DepthTexture(unsigned target, const Frame& frame, bool readable = false);
 
     /**
      * @brief Sample the retained opaque depth attachment after ending the scene encoder.
@@ -730,6 +739,23 @@ private:
         MetalMeshStream&     meshes);
 
     /**
+     * @brief Draw the final contiguous surface-marker batches against completed scene depth.
+     * @param frame Frame retaining the camera and material data through submission.
+     * @param commands Command buffer that just finished rendering the scene.
+     * @param color Resolved scene color, loaded and overlaid in place.
+     * @param depth Shader-readable depth from the same camera.
+     * @param pass Camera viewport and lighting.
+     * @param markers Read-only batches in their original blend order.
+     */
+    void DrawSurfaceMarkers(
+        const Frame&                  frame,
+        id<MTLCommandBuffer>          commands,
+        id<MTLTexture>                color,
+        id<MTLTexture>                depth,
+        const DrawPass&               pass,
+        std::span<const Detail::Draw> markers);
+
+    /**
      * @brief Encode the scene's opaque prefix or its remaining glass and blended draws.
      * @param frame Recorded frame and the resources referenced by its passes.
      * @param commands Native command recording context for the current frame.
@@ -817,7 +843,8 @@ private:
     /**
      * @brief Basic pipeline variants indexed by HDR, deformation, and blending bits.
      */
-    std::array<std::array<id<MTLRenderPipelineState>, 4 * kMaterialBlendModes>, 4> basic_pipelines_{};
+    std::array<std::array<id<MTLRenderPipelineState>, 6 * kMaterialBlendModes>, 4>
+        basic_pipelines_{};
 
     /**
      * @brief Lazily retained color-masked states keyed by the address of each regular array slot.
@@ -878,7 +905,7 @@ private:
     /**
      * @brief Normal-material pipelines by sample count, destination format, instances and blend.
      */
-    std::array<std::array<id<MTLRenderPipelineState>, 4 * kMaterialBlendModes>, 4>
+    std::array<std::array<id<MTLRenderPipelineState>, 8 * kMaterialBlendModes>, 4>
         normal_pipelines_{};
 
     /**
@@ -1059,6 +1086,13 @@ private:
      * @brief Alternate element buffers retained with the original geometry's lifetime.
      */
     std::map<std::weak_ptr<const Geometry>, id<MTLBuffer>, std::owner_less<void>> shadow_indices_;
+
+    /**
+     * @brief One immutable element allocation per live fixed layout on this device.
+     */
+    std::map<std::weak_ptr<const TriangleLayout>, id<MTLBuffer>, std::owner_less<void>>
+        fixed_indices_;
+
     /**
      * @brief One displacement buffer shared among all poses of a geometry.
      */
@@ -1101,6 +1135,11 @@ private:
     std::array<std::array<id<MTLRenderPipelineState>, 64 * kMaterialBlendModes>, 4> point_pipelines_{};
 
     /**
+     * @brief Read-only surface marker overlay pipelines by color precision.
+     */
+    std::array<id<MTLRenderPipelineState>, 2> marker_pipelines_{};
+
+    /**
      * @brief Gaussian pipelines cached by sample count and attachment precision.
      */
     std::array<std::array<id<MTLRenderPipelineState>, 2 * kMaterialBlendModes>, 4> gaussian_pipelines_{};
@@ -1119,6 +1158,11 @@ private:
      * @brief Depth-of-field pipelines keyed by byte or floating-point destination format.
      */
     std::array<id<MTLRenderPipelineState>, 2> bokeh_{};
+
+    /**
+     * @brief Lazily cached byte and HDR grid pipelines shared by all cameras.
+     */
+    std::array<id<MTLRenderPipelineState>, 2> coordinate_{};
 
     /**
      * @brief Gather pipeline by output format, shared between Views and diagnostics.
@@ -1523,16 +1567,33 @@ MetalDevice::SkyPipeline(bool hdr, unsigned screenOutputs, unsigned samples) {
  * @return Pipeline retained by this device.
  */
 id<MTLRenderPipelineState> MetalDevice::NormalPipeline(
-    bool hdr, MaterialBlendMode blend, unsigned samples, bool instanced, bool colorWrite,
-    const MaterialCustomBlend* custom, bool alphaCoverage) {
-    const auto key = 4 * unsigned(blend) + 2 * unsigned(instanced) + unsigned(hdr);
-    auto& pipeline = ColorPipeline(normal_pipelines_[std::countr_zero(samples)][key],
-                                   colorWrite, custom, alphaCoverage);
+    bool                       hdr,
+    MaterialBlendMode          blend,
+    unsigned                   samples,
+    bool                       instanced,
+    bool                       colorWrite,
+    const MaterialCustomBlend* custom,
+    bool                       alphaCoverage,
+    bool                       inspect) {
+    const auto key =
+        8 * unsigned(blend) + 4 * unsigned(inspect) + 2 * unsigned(instanced) + unsigned(hdr);
+    auto& pipeline = ColorPipeline(
+        normal_pipelines_[std::countr_zero(samples)][key], colorWrite, custom, alphaCoverage);
     if (!pipeline) {
-        pipeline = Pipeline(Function(instanced ? @"InstancedNormalColorVertex" : @"NormalColorVertex"),
-                            Function(@"NormalColorFragment"), true, false,
-                            hdr ? MTLPixelFormatRGBA16Float : colorFormat, 0, std::nullopt,
-                            samples, false, blend, colorWrite, custom, alphaCoverage);
+        pipeline = Pipeline(
+            Function(instanced ? @"InstancedNormalColorVertex" : @"NormalColorVertex"),
+            Function(inspect ? @"InspectColorFragment" : @"NormalColorFragment"),
+            true,
+            false,
+            hdr ? MTLPixelFormatRGBA16Float : colorFormat,
+            0,
+            std::nullopt,
+            samples,
+            false,
+            blend,
+            colorWrite,
+            custom,
+            alphaCoverage);
     }
     return pipeline;
 }
@@ -1674,9 +1735,10 @@ MetalDevice::ColorTexture(unsigned target, const Frame& frame, id<MTLTexture> ou
  * @brief Reuse a target's depth image until its extent changes.
  * @param target Render target receiving the pass output.
  * @param frame Recorded frame and the resources referenced by its passes.
+ * @param readable Request GPU sampling in a subsequent marker encoder.
  * @return The resolved Metal texture, or nil when unavailable.
  */
-id<MTLTexture> MetalDevice::DepthTexture(unsigned target, const Frame& frame) {
+id<MTLTexture> MetalDevice::DepthTexture(unsigned target, const Frame& frame, bool readable) {
     // Cached depth attachment for this frame target.
     auto& depth = Images(target, frame).depth_;
     // Extent used to validate or replace the cached image.
@@ -1684,7 +1746,7 @@ id<MTLTexture> MetalDevice::DepthTexture(unsigned target, const Frame& frame) {
     const auto  size       = attachment.size_;
     const auto  usage =
         MTLTextureUsageRenderTarget |
-        (attachment.sample_depth_ ? MTLTextureUsageShaderRead : MTLTextureUsageUnknown);
+        (attachment.sample_depth_ || readable ? MTLTextureUsageShaderRead : MTLTextureUsageUnknown);
     if (!depth || depth.width != unsigned(size.width_) || depth.height != unsigned(size.height_) ||
         (depth.usage & usage) != usage) {
         depth = GetTexture(size, depthFormat, usage);
@@ -1750,8 +1812,21 @@ id<MTLBuffer> MetalDevice::GetGeometry(
     }
     // Immutable vertex bytes copied at the first GPU use.
     const auto vertices = VertexBytes(*source);
-    // Index bytes are stored directly after the vertex range at an aligned offset.
-    const auto indexBytes   = MeshIndexBytes(*source);
+    /*
+     * Fixed layouts outlive individual vertex snapshots. Upload their elements only
+     * once. Ordinary meshes keep the original packed vertex/index allocation.
+     */
+    const auto layout = source->FixedTriangles();
+    if (layout && !fixed_indices_.contains(layout)) {
+        id<MTLBuffer> elements = [device_ newBufferWithLength:MeshIndexBytes(*source)
+                                                       options:MTLResourceStorageModeShared];
+        if (!elements) {
+            throw MetalError("Allocating fixed Metal triangle indices failed");
+        }
+        WriteMeshIndices(*source, elements.contents);
+        fixed_indices_.emplace(layout, elements);
+    }
+    const auto indexBytes   = layout ? 0 : MeshIndexBytes(*source);
     const auto skin         = source->SkinVertices();
     const auto secondaryUvs = source->PointUvs().empty() ? std::as_bytes(source->SecondaryUvs())
                                                          : std::as_bytes(source->PointUvs());
@@ -1768,7 +1843,9 @@ id<MTLBuffer> MetalDevice::GetGeometry(
     // Byte-addressable pointer to both ranges of the Metal buffer.
     auto* storage = static_cast<std::byte*>(buffer.contents);
     std::memcpy(storage, vertices.data(), vertices.size_bytes());
-    WriteMeshIndices(*source, storage + vertices.size_bytes());
+    if (indexBytes) {
+        WriteMeshIndices(*source, storage + vertices.size_bytes());
+    }
     if (!skin.empty()) {
         std::memcpy(storage + skinOffset, skin.data(), skin.size_bytes());
     }
@@ -2487,7 +2564,8 @@ float MetalDevice::BindAuxiliaryStreams(
     id<MTLRenderCommandEncoder> encoder,
     const Geometry&             geometry,
     id<MTLBuffer>               buffer) {
-    const auto uvOffset = geometry.Vertices().size_bytes() + MeshIndexBytes(geometry) +
+    const auto uvOffset = geometry.Vertices().size_bytes() +
+                          (geometry.FixedTriangles() ? 0 : MeshIndexBytes(geometry)) +
                           geometry.SkinVertices().size_bytes();
     const bool hasUvs    = !geometry.SecondaryUvs().empty();
     const bool hasColors = !geometry.Colors().empty();
@@ -2599,7 +2677,11 @@ void MetalDevice::DrawGeometry(
         // Alternate wire and shadow streams retain their independent 32-bit layouts.
         const bool alternate = wireframe || shadowElements;
         const bool narrow    = !alternate && UsesShortMeshIndices(geometry);
-        const auto base      = alternate ? 0u : geometry.Vertices().size_bytes();
+        const auto layout = geometry.FixedTriangles();
+        if (layout && !alternate) {
+            buffer = fixed_indices_.at(layout);
+        }
+        const auto base = alternate || layout ? 0u : geometry.Vertices().size_bytes();
         const auto stride    = narrow ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
         [encoder drawIndexedPrimitives:topology
                             indexCount:range.count_
@@ -2845,6 +2927,79 @@ id<MTLTexture> MetalDevice::DrawShadows(
 }
 
 /**
+ * @brief Draw the final contiguous surface-marker batches against completed scene depth.
+ * @param frame Frame retaining the camera and material data through submission.
+ * @param commands Command buffer that just finished rendering the scene.
+ * @param color Resolved scene color, loaded and overlaid in place.
+ * @param depth Shader-readable depth from the same camera.
+ * @param pass Camera viewport and lighting.
+ * @param markers Read-only batches in their original blend order.
+ */
+void MetalDevice::DrawSurfaceMarkers(
+    const Frame&                  frame,
+    id<MTLCommandBuffer>          commands,
+    id<MTLTexture>                color,
+    id<MTLTexture>                depth,
+    const DrawPass&               pass,
+    std::span<const Detail::Draw> markers) {
+    const bool hdr      = frame.targets_[pass.target_].hdr_;
+    auto&      pipeline = marker_pipelines_[unsigned(hdr)];
+    if (!pipeline) {
+        pipeline = Pipeline(
+            Function(@"SurfacePointVertex"),
+            Function(@"PointFragment"),
+            false,
+            false,
+            color.pixelFormat,
+            0,
+            std::nullopt,
+            1,
+            false,
+            MaterialBlendMode::NORMAL);
+    }
+    auto* descriptor                    = [MTLRenderPassDescriptor renderPassDescriptor];
+    auto* attachment                    = descriptor.colorAttachments[0];
+    attachment.texture                  = color;
+    attachment.loadAction               = MTLLoadActionLoad;
+    attachment.storeAction              = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
+    try {
+        const auto& lighting = frame.lighting_[pass.lighting_];
+        const auto  size     = frame.targets_[pass.target_].size_;
+        [encoder setScissorRect:AsScissor(pass.clip_)];
+        [encoder setRenderPipelineState:pipeline];
+        [encoder setVertexTexture:depth atIndex:0];
+        [encoder setFragmentBytes:&lighting.raster_ length:sizeof(lighting.raster_) atIndex:4];
+        for (const auto& item : markers) {
+            const auto& state  = frame.RasterState(item.raster_material_);
+            const auto  buffer = GetGeometry(item.geometry_);
+            const auto  uvOffset =
+                HasPointMapCoordinates(item) ? item.geometry_->PointVertices().size_bytes() : 0;
+            const auto diameter = pass.pixel_ratio_ * item.PointSettings().size_;
+            const auto controls = MakePointUniforms(item, pass, size, lighting, diameter);
+            [encoder setVertexBuffer:buffer offset:0 atIndex:0];
+            [encoder setVertexBytes:&controls length:sizeof(controls) atIndex:1];
+            [encoder setVertexBuffer:buffer offset:uvOffset atIndex:2];
+            [encoder setFragmentBytes:&controls length:sizeof(controls) atIndex:0];
+            [encoder setFragmentBytes:&state length:sizeof(state) atIndex:5];
+            for (unsigned index = 0; index < 2; ++index) {
+                const auto& map    = index ? item.PointSettings().alpha_map_ : item.Material().map_;
+                const auto& source = Texture::ImageSource(map);
+                [encoder setFragmentTexture:MaterialTexture(source) atIndex:index];
+                [encoder setFragmentSamplerState:MaterialSampler(source) atIndex:index];
+            }
+            item.ForEachVisibleInstanceRange([&](std::uint32_t first, std::uint32_t count) {
+                [encoder drawPrimitives:MTLPrimitiveTypePoint vertexStart:first vertexCount:count];
+            });
+        }
+    } catch (...) {
+        [encoder endEncoding];
+        throw;
+    }
+    [encoder endEncoding];
+}
+
+/**
  * @brief Encode the scene's opaque prefix or its remaining glass and blended draws.
  * @param frame Recorded frame and the resources referenced by its passes.
  * @param commands Native command recording context for the current frame.
@@ -2883,6 +3038,31 @@ void MetalDevice::DrawSceneRange(
      */
     const bool canvasResolve = samples == 4 && frame.targets_[pass.target_].canvas_average_ &&
                                resolved.pixelFormat == colorFormat;
+    // Only detach a contiguous suffix. Other transparent draws must retain their
+    // blend order, and the depth texture may never be sampled while attached.
+    const auto end         = pass.first_ + pass.count_;
+    const auto first       = firstRange ? pass.first_ : boundary;
+    const auto count       = (firstRange ? boundary : end) - first;
+    const auto range       = std::span{frame.draws_}.subspan(first, count);
+    auto       markerCount = std::size_t{0};
+    if (!resumeLater && !pass.transmission_backfaces_only_ &&
+        !(firstRange && pass.screen_lighting_)) {
+        for (auto it = range.rbegin(); it != range.rend(); ++it) {
+            const auto& point    = it->PointSettings();
+            const auto  diameter = pass.pixel_ratio_ * point.size_;
+            if (!point.surface_marker_ || point.attenuate_ || point.force_quads_ || diameter <= 1 ||
+                diameter > kMetalPointLimits.maximum_ || !it->Morph().empty() ||
+                !it->Material().depth_test_ || it->DepthWrite() || !it->Material().color_write_ ||
+                it->Material().depth_func_ != DepthFunction::LESS_EQUAL ||
+                it->Material().RasterBlendMode() != MaterialBlendMode::NORMAL ||
+                it->AlphaToCoverage()) {
+                break;
+            }
+            ++markerCount;
+        }
+    }
+    const auto draws = range.first(count - markerCount);
+    const auto markerDepth = markerCount ? DepthTexture(pass.target_, frame, true) : nil;
     // A sky-only prefix writes color but leaves the initial depth clear untouched. Recreate
     // that clear on resume so neither encoder needs to store multisample depth off tile.
     const bool sampleDepth = frame.targets_[pass.target_].sample_depth_;
@@ -2941,7 +3121,7 @@ void MetalDevice::DrawSceneRange(
     } else {
         color.texture                      = resolved;
         color.storeAction                  = MTLStoreActionStore;
-        descriptor.depthAttachment.texture = DepthTexture(pass.target_, frame);
+        descriptor.depthAttachment.texture = DepthTexture(pass.target_, frame, resumeLater);
     }
     unsigned screenOutputs = 0;
     if (firstRange && pass.screen_lighting_) {
@@ -2979,15 +3159,16 @@ void MetalDevice::DrawSceneRange(
     }
     descriptor.depthAttachment.loadAction =
         firstRange || resetDepth ? MTLLoadActionClear : MTLLoadActionLoad;
-    const bool retainDepth = sampleDepth || (resumeLater && !resetDepth);
+    const bool retainDepth = markerCount || sampleDepth || (resumeLater && !resetDepth);
     descriptor.depthAttachment.storeAction =
         retainDepth ? MTLStoreActionStore : MTLStoreActionDontCare;
+    if (markerCount && samples > 1) {
+        descriptor.depthAttachment.resolveTexture = markerDepth;
+        descriptor.depthAttachment.storeAction = MTLStoreActionMultisampleResolve;
+    }
     descriptor.depthAttachment.clearDepth = frame.targets_[pass.target_].reversed_depth_ ? 0.0 : 1.0;
 
-    const auto end   = pass.first_ + pass.count_;
-    const auto first = firstRange ? pass.first_ : boundary;
-    const auto count = (firstRange ? boundary : end) - first;
-    const auto draws = std::span{frame.draws_}.subspan(first, count);
+
     const auto& raster = frame.lighting_[pass.lighting_].raster_;
     const auto size = frame.targets_[pass.target_].size_;
     const auto volumePipeline = [&](const VolumeDraw& packet, unsigned samples, bool resolve) {
@@ -3238,7 +3419,7 @@ void MetalDevice::DrawSceneRange(
                 [encoder setVertexBytes:&controls length:sizeof(controls) atIndex:1];
                 [encoder setFragmentBytes:&controls length:sizeof(controls) atIndex:0];
                 boundLitMaterial.Reset();
-                const auto vertices = WideLineVertexCount(controls);
+                const auto vertices = quad ? 4u : WideLineVertexCount(controls);
                 item.ForEachVisibleInstanceRange([&](std::uint32_t first, std::uint32_t count) {
                     // Reuse the allocation and move the stream to the start of this range.
                     const auto offset = NSUInteger(first) * stride;
@@ -3366,8 +3547,20 @@ void MetalDevice::DrawSceneRange(
             }
             const bool lit          = item.Material().UsesSurfaceShader();
             const bool deformed     = !item.Palette().empty() || !item.Morph().empty();
-            const bool normalOutput = item.UsesUntexturedNormalOutput(
-                screenOutputs != 0, !instanced && deformed);
+            // Keep mapped, clipped, deformed and auxiliary surfaces on the full forward path.
+            // A uniform studio material only needs the camera and the two normal streams.
+            const bool uniformColor =
+                !screenOutputs && !instanced && !deformed && !item.Material().map_ &&
+                !item.HasRasterCoverage() && !item.Material().fog_ && geometry->Colors().empty() &&
+                !item.raster_material_ &&
+                frame.lighting_[pass.lighting_].raster_.clipping_.viewport_.z == 0;
+            const auto* studio = item.Material().Inspect();
+            const bool  inspect =
+                studio && uniformColor && item.Topology() == PrimitiveTopology::TRIANGLES &&
+                !studio->normal_map_ && !studio->bump_map_ && !studio->displacement_map_ &&
+                !studio->alpha_map_ && studio->alpha_test_ == 0;
+            const bool normalOutput = inspect || item.UsesUntexturedNormalOutput(
+                                                     screenOutputs != 0, !instanced && deformed);
             // Only mesh shaders needing auxiliary streams update these two vertex slots.
             if (!normalOutput && auxiliary != buffer) {
                 auxiliaryFlags = BindAuxiliaryStreams(encoder, *geometry, buffer);
@@ -3383,7 +3576,7 @@ void MetalDevice::DrawSceneRange(
             bool                       substrateEffects = false;
             if (normalOutput) {
                 pipeline = NormalPipeline(
-                    hdr, blend, samples, instanced, colorWrite, custom, alphaCoverage);
+                    hdr, blend, samples, instanced, colorWrite, custom, alphaCoverage, inspect);
             } else if (lit) {
                 auto& settings   = packedLit.Prepare(item);
                 litSettings      = &settings;
@@ -3476,14 +3669,19 @@ void MetalDevice::DrawSceneRange(
             } else {
                 // A new opacity value updates uniforms. Only crossing into blending needs a
                 // different pipeline, which is cached independently of the value itself.
-                const auto key = unsigned(hdr) | (unsigned(deformed) << 1) |
-                                 (unsigned(blend) << 2);
-                auto& cached = ColorPipeline(
+                const bool solidLine = uniformColor && geometry->IsLine() && !item.reflection_ &&
+                                       item.Material().UnlitAlphaThreshold() < 0;
+                const auto variant = solidLine ? 2u : unsigned(deformed);
+                const auto key     = unsigned(hdr) + 2 * variant + 6 * unsigned(blend);
+                auto&      cached  = ColorPipeline(
                     basic_pipelines_[sampleIndex][key], colorWrite, custom, alphaCoverage);
                 if (!cached) {
                     cached = Pipeline(
-                        Function(deformed ? @"DeformedMeshVertex" : @"MeshVertex"),
-                        Function(@"MeshFragment"),
+                        Function(
+                            solidLine  ? @"SolidLineVertex"
+                            : deformed ? @"DeformedMeshVertex"
+                                       : @"MeshVertex"),
+                        Function(solidLine ? @"SolidLineFragment" : @"MeshFragment"),
                         true,
                         false,
                         hdr ? MTLPixelFormatRGBA16Float : colorFormat,
@@ -3529,9 +3727,23 @@ void MetalDevice::DrawSceneRange(
                                      length:sizeof(Matrix)
                                     atIndex:3];
                 }
-                const glm::vec2 controls{item.Material().Opacity(),
-                    float(item.Material().Normal()->flat_shaded_)};
-                [encoder setFragmentBytes:&controls length:sizeof(controls) atIndex:0];
+                if (inspect) {
+                    const auto  color     = item.MaterialColor();
+                    const bool  blendTint = item.Material().Transparent();
+                    const float alpha     = item.Material().Opacity() *
+                                        (blendTint ? std::clamp(color.a_, 0.f, 1.f) : 1.f);
+                    auto lighting = InspectUniforms(*studio, blendTint);
+                    lighting.w    = float(studio->flat_shaded_);
+                    const std::array controls{
+                        glm::vec4{color.r_, color.g_, color.b_, alpha},
+                        lighting
+                    };
+                    [encoder setFragmentBytes:&controls length:sizeof(controls) atIndex:0];
+                } else {
+                    const glm::vec2 controls{
+                        item.Material().Opacity(), float(item.Material().Normal()->flat_shaded_)};
+                    [encoder setFragmentBytes:&controls length:sizeof(controls) atIndex:0];
+                }
                 boundLitMaterial.Reset();
             } else if (lit) {
                 if (!lightingBound) {
@@ -3719,6 +3931,9 @@ void MetalDevice::DrawSceneRange(
                                        false, false);
         }
         DrawFullscreen(commands, color.texture, resolved, canvas_resolve_, {});
+    }
+    if (markerCount) {
+        DrawSurfaceMarkers(frame, commands, resolved, markerDepth, pass, range.last(markerCount));
     }
 }
 
@@ -3950,6 +4165,7 @@ void MetalDevice::Encode(
     std::erase_if(geometries_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(line_endpoints_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(wireframes_, [](const auto& entry) { return entry.first.expired(); });
+    std::erase_if(fixed_indices_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(shadow_indices_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(custom_pipelines_, [](const auto& entry) { return entry.second.owner_.expired(); });
     std::erase_if(morph_buffers_, [](const auto& entry) { return entry.first.expired(); });
@@ -4040,6 +4256,28 @@ void MetalDevice::Encode(
                 ColorTexture(conversion->target_, frame, output),
                 pipeline,
                 parameters);
+        } else if (const auto* grid = std::get_if<CoordinatePass>(&pass)) {
+            /*
+             * The final local color can differ from the centered scene depth
+             * after filtering. Bind both images without copying either.
+             */
+            const bool hdr      = frame.targets_[grid->target_].hdr_;
+            auto&      pipeline = coordinate_[hdr];
+            if (!pipeline) {
+                pipeline = Pipeline(
+                    Function(@"CompositeVertex"),
+                    Function(@"CoordinateFragment"),
+                    false,
+                    false,
+                    hdr ? MTLPixelFormatRGBA16Float : colorFormat);
+            }
+            DrawFullscreen(
+                commands,
+                ColorTexture(grid->source_, frame, output),
+                ColorTexture(grid->target_, frame, output),
+                pipeline,
+                grid->controls_,
+                DepthTexture(grid->depth_, frame));
         } else if (const auto* bokeh = std::get_if<BokehPass>(&pass)) {
             const bool hdr      = frame.targets_[bokeh->target_].hdr_;
             auto&      pipeline = bokeh_[hdr];

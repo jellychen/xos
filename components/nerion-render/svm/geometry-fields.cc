@@ -43,6 +43,9 @@ unsigned GeometryFields(const MeshStandardParameters* material) noexcept {
     unsigned   fields   = 0;
     const auto channels = [&](const MeshStandardParameters* surface) {
         if (surface && surface->view_response_) {
+            if (const auto& normal = surface->view_response_->normal_program_) {
+                fields |= normal->GeometryFields();
+            }
             for (const auto& program : surface->view_response_->programs_) {
                 if (program) {
                     fields |= program->GeometryFields();

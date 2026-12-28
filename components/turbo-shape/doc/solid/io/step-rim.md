@@ -48,7 +48,7 @@ Resolves every original vertex in an increasing angular coordinate.
 - **参数**　`points` Checked shell vertices.
 - **返回**　True for one complete monotonic turn.
 
-**内核调用**　[step-shell-reader.cc L871](../../../solid/io/step-shell-reader.cc#L871)
+**内核调用**　[step-shell-reader.cc L883](../../../solid/io/step-shell-reader.cc#L883)
 
 ```cpp
 decltype(auto) result = rim.Measure(space_, axis, points_);
@@ -74,7 +74,7 @@ Inserts missing vertices and records the subdivision of each shared edge.
 - **参数**　`cuts` Deferred changes to the opposite cap and its exact spatial curves.
 - **返回**　True for a complete corresponding set of vertices and edges.
 
-**内核调用**　[step-shell-reader.cc L900](../../../solid/io/step-shell-reader.cc#L900)
+**内核调用**　[step-shell-reader.cc L912](../../../solid/io/step-shell-reader.cc#L912)
 
 ```cpp
 decltype(auto) result = rim.Refine(stations, extra, points_, cuts_);
@@ -104,7 +104,7 @@ Splits original curves and their cap uses with the same new IDs as the wall.
 - **参数**　`ids` Flattened outgoing edge identifiers per face.
 - **返回**　False on a missing neighbor or an off-curve split.
 
-**内核调用**　[step-shell-reader.cc L183](../../../solid/io/step-shell-reader.cc#L183)
+**内核调用**　[step-shell-reader.cc L195](../../../solid/io/step-shell-reader.cc#L195)
 
 ```cpp
 ApplyRimCuts(space_, cuts_, points_, curves, faces, edge_ids_);

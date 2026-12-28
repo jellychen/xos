@@ -133,6 +133,16 @@ BakedMap Bake(const CompiledGraph& graph, const ShaderNode& sink, PixelSize size
      * bakeable. Its normal and any live gain remain in the hit program.
      * Keep the projection outside the frozen graph used for export.
      */
+    const auto request = [&](const ShaderLink& link) {
+        /*
+         * UV and Generated can coexist on one producer. Validate only
+         * requested edges before starting any parallel texel work.
+         */
+        if (link.second == "generated" && graph.nodes_.at(link.first).type_ == "coordinates") {
+            throw std::domain_error("Generated coordinates require a mesh hit or world ray");
+        }
+        live.at(link.first) = true;
+    };
     std::vector<std::pair<std::size_t, bool>> projections;
     for (const auto& [name, link] : sink.links_) {
         const auto& node = graph.nodes_.at(link.first);
@@ -142,17 +152,17 @@ BakedMap Bake(const CompiledGraph& graph, const ShaderNode& sink, PixelSize size
             projections.emplace_back(link.first, scaled);
             for (const auto& [port, source] : node.links_) {
                 if (port == "height" || port == "midlevel" || (scaled && port == "scale")) {
-                    live.at(source.first) = true;
+                    request(source);
                 }
             }
         } else {
-            live[link.first] = true;
+            request(link);
         }
     }
     for (auto i = count; i-- > 0;) {
         if (live[i]) {
             for (const auto& entry : graph.nodes_[i].links_) {
-                live[entry.second.first] = true;
+                request(entry.second);
             }
         }
     }
@@ -168,6 +178,7 @@ BakedMap Bake(const CompiledGraph& graph, const ShaderNode& sink, PixelSize size
             node.type_ == "objectInfo" || node.type_ == "vectorTransform" ||
             node.type_ == "displacement" || node.type_ == "wireframe" || node.type_ == "tangent" ||
             node.type_ == "attribute" || node.type_ == "vectorDisplacement" ||
+            node.type_ == "ambientOcclusion" || node.type_ == "raycast" || node.type_ == "bevel" ||
             (!forward && node.type_ == "lightFalloff")) {
             throw std::domain_error("A view-dependent node needs a ray or raster fragment");
         }
@@ -187,12 +198,13 @@ BakedMap Bake(const CompiledGraph& graph, const ShaderNode& sink, PixelSize size
     const bool coverage = sink.links_.contains("opacity");
     const bool factor   = sink.links_.contains("factor");
     const bool bump     = sink.links_.contains("height");
-    const bool boundary = sink.links_.contains("ior");
+    const bool diffuse  = sink.links_.contains("diffuseRoughness");
+    const bool boundary = sink.links_.contains("opticalRoughness") || sink.links_.contains("ior");
     /*
      * Spectral and multifractal fields can leave the unit interval. Preserve the
      * linear range through interpolation and subsequent exposure operations.
      */
-    const bool hdr = boundary || radiance ||
+    const bool hdr = diffuse || boundary || radiance ||
                      (color && graph.nodes_[sink.links_.at("color").first].extended_range_);
     const auto                 channels = std::size_t(size.width_) * size.height_ * 4;
     Image                      result{size, std::vector<std::uint8_t>(hdr ? 0 : channels)};
@@ -224,16 +236,17 @@ BakedMap Bake(const CompiledGraph& graph, const ShaderNode& sink, PixelSize size
                         inputs.Scalar("height", 0.f) - inputs.Scalar("midlevel", 0.5f);
                     values[i] = scaled ? delta * inputs.Scalar("scale", 0.01f) : delta;
                 }
-                if (color || coverage || radiance || boundary) {
+                if (color || coverage || radiance || boundary || diffuse) {
                     /*
-                     * A refractive leaf uses G for roughness and B for IOR.
-                     * Retain indices above one through filtering. A missing
-                     * channel is a unit multiplier for the hit program.
+                     * A diffuse width uses R independently of optical G
+                     * and B. Keep signed inputs until the filtered factor
+                     * and live gain have been multiplied at the hit.
                      */
                     std::shared_ptr<const Texture> unused;
                     auto                           c =
-                        boundary
-                                                      ? Color{1.f, outputs.Scalar("roughness", 1.f), outputs.Scalar("ior", 1.f)}
+                        diffuse ? Color{outputs.Scalar("diffuseRoughness", 1.f), 1.f, 1.f}
+                                                  : boundary
+                                                      ? Color{1.f, outputs.Scalar("opticalRoughness", 1.f), outputs.Scalar("ior", 1.f)}
                                                       : outputs.Tint("color", unused, Color{1, 1, 1});
                     if (radiance) {
                         /*
@@ -280,8 +293,12 @@ BakedMap Bake(const CompiledGraph& graph, const ShaderNode& sink, PixelSize size
     /*
      * Linear filtering a binary mask would blend closures across each checker edge.
      */
-    if ((factor || (radiance && !color)) &&
-        graph.nodes_[sink.links_.at(factor ? "factor" : "strength").first].type_ == "checker") {
+    if ((factor || diffuse || (radiance && !color)) &&
+        graph.nodes_[sink.links_.at(factor    ? "factor"
+                                    : diffuse ? "diffuseRoughness"
+                                              : "strength")
+                         .first]
+                .type_ == "checker") {
         sampler.magnification_ = sampler.minification_ = TextureSampling::Filter::NEAREST;
     }
     if (hdr) {

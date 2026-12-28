@@ -137,6 +137,31 @@ bool Project(const Columns& columns, const Row& u, unsigned degree, glm::dvec3& 
 }
 
 /**
+ * @brief Omits the denominator exactly when the native net has no weights.
+ * @param uv Native position.
+ * @param result Cartesian point.
+ * @return False for an invalid basis or nonfinite result.
+ */
+bool TensorEvaluator::Position(glm::dvec2 uv, glm::dvec3& result) const noexcept {
+    if (!polynomial_) {
+        return Position(tensor_, uv, result);
+    }
+    Row         u, v;
+    std::size_t x, y;
+    if (!Coefficients(tensor_.basis_[0], uv.x, u, x) ||
+        !Coefficients(tensor_.basis_[1], uv.y, v, y)) {
+        return false;
+    }
+    Columns columns;
+    Contract(tensor_, x, y, v, columns);
+    result = glm::dvec3(0.);
+    for (unsigned i = 0; i <= tensor_.basis_[0].Degree(); ++i) {
+        result += u[i] * glm::dvec3(columns[i]);
+    }
+    return Finite(result);
+}
+
+/**
  * @brief Evaluates one position without filling the Cartesian pole cache.
  * @param net Weighted surface controls.
  * @param uv Native parameter pair.

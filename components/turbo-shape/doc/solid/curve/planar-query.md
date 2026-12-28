@@ -53,7 +53,7 @@ Finds the signed distance, active controls and gradient eligibility of a planar 
 - **参数**　`weights` Empty or constant positive weights on an explicit curve.
 - **返回**　Nearest sample and derivative data, or no value for invalid or unresolved input.
 
-**测试调用**　[solid-patch-test.cc L2658](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2658)
+**测试调用**　[solid-patch-test.cc L2678](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L2678)
 
 ```cpp
 BSplineClosest(points, 2, {.5, 1.});

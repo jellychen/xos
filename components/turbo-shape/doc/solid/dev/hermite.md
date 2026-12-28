@@ -82,7 +82,7 @@ Bisects an interval until all subintervals meet the target.
 - **参数**　`tolerance` Finite nonnegative tolerance.
 - **返回**　Ordered endpoints or no value when certification exhausts the budget.
 
-**测试调用**　[solid-patch-test.cc L1490](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1490)
+**测试调用**　[solid-patch-test.cc L1510](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1510)
 
 ```cpp
 HermiteNodes([](double, double) { return std::optional<double>{}; }, {0., 1.}, .1);

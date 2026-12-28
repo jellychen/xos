@@ -10,6 +10,7 @@
 #include "surface/operator/selection-normal.h"
 
 #include <algorithm>
+#include <cmath>
 #include <unordered_map>
 
 namespace XOS::TS::Surface::FaceOps::Detail {
@@ -26,6 +27,39 @@ glm::vec3 Inward(const Mesh& mesh, Halfedge side) {
     const auto normal  = ToGLM(FaceNormal(mesh, mesh.GetFace(side)));
     const auto tangent = ToGLM(mesh.HalfedgeDir(side));
     return Surface::Detail::SelectionNormal(glm::cross(normal, tangent));
+}
+
+/**
+ * @brief A corner on a crease must stay in both incident planes. Use the
+ * actual internal edge as the rail, ignoring coplanar triangulation seams.
+ * Multiple non-collinear folds have no common sliding line.
+ */
+glm::vec3 InsetDirection(const Mesh& mesh, Halfedge side, Halfedge next) {
+    const auto u = Inward(mesh, side), v = Inward(mesh, next);
+    const auto bisector = Surface::Detail::SelectionNormal(u + v);
+    const float scale = glm::dot(bisector, v);
+    const auto planar = scale > Base::kEpsilon ? bisector / scale : v;
+    glm::vec3 rail{};
+    for (auto edge = mesh.NextHalfedge(side); edge != next;
+         edge = mesh.NextHalfedge(mesh.OppositeHalfedge(edge))) {
+        const auto a = ToGLM(FaceNormal(mesh, mesh.GetFace(edge)));
+        const auto b = ToGLM(FaceNormal(mesh, mesh.GetFace(mesh.OppositeHalfedge(edge))));
+        const auto fold = glm::cross(a, b);
+        if (glm::dot(fold, fold) < 1.e-10f) {
+            continue;
+        }
+        const auto direction = Surface::Detail::SelectionNormal(ToGLM(mesh.HalfedgeDir(edge)));
+        if (glm::dot(rail, rail) > 0 && std::abs(glm::dot(rail, direction)) < .99999f) {
+            return planar;
+        }
+        rail = direction;
+    }
+    const float left = glm::dot(rail, u), right = glm::dot(rail, v);
+    if (left * right <= 0.f || std::abs(left + right) < 1.e-5f) {
+        return planar;
+    }
+    // Match the requested mean perpendicular width on the two rim edges.
+    return rail * (2.f / (left + right));
 }
 
 /**
@@ -158,10 +192,7 @@ ConnectRegion(Mesh& mesh, const MeshConnectedFacesCluster& cluster, bool inset) 
                 next = mesh.NextHalfedge(mesh.OppositeHalfedge(next));
             }
             if (inset) {
-                const auto  u = Inward(mesh, side), v = Inward(mesh, next);
-                const auto  bisector = Surface::Detail::SelectionNormal(u + v);
-                const float scale    = glm::dot(bisector, v);
-                corner.direction_    = scale > Base::kEpsilon ? bisector / scale : v;
+                corner.direction_ = InsetDirection(mesh, side, next);
             }
             corner.next_ = next == seed ? first : rim.size();
             side         = next;

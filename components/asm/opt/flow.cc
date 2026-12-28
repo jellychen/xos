@@ -5,6 +5,7 @@
 
 #include "passes.h"
 
+#include "checkpoint.h"
 #include "effects.h"
 
 #include <memory>
@@ -53,14 +54,15 @@ public:
      * @param targets Resolved target index of each remaining jump.
      * @param points Zeroed liveness and empty lists for each slot.
      */
-    Flow(std::span<Instruction> program, const std::size_t* targets, Point* points) noexcept
+    Flow(std::span<Instruction> program, std::size_t* targets, Point* points) noexcept
         : program_(program), targets_(targets), points_(points) {
     }
 
     /**
      * @brief Identifies executable paths, then removes only provably dead instructions.
+     * @param hoist Whether to move proven loop invariants after pruning.
      */
-    void Run() noexcept {
+    void Run(bool hoist = false) noexcept {
         /*
          * Both paths of a jump to the next slot are identical. Skip already removed slots.
          */
@@ -74,6 +76,7 @@ public:
                 next = i;
             }
         }
+        XOS_ASM_CHECKPOINT(FALLTHROUGH, program_, targets_);
         Trace();
         Solve();
 
@@ -85,16 +88,76 @@ public:
             auto&       ins   = program_[i];
             const auto& point = points_[i];
             if (!point.reached_ || (ins.opcode_ == Opcode::LABEL && point.first_ == kEnd) ||
-                (IsPure(ins.opcode_) && !(After(i) & Writes(ins)))) {
+                (Discardable(ins.opcode_) && !(After(i) & Writes(ins)))) {
                 ins = {};
             }
         }
         if (!points_[program_.size() - 1].reached_) {
             program_.back() = {Opcode::RETURN};
         }
+        XOS_ASM_CHECKPOINT(PRUNE, program_, targets_);
+        if (hoist) {
+            HoistInvariants();
+            XOS_ASM_CHECKPOINT(HOIST, program_, targets_);
+        }
     }
 
 private:
+
+    /**
+     * @brief Move safe integer definitions ahead of a loop with one incoming jump.
+     * @details A loop header has only its preheader fallthrough and a single back edge.
+     * No other labels may enter the body. A live-in destination would make an early
+     * exit or a read before the original definition observable, so reject it.
+     */
+    void HoistInvariants() noexcept {
+        using enum Opcode;
+        constexpr std::size_t kLimit = 128;
+        for (std::size_t end = 0; end < program_.size(); ++end) {
+            if (!IsBranch(program_[end].opcode_)) {
+                continue;
+            }
+            auto header = targets_[end];
+            if (header >= end || end - header > kLimit || points_[header].first_ != end ||
+                points_[end].next_ != kEnd) {
+                continue;
+            }
+            Word writes = 0, repeated = 0;
+            bool simple = true;
+            for (auto i = header + 1; i < end; ++i) {
+                const auto& ins = program_[i];
+                if (ins.opcode_ == LABEL || Stops(ins.opcode_) ||
+                    (IsBranch(ins.opcode_) && targets_[i] <= end)) {
+                    simple = false;
+                    break;
+                }
+                const Word result = Writes(ins);
+                repeated |= writes & result;
+                writes |= result;
+            }
+            if (!simple) {
+                continue;
+            }
+            const Word pinned = repeated | points_[header].live_;
+            for (auto i = header + 1; i < end; ++i) {
+                const auto ins = program_[i];
+                if (!IsPure(ins.opcode_) || (Writes(ins) & pinned) || (Reads(ins) & writes)) {
+                    continue;
+                }
+
+                /*
+                 * Preserve relative order of invariants and every outgoing edge.
+                 */
+                for (auto j = i; j > header; --j) {
+                    program_[j] = program_[j - 1];
+                    targets_[j] = targets_[j - 1];
+                }
+                program_[header++] = ins;
+                targets_[end]      = header;
+                writes &= ~Writes(ins);
+            }
+        }
+    }
 
     /**
      * @brief Schedules a node at most once until it is processed.
@@ -172,9 +235,10 @@ private:
             const auto& ins     = program_[i];
             const Word  after   = After(i);
             const Word  written = Writes(ins);
-            const Word  before =
-                IsPure(ins.opcode_) && !(written & after) ? after : (after & ~written) | Reads(ins);
-            auto& point = points_[i];
+            const Word  before  = Discardable(ins.opcode_) && !(written & after)
+                                      ? after
+                                      : (after & ~written) | Reads(ins);
+            auto&       point   = points_[i];
             if (before == point.live_) {
                 continue;
             }
@@ -192,7 +256,7 @@ private:
      * @brief Borrowed slots, resolved branch targets and mutable analysis state.
      */
     std::span<Instruction> program_;
-    const std::size_t*     targets_;
+    std::size_t*           targets_;
     Point*                 points_;
 
     /**
@@ -209,7 +273,7 @@ private:
  * @param targets Original label positions, unchanged until final compaction.
  * @return READY or OUT_OF_MEMORY with the original function unchanged.
  */
-Status OptimizeFlow(std::span<Instruction> program, const std::size_t* targets) noexcept {
+Status OptimizeFlow(std::span<Instruction> program, std::size_t* targets) noexcept {
     /*
      * Allocate before rewriting so a failed request never exposes a partial result.
      * Two simplification rounds bound compile time. Each solves liveness to completion.
@@ -218,13 +282,17 @@ Status OptimizeFlow(std::span<Instruction> program, const std::size_t* targets) 
     if (!points) {
         return Status::OUT_OF_MEMORY;
     }
+    PropagateConstants(program, targets);
+    XOS_ASM_CHECKPOINT(CONSTANTS, program, targets);
     Simplify(program, Optimization::AGGRESSIVE);
+    XOS_ASM_CHECKPOINT(SIMPLIFY, program, targets);
     Flow(program, targets, points.get()).Run();
     for (std::size_t i = 0; i < program.size(); ++i) {
         points[i] = {};
     }
     Simplify(program, Optimization::AGGRESSIVE);
-    Flow(program, targets, points.get()).Run();
+    XOS_ASM_CHECKPOINT(SIMPLIFY, program, targets);
+    Flow(program, targets, points.get()).Run(true);
     return Status::READY;
 }
 

@@ -92,6 +92,8 @@ public:
 
 private:
 
+    friend class PlanarSheet;
+
     /**
      * @brief Takes ownership after validation.
      * @param basis Native parameter space.
@@ -106,6 +108,11 @@ private:
     Basis                   basis_;
     std::vector<glm::dvec3> controls_;
     bool                    rational_;
+
+    /**
+     * @brief Keep analytic evaluation for projected segments while exposing their spline poles.
+     */
+    bool analytic_line_ = false;
 };
 
 }

@@ -144,6 +144,11 @@ struct LineMaterial {
     bool alpha_to_coverage_{};
 
     /**
+     * @brief Prefer compact, antialiased screen quads for independent solid editor strokes.
+     */
+    bool compact_{};
+
+    /**
      * @brief Optional application data. Starts empty and is ignored by the renderer.
      * @details Assign a copyable value and read it with std::any_cast<T>(&user_data_).
      */
@@ -179,6 +184,7 @@ struct LineMaterial {
             .custom_blend_          = custom_blend_,
             .clipping_              = clipping_,
             .alpha_to_coverage_     = alpha_to_coverage_,
+            .compact_               = compact_,
         };
     }
 };

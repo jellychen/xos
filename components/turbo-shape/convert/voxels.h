@@ -32,6 +32,9 @@ struct VoxelConversion {
      */
     static std::shared_ptr<Surface::Mesh> ToMesh(const Voxels* voxels, double isovalue = 0);
 
+    /** @brief Extract a conforming triangle surface when dual quads cannot represent a cell. */
+    static std::shared_ptr<Surface::Mesh> ToTriangles(const Voxels* voxels);
+
     /**
      * @brief Constructs the convex hull of the input positions.
      * @param voxels Sparse voxel grid.

@@ -54,7 +54,12 @@ enum class RepairError {
     /**
      * @brief Crossing internal shells lack unique material roles. See ambiguous_shells_.
      */
-    AMBIGUOUS_MATERIAL
+    AMBIGUOUS_MATERIAL,
+
+    /**
+     * @brief The input contains degenerate elements and their cleanup was explicitly disabled.
+     */
+    DEGENERATE
 };
 
 using Edge = std::array<uint32_t, 2>;
@@ -183,6 +188,12 @@ struct Report {
      * @return True only when there are no remaining defects.
      */
     [[nodiscard]] bool IsClean() const noexcept;
+
+    /**
+     * @brief Tests for any reported collapsed edge or face, independent of mesh closure.
+     * @return True when either selection contains an original element.
+     */
+    [[nodiscard]] bool HasDegeneracies() const noexcept;
 };
 
 }

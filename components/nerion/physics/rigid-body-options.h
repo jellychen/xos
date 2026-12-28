@@ -81,7 +81,7 @@ struct RigidBodyOptions {
     float ccd_motion_threshold_{};
 
     /**
-     * @brief World-space radius of the CCD sphere, sized to fit within the collider.
+     * @brief Legacy input retained for source compatibility. Jolt sweeps the actual shape.
      */
     float ccd_swept_sphere_radius_{};
 

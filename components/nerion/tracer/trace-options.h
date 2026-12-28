@@ -11,9 +11,12 @@
 #include "../core/pixel-size.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 
 namespace XOS::Nerion {
+
+class TraceCache;
 
 /**
  * @brief Controls sampling, output and device selection for one render.
@@ -144,6 +147,25 @@ struct TraceOptions {
      *  This setting affects previews and the final image, leaving linear radiance unchanged.
      */
     bool filmic_{true};
+
+    /**
+     * @brief Optional bounded acceleration cache shared by renders of the same document.
+     * @details Snapshots retain independent materials, lights, view and sampling state.
+     */
+    std::shared_ptr<TraceCache> cache_;
+
+    /**
+     * @brief Deliver the first full sample before the regular nonzero preview interval.
+     * @details The sample contributes to the final image. Later intervals stay aligned to zero.
+     */
+    bool preview_first_sample_{};
+
+    /**
+     * @brief Retain fully built GPU acceleration data when an interactive edit stops sampling.
+     * @details No partial image, material tables, failed device allocations or interrupted
+     *          geometry updates are published. Disabled for standalone jobs.
+     */
+    bool retain_geometry_on_cancel_{};
 
     /**
      * @brief Select a device previously returned by the capability probe.

@@ -36,10 +36,10 @@ Trims an exact circular cylinder along its generators against two end planes.
 - **参数**　`radius` Rolling radius.
 - **返回**　A regular tensor sheet with U following the round or an invalid surface.
 
-**内核调用**　[straight.cc L454](../../../solid/blend/straight.cc#L454)
+**内核调用**　[removing.cc L101](../../../solid/blend/removing.cc#L101)
 
 ```cpp
-Roll( {points_[a], points_[e]}, {planes_[h], planes_[g]}, sign * Normal(h), sign * Normal(g), sizes_[h].z);
+Detail::Roll({first, first + run}, {run, run}, -across, radial, radius);
 ```
 
 <a id="h38"></a>
@@ -57,7 +57,7 @@ Closes three orthogonal equal rounds with a rational spherical octant.
 - **参数**　`rays` Three ordered axis vectors scaled by the radius.
 - **返回**　A sphere patch whose last row collapses to a single pole.
 
-**内核调用**　[straight.cc L336](../../../solid/blend/straight.cc#L336)
+**内核调用**　[straight.cc L471](../../../solid/blend/straight.cc#L471)
 
 ```cpp
 Octant(center, {r * x, r * y, r * z});

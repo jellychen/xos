@@ -129,10 +129,10 @@ Recognizes one directed turn of contiguous arcs on exactly one stored circle.
 - **参数**　`loop` Borrowed cyclic segment list.
 - **返回**　Circle or no result for gaps, mixed supports or unresolved closure.
 
-**按签名构造的调用片段**
+**内核调用**　[dxf-path.cc L218](../../../solid/io/dxf-path.cc#L218)
 
 ```cpp
-decltype(auto) result = XOS::TS::Solid::LoopCircle(loop);
+LoopCircle(path);
 ```
 
 <a id="cc30"></a>

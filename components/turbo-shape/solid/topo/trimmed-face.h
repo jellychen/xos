@@ -17,7 +17,9 @@ namespace XOS::TS::Solid {
 /**
  * @brief A support and outward-oriented rings of shared vertex IDs for Body::FromPatches.
  * @details The exterior runs counterclockwise viewed from outside. Tensor patches use
- * their four natural sides, omitting the side of a collapsed pole. Planes may have holes.
+ * their four natural sides, omitting the side of a collapsed pole. Adjacent edges
+ * may partition a side at exact surface vertices. Supply a CurveEdge for each
+ * nonlinear interval in its own increasing parameter direction. Planes may have holes.
  * A linear axial support accepts two circular rims and two height-monotone
  * spatial curves. Its periodic seam is chosen from the unoccupied longitudes.
  */

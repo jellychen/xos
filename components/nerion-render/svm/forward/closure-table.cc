@@ -4,6 +4,7 @@
  */
 
 #include "closure-table.h"
+#include "../shared-signals.h"
 #include "../closure-set.h"
 #include "../opcode.h"
 
@@ -80,33 +81,51 @@ std::shared_ptr<const Texture> ForwardProgramImage(std::span<const glm::vec4> ro
  * @brief Use a negative one-based offset for graph controls followed by optional angular gains.
  * @param surface Standard parameters or null for a native non-standard material.
  * @param rows Shared forward storage.
+ * @param camera Optional specialized channels for camera rays.
+ * @param outputs Optional register triples produced by the shared camera program.
  * @return Signed response offset and normal-incidence dielectric reflectance.
  */
-glm::vec2 PackForwardResponse(const MeshStandardParameters* surface, std::vector<glm::vec4>& rows) {
+glm::vec2 PackForwardResponse(
+    const MeshStandardParameters* surface,
+    std::vector<glm::vec4>&       rows,
+    const ViewResponse*           camera,
+    const SignalOutputs*          outputs) {
     if (!surface) {
         return {};
     }
+    if (!camera) {
+        camera = surface->view_response_.get();
+    }
     const auto  code = surface->ForwardScattering();
     const float ior  = std::clamp(
-        surface->ior_, IsRefraction(surface->microfacet_) ? 1.e-5f : 1.f, code ? 1e6f : 3.f);
+        surface->ior_, IsOpticalBoundary(surface->microfacet_) ? 1.e-5f : 1.f, code ? 1e6f : 3.f);
     const float f     = (ior - 1) / (ior + 1);
     float       index = 0;
-    if (code || surface->view_response_) {
+    if (code || camera) {
         index = float(rows.size() + 1);
         if (code) {
-            const auto& color = surface->specular_color_;
-            index             = -index;
+            const auto& color  = surface->specular_color_;
+            const bool  volume = surface->volume_filter_;
+            index              = -index;
             rows.emplace_back(color.r_, color.g_, color.b_, float(code));
             rows.emplace_back(
                 ior,
                 std::clamp(surface->transmission_, 0.f, 1.f),
                 surface->specular_intensity_,
-                surface->view_response_ ? 1.f : 0.f);
+                (camera ? 1.f : 0.f) + (volume ? 2.f : 0.f));
+            if (volume) {
+                const auto tint = surface->attenuation_color_;
+                rows.emplace_back(tint.r_, tint.g_, tint.b_, 0.f);
+            }
         }
-        if (surface->view_response_) {
-            const auto count = surface->view_response_->TraceRows();
+        if (camera && outputs) {
+            constexpr unsigned kRows = ViewResponse::COUNT * 3;
+            rows.resize(rows.size() + kRows);
+            outputs->Pack(*camera, std::span{rows}.last<kRows>());
+        } else if (camera) {
+            const auto count = camera->TraceRows();
             rows.resize(rows.size() + count);
-            surface->view_response_->PackTrace(std::span{rows}.last(count));
+            camera->PackTrace(std::span{rows}.last(count));
         }
     }
     return {index, f * f * surface->specular_intensity_};
@@ -159,21 +178,62 @@ ForwardClosureTable::Binding ForwardClosureTable::Pack(
     rows.emplace_back(set.leaves_.size(), 0, 0, 0);
     rows.resize(rows.size() + set.leaves_.size());
     const auto offsets = PackViews(views, atlas, rows);
+    /*
+     * Descriptors have absolute addresses in the frame buffer. Only
+     * instructions hold texture view operands. Header and endpoint
+     * rows must never be interpreted as code during relocation.
+     */
+    const auto relocate = [&](glm::vec4& row) {
+        const auto flags = unsigned(row.x);
+        const bool query = (flags & (kSvmOpMask | kSvmSaturate)) == unsigned(SvmOp::RAYCAST);
+        if (query || ReadsImageView(flags)) {
+            row.y = offsets.at(set.masks_.at(unsigned(row.y)).get());
+        }
+    };
+    const auto append = [&](std::span<const glm::vec4> code) {
+        for (auto row : code) {
+            relocate(row);
+            rows.push_back(row);
+        }
+    };
+    const auto  start   = rows.size();
+    const auto* signals = set.AppendFragmentSignals(rows);
+    if (signals) {
+        rows[base].y = float(start);
+        rows[base].z = float(signals->code_.size());
+        for (auto& row : std::span{rows}.subspan(start)) {
+            relocate(row);
+        }
+    }
     for (std::size_t i = 0; i < set.leaves_.size(); ++i) {
         const auto& leaf    = set.leaves_[i];
-        const auto  code    = leaf.ForwardRows();
-        const auto  program = rows.size();
-        for (auto row : code) {
-            if ((unsigned(row.x) & kSvmOpMask) == unsigned(SvmOp::MASK)) {
-                row.y = offsets.at(set.masks_.at(unsigned(row.y)).get());
-            }
-            rows.push_back(row);
+        const auto* output  = signals ? &signals->outputs_[i] : nullptr;
+        float       program = 0, length = 0;
+        if (output && output->weight_ >= 0) {
+            program = float(output->weight_);
+            length  = -1.f;
+        } else if (!signals) {
+            program = float(rows.size());
+            length  = float(leaf.ForwardRows().size());
+            append(leaf.ForwardRows());
         }
         const auto& material = leaf.material_;
         const auto& surface  = *material.Standard();
-        const auto  response = PackForwardResponse(&surface, rows);
-        rows[base + 1 + i]   = {
-            leaf.forward_weight_, float(program), float(code.size()), float(rows.size())};
+        const auto  response =
+            PackForwardResponse(&surface, rows, leaf.forward_response_.get(), output);
+        /*
+         * The per-channel programs follow fixed slot headers. Never
+         * interpret a header or a BSDF parameter as an instruction.
+         */
+        const auto* camera =
+            leaf.forward_response_ ? leaf.forward_response_.get() : surface.view_response_.get();
+        if (!signals && camera && !set.masks_.empty()) {
+            const auto count = camera->TraceRows() - 3 * ViewResponse::COUNT;
+            for (auto& row : std::span{rows}.last(count)) {
+                relocate(row);
+            }
+        }
+        rows[base + 1 + i]  = {leaf.forward_weight_, program, length, float(rows.size())};
         const auto color    = material.color_;
         const auto glow     = surface.emissive_;
         const auto strength = surface.emissive_intensity_;

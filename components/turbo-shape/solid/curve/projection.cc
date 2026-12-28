@@ -4,7 +4,15 @@
  * @details C++20 adaptation of SolidCore geometry. See solid/NOTICE.
  */
 
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
 #include "projection.h"
+
+#include "drawing-angle.h"
+#include "projection-net.h"
+#include "solid/sketch/arc.h"
 
 #include <algorithm>
 #include <cmath>
@@ -34,7 +42,7 @@ double Scale(
     std::span<const glm::dvec2> points) noexcept {
     double scale = glm::length(source.origin_) + glm::length(target.origin_);
     for (auto p : points) {
-        scale = std::max(scale, std::hypot(p.x, p.y));
+        scale = std::max(scale, SketchDistance({}, p));
     }
     return scale;
 }
@@ -81,7 +89,7 @@ std::optional<SketchProjection> Classify(
     }
     if (collapse) {
         for (auto p : points) {
-            scale = std::max(scale, std::hypot(p.x, p.y));
+            scale = std::max(scale, SketchDistance({}, p));
         }
         const auto extent =
             LinearImage(points, actual, knots, weights, std::max(scale, 1.) * 64. * kEpsilon);
@@ -92,7 +100,7 @@ std::optional<SketchProjection> Classify(
             if (!valid((*line)[0]) || !valid((*line)[1])) {
                 return {};
             }
-            if (glm::distance((*line)[0], (*line)[1]) <= 1.e-7) {
+            if (SketchDistance((*line)[0], (*line)[1]) <= 1.e-7) {
                 return (*line)[0];
             }
             return *line;
@@ -130,9 +138,9 @@ void Coalesce(std::vector<SketchProjection>& items) {
     glm::dvec2 axis{};
     double     scale = 1., length = 0.;
     for (auto p : ends) {
-        scale            = std::max(scale, std::hypot(p.x, p.y));
+        scale            = std::max(scale, SketchDistance({}, p));
         const auto delta = p - origin;
-        const auto size  = std::hypot(delta.x, delta.y);
+        const auto size  = SketchDistance({}, delta);
         if (size >= length) {
             length = size;
             axis   = delta;
@@ -356,14 +364,16 @@ std::optional<std::vector<SketchProjection>> ProjectArcs(
     const auto   local = [&](glm::dvec3 v) {
         return glm::dvec2(glm::dot(v, target.du_), glm::dot(v, target.dv_));
     };
-    const auto center = local(
-        source.origin_ - target.origin_ + source.du_ * first.center_.x +
-        source.dv_ * first.center_.y);
+    const auto world = [&](glm::dvec2 p) {
+        return source.origin_ + source.du_ * p.x + source.dv_ * p.y + a * 0.;
+    };
+    const auto                    origin = world(first.center_);
+    const auto                    center = local(origin - target.origin_);
     std::vector<SketchProjection> images;
     if (std::abs(std::abs(total) - kTurn) <= 64. * kEpsilon && minor > 1.e-9) {
-        const auto line = glm::cross(a, b);
-        const auto major =
-            local(glm::length(line) > 1.e-9 ? glm::normalize(line) : source.du_) * first.radius_;
+        const auto line      = glm::cross(a, b);
+        const auto direction = glm::length(line) > 1.e-9 ? line / glm::length(line) : source.du_;
+        const auto major     = local(direction) * first.radius_;
         const glm::dvec2 extent(
             std::hypot(major.x, major.y * minor / first.radius_),
             std::hypot(major.y, major.x * minor / first.radius_));
@@ -371,7 +381,8 @@ std::optional<std::vector<SketchProjection>> ProjectArcs(
               std::abs(center.y) + extent.y < maxCoord)) {
             return {};
         }
-        images.emplace_back(ProjectedEllipse{center, center + major, minor});
+        images.emplace_back(ProjectedEllipse{
+            center, local(origin + direction * first.radius_ - target.origin_), minor});
         return images;
     }
 
@@ -379,14 +390,14 @@ std::optional<std::vector<SketchProjection>> ProjectArcs(
      * Quarter-turn bounds keep every middle weight positive. A view
      * along the plane first reduces each segment to its full extent.
      */
-    const auto u = local(source.du_), v = local(source.dv_);
     const auto scale = glm::length(source.origin_) + glm::length(target.origin_);
     const auto at    = [&](double angle, double radius) {
-        return center + radius * (std::cos(angle) * u + std::sin(angle) * v);
+        const auto p = first.center_ + Detail::DrawingDirection(angle) * radius;
+        return local(world(p) - target.origin_);
     };
     for (const auto& arc : arcs) {
         const unsigned count = std::max(1u, unsigned(std::ceil(4. * std::abs(arc.sweep_) / kTurn)));
-        const auto     step = arc.sweep_ / count, w = std::cos(step * .5);
+        const auto     step = arc.sweep_ / count, w = Detail::DrawingDirection(step * .5).x;
         for (unsigned i = 0; i < count; ++i) {
             const double from = arc.start_ + i * step, to = arc.start_ + (i + 1) * step;
             const auto   p = at(from, arc.radius_), q = at(.5 * (from + to), arc.radius_ / w),
@@ -403,7 +414,8 @@ std::optional<std::vector<SketchProjection>> ProjectArcs(
                 return {};
             }
             if (std::holds_alternative<ProjectedSpline>(*piece) &&
-                std::min({glm::distance(p, q), glm::distance(p, r), glm::distance(q, r)}) > 1.e-7) {
+                std::min({SketchDistance(p, q), SketchDistance(p, r), SketchDistance(q, r)}) >
+                    1.e-7) {
                 images.emplace_back(ProjectedConic{p, q, r, w / (1. + w)});
             } else {
                 images.push_back(std::move(*piece));
@@ -413,4 +425,130 @@ std::optional<std::vector<SketchProjection>> ProjectArcs(
     Coalesce(images);
     return images;
 }
+
+namespace {
+
+/**
+ * @brief Debits all optional merges before the first mandatory classification.
+ * @param plane Target plane.
+ * @param pieces Ordered input.
+ * @param limit Maximum controls per spline.
+ * @param maxCoord Exclusive coordinate bound.
+ * @param nets Optional body-wide budget.
+ * @return All classified images or no value on failure.
+ */
+std::optional<std::vector<SketchProjection>> ClassifyDrawing(
+    const PlaneForm&             plane,
+    std::span<const PlanarPiece> pieces,
+    std::size_t                  limit,
+    double                       maxCoord,
+    std::size_t*                 nets) {
+    std::vector<unsigned char> paid;
+    if (nets) {
+        paid.resize(pieces.size());
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            if (auto* s = std::get_if<ProjectedSpline>(&pieces[i]); s && !s->implicit_) {
+                const auto cost = Detail::MergeCost(*s);
+                if (cost <= *nets) {
+                    *nets -= cost;
+                    paid[i] = 1;
+                }
+            }
+        }
+    }
+
+    std::vector<SketchProjection> images;
+    images.reserve(pieces.size());
+    const auto   finite = [](glm::dvec2 p) { return std::isfinite(p.x) && std::isfinite(p.y); };
+    const double scale  = glm::length(plane.origin_);
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+        const auto& piece = pieces[i];
+        if (const auto* line = std::get_if<PlanarLine>(&piece)) {
+            if (!finite(line->front()) || !finite(line->back())) {
+                return {};
+            }
+            if (SketchDistance(line->front(), line->back()) <= 1.e-7) {
+                images.emplace_back(line->front());
+            } else {
+                images.emplace_back(*line);
+            }
+        } else if (const auto* arc = std::get_if<CircularArc>(&piece)) {
+            if (!finite(arc->center_) || !(arc->radius_ > 0.) || !std::isfinite(arc->radius_) ||
+                !std::isfinite(arc->start_) || !std::isfinite(arc->sweep_)) {
+                return {};
+            }
+            images.emplace_back(*arc);
+        } else {
+            const auto& s = std::get<ProjectedSpline>(piece);
+            if (s.implicit_) {
+                if (s.points_.size() != std::size_t(s.degree_) + 1 || !s.weights_.empty()) {
+                    return {};
+                }
+                auto image =
+                    Classify(std::vector(s.points_), s.degree_, {}, {}, scale, true, maxCoord);
+                if (!image) {
+                    return {};
+                }
+                images.push_back(std::move(*image));
+                continue;
+            }
+            auto spans = Detail::DrawingSpans(s, limit, !nets || paid[i]);
+            if (!spans) {
+                return {};
+            }
+            for (auto& part : *spans) {
+                auto image = Classify(
+                    std::move(part.points_),
+                    part.degree_,
+                    part.knots_,
+                    part.weights_,
+                    scale,
+                    true,
+                    maxCoord);
+                if (!image) {
+                    return {};
+                }
+                images.push_back(std::move(*image));
+            }
+        }
+    }
+    Coalesce(images);
+    return images;
+}
+}
+
+/**
+ * @brief Classifies projected spans and merges compatible lines.
+ * @param plane Target orthonormal frame.
+ * @param pieces Planar spans in traversal order.
+ * @param limit Maximum controls per output spline.
+ * @param maxCoord Exclusive sketch coordinate limit.
+ * @return Images in order or no value on refusal. Unaffordable optional merges are skipped.
+ */
+std::optional<std::vector<SketchProjection>> ClassifyPieces(
+    const PlaneForm&             plane,
+    std::span<const PlanarPiece> pieces,
+    std::size_t                  limit,
+    double                       maxCoord) {
+    return ClassifyDrawing(plane, pieces, limit, maxCoord, nullptr);
+}
+
+/**
+ * @brief Classifies projected spans and merges compatible lines.
+ * @param plane Target orthonormal frame.
+ * @param pieces Planar spans in traversal order.
+ * @param limit Maximum controls per output spline.
+ * @param maxCoord Exclusive sketch coordinate limit.
+ * @param nets Shared control visits remaining after debiting the operation.
+ * @return Images in order or no value on refusal. Unaffordable optional merges are skipped.
+ */
+std::optional<std::vector<SketchProjection>> ClassifyPiecesWithin(
+    const PlaneForm&             plane,
+    std::span<const PlanarPiece> pieces,
+    std::size_t                  limit,
+    double                       maxCoord,
+    std::size_t&                 nets) {
+    return ClassifyDrawing(plane, pieces, limit, maxCoord, &nets);
+}
+
 }

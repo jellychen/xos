@@ -52,7 +52,7 @@ Maps a curve parameter onto an adjacent grid.
 - **参数**　`t` Parameter of the shared curve.
 - **返回**　Tile coordinate or no result on failure.
 
-**内核调用**　[patch-tile.cc L48](../../../solid/tessellation/patch-tile.cc#L48)
+**内核调用**　[patch-tile.cc L286](../../../solid/tessellation/patch-tile.cc#L286)
 
 ```cpp
 EdgeStation(shell, b, *t);
@@ -80,7 +80,7 @@ Refines a ruled grid between varying longitudinal limits.
 - **参数**　`tile` Retained sampling lines and output streams.
 - **返回**　Success only after checking both rails and the interior triangles.
 
-**内核调用**　[patch-tile.cc L102](../../../solid/tessellation/patch-tile.cc#L102)
+**内核调用**　[patch-tile.cc L359](../../../solid/tessellation/patch-tile.cc#L359)
 
 ```cpp
 SampleWall(shell, i, grid, options, tile);

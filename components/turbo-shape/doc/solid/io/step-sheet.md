@@ -20,8 +20,6 @@ Resolves circular trims in a single representation's length context.
 
 | 所属类型或作用域 | 声明 | 用途 |
 | --- | --- | --- |
-| `Detail` | `using Ids = std::unordered_set<unsigned>` |  |
-| `Detail` | `using Vector = glm::dvec3` |  |
 | `RimRecord` | `Vector center_{}` | Support center, unit seam direction and radius in millimeters. |
 | `RimRecord` | `Vector center_{}, radial_{}` |  |
 | `RimRecord` | `double radius_ = 0.` |  |
@@ -58,7 +56,7 @@ Resolves an open disk or annulus represented by a single planar face.
 - **参数**　`sheet` Private destination discarded on failure.
 - **返回**　Success only for a complete and consistent circular boundary.
 
-**内核调用**　[step-shell-reader.cc L1161](../../../solid/io/step-shell-reader.cc#L1161)
+**内核调用**　[step-shell-reader.cc L1180](../../../solid/io/step-shell-reader.cc#L1180)
 
 ```cpp
 ReadStepSheet(model, id, scale, used, result.circular_sheets_.emplace_back());

@@ -37,10 +37,10 @@ Interpolates compatible open or closed curves in the V direction.
 - **参数**　`degree` Degree across the sections, one to three, limited by their count.
 - **返回**　Tensor surface or an empty handle for singular interpolation.
 
-**测试调用**　[solid-patch-test.cc L3310](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3310)
+**测试调用**　[solid-loft-test.cc L56](../../../../../benchmark/turbo-shape/solid-loft-test.cc#L56)
 
 ```cpp
-LoftSurface(rails, 4);
+LoftSurface(sections);
 ```
 
 <a id="h31"></a>
@@ -62,7 +62,7 @@ Start each loop at the corresponding landmark. Give the exterior first and the s
 - **参数**　`alignCircleSeams` Align complete parallel circles to the preceding seam.
 - **返回**　Validated body or failure when a wall cannot be certified.
 
-**测试调用**　[solid-patch-test.cc L3304](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3304)
+**测试调用**　[solid-patch-test.cc L3324](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3324)
 
 ```cpp
 Loft(pair, 0);
@@ -83,7 +83,7 @@ Interpolates corresponding vertices of polygonal regions, including holes.
 - **参数**　`degree` Requested degree from one to three.
 - **返回**　Closed solid or a failure handle.
 
-**测试调用**　[solid-patch-test.cc L3297](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3297)
+**测试调用**　[solid-patch-test.cc L3317](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3317)
 
 ```cpp
 Loft(waist);
@@ -105,7 +105,7 @@ Closes a single profile at an isolated pole.
 - **参数**　`tangent` Use quarter-ellipse meridians ending tangent to the apex plane.
 - **返回**　Validated single shell or failure.
 
-**测试调用**　[solid-patch-test.cc L3244](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3244)
+**测试调用**　[solid-patch-test.cc L3264](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3264)
 
 ```cpp
 LoftToPoint(first, 10. * z);
@@ -127,7 +127,7 @@ Makes a pointed or domed solid from a polygonal sketch without holes.
 - **参数**　`tangent` Select a tangent dome instead of straight rulings.
 - **返回**　Validated single shell or failure.
 
-**测试调用**　[solid-patch-test.cc L3231](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3231)
+**测试调用**　[solid-patch-test.cc L3251](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3251)
 
 ```cpp
 LoftToPoint(base, apex);
@@ -151,7 +151,7 @@ Closes a sequence of planar sections at an explicitly parameterized point.
 - **参数**　`parameters` Strictly increasing stations from zero through one, including the pole.
 - **返回**　Validated loft with a single vertex at the tip, or failure.
 
-**测试调用**　[solid-patch-test.cc L3307](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3307)
+**测试调用**　[solid-patch-test.cc L3327](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3327)
 
 ```cpp
 LoftToPoint(pair, apex, std::array{0., .5});

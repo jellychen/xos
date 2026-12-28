@@ -14,6 +14,8 @@
 
 namespace XOS::Nerion::Detail {
 
+struct ViewResponse;
+
 /**
  * @brief Immutable leaf of a compiled closure set.
  * @details Each leaf retains its own normals, maps and angular responses.
@@ -46,12 +48,17 @@ struct SurfaceClosure {
     std::shared_ptr<const ShaderProgram> forward_program_;
 
     /**
+     * @brief Shorter camera programs, null when every channel uses its original rows.
+     */
+    std::shared_ptr<const ViewResponse> forward_response_;
+
+    /**
      * @brief Fold camera-event inputs after publication of the original transport program.
      * @details Call once before sharing a new closure. Ray length, masks, incidence and
      * geometry remain live. A failed specialization falls back to the transport rows.
      * @throws std::bad_alloc If a shorter program cannot be allocated.
      */
-    void PrepareForwardWeight();
+    void PrepareForward();
 
     /**
      * @brief Borrow the instructions still required by a forward fragment.

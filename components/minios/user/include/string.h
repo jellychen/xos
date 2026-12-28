@@ -7,6 +7,7 @@
 #define MINIOS_USER_STRING_H
 
 #include "user/include/features.h"
+#include "user/include/locale-type.h"
 
 #include <stddef.h>
 
@@ -298,6 +299,36 @@ int strerror_r(int number, char* buffer, size_t capacity) MINIOS_POSIX_NOEXCEPT;
  * @return Borrowed read-only text, including a fallback for unknown signals.
  */
 char* strsignal(int number) MINIOS_POSIX_NOEXCEPT;
+
+#if !defined(MINIOS_CONFIGURED) || MINIOS_MODULE_locale
+/**
+ * @brief Compares strings in the selected locale.
+ * @param left First string.
+ * @param right Second string.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Sign of the collation difference.
+ */
+int strcoll_l(const char* left, const char* right, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Builds the identity collation key for the selected locale.
+ * @param destination Writable output array.
+ * @param source Nonoverlapping source string.
+ * @param capacity Available bytes, zero for a length query.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Required key length excluding NUL.
+ */
+size_t strxfrm_l(char* destination, const char* source, size_t capacity, locale_t locale)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Looks up the selected locale text for an error.
+ * @param number Native error number.
+ * @param locale Explicit locale, borrowed for this call.
+ * @return Borrowed read-only description, including a fallback for unknown errors.
+ */
+char* strerror_l(int number, locale_t locale) MINIOS_POSIX_NOEXCEPT;
+#endif
 
 MINIOS_POSIX_END
 

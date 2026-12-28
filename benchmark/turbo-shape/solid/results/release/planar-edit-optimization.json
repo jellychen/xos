@@ -1,0 +1,117 @@
+[
+  {
+    "before": {
+      "all_holes": 2250.0,
+      "offset": 8333.0,
+      "one_hole": 4208.0,
+      "outer": 3875.0,
+      "planar": 7041.0
+    },
+    "check-serial": {
+      "all_holes": 2104.5,
+      "offset": 8750.0,
+      "one_hole": 3187.5,
+      "outer": 3896.0,
+      "planar": 6396.0
+    },
+    "ref": {
+      "all_holes": 5333.5,
+      "offset": 12624.5,
+      "one_hole": 3250.0,
+      "outer": 6292.0,
+      "planar": 242583.0
+    }
+  },
+  {
+    "before": {
+      "all_holes": 3458.0,
+      "offset": 13541.5,
+      "one_hole": 5646.0,
+      "outer": 5167.0,
+      "planar": 13375.0
+    },
+    "check-serial": {
+      "all_holes": 2729.5,
+      "offset": 10166.5,
+      "one_hole": 3791.5,
+      "outer": 4375.0,
+      "planar": 11666.5
+    },
+    "ref": {
+      "all_holes": 4416.0,
+      "offset": 9333.0,
+      "one_hole": 2417.0,
+      "outer": 4416.5,
+      "planar": 144042.0
+    }
+  },
+  {
+    "before": {
+      "all_holes": 1709.0,
+      "offset": 6145.5,
+      "one_hole": 2834.0,
+      "outer": 2708.0,
+      "planar": 5708.0
+    },
+    "check-serial": {
+      "all_holes": 1417.0,
+      "offset": 5333.0,
+      "one_hole": 1750.0,
+      "outer": 2375.0,
+      "planar": 4875.0
+    },
+    "ref": {
+      "all_holes": 4291.0,
+      "offset": 8625.0,
+      "one_hole": 2333.0,
+      "outer": 4334.0,
+      "planar": 143312.5
+    }
+  },
+  {
+    "before": {
+      "all_holes": 1709.0,
+      "offset": 6000.0,
+      "one_hole": 2834.0,
+      "outer": 2625.0,
+      "planar": 5542.0
+    },
+    "check-serial": {
+      "all_holes": 1334.0,
+      "offset": 5333.0,
+      "one_hole": 1834.0,
+      "outer": 2375.0,
+      "planar": 4895.5
+    },
+    "ref": {
+      "all_holes": 4500.0,
+      "offset": 10188.0,
+      "one_hole": 2667.0,
+      "outer": 4542.0,
+      "planar": 145375.0
+    }
+  },
+  {
+    "before": {
+      "all_holes": 3917.0,
+      "offset": 15041.5,
+      "one_hole": 6625.0,
+      "outer": 5875.0,
+      "planar": 13312.5
+    },
+    "check-serial": {
+      "all_holes": 1542.0,
+      "offset": 6000.0,
+      "one_hole": 2083.5,
+      "outer": 2792.0,
+      "planar": 5542.0
+    },
+    "ref": {
+      "all_holes": 4583.0,
+      "offset": 11292.0,
+      "one_hole": 2958.0,
+      "outer": 4834.0,
+      "planar": 148604.0
+    }
+  }
+]

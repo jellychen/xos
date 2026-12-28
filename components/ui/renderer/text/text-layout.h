@@ -16,6 +16,7 @@
 #include <utility>
 
 class SkUnicode;
+class SkTypeface;
 
 namespace skia::textlayout {
 class FontCollection;
@@ -97,6 +98,10 @@ void ApplyTextAppearance(skia::textlayout::TextStyle& style, const TextAppearanc
  * @return Font collection shared by text views.
  */
 [[nodiscard]] sk_sp<skia::textlayout::FontCollection> GetTextFonts(bool cacheParagraphs = true);
+
+/** @brief Shape an explicit physical face with normal system fallback for missing glyphs. */
+[[nodiscard]] sk_sp<skia::textlayout::FontCollection> MakeFaceFonts(
+    skia::textlayout::TextStyle& style, sk_sp<SkTypeface> face);
 
 /**
  * @brief Get the Unicode provider used for shaping and grapheme segmentation.

@@ -1,6 +1,6 @@
 /**
  * @file physics_tests.cc
- * @brief Headless Bullet simulation and scene-transform integration regressions.
+ * @brief Headless Jolt simulation and scene-transform integration regressions.
  */
 
 #include "nerion/physics/physics-world.h"
@@ -118,7 +118,7 @@ void TestKinematicAndLifetime() {
         const auto hit = world.Raycast({4, 2, 0}, {4, -2, 0});
         Expect(
             hit && hit->body_ == handle && !world.Raycast({0, 2, 0}, {0, -2, 0}),
-            "Kinematic motion did not update Bullet's broadphase");
+            "Kinematic motion did not update Jolt's broadphase");
     }
     Expect(
         handle->Node() == platform && Near(handle->Position().x_, 4),
@@ -156,7 +156,7 @@ void TestAffinePose() {
             Near(before->maximum_.x_, after->maximum_.x_, 1e-4f) &&
             Near(before->maximum_.y_, after->maximum_.y_, 1e-4f) &&
             Near(before->maximum_.z_, after->maximum_.z_, 1e-4f),
-        "Publishing Bullet pose changed the inherited visual scale or shear");
+        "Publishing Jolt pose changed the inherited visual scale or shear");
 }
 
 /**
@@ -189,7 +189,7 @@ void TestAuthoredPhysics() {
         world.GetBody(*node) == body && borrowedNode == node && Near(body->LinearVelocity().y_, 2),
         "Editing an authored body invalidated its handle or discarded motion");
     body->ApplyImpulse({0, 4, 0});
-    Expect(Near(body->LinearVelocity().y_, 3), "The edited mass did not reach Bullet");
+    Expect(Near(body->LinearVelocity().y_, 3), "The edited mass did not reach Jolt");
     const auto hit = world.Raycast({0, 4, 0}, {0, -4, 0}, 4);
     Expect(
         hit && hit->body_ == body && Near(hit->position_.y_, 1) &&
@@ -290,7 +290,103 @@ void TestScenePhysics() {
 }
 
 /**
- * @brief Check that a fast scene body is swept against a wall and that damping reaches Bullet.
+ * @brief Toggle individual elements without affecting siblings, children or saved properties.
+ */
+void TestParticipation() {
+    using namespace XOS::Nerion;
+    Scene      scene;
+    const auto floor    = std::make_shared<Mesh>(Geometry::Box(12, 0.2f, 12));
+    const auto box      = std::make_shared<Mesh>(Geometry::Box(2, 1, 1));
+    const auto child    = std::make_shared<Group>();
+    const auto other    = std::make_shared<Group>();
+    floor->position_.y_ = -0.1f;
+    box->position_.y_   = 3;
+    box->scale_.x_      = 2;
+    child->position_.x_ = 5;
+    other->position_.Set(-4, 3, 0);
+    box->Add(child);
+    scene.Add(floor);
+    scene.Add(box);
+    scene.Add(other);
+    Expect(!box->IsPhysicsEnabled() && !scene.IsPhysicsEnabled(), "Physics must be opt-in");
+    box->SetPhysicsEnabled(false);
+    Expect(!box->GetPhysics(), "Turning off an unconfigured element allocated a body");
+    floor->SetStaticPhysics();
+    box->SetPhysics({.mass_ = 2, .friction_ = 0.65f, .collision_group_ = 0x8000});
+    other->SetPhysicsEnabled(true);
+    child->SetStaticPhysics();
+    scene.SetPhysicsEnabled(true);
+    auto&      world    = *scene.GetPhysicsWorld();
+    const auto original = world.GetBody(*box);
+    const auto sibling  = world.GetBody(*other);
+    const auto nested   = world.GetBody(*child);
+    Expect(original && sibling && nested && world.GetBody(*floor), "Missing automatic body");
+    const auto hit = world.Raycast({1.9f, 5, 0}, {1.9f, 0, 0}, 0x8000);
+    Expect(
+        hit && hit->body_ == original && Near(hit->position_.y_, 3.5f),
+        "Fitted body ignored mesh size, scale or high group bits");
+    Expect(
+        !world.Raycast({3, 5, 0}, {3, 0, 0}, 0x8000),
+        "Automatic box incorrectly included descendant geometry");
+    box->SetPhysicsEnabled(false);
+    scene.StepPhysics(1.f / 30);
+    Expect(
+        !world.GetBody(*box) && !world.Raycast({0, 5, 0}, {0, 0, 0}, 0x8000),
+        "Disabled element is still collidable");
+    Expect(
+        !box->IsPhysicsEnabled() && box->GetPhysics()->options_.friction_ == 0.65f &&
+            Near(box->position_.y_, 3) && world.GetBody(*child) == nested &&
+            world.GetBody(*other) == sibling && sibling->LinearVelocity().y_ < 0,
+        "Toggling one element changed its properties or another body's simulation");
+
+    box->position_.y_ = 5;
+    box->SetPhysicsEnabled(true);
+    const auto restored = scene.GetPhysicsWorld()->GetBody(*box);
+    Expect(
+        restored && restored != original && Near(restored->Position().y_, 5),
+        "Re-enabling must use the edited pose");
+    restored->ApplyImpulse({0, 4, 0});
+    scene.SetPhysicsEnabled(false);
+    Expect(
+        !scene.IsPhysicsEnabled() && !scene.StepPhysics(1) &&
+            Near(restored->LinearVelocity().y_, 2),
+        "Scene pause discarded mass or motion");
+    scene.SetPhysicsEnabled(true);
+    Expect(
+        scene.IsPhysicsEnabled() && scene.GetPhysicsWorld() == &world &&
+            scene.StepPhysics(1.f / 60) == 1 && restored->Position().y_ > 5,
+        "Resuming replaced the world or failed to advance motion");
+    box->ClearPhysics();
+    Expect(!box->GetPhysics() && !box->IsPhysicsEnabled(), "Clear retained settings");
+}
+
+/**
+ * @brief Check mutually filtered contacts, one-sided ray queries and fractional steps.
+ */
+void TestMasks() {
+    using namespace XOS::Nerion;
+    PhysicsWorld world;
+    const auto   wall = world.AddBody(
+        std::make_shared<Group>(),
+        Collider::Box({10, 1, 10}),
+        {.motion_          = RigidBodyOptions::Motion::STATIC,
+           .collision_group_ = 0x8000,
+           .collision_mask_  = 2});
+    const auto node    = std::make_shared<Group>();
+    node->position_.y_ = 2;
+    const auto body    = world.AddBody(node, Collider::Sphere(0.3f), {.collision_group_ = 1});
+    Expect(world.Step(1.f / 120) == 0 && world.Step(1.f / 120) == 1, "Lost fractional tick");
+    for (int i = 0; i < 60; ++i) {
+        world.Step(1.f / 60);
+    }
+    const auto hit = world.Raycast({0, 4, 0}, {0, -4, 0}, 0x8000);
+    Expect(
+        body->Position().y_ < -1 && hit && hit->body_ == wall,
+        "Contact mask must reject this body without hiding the wall from raycasts");
+}
+
+/**
+ * @brief Check that a fast scene body is swept against a wall and that damping reaches Jolt.
  */
 void TestContinuousCollision() {
     using namespace XOS::Nerion;
@@ -333,7 +429,7 @@ void TestContinuousCollision() {
     }
     Expect(
         body->LinearVelocity().x_ < 3 && body->LinearVelocity().x_ > 1,
-        "Scene-authored damping did not reach Bullet");
+        "Scene-authored damping did not reach Jolt");
 }
 
 }  // namespace
@@ -349,8 +445,10 @@ int main() {
         TestAffinePose();
         TestAuthoredPhysics();
         TestScenePhysics();
+        TestParticipation();
+        TestMasks();
         TestContinuousCollision();
-        std::cout << "Bullet gravity, collision, fixed stepping, raycast, and scene sync passed\n";
+        std::cout << "Jolt gravity, collision, fixed stepping, raycast, and scene sync passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

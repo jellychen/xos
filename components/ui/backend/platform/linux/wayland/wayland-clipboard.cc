@@ -6,6 +6,7 @@
 #include "wayland-clipboard.h"
 
 #include "wayland-window.h"
+#include "xdg-shell.h"
 #include "backend/platform/linux/file-uri-list.h"
 
 #include "backend/unicode.h"
@@ -108,6 +109,9 @@ ssize_t WritePipe(int fd, const char* bytes, std::size_t size) noexcept {
  */
 WaylandClipboard::~WaylandClipboard() {
     Reset(false);
+    if (drag_manager_) {
+        wl_proxy_marshal_flags(drag_manager_, 0, nullptr, 1, WL_MARSHAL_FLAG_DESTROY);
+    }
     if (manager_) {
         wl_data_device_manager_destroy(manager_);
     }
@@ -133,6 +137,10 @@ void WaylandClipboard::Bind(wl_registry* registry, std::uint32_t id, std::uint32
  * @param id Removed global name.
  */
 void WaylandClipboard::Remove(std::uint32_t id) {
+    if (drag_manager_ && drag_manager_id_ == id) {
+        wl_proxy_marshal_flags(drag_manager_, 0, nullptr, 1, WL_MARSHAL_FLAG_DESTROY);
+        drag_manager_ = nullptr;
+    }
     if (manager_ && id == manager_id_) {
         Reset(true);
         wl_data_device_manager_destroy(std::exchange(manager_, nullptr));
@@ -383,8 +391,9 @@ void WaylandClipboard::BindSeat() {
                 }
             }
             if (offer && wl_data_offer_get_version(offer) >= WL_DATA_OFFER_SET_ACTIONS_SINCE_VERSION) {
-                wl_data_offer_set_actions(offer, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
-                                          WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+                const auto action = self.local_handler_ ? WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE
+                                                        : WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+                wl_data_offer_set_actions(offer, action, action);
             }
             self.MoveDrag(SkPoint::Make(wl_fixed_to_double(x), wl_fixed_to_double(y)));
         };
@@ -392,6 +401,9 @@ void WaylandClipboard::BindSeat() {
             auto& self = *static_cast<WaylandClipboard*>(data);
             self.DestroyOffer(std::exchange(self.drag_, nullptr));
             self.drag_window_.reset();
+            if (self.local_handler_) {
+                self.local_handler_(Window::SurfaceDragPhase::PREVIEW, {}, {});
+            }
         };
         listener.motion = [](void* data, wl_data_device*, std::uint32_t, wl_fixed_t x, wl_fixed_t y) {
             static_cast<WaylandClipboard*>(data)->MoveDrag(
@@ -415,6 +427,14 @@ void WaylandClipboard::BindSeat() {
  */
 void WaylandClipboard::MoveDrag(SkPoint position) {
     drag_point_ = position;
+    if (local_handler_ && drag_) {
+        if (!drag_accepted_) {
+            wl_data_offer_accept(drag_, drag_serial_, "application/x-xos-local-drag");
+            drag_accepted_ = true;
+        }
+        local_handler_(Window::SurfaceDragPhase::PREVIEW, drag_window_, position);
+        return;
+    }
     if (!drag_) {
         return;
     }
@@ -434,6 +454,16 @@ void WaylandClipboard::MoveDrag(SkPoint position) {
 void WaylandClipboard::DropFiles() {
     auto* offer = std::exchange(drag_, nullptr);
     const auto found = offers_.find(offer);
+    /*
+     * The payload stays in process. Only acknowledge a negotiated move.
+     * The source's drop_performed event completes the client transaction.
+     */
+    if (local_source_ && found != offers_.end() &&
+        found->second.action_ == WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE) {
+        wl_data_offer_finish(offer);
+        DestroyOffer(offer);
+        return;
+    }
     const auto window = drag_window_.lock();
     if (found == offers_.end() || !window || drag_accepted_ != true ||
         !window->CanDropFiles(drag_point_) ||
@@ -456,6 +486,20 @@ void WaylandClipboard::DropFiles() {
  * @param notify True when the UI event loop is still active.
  */
 void WaylandClipboard::Reset(bool notify) {
+    /*
+     * Seat teardown can precede the terminal event. The protocol prohibits
+     * a wire destroy request on a still-active drag role.
+     */
+    if (drag_role_) {
+        wl_proxy_destroy(std::exchange(drag_role_, nullptr));
+    }
+    if (local_source_) {
+        wl_data_source_destroy(std::exchange(local_source_, nullptr));
+    }
+    auto handler = std::exchange(local_handler_, {});
+    if (notify && handler) {
+        handler(Window::SurfaceDragPhase::CANCEL, {}, {});
+    }
     auto transfers = std::move(transfers_);
     for (const auto& [fd, unused] : transfers) {
         static_cast<void>(unused);

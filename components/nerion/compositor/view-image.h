@@ -7,6 +7,7 @@
 #define NXR_COMPOSITOR_VIEW_IMAGE_H
 
 #include "../adapter/frame-target.h"
+#include "../adapter/pass/coordinate-pass.h"
 #include "../postprocess/pass/depth-projection.h"
 #include "../postprocess/pass/indirect-history.h"
 #include "../postprocess/pass/reflection-history.h"
@@ -73,6 +74,11 @@ struct ViewImage {
      * @brief Geometry masks retained with the camera and scene snapshot that produced this image.
      */
     std::vector<OutlineMask> outline_masks_;
+
+    /**
+     * @brief Local camera and stroke snapshots paired with this paint's retained depth.
+     */
+    std::vector<CoordinatePass> coordinates_;
 
     /**
      * @brief Premultiplied object contours composited after this View's scene effects.

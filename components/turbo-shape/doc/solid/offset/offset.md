@@ -18,8 +18,8 @@
 ## 函数索引
 
 - [`OffsetFaces`](#h24) · [`TransformFace`](#h36) · [`Draft`](#h54) · [`Shell`](#h69) · [`Thicken` 1](#h78) · [`Thicken` 2](#h87)
-- [`ValidDistance`](#cc30) · [`Selection`](#cc40) · [`Normal`](#cc65) · [`Supports`](#cc74) · [`RoundOffset`](#cc91) · [`Move`](#cc165)
-- [`RoundDraft`](#cc202)
+- [`ValidDistance`](#cc31) · [`Selection`](#cc41) · [`Normal`](#cc73) · [`Supports`](#cc82) · [`RoundOffset`](#cc100) · [`Move`](#cc185)
+- [`RoundDraft`](#cc228)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -27,7 +27,7 @@
 
 ### `XOS::TS::Solid::OffsetFaces`
 
-头文件接口 · [offset.cc L250](../../../solid/offset/offset.cc#L250) · [offset.h L24](../../../solid/offset/offset.h#L24)
+头文件接口 · [offset.cc L276](../../../solid/offset/offset.cc#L276) · [offset.h L24](../../../solid/offset/offset.h#L24)
 
 ```cpp
 Body OffsetFaces(const Body& body, std::span<const std::size_t> faces, double distance);
@@ -40,7 +40,7 @@ On native round solids either half of a wall selects its full circumference.
 - **参数**　`distance` Signed outward distance in model units.
 - **返回**　An independent solid or an invalid body on refusal.
 
-**测试调用**　[solid-patch-test.cc L3948](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3948)
+**测试调用**　[solid-patch-test.cc L3968](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3968)
 
 ```cpp
 OffsetFaces(cup, top, 1.);
@@ -50,7 +50,7 @@ OffsetFaces(cup, top, 1.);
 
 ### `XOS::TS::Solid::TransformFace`
 
-头文件接口 · [offset.cc L264](../../../solid/offset/offset.cc#L264) · [offset.h L36](../../../solid/offset/offset.h#L36)
+头文件接口 · [offset.cc L290](../../../solid/offset/offset.cc#L290) · [offset.h L36](../../../solid/offset/offset.h#L36)
 
 ```cpp
 Body TransformFace(const Body& body,
@@ -70,7 +70,7 @@ Rotates a supporting plane and translates it in world coordinates.
 - **参数**　`angle` Rotation in radians.
 - **返回**　The original on invariant support, an edited solid or an invalid body.
 
-**测试调用**　[solid-patch-test.cc L4025](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4025)
+**测试调用**　[solid-patch-test.cc L4045](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4045)
 
 ```cpp
 TransformFace(cube, 1, {}, {}, {}, 0.);
@@ -80,7 +80,7 @@ TransformFace(cube, 1, {}, {}, {}, 0.);
 
 ### `XOS::TS::Solid::Draft`
 
-头文件接口 · [offset.cc L304](../../../solid/offset/offset.cc#L304) · [offset.h L54](../../../solid/offset/offset.h#L54)
+头文件接口 · [offset.cc L332](../../../solid/offset/offset.cc#L332) · [offset.h L54](../../../solid/offset/offset.h#L54)
 
 ```cpp
 Body Draft(const Body& body,
@@ -100,7 +100,7 @@ Tilts walls inward along a pull direction while preserving their neutral section
 - **参数**　`angle` Signed draft in radians.
 - **返回**　An independent solid or an invalid body on refusal.
 
-**测试调用**　[solid-patch-test.cc L4026](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4026)
+**测试调用**　[solid-patch-test.cc L4046](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4046)
 
 ```cpp
 Draft(cube, top, {}, z, z, .1);
@@ -110,7 +110,7 @@ Draft(cube, top, {}, z, z, .1);
 
 ### `XOS::TS::Solid::Shell`
 
-头文件接口 · [offset.cc L366](../../../solid/offset/offset.cc#L366) · [offset.h L69](../../../solid/offset/offset.h#L69)
+头文件接口 · [offset.cc L394](../../../solid/offset/offset.cc#L394) · [offset.h L69](../../../solid/offset/offset.h#L69)
 
 ```cpp
 Body Shell(const Body& body, std::span<const std::size_t> open, double thickness);
@@ -122,7 +122,7 @@ Builds a single connected wall with openings on the original supports.
 - **参数**　`thickness` Signed thickness along the outward normal.
 - **返回**　An independent solid or an invalid body on refusal.
 
-**测试调用**　[solid-patch-test.cc L3941](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3941)
+**测试调用**　[solid-patch-test.cc L3961](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3961)
 
 ```cpp
 Shell(cube, top, -1.);
@@ -132,7 +132,7 @@ Shell(cube, top, -1.);
 
 ### `XOS::TS::Solid::Thicken`
 
-头文件接口 · [offset.cc L377](../../../solid/offset/offset.cc#L377) · [offset.h L78](../../../solid/offset/offset.h#L78)
+头文件接口 · [offset.cc L421](../../../solid/offset/offset.cc#L421) · [offset.h L78](../../../solid/offset/offset.h#L78)
 
 ```cpp
 Body Thicken(const Region& sheet, double thickness, bool symmetric = false);
@@ -144,7 +144,7 @@ Thickens a planar region with its interior loops.
 - **参数**　`symmetric` Center the wall on the input plane.
 - **返回**　An independent solid or an invalid body on refusal.
 
-**测试调用**　[solid-patch-test.cc L4024](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4024)
+**测试调用**　[solid-patch-test.cc L4044](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L4044)
 
 ```cpp
 Thicken(stock, 0.);
@@ -154,7 +154,7 @@ Thicken(stock, 0.);
 
 ### `XOS::TS::Solid::Thicken`
 
-头文件接口 · [offset.cc L396](../../../solid/offset/offset.cc#L396) · [offset.h L87](../../../solid/offset/offset.h#L87)
+头文件接口 · [offset.cc L440](../../../solid/offset/offset.cc#L440) · [offset.h L87](../../../solid/offset/offset.h#L87)
 
 ```cpp
 Body Thicken(const CircularSheet& sheet, double thickness, bool symmetric = false);
@@ -166,17 +166,17 @@ Thickens a planar disk or annulus.
 - **参数**　`symmetric` Center the wall on the input plane.
 - **返回**　An independent solid or an invalid body on refusal.
 
-**测试调用**　[solid-patch-test.cc L3961](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3961)
+**测试调用**　[solid-patch-test.cc L3981](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L3981)
 
 ```cpp
 Thicken(CircularSheet{{}, 5., 3., .5}, -2., true);
 ```
 
-<a id="cc30"></a>
+<a id="cc31"></a>
 
 ### `XOS::TS::Solid::ValidDistance`
 
-文件内部 · [offset.cc L30](../../../solid/offset/offset.cc#L30)
+文件内部 · [offset.cc L31](../../../solid/offset/offset.cc#L31)
 
 ```cpp
 bool ValidDistance(double value) noexcept;
@@ -186,17 +186,17 @@ Checks the signed distance contract.
 - **参数**　`value` Requested offset.
 - **返回**　True for a finite nonzero supported distance.
 
-**内核调用**　[offset.cc L166](../../../solid/offset/offset.cc#L166)
+**内核调用**　[offset.cc L191](../../../solid/offset/offset.cc#L191)
 
 ```cpp
 ValidDistance(distance);
 ```
 
-<a id="cc40"></a>
+<a id="cc41"></a>
 
 ### `XOS::TS::Solid::Selection`
 
-文件内部 · [offset.cc L40](../../../solid/offset/offset.cc#L40)
+文件内部 · [offset.cc L41](../../../solid/offset/offset.cc#L41)
 
 ```cpp
 Flags Selection(const Body& body, std::span<const std::size_t> faces);
@@ -207,17 +207,17 @@ Selects complete physical supports on a native full turn.
 - **参数**　`faces` Selected source indices.
 - **返回**　One flag per chart or an empty selection on error.
 
-**内核调用**　[offset.cc L169](../../../solid/offset/offset.cc#L169)
+**内核调用**　[offset.cc L194](../../../solid/offset/offset.cc#L194)
 
 ```cpp
 Selection(body, faces);
 ```
 
-<a id="cc65"></a>
+<a id="cc73"></a>
 
 ### `XOS::TS::Solid::Normal`
 
-文件内部 · [offset.cc L65](../../../solid/offset/offset.cc#L65)
+文件内部 · [offset.cc L73](../../../solid/offset/offset.cc#L73)
 
 ```cpp
 Point Normal(const PlaneForm& plane) noexcept;
@@ -227,17 +227,17 @@ Finds the outward normal of a planar shell chart.
 - **参数**　`plane` Oriented frame.
 - **返回**　Normalized cross product.
 
-**内核调用**　[offset.cc L402](../../../solid/offset/offset.cc#L402)
+**内核调用**　[offset.cc L446](../../../solid/offset/offset.cc#L446)
 
 ```cpp
 Normal(base);
 ```
 
-<a id="cc74"></a>
+<a id="cc82"></a>
 
 ### `XOS::TS::Solid::Supports`
 
-文件内部 · [offset.cc L74](../../../solid/offset/offset.cc#L74)
+文件内部 · [offset.cc L82](../../../solid/offset/offset.cc#L82)
 
 ```cpp
 std::vector<PlaneForm> Supports(const Body& body);
@@ -247,43 +247,52 @@ Collects the supports in boundary order.
 - **参数**　`body` Source polyhedron.
 - **返回**　One plane per face.
 
-**内核调用**　[offset.cc L179](../../../solid/offset/offset.cc#L179)
+**内核调用**　[offset.cc L204](../../../solid/offset/offset.cc#L204)
 
 ```cpp
 Supports(body);
 ```
 
-<a id="cc91"></a>
+<a id="cc100"></a>
 
 ### `XOS::TS::Solid::RoundOffset`
 
-文件内部 · [offset.cc L91](../../../solid/offset/offset.cc#L91)
+文件内部 · [offset.cc L100](../../../solid/offset/offset.cc#L100)
 
 ```cpp
-Body RoundOffset(const Detail::RoundProfile& profile, const Flags& flags, double distance, bool wall);
+Body RoundOffset(const Detail::RoundProfile& profile,
+    bool periodic,
+    const Flags& flags,
+    double distance,
+    bool wall);
 ```
 
 Re-intersects an offset cone or tube with its two end planes.
 - **参数**　`profile` Certified axial charts.
+- **参数**　`periodic` Retain a single periodic chart for every cylindrical wall.
 - **参数**　`flags` Flags of selected physical faces.
 - **参数**　`distance` Signed offset.
 - **参数**　`wall` Hold selected openings fixed and move their complement.
 - **返回**　New axial body or an invalid candidate.
 
-**内核调用**　[offset.cc L174](../../../solid/offset/offset.cc#L174)
+**内核调用**　[offset.cc L199](../../../solid/offset/offset.cc#L199)
 
 ```cpp
-RoundOffset(*profile, flags, distance, wall);
+RoundOffset(*profile, bool(body.Shell().geometry_->turn_), flags, distance, wall);
 ```
 
-<a id="cc165"></a>
+<a id="cc185"></a>
 
 ### `XOS::TS::Solid::Move`
 
-文件内部 · [offset.cc L165](../../../solid/offset/offset.cc#L165)
+文件内部 · [offset.cc L185](../../../solid/offset/offset.cc#L185)
 
 ```cpp
-Body Move(const Body& body, std::span<const std::size_t> faces, double distance, bool wall);
+Body Move(const Body& body,
+    std::span<const std::size_t> faces,
+    double distance,
+    bool wall,
+    std::vector<std::uint32_t>* sources = nullptr);
 ```
 
 Offsets selected faces or the walls around selected openings.
@@ -291,19 +300,20 @@ Offsets selected faces or the walls around selected openings.
 - **参数**　`faces` Source face indices.
 - **参数**　`distance` Signed thickness or distance.
 - **参数**　`wall` Join the displaced layer at the selected openings.
+- **参数**　`sources` Optional scratch storage for wall origins.
 - **返回**　New validated body on success.
 
-**内核调用**　[offset.cc L367](../../../solid/offset/offset.cc#L367)
+**内核调用**　[offset.cc L277](../../../solid/offset/offset.cc#L277)
 
 ```cpp
-Move(body, open, thickness, true);
+Move(body, faces, distance, false);
 ```
 
-<a id="cc202"></a>
+<a id="cc228"></a>
 
 ### `XOS::TS::Solid::RoundDraft`
 
-文件内部 · [offset.cc L202](../../../solid/offset/offset.cc#L202)
+文件内部 · [offset.cc L228](../../../solid/offset/offset.cc#L228)
 
 ```cpp
 Body RoundDraft(const Detail::RoundProfile& profile,
@@ -323,7 +333,7 @@ Drafts a cone or bore about its neutral circle.
 - **参数**　`angle` Signed draft.
 - **返回**　A recertified frustum or hollow revolution.
 
-**内核调用**　[offset.cc L327](../../../solid/offset/offset.cc#L327)
+**内核调用**　[offset.cc L355](../../../solid/offset/offset.cc#L355)
 
 ```cpp
 RoundDraft(*profile, flags, origin, normal, pull, angle);

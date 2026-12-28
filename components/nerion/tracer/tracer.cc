@@ -5,6 +5,7 @@
 
 #include "tracer.h"
 
+#include "trace-cache.h"
 #include "trace-denoise.h"
 #include "trace-device.h"
 #include "trace-display.h"
@@ -13,6 +14,7 @@
 #include "trace-exception.h"
 #include "trace-platform.h"
 #include "../core/parallel-work.h"
+#include "../../../common/functional/scope-exit.h"
 
 #include <algorithm>
 #include <bit>
@@ -353,6 +355,21 @@ Image EncodeTraceImage(
 }
 
 /**
+ * @brief Determine the next preview boundary without shifting later intervals.
+ * @param interval Nonzero regular cadence or zero to disable preview delivery.
+ * @param completed Samples already integrated.
+ * @param first Request an extra preview at one sample.
+ * @param remaining Samples until the next convergence check.
+ * @return Maximum number of additional samples before checking the preview cadence.
+ */
+unsigned PreviewBatch(unsigned interval, unsigned completed, bool first, unsigned remaining) {
+    if (!interval) {
+        return remaining;
+    }
+    return first && !completed ? 1u : std::min(remaining, interval - completed % interval);
+}
+
+/**
  * @brief Deliver one complete intermediate frame without interrupting the render on callback
  * errors.
  * @param integrator Accumulated samples for the selected device.
@@ -369,9 +386,10 @@ void DeliverProgress(
     TraceBackend           backend,
     unsigned               samples,
     TraceStopToken         stop) {
+    const bool first = options.preview_first_sample_ && samples == 1;
     if (!callbacks.progress_ || !options.progress_interval_spp_ ||
-        samples >= options.samples_per_pixel_ || samples % options.progress_interval_spp_ ||
-        stop.stop_requested()) {
+        samples >= options.samples_per_pixel_ ||
+        (!first && samples % options.progress_interval_spp_) || stop.stop_requested()) {
         return;
     }
     TraceProgress progress{
@@ -394,6 +412,7 @@ void DeliverProgress(
  * @param integrator Finished path accumulation.
  * @param options Render and output settings.
  * @param device Adapter selected for the final image.
+ * @param callbacks Optional filter-stage notification on the render worker.
  * @param samples Actual completed sample index, limited by the adaptive criterion.
  * @param stop Cancellation during image conversion or denoising.
  * @return Terminal image.
@@ -402,6 +421,7 @@ TraceResult FinishTrace(
     TraceIntegrator&       integrator,
     const TraceOptions&    options,
     const TraceDeviceInfo& device,
+    const TraceCallbacks&  callbacks,
     unsigned               samples,
     TraceStopToken         stop) {
     TraceResult result;
@@ -414,6 +434,16 @@ TraceResult FinishTrace(
     result.sampling_      = integrator.Sampling(samples);
     result.linear_pixels_ = integrator.Finish(stop);
     if (!stop.stop_requested() && options.denoise_) {
+        if (callbacks.denoising_) {
+            try {
+                callbacks.denoising_(samples);
+            } catch (...) {
+                // Like preview notifications, a host status update cannot fail a render.
+            }
+        }
+        if (stop.stop_requested()) {
+            return result;
+        }
         const auto start = std::chrono::steady_clock::now();
         try {
             result.denoised_ = DenoiseTraceImage(
@@ -660,16 +690,32 @@ TraceResult RenderCaptured(
         return {};
     }
     std::optional<TraceResult> result;
-    const auto                 interval = callbacks.progress_ && options.progress_interval_spp_
-                                              ? options.progress_interval_spp_
-                                              : options.samples_per_pixel_;
-    unsigned                   lastPreview{};
+    const auto                 interval = callbacks.progress_ ? options.progress_interval_spp_ : 0u;
     VisitTraceDevices(options, stop, [&](const TraceDeviceInfo& device) {
         const auto cpu = device.backend_ == TraceBackend::CPU;
         if (cpu && options.require_gpu_integration_) {
             return;
         }
-        PrepareTraceGeometry(scene, stop);
+        // Keep independent renders concurrent. A busy document cache is never waited on.
+        std::unique_lock<std::mutex> lease;
+        auto*                        cache = options.cache_.get();
+        if (cache) {
+            lease = std::unique_lock(cache->mutex_, std::try_to_lock);
+            if (!lease) {
+                cache = nullptr;
+            }
+        }
+        // Failures and interrupted builds must never expose a partial acceleration structure.
+        Common::ScopeExit discard([cache]() noexcept {
+            if (cache) {
+                cache->Clear();
+            }
+        });
+        if (!cache) {
+            PrepareTraceGeometry(scene, stop);
+        } else if (!cache->Prepare(scene, device.backend_, stop)) {
+            cache = nullptr;
+        }
         std::string_view                unsupported;
         std::optional<TraceDeviceScene> packed;
         if (!cpu) {
@@ -682,16 +728,23 @@ TraceResult RenderCaptured(
             result = TraceDeviceFailure(device, TraceError::INTEGRATION_UNAVAILABLE, unsupported);
             return;
         }
-        const auto native = BackendTier(device.backend_) == 0;
-        const auto nodes =
-            native ? std::vector<TraceNode>{} : BuildTraceBvh(scene.primitives_, stop);
+        const auto             native = BackendTier(device.backend_) == 0;
+        std::vector<TraceNode> nodes;
+        if (!native) {
+            if (cache && !cache->nodes_.empty()) {
+                nodes.swap(cache->nodes_);
+            } else {
+                nodes = BuildTraceBvh(scene.primitives_, stop);
+            }
+        }
         if (stop.stop_requested()) {
             return;
         }
         try {
             TraceTileRenderer renderTile;
             if (!cpu) {
-                renderTile = CreateTraceTileRenderer(
+                packed->cache_ = cache;
+                renderTile     = CreateTraceTileRenderer(
                     device, scene.primitives_, *packed, options, nodes, stop);
                 if (stop.stop_requested()) {
                     return;
@@ -715,19 +768,26 @@ TraceResult RenderCaptured(
             unsigned samples = 0;
             while (samples < options.samples_per_pixel_ && !stop.stop_requested()) {
                 const auto check = integrator.NextCheck(samples);
-                const auto end = samples + std::min(check - samples, interval - samples % interval);
+                const auto end =
+                    samples +
+                    PreviewBatch(interval, samples, options.preview_first_sample_, check - samples);
                 integrator.RenderPass(samples, end, stop);
                 samples = end;
                 if (end == check && integrator.Converged()) {
                     break;
                 }
-                if (end > lastPreview && end < options.samples_per_pixel_ && end % interval == 0 &&
-                    !stop.stop_requested()) {
-                    DeliverProgress(integrator, options, callbacks, device.backend_, end, stop);
-                    lastPreview = end;
-                }
+                DeliverProgress(integrator, options, callbacks, device.backend_, end, stop);
             }
-            result = FinishTrace(integrator, options, device, samples, stop);
+            result = FinishTrace(integrator, options, device, callbacks, samples, stop);
+            // Once the GPU integrator starts, its geometry and traversal buffers are read-only.
+            // Interactive edits can discard radiance and reuse that completed acceleration build.
+            const bool stopped = stop.stop_requested();
+            const bool reusable = stopped && options.retain_geometry_on_cancel_ &&
+                                  integrator.UsesDeviceIntegration() && samples != 0;
+            if (cache && (reusable || (!stopped && *result))) {
+                cache->Store(scene, nodes);
+                discard.Release();
+            }
             return;
         } catch (const std::exception&) {
             if (cpu) {
@@ -858,7 +918,8 @@ private:
                         Schedule();
                         return;
                     }
-                    result = FinishTrace(*integrator_, options_, device, sample_, stop_);
+                    result = FinishTrace(
+                        *integrator_, options_, device, callbacks_, sample_, stop_);
                 } catch (const std::exception&) {
                     if (device.backend_ == TraceBackend::CPU) {
                         throw;
@@ -882,33 +943,24 @@ private:
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
         const auto preview  = callbacks_.progress_ ? options_.progress_interval_spp_ : 0;
         while (!stop_.stop_requested() && sample_ < options_.samples_per_pixel_) {
-            const auto check        = integrator_->NextCheck(sample_);
-            const auto untilCheck   = check - sample_;
-            const auto untilPreview = preview ? preview - sample_ % preview : untilCheck;
+            const auto check      = integrator_->NextCheck(sample_);
+            const auto untilCheck = check - sample_;
+            const auto untilPreview =
+                PreviewBatch(preview, sample_, options_.preview_first_sample_, untilCheck);
             // GPU submissions yield at each dispatch. Cooperative host shading keeps small
             // steps even when the statistical group or preview interval is large.
             const auto limit = options_.noise_threshold_ > 0 && integrator_->UsesDeviceIntegration()
                                    ? untilCheck
                                    : 4u;
-            const auto end   = sample_ + std::min({limit, untilPreview, untilCheck});
+            const auto end   = sample_ + std::min(limit, untilPreview);
             if (integrator_->RenderCooperativeTile(cursor_, sample_, end, stop_)) {
                 cursor_ = {};
                 sample_ = end;
                 if (end == check && integrator_->Converged()) {
                     return;
                 }
-                if (sample_ > last_preview_) {
-                    DeliverProgress(
-                        *integrator_,
-                        options_,
-                        callbacks_,
-                        devices_.front().backend_,
-                        sample_,
-                        stop_);
-                    if (preview && sample_ % preview == 0) {
-                        last_preview_ = sample_;
-                    }
-                }
+                DeliverProgress(
+                    *integrator_, options_, callbacks_, devices_.front().backend_, sample_, stop_);
             }
             if (std::chrono::steady_clock::now() >= deadline) {
                 return;
@@ -937,7 +989,7 @@ private:
      * @brief Progress through the full frame and current sample interval.
      */
     TraceTileCursor cursor_{};
-    unsigned        sample_{}, last_preview_{};
+    unsigned        sample_{};
 };
 
 #endif

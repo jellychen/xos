@@ -43,6 +43,8 @@ struct Brush {
      * @brief Maximum edge length for Density. Zero chooses one quarter of the radius.
      */
     double detail_ = 0.0;
+    /** @brief Radial falloff exponent, one keeps the original preset response. */
+    double falloff_ = 1.0;
 
     /**
      * @brief Displacement rule applied to each covered vertex.
@@ -66,7 +68,7 @@ struct Brush {
 
     /**
      * @brief Refine long edges under the tip before applying a deformation or paint stamp.
-     * @details Uses detail_ or a quarter of the radius. Density always refines.
+     * @details The inverse density brush contracts unprotected short edges instead.
      */
     bool dynamic_topology_ = false;
 
@@ -89,6 +91,8 @@ struct Brush {
      * @brief Require a supplied normal and reject vertices facing away from it.
      */
     bool front_faces_only_ = false;
+    /** @brief Limit each stamp to a local surface path from its hit. */
+    bool connected_only_ = false;
 };
 
 }

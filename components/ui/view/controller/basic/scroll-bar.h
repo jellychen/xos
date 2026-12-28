@@ -183,6 +183,11 @@ private:
     bool thumb_hovered_ = false;
 
     /**
+     * @brief Reveal an embedded overlay only while its viewport is hovered.
+     */
+    bool hover_only_ = false;
+
+    /**
      * @brief Themeable thumb color.
      */
     SkColor thumb_color_ = SkColorSetRGB(128, 137, 158);

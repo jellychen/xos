@@ -9,9 +9,9 @@
 namespace XOS::Nerion::Detail::D3D {
 
 /**
- * @brief Shader Model 5 texture-backed graph interpreter. All addresses count float4 records.
+ * @brief Bind graph images and decode Shader Model 5 material tables in float4 records.
  */
-inline constexpr char kClosureProgram[] = R"hlsl(
+inline constexpr char kClosureBindings[] = R"hlsl(
 #define NXR_RENDER_CLOSURE_PROGRAM 1
 
 // Save a lobe and its incident light together. The spare components hold total
@@ -93,16 +93,31 @@ float2 ClosurePair(float4 a, float4 b, uint channel) {
     return channel == 0u ? a.xy : channel == 1u ? a.zw : channel == 2u ? b.xy : b.zw;
 }
 
-float4 ClosureMap(uint index, ClosureCoordinates fields, out float2 uv) {
-    uv = 0.0;
+/*
+ * Bound generated coordinates before multiplication by the page extent.
+ * The sampler still applies wrap independently to each bilinear tap.
+ */
+float ClosureAtlasAxis(float position, uint mode) {
+    if (!isfinite(position)) return 0.0;
+    return mode == 0u ? saturate(position) : fmod(position, mode == 1u ? 1.0 : 2.0);
+}
+
+/*
+ * Explicit graph UVs already contain their transform. Zero gradients
+ * select base-level magnification without derivatives in a varying loop.
+ */
+float4 ClosureMapAt(uint index, ClosureCoordinates fields, bool computed, inout float2 uv) {
     if (!index) return 1.0;
     uint4 binding = uint4(ClosureRow(index));
     float4 a = ClosureRow(index + 1);
     float4 b = ClosureRow(index + 2);
-    float2x2 transform = float2x2(a.xy, b.xy);
-    uv = mul(transform, ClosurePair(fields.uv01, fields.uv23, binding.y)) + float2(a.z,b.z);
-    float2 dx = mul(transform, ClosurePair(fields.dx01, fields.dx23, binding.y));
-    float2 dy = mul(transform, ClosurePair(fields.dy01, fields.dy23, binding.y));
+    float2 dx = 0.0, dy = 0.0;
+    if (!computed) {
+        float2x2 transform = float2x2(a.xy, b.xy);
+        uv = mul(transform, ClosurePair(fields.uv01, fields.uv23, binding.y)) + float2(a.z,b.z);
+        dx = mul(transform, ClosurePair(fields.dx01, fields.dx23, binding.y));
+        dy = mul(transform, ClosurePair(fields.dy01, fields.dy23, binding.y));
+    }
     if (!binding.w) {
         switch (binding.x) {
         case 0: return normalMap.SampleGrad(normalSampler,uv,dx,dy);
@@ -110,6 +125,10 @@ float4 ClosureMap(uint index, ClosureCoordinates fields, out float2 uv) {
         case 2: return occlusionMap.SampleGrad(occlusionSampler,uv,dx,dy);
         default: return emissiveMap.SampleGrad(emissiveSampler,uv,dx,dy);
         }
+    }
+    if (computed) {
+        uv = float2(ClosureAtlasAxis(uv.x, binding.z & 3u),
+                    ClosureAtlasAxis(uv.y, (binding.z >> 2u) & 3u));
     }
     float2 size = float2(a.w,b.w);
     int2 origin = int2(ClosureRow(index+3).xy);
@@ -128,6 +147,90 @@ float4 ClosureMap(uint index, ClosureCoordinates fields, out float2 uv) {
     return result;
 }
 
+float4 ClosureMap(uint index, ClosureCoordinates fields, out float2 uv) {
+    uv = 0.0;
+    return ClosureMapAt(index, fields, false, uv);
+}
+)hlsl";
+
+/**
+ * @brief Interpret a graph using the closure bindings and the camera-space visibility functions.
+ */
+inline constexpr char kClosureProgram[] = R"hlsl(
+/*
+ * Find the first interval whose upper angle reaches the query. Keep the
+ * selected knot pair so the binary search needs no final texture fetch.
+ * A value on a shared endpoint belongs to the interval on its left.
+ */
+uint ClosureIesInterval(uint page, int2 origin, int2 size, int2 axis,
+                        uint count, float angle, out float fraction) {
+    uint first = 0u, end = count;
+    float2 knots = 0.0;
+    [loop]
+    while (first < end) {
+        uint mid = (first + end) >> 1u;
+        float4 pair = ClosureTap(page, 0u, origin, size, axis * int(mid + 1u));
+        float2 bounds = mad(pair.ga, 1.0 / 4096.0, pair.rb);
+        if (angle > bounds.y && mid + 1u < count) {
+            first = mid + 1u;
+        } else {
+            end = mid;
+            knots = bounds;
+        }
+    }
+    fraction = knots.y > knots.x ? saturate((angle - knots.x) / (knots.y - knots.x)) : 0.0;
+    return first;
+}
+
+/*
+ * Original dimensions apply equally to standalone and packed views.
+ * Coefficients take two rows per polar band and an axial grid has no padding.
+ */
+float ClosureIes(uint index, float azimuth, float polar) {
+    uint page = uint(ClosureRow(index).x);
+    int2 size = int2(ClosureRow(index + 1u).w, ClosureRow(index + 2u).w);
+    int2 origin = int2(ClosureRow(index + 3u).xy);
+    uint2 count = uint2(max(0, size.x - 4), size.y / 2);
+    uint2 cell = 0u;
+    float2 t = 0.0;
+    [loop]
+    for (uint i = count.x == 0u ? 1u : 0u; i < 2u; ++i) {
+        int2 axis = i == 0u ? int2(1, 0) : int2(0, 1);
+        float fraction;
+        uint interval = ClosureIesInterval(page, origin, size, axis, i == 0u ? count.x : count.y,
+                                           i == 0u ? azimuth : polar, fraction);
+        cell = uint2(cell.y, interval);
+        t = float2(t.y, fraction);
+    }
+    int2 start = int2(cell.x + 1u, 2u * cell.y + 1u);
+
+    /*
+     * Signed residuals recover each polynomial before Horner evaluation.
+     * One rolled loop keeps the four resource choices out of duplicated
+     * code. An axially symmetric profile needs just one coefficient pair.
+     */
+    float4 taps = 0.0;
+    uint columns = count.x == 0u ? 1u : 4u;
+    [loop]
+    for (uint i = 0u; i < columns; ++i) {
+        int2 p = start + int2(i, 0);
+        float4 high = ClosureTap(page, 0u, origin, size, p);
+        float4 low = ClosureTap(page, 0u, origin, size, p + int2(0, 1));
+        float4 coeff = mad(low, 1.0 / 4096.0, high);
+        float value = mad(t.y, mad(t.y, mad(t.y, coeff.a, coeff.b), coeff.g), coeff.r);
+        taps = float4(taps.yzw, value);
+    }
+    float result = taps.w;
+    if (count.x != 0u) {
+        float slope = 0.5 * (taps.z - taps.x);
+        float delta = taps.z - taps.y;
+        float bend = mad(-2.0, delta, mad(0.5, taps.w - taps.y, slope));
+        float inner = mad(t.x - 1.0, bend, delta - slope);
+        result = mad(t.x, mad(t.x, inner, slope), taps.y);
+    }
+    return max(result, 0.0) * (1.0 / 2048.0);
+}
+
 float ClosureInterface(float code, float cosine, float face) {
     if (code < 0) return code == -1.0 ? 0.0 : 1 - pow(cosine,-1-code);
     float eta = face > 0 ? code : rcp(code);
@@ -138,10 +241,19 @@ float ClosureInterface(float code, float cosine, float face) {
     return dot(r,r) * 0.5;
 }
 
+/*
+ * The shared program leaves each live output in its assigned lane. Legacy
+ * programs return their last value and may reuse the same scratch space
+ * because their material records never reference shared output lanes.
+ */
 float3 ClosureSignal(uint first, uint count, float cosine, float face, float travel,
-                     ClosureCoordinates fields) {
-    float lane[16];
+                     ClosureCoordinates fields, inout float lane[16]) {
     float value = 0;
+    float3 castPosition = 0;
+    float3 castDirection = 0;
+    float2 cachedRay = 0;
+    float4 hit = float4(0, 0, 0, -1);
+    bool selfHit = false;
     [loop]
     for (uint pc = 0; pc < min(count,512u); ++pc) {
         float4 data = ClosureRow(first + pc);
@@ -152,6 +264,43 @@ float3 ClosureSignal(uint first, uint count, float cosine, float face, float tra
         if ((flags & 256u) != 0) c = lane[uint(c)];
         uint op = flags & 63u;
         switch (op) {
+        case 0: value = ClosureOctCode(float3(a, b, c)); break;
+        case 52: {
+            /*
+             * Both staging operations resolve their three lanes before
+             * the final row may reuse any of them. The cache covers misses.
+             */
+            if (flags & 512u) {
+                bool firstRow = (flags >> 10u) == 0u;
+                float3 inputVector = float3(a, b, c);
+                if (any(inputVector != (firstRow ? castPosition : castDirection))) {
+                    cachedRay = 0;
+                }
+                if (firstRow) {
+                    castPosition = inputVector;
+                } else {
+                    castDirection = inputVector;
+                }
+                continue;
+            }
+            uint channel = uint(c) & 7u;
+            bool localOnly = (uint(c) & 8u) != 0;
+            float2 key = float2(localOnly ? -a : a, b);
+            if (any(cachedRay != key)) {
+                hit = CastClosureRay(uint(a), castPosition, castDirection, b,
+                                     localOnly, fields, selfHit);
+                cachedRay = key;
+            }
+            if (channel < 2u) {
+                value = channel == 0u ? float(hit.w >= 0) : float(selfHit);
+            } else if (channel == 2u) {
+                value = hit.w < 0 ? b : hit.w;
+            } else {
+                value = hit[min(channel - 3u, 2u)];
+            }
+            break;
+        }
+        case 63: value = ClosureAmbient(uint(a), b, uint(c), fields); break;
         case 1: case 2: case 3: value = a; break;
         case 4: value = a+b; break;
         case 5: value = a-b; break;
@@ -200,7 +349,7 @@ float3 ClosureSignal(uint first, uint count, float cosine, float face, float tra
         case 40: value = a == 0 && b == 0 ? 0 : atan2(a,b); break;
         case 41: value = sinh(a); break;
         case 42: value = cosh(a); break;
-        case 43: value = tanh(a); break;
+        case 43: value = tanh(clamp(a, -10.0, 10.0)); break;
         case 44: value = radians(a); break;
         case 45: value = degrees(a); break;
         case 46: return float3(a,b,c);
@@ -245,11 +394,85 @@ float3 ClosureSignal(uint first, uint count, float cosine, float face, float tra
             value = a < 3 ? fields.cameraPosition[min((uint)a, 2u)] / max(travel, 1e-30)
                           : (a == 3 ? abs(fields.cameraPosition.z) : travel);
             break;
-        case 48: {
-            float2 uv;
-            value = ClosureMap(uint(a),fields,uv).r;
+        case 48: case 58: case 59: case 60: case 61: case 62: {
+            /*
+             * Only a tagged red read carries photometric angles. Ordinary
+             * image channels and fused RGBA instructions retain their UVs.
+             */
+            [branch]
+            if (op == 58u && (flags & 512u) != 0u) {
+                value = ClosureIes(uint(a), b, c);
+                break;
+            }
+            bool computed = op != 48u;
+            float2 uv = float2(b, c);
+
+            /*
+             * A tagged green instruction supplies a normalized curve
+             * coordinate and a channel. The first row holds 257 knots.
+             * The second stores the two endpoint tangents per channel.
+             * Both cases share the ordinary image and atlas lookup.
+             */
+            bool curve = op == 59u && (flags & 512u) != 0u;
+            bool tail = b < 0.0 || b > 1.0;
+            if (curve) {
+                float center = tail ? 2.0 * c + (b > 1.0 ? 1.5 : 0.5) : b * 256.0 + 0.5;
+                uv = float2(center / 257.0, tail ? 0.75 : 0.25);
+            }
+            float4 rgba = ClosureMapAt(uint(a), fields, computed, uv);
+            if (curve) {
+                /*
+                 * The tag selects the curve operation. Clear it before
+                 * the common scalar write to preserve signed values and
+                 * extrapolate without clipping either end of the curve.
+                 */
+                flags &= ~512u;
+                if (tail) {
+                    float slope = (rgba.y + rgba.z / 2048.0) * exp2(rgba.w);
+                    value = rgba.x + (b - saturate(b)) * slope;
+                } else {
+                    value = rgba[uint(c)];
+                }
+                break;
+            }
+
+            /*
+             * Both UV operands have been consumed, so the four consecutive
+             * output lanes can alias them. Preserve the full sampled range.
+             */
+            if (op == 62u) {
+                uint dst = flags >> 10u;
+                lane[dst] = rgba.r;
+                lane[dst + 1u] = rgba.g;
+                lane[dst + 2u] = rgba.b;
+                lane[dst + 3u] = rgba.a;
+                continue;
+            }
+            value = rgba[computed ? op - 58u : uint(b)];
             break;
         }
+        case 53: value = b == 0 ? 1 : (a > 0 ? pow(abs(a), b) : a); break;
+        case 54: {
+            /*
+             * Neutral colors have a zero sector. Preserve the signed hue
+             * offset for the later rotation when red is the dominant lane.
+             */
+            float peak = max(a, max(b, c));
+            float span = peak - min(a, min(b, c));
+            if (span == 0) {
+                value = 0;
+            } else if (peak == a) {
+                value = (b - c) / span;
+            } else if (peak == b) {
+                value = 2 + (c - a) / span;
+            } else {
+                value = 4 + (a - b) / span;
+            }
+            break;
+        }
+        case 55: value = mad(saturate(abs(a - 3) - 1), b, c); break;
+        case 56: value = mad(saturate(2 - abs(a - 2)), b, c); break;
+        case 57: value = mad(saturate(2 - abs(a - 4)), b, c); break;
         default: return 0;
         }
         if ((flags & 512u) != 0) value = saturate(value);
@@ -258,13 +481,25 @@ float3 ClosureSignal(uint first, uint count, float cosine, float face, float tra
     return value;
 }
 
-float3 ClosureGain(uint row, float3 n, float3 v, float face, float travel, ClosureCoordinates fields) {
+float3 ClosureGain(uint row, float3 n, float3 v, float face, float travel,
+                   ClosureCoordinates fields, inout float lane[16]) {
     float4 control = ClosureRow(row);
     if (control.w == 0) return 1;
     float4 a = ClosureRow(row+1);
     float3 b = ClosureRow(row+2).rgb;
-    if (control.w == -0.25) {
-        float3 gain = ClosureSignal(row + uint(control.x),uint(control.y),abs(dot(n,v)),face,travel,fields);
+    if (control.w == -0.375 || control.w == -0.25) {
+        /*
+         * Shared scalar outputs repeat the lane index in all three components.
+         * Endpoint mapping still belongs to the individual material socket.
+         */
+        float3 gain;
+        if (control.w == -0.375) {
+            uint3 slots = uint3(control.xyz);
+            gain = float3(lane[slots.x], lane[slots.y], lane[slots.z]);
+        } else {
+            gain = ClosureSignal(row + uint(control.x), uint(control.y), abs(dot(n, v)),
+                                 face, travel, fields, lane);
+        }
         if (a.w == 0) return gain;
         return lerp(a.rgb,b,a.w > 0 ? saturate(gain) : gain);
     }

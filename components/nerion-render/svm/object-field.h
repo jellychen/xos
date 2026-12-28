@@ -63,6 +63,10 @@ enum class ObjectField : unsigned {
      */
     UV_LAYER,
     /**
+     * @brief Scene radius resolved only for an unconnected zero AO distance.
+     */
+    OCCLUSION_DISTANCE,
+    /**
      * @brief Object coordinates to world coordinates.
      */
     MODEL,
@@ -98,6 +102,10 @@ enum class ObjectField : unsigned {
      * @brief Re-express a transformed UV derivative using the normal transform.
      */
     UV_NORMAL,
+    /**
+     * @brief Per-axis scale and translation from rest positions to texture coordinates.
+     */
+    GENERATED,
     /**
      * @brief Named attributes follow the fixed placement data in graph slot order.
      */

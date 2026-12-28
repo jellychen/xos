@@ -18,19 +18,44 @@ One face's working grid and local render samples, unused for planes.
 | --- | --- | --- |
 | `PatchTile` | `std::array<std::vector<double>, 2> lines_` | Native parameter lines retained between refinement passes. |
 | `PatchTile` | `RenderMesh mesh_` | Render vertices in row-major order, with local pole welding. |
+| `PatchTile` | `double station_error_ = 0.` | Spatial error reserved for merging close display samples before alignment. |
 | `PatchTile` | `bool dirty_ = false` | Requests resampling when neighboring faces introduce grid lines. |
+| `PatchTile` | `bool partitioned_ = false` | True when a natural side is shared by several spatial edges. |
 
 ## 函数索引
 
-- [`SampleBand`](#h45) · [`AlignTiles`](#h59) · [`SideLine`](#h72) · [`Transfer`](#cc26)
+- [`Stations`](#h53) · [`SampleBand`](#h66) · [`AlignTiles`](#h80) · [`SideLine`](#h93) · [`Bending`](#cc44) · [`ReduceStations`](#cc89)
+- [`StationSpeed`](#cc135) · [`CompactStations`](#cc171) · [`SeedPartitions`](#cc224) · [`Transfer`](#cc261)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
-<a id="h45"></a>
+<a id="h53"></a>
+
+### `XOS::TS::Solid::Detail::PatchTile::Stations`
+
+实现细节 · [patch-tile.cc L21](../../../solid/tessellation/patch-tile.cc#L21) · [patch-tile.h L53](../../../solid/tessellation/patch-tile.h#L53)
+
+```cpp
+[[nodiscard]] std::span<const double> Stations(const TrimGeometry& geometry,
+    unsigned use) const noexcept;
+```
+
+Restricts the grid line to the stations belonging to one use.
+- **参数**　`geometry` Immutable boundary maps.
+- **参数**　`use` Edge use on this tile.
+- **返回**　Increasing stations including both exact end vertices, empty on a missing split.
+
+**内核调用**　[patch-mesh.cc L104](../../../solid/tessellation/patch-mesh.cc#L104)
+
+```cpp
+decltype(auto) result = tile.Stations(g, use);
+```
+
+<a id="h66"></a>
 
 ### `XOS::TS::Solid::Detail::SampleBand`
 
-实现细节 · [band-grid.cc L49](../../../solid/tessellation/band-grid.cc#L49) · [patch-tile.h L45](../../../solid/tessellation/patch-tile.h#L45)
+实现细节 · [band-grid.cc L49](../../../solid/tessellation/band-grid.cc#L49) · [patch-tile.h L66](../../../solid/tessellation/patch-tile.h#L66)
 
 ```cpp
 MeshStatus SampleBand(const Boundary& shell,
@@ -48,17 +73,17 @@ Samples a circular fillet using its fitted edge stations.
 - **参数**　`tile` Shared stations and packed samples.
 - **返回**　Meshing status before connectivity.
 
-**内核调用**　[patch-tile.cc L96](../../../solid/tessellation/patch-tile.cc#L96)
+**内核调用**　[patch-tile.cc L337](../../../solid/tessellation/patch-tile.cc#L337)
 
 ```cpp
 SampleBand(shell, i, grid, options, tile);
 ```
 
-<a id="h59"></a>
+<a id="h80"></a>
 
 ### `XOS::TS::Solid::Detail::AlignTiles`
 
-实现细节 · [patch-tile.cc L76](../../../solid/tessellation/patch-tile.cc#L76) · [patch-tile.h L59](../../../solid/tessellation/patch-tile.h#L59)
+实现细节 · [patch-tile.cc L314](../../../solid/tessellation/patch-tile.cc#L314) · [patch-tile.h L80](../../../solid/tessellation/patch-tile.h#L80)
 
 ```cpp
 MeshStatus AlignTiles(const Boundary& shell,
@@ -72,20 +97,20 @@ Synchronizes all sampling lines through their shared spatial edge parameters.
 - **参数**　`tiles` Output tile per shell face.
 - **返回**　Success when no seam needs more samples.
 
-**内核调用**　[patch-mesh.cc L368](../../../solid/tessellation/patch-mesh.cc#L368)
+**内核调用**　[patch-mesh.cc L438](../../../solid/tessellation/patch-mesh.cc#L438)
 
 ```cpp
 AlignTiles(shell, options, tiles);
 ```
 
-<a id="h72"></a>
+<a id="h93"></a>
 
 ### `XOS::TS::Solid::Detail::SideLine`
 
-实现细节 · [patch-tile.h L72](../../../solid/tessellation/patch-tile.h#L72)
+实现细节 · [patch-tile.h L93](../../../solid/tessellation/patch-tile.h#L93)
 
 ```cpp
-inline const std::vector<double>& SideLine(const Boundary& shell,
+inline std::span<const double> SideLine(const Boundary& shell,
     const std::vector<PatchTile>& tiles,
     unsigned use) noexcept;
 ```
@@ -96,17 +121,130 @@ Returns the coordinates along one side in increasing native surface order.
 - **参数**　`use` Tensor-side use.
 - **返回**　Native sampling line.
 
-**内核调用**　[patch-tile.cc L30](../../../solid/tessellation/patch-tile.cc#L30)
+**内核调用**　[patch-tile.cc L265](../../../solid/tessellation/patch-tile.cc#L265)
 
 ```cpp
 SideLine(shell, tiles, a);
 ```
 
-<a id="cc26"></a>
+<a id="cc44"></a>
+
+### `XOS::TS::Solid::Detail::Bending`
+
+文件内部 · [patch-tile.cc L44](../../../solid/tessellation/patch-tile.cc#L44)
+
+```cpp
+std::vector<double> Bending(const Tensor& net, int d);
+```
+
+Bounds the second derivative on each polynomial span by its derivative poles.
+- **参数**　`net` Source tensor with unit weights.
+- **参数**　`d` Direction of the sampled rows.
+- **返回**　One bound per second derivative pole, empty for unsupported data.
+
+**内核调用**　[patch-tile.cc L96](../../../solid/tessellation/patch-tile.cc#L96)
+
+```cpp
+Bending(net, d);
+```
+
+<a id="cc89"></a>
+
+### `XOS::TS::Solid::Detail::ReduceStations`
+
+文件内部 · [patch-tile.cc L89](../../../solid/tessellation/patch-tile.cc#L89)
+
+```cpp
+double ReduceStations(const Tensor& net, int d, double tolerance, std::vector<double>& line);
+```
+
+Replaces redundant interior samples by chords with a certified interpolation bound.
+A univariate second derivative bound M on a span of width h limits chord error to M h² / 8 for every fixed transverse parameter. Retain all knot stations, including sharp breaks. Adaptive cell tests and seam alignment run after this initial reduction.
+- **参数**　`net` Original polynomial chart.
+- **参数**　`d` Axis of the sampled grid.
+- **参数**　`tolerance` Remaining spatial budget.
+- **参数**　`line` Sorted initial lines from a single-step grid, before edge partitioning.
+- **返回**　Maximum chord allowance reserved on this axis.
+
+**内核调用**　[patch-tile.cc L349](../../../solid/tessellation/patch-tile.cc#L349)
+
+```cpp
+ReduceStations(*net, d, options.tolerance_, line);
+```
+
+<a id="cc135"></a>
+
+### `XOS::TS::Solid::Detail::StationSpeed`
+
+文件内部 · [patch-tile.cc L135](../../../solid/tessellation/patch-tile.cc#L135)
+
+```cpp
+double StationSpeed(const Tensor& net, int d) noexcept;
+```
+
+Bounds the speed of an unweighted tensor from its derivative control polygon.
+- **参数**　`net` Clamped polynomial tensor.
+- **参数**　`d` Axis of the proposed display merge.
+- **返回**　Maximum speed or infinity if this bound does not apply.
+
+**内核调用**　[patch-tile.cc L188](../../../solid/tessellation/patch-tile.cc#L188)
+
+```cpp
+StationSpeed(net, d);
+```
+
+<a id="cc171"></a>
+
+### `XOS::TS::Solid::Detail::CompactStations`
+
+文件内部 · [patch-tile.cc L171](../../../solid/tessellation/patch-tile.cc#L171)
+
+```cpp
+double CompactStations(const Tensor& net, int d, double tolerance, std::vector<double>& line);
+```
+
+Removes redundant float samples between nearly coincident smooth interior knots.
+The original knots and all edge partitions remain in the B-rep. Only a pair of isolated simple knots can share a station. Charge the derivative hull bound against the chord budget before the usual adaptive checks and seam alignment.
+- **参数**　`net` Source surface.
+- **参数**　`d` Parameter direction to inspect.
+- **参数**　`tolerance` Remaining chord budget.
+- **参数**　`line` Initial full grid including every span sample.
+- **返回**　Distance allowance for the discarded samples.
+
+**内核调用**　[patch-tile.cc L351](../../../solid/tessellation/patch-tile.cc#L351)
+
+```cpp
+CompactStations(*net, d, options.tolerance_, line);
+```
+
+<a id="cc224"></a>
+
+### `XOS::TS::Solid::Detail::SeedPartitions`
+
+文件内部 · [patch-tile.cc L224](../../../solid/tessellation/patch-tile.cc#L224)
+
+```cpp
+bool SeedPartitions(const Boundary& shell, unsigned face, const Grid& grid, PatchTile& tile);
+```
+
+Seeds the grid with every internal vertex before transferring neighboring stations.
+- **参数**　`shell` Validated shell and parameter maps.
+- **参数**　`face` Current tensor support index.
+- **参数**　`grid` Initial tensor bounds.
+- **参数**　`tile` Tile whose natural sides may have interior topological vertices.
+- **返回**　False if the support cannot be sampled as a connected grid.
+
+**内核调用**　[patch-tile.cc L341](../../../solid/tessellation/patch-tile.cc#L341)
+
+```cpp
+SeedPartitions(shell, i, grid, tile);
+```
+
+<a id="cc261"></a>
 
 ### `XOS::TS::Solid::Detail::Transfer`
 
-文件内部 · [patch-tile.cc L26](../../../solid/tessellation/patch-tile.cc#L26)
+文件内部 · [patch-tile.cc L261](../../../solid/tessellation/patch-tile.cc#L261)
 
 ```cpp
 bool Transfer(const Boundary& shell, std::vector<PatchTile>& tiles, unsigned a, unsigned b);
@@ -119,7 +257,7 @@ Transfers one face's knots to its neighbor without merging distinct source knots
 - **参数**　`b` Destination side.
 - **返回**　False on invalid parameter coordinates or resource exhaustion.
 
-**内核调用**　[patch-tile.cc L120](../../../solid/tessellation/patch-tile.cc#L120)
+**内核调用**　[patch-tile.cc L377](../../../solid/tessellation/patch-tile.cc#L377)
 
 ```cpp
 Transfer(shell, tiles, pair.x, pair.y);

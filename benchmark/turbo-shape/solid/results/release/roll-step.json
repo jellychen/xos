@@ -1,0 +1,18 @@
+{
+  "bodies_sha256": "6a6b5fd491a1180ce316f0aa71de6faa421e85b2c13b6eb50cf0c5f55a6d4998",
+  "calls": 177002,
+  "expected_sha256": "84ca7e74a9ebc6399fccbd938746bb0a85a8b7bfd114582c556c9b804afee27d",
+  "first_empty": 7801,
+  "first_found": 1912,
+  "inputs_sha256": "4128c0bf2676eb0cc9c2e17f7a74481ad3a5b74d839490d53ec4da846135ea88",
+  "midpoint_empty": 56,
+  "midpoint_found": 166980,
+  "reference": "3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5",
+  "reversed": 90135,
+  "rolls": 8000,
+  "sanitized": "84ca7e74a9ebc6399fccbd938746bb0a85a8b7bfd114582c556c9b804afee27d",
+  "second_empty": 196,
+  "second_found": 57,
+  "serial": "84ca7e74a9ebc6399fccbd938746bb0a85a8b7bfd114582c556c9b804afee27d",
+  "tbb": "84ca7e74a9ebc6399fccbd938746bb0a85a8b7bfd114582c556c9b804afee27d"
+}

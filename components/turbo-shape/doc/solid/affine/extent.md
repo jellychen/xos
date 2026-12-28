@@ -99,7 +99,7 @@ Tests whether the world direction follows a local coordinate axis.
 - **参数**　`error` Optional refusal output, ignored if null.
 - **返回**　Alignment flag or no result for an invalid query.
 
-**测试调用**　[solid-patch-test.cc L1546](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1546)
+**测试调用**　[solid-patch-test.cc L1566](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1566)
 
 ```cpp
 AlongOwnAxes(m, x, &error);
@@ -127,7 +127,7 @@ Measures a placed plane when its mapped normal direction is parallel to the worl
 - **参数**　`error` Optional refusal output, ignored if null.
 - **返回**　World offset or no value when the normal does not match or the query is invalid.
 
-**测试调用**　[solid-patch-test.cc L1552](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1552)
+**测试调用**　[solid-patch-test.cc L1572](../../../../../benchmark/turbo-shape/solid-patch-test.cc#L1572)
 
 ```cpp
 SquarePlaneOffset(m, z, x, z);

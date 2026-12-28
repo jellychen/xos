@@ -26,6 +26,9 @@ public:
      * @return True on success, false if the input or operation is invalid.
      */
     static bool Build(Voxels* voxels, VoxelsMeshAdapter* adapter, double isovalue);
+
+    /** @brief March a consistent six-tetrahedron split around the zero surface. */
+    static bool BuildTriangles(const Voxels* voxels, VoxelsMeshAdapter* adapter);
 };
 
 }

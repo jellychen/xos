@@ -69,6 +69,22 @@ enum class IntersectionStatus {
 FindEdgeDefects(const Soup& soup, std::vector<Edge>& nonManifold, std::vector<Edge>& open);
 
 /**
+ * @brief Selects short sides and degenerate polygons without building a contact tree.
+ * @param soup Original polygon stream, including rings with fewer than three corners.
+ * @param edges Receives sorted, unique undirected endpoint pairs in original numbering.
+ * @param faces Receives original face ids with collapsed corners or insufficient area or height.
+ * @param options Component-relative and absolute length and area thresholds.
+ * @return True for a complete scan, including when both selections are empty. Unreadable
+ * geometry clears both outputs and returns false.
+ * @throws std::invalid_argument For invalid tolerances.
+ */
+[[nodiscard]] bool FindDegeneracies(
+    const Soup&            soup,
+    std::vector<Edge>&     edges,
+    std::vector<uint32_t>& faces,
+    const Options&         options = {});
+
+/**
  * @brief Stops after the first confirmed contact.
  * @param soup Read-only polygon buffers.
  * @return Clear, intersecting or incomplete for untestable input.

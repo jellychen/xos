@@ -10,6 +10,8 @@
 
 ## 当前编辑与性能基准
 
+[网格骨骼动画测试](../../components/turbo-shape/doc/rig/testing.md)包含 IK 和 FK 的解析对照、蒙皮、权重笔画、历史恢复、10 万面交互延迟和[五轮计时](rig-timings.csv)。
+
 [遮挡与射线查询](occlusion/README.md)记录 20 万至 1000 万面的建树、更新、批量点查询、最近命中与内存分配实测。
 
 [区域内插与挤出、简单编辑和千万面雕刻](interactive-report/README.md)包含 Blender 逐面对照与图例、四种非流形参考结果的处理、Layer3D 计时、属性来源和 8 种对称模式下的交互延迟。
@@ -129,6 +131,8 @@ done
 | 空心管 | 102,432 | 9.392 | 39.730 |
 
 ### 雕刻和体素重建
+
+[Soup 会话测试](sculpter-soup-test.cc)核验导入导出、属性、拾取、取消和快照隔离。[刀具矩阵](sculpter-matrix.cc)默认运行五类小网格。用 `ts-sculpter-matrix dense triangles` 运行千万面固定拓扑测试，用 `ts-sculpter-matrix density triangles` 单独测试局部细分。第二个参数还可用 `quads`、`mixed`、`layers` 或 `torus`。每次只跑一个大网格，结果以 CSV 输出。[实测记录](../sr3d/dense-sculpt.md)
 
 [连续笔画测试](sculpter-test.cc) 用 2 个与 17 个线性压力采样点重放同一笔画。输出逐字一致，路径中间无断点，撤销只占一步。单笔回归另核对 Blender 5.1.2 的 63 个预设与 114,075 个顶点样本。
 

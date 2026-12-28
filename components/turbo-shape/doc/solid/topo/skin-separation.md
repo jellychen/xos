@@ -10,7 +10,8 @@
 
 ## 函数索引
 
-- [`DomeAxes`](#h22) · [`SeparateSkin`](#h33) · [`Position`](#cc24) · [`Joined`](#cc35) · [`Opposed`](#cc55) · [`Separated`](#cc107)
+- [`DomeAxes`](#h22) · [`SeparateSkin`](#h33) · [`SeparateSeam`](#h49) · [`Position`](#cc24) · [`Joined`](#cc35) · [`Opposed`](#cc55)
+- [`Separated`](#cc107)
 
 调用片段沿用所在作用域的类型和局部变量。`self` 表示现有对象，实参须满足签名与前置条件。点击源码行号可以查看完整上下文。
 
@@ -58,10 +59,38 @@ Proves one-sidedness on either side of an interpolated longitudinal seam.
 - **参数**　`work` Remaining control comparisons.
 - **返回**　True only for certified neighbours meeting on their common boundary.
 
-**内核调用**　[patch-audit.cc L690](../../../solid/topo/patch-audit.cc#L690)
+**内核调用**　[patch-audit.cc L733](../../../solid/topo/patch-audit.cc#L733)
 
 ```cpp
 SeparateSkin(shell, i, j, epsilon, work);
+```
+
+<a id="h49"></a>
+
+### `XOS::TS::Solid::Detail::SeparateSeam`
+
+实现细节 · [seam-separation.cc L308](../../../solid/topo/seam-separation.cc#L308) · [skin-separation.h L49](../../../solid/topo/skin-separation.h#L49)
+
+```cpp
+bool SeparateSeam(const Boundary& shell,
+    unsigned first,
+    unsigned second,
+    double epsilon,
+    std::size_t& work);
+```
+
+Uses a common projected tangent cone only for a certified, complete seam.
+- **参数**　`shell` Closed oriented topology and checked spatial edge maps.
+- **参数**　`first` First tensor or planar face.
+- **参数**　`second` Its neighbor across one full isoparametric boundary.
+- **参数**　`epsilon` Model-space resolution.
+- **参数**　`work` Remaining comparison budget.
+- **返回**　True when only the bound seam can be shared.
+
+**测试调用**　[solid-partition-test.cc L250](../../../../../benchmark/turbo-shape/solid-partition-test.cc#L250)
+
+```cpp
+Detail::SeparateSeam(body.Shell(), 0, 1, 1.e-10, work);
 ```
 
 <a id="cc24"></a>

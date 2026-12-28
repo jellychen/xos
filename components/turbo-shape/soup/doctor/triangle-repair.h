@@ -29,6 +29,15 @@ namespace Detail {
     RepairDetails& details);
 
 /**
+ * @brief Replaces a thin triangle and one planar neighbor without deleting any sample.
+ * @param map Candidate with intact source charts.
+ * @param thin Defective triangle with an opposite neighbor on its longest side.
+ * @param neighbor Sound triangle on the other side of the diagonal.
+ * @return True only after confirming a planar, oriented and nondegenerate replacement pair.
+ */
+[[nodiscard]] bool StabilizePair(PolygonMap& map, Polygon& thin, Polygon& neighbor);
+
+/**
  * @brief Replaces thin triangles inside one planar source without changing its outline.
  * @param map Geometric thresholds and immutable vertex positions.
  * @param group Candidate triangles from a single input polygon.
