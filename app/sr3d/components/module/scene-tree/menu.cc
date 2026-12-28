@@ -28,6 +28,40 @@ void SceneTreeView::OpenMenu(int index, SkPoint point) {
         }
         cursor_ = id;
     }
+    // A collapsed group may contain protected children outside the realized viewport.
+    bool removable = row && !row->locked_;
+    bool lockable = row && row->entry_.kind_ == SceneKind::OBJECT;
+    bool locked = row && row->locked_;
+    if (folder || ids->size() > 1) {
+        const auto& rows = std::as_const(model_.rows_);
+        const int start = ids->size() == 1 ? visible_[index] : 0;
+        int group = -1;
+        bool inside = false;
+        for (int i = start; i < int(rows.size()); ++i) {
+            const auto& child = rows[i];
+            if (folder && child.entry_.depth_ <= row->entry_.depth_) {
+                inside = i == visible_[index];
+            }
+            if (child.entry_.depth_ <= group) {
+                if (ids->size() == 1) {
+                    break;
+                }
+                group = -1;
+            }
+            if (group < 0 && !ids->contains(child.entry_.id_)) {
+                continue;
+            }
+            if (child.entry_.kind_ == SceneKind::FOLDER && group < 0) {
+                group = child.entry_.depth_;
+            } else if (child.entry_.kind_ == SceneKind::OBJECT) {
+                removable &= !child.locked_ && !child.excluded_;
+                if (inside) {
+                    locked = !lockable ? child.locked_ : locked && child.locked_;
+                    lockable = true;
+                }
+            }
+        }
+    }
     bool paste = false;
     events_->Publish(QueryScenePaste{[&] { paste = true; }});
     auto menu = Build::Column().Id("scene-context-menu").Padding(6).Radius(10)
@@ -84,14 +118,14 @@ void SceneTreeView::OpenMenu(int index, SkPoint point) {
             divider();
             add(row->hidden_ ? "@show" : "@sceneHide", row->hidden_ ? "tree-eye" : "tree-hidden",
                 Kind::VISIBILITY);
-            if (row->entry_.kind_ != SceneKind::LIGHT) {
-                add(row->locked_ ? "@sceneUnlock" : "@sceneLock",
-                    row->locked_ ? "tree-unlock" : "tree-lock", Kind::LOCK);
+            if (lockable) {
+                add(locked ? "@sceneUnlock" : "@sceneLock",
+                    locked ? "tree-unlock" : "tree-lock", Kind::LOCK);
             }
         }
         if (editable) {
             divider();
-            add("@meshDelete", "tree-trash", Kind::REMOVE, !row->locked_);
+            add("@meshDelete", "tree-trash", Kind::REMOVE, removable);
         }
     } else if (!editable) {
         return;

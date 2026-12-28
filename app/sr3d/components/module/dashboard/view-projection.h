@@ -34,6 +34,7 @@ struct ViewProjection {
     bool perspective_ = false;
     bool hidden_      = false;
     bool split_       = false;
+    float perspective_weight_ = 1.f;
 
     /**
      * @brief Rebuild the camera on any projection change, including subpixel resizes.

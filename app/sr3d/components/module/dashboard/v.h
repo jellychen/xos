@@ -147,6 +147,10 @@ private:
      * @brief Free camera retained while inspection uses fixed registration.
      */
     OrbitPose pose_;
+    /** @brief Projection is a display interpolation, never a camera history entry. */
+    float       perspective_weight_ = 1.f;
+    AnimationId projection_motion_{};
+    void TransitionProjection();
     /**
      * @brief Route gestures and camera requests without sharing a mutable pose.
      */

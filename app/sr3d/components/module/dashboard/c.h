@@ -83,6 +83,11 @@ public:
         frame_span_ = span;
     }
 
+    /** @brief Follow this window's reduced-motion and edit-mode policy. */
+    [[nodiscard]] bool AnimateProjection() const noexcept {
+        return animate_ && standard_views_;
+    }
+
     /**
      * @brief Animate the active selection into view without changing viewing direction.
      * @param bounds World-space low and high corners.

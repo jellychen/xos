@@ -14,8 +14,16 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace XOS::Sr3d::Detail {
+
+/** @brief Compensate an eye distance of orbit / weight at the orbit target. */
+[[nodiscard]] inline float ProjectionFov(float angle, float weight) noexcept {
+    if (weight == 1.f) return angle;
+    constexpr double halfDegree = std::numbers::pi / 360.;
+    return float(std::atan(std::tan(angle * halfDegree) * weight) / halfDegree);
+}
 
 /**
  * @brief Fractional composition shift and fitted near-plane distance.

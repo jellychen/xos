@@ -4,6 +4,7 @@
  */
 
 #include "v.h"
+#include "components/ui/view/base/element-group.h"
 #include "../layout/v.h"
 #include "../button/v.h"
 
@@ -63,6 +64,37 @@ Node OverlayToggle(const State& state, const Dispatch& send) {
     return DockButton(Glyph("wire", edit ? "@cage" : "@wire", toggle, visible), visible);
 }
 
+/** @brief Only these two buttons follow an automatic axis projection change. */
+Node ProjectionButtons(bool perspective, const Dispatch& send) {
+    return Row(4).Children(
+        DockButton(
+            Button(
+                "@perspective",
+                Bind(send, Command::PROJECTION, 1),
+                "cube",
+                perspective ? kBlue : kPanel),
+            perspective),
+        DockButton(
+            Button(
+                "@parallel",
+                Bind(send, Command::PROJECTION, 0),
+                "box",
+                perspective ? kPanel : kBlue),
+            !perspective));
+}
+}
+
+/** @brief Keep the canvas input owner mounted throughout an orbit. */
+void RefreshProjectionButtons(UI::ElementGroup& root, bool perspective, const Dispatch& send) {
+    auto slot = std::dynamic_pointer_cast<UI::ElementGroup>(root.FindViewById("projection-slot"));
+    if (!slot) return;
+    std::string error;
+    auto next = UI::BuildLayout(ProjectionButtons(perspective, send), {}, error);
+    if (!next) return;
+    if (!slot->GetChildren().empty()) {
+        static_cast<void>(slot->RemoveChild(*slot->GetChildren().front()));
+    }
+    slot->AddChild(std::move(next));
 }
 
 /**
@@ -81,20 +113,7 @@ Node Navigation(const State& state, const Dispatch& send) {
         return bar.Children(Button("@orbit", orbit, "orbit").Id("orbit-trigger"));
     }
     bar.Children(
-        DockButton(
-            Button(
-                "@perspective",
-                Bind(send, Command::PROJECTION, 1),
-                "cube",
-                state.perspective_ ? kBlue : kPanel),
-            state.perspective_),
-        DockButton(
-            Button(
-                "@parallel",
-                Bind(send, Command::PROJECTION, 0),
-                "box",
-                state.perspective_ ? kPanel : kBlue),
-            !state.perspective_),
+        Row(0).Id("projection-slot").Children(ProjectionButtons(state.perspective_, send)),
         Build::If(!state.RepairActive(), [&] { return OverlayToggle(state, send); }),
         DockButton(Glyph("orbit", "@orbit", orbit)).Id("orbit-trigger"));
     const bool editing = state.mode_ == Mode::EDIT;

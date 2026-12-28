@@ -41,7 +41,10 @@ CameraController::CameraController(
         camera_.Replay(pose);
     });
     policy_  = events->Subscribe<NavigationChanged>([this](const NavigationChanged& policy) {
-        Finish();
+        if (policy.reset_history_ || enabled_ != policy.enabled_ || hand_ != policy.hand_ ||
+            standard_views_ != policy.standard_views_ || animate_ != policy.animate_) {
+            Finish();
+        }
         enabled_   = policy.enabled_;
         hand_      = policy.hand_;
         actions_   = policy.actions_;

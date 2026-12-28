@@ -169,6 +169,8 @@ struct DashboardDisplay {
      * @brief Physical optics for free perspective views. Orthographic magnification is independent.
      */
     CameraLens lens_;
+    /** @brief Fraction of perspective distortion, at a constant target-plane span. */
+    float perspective_weight_ = 1.f;
 
     /**
      * @brief Match the optical span used by camera gestures and automatic framing.

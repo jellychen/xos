@@ -42,6 +42,7 @@
 #include "../../module/physics-settings/v.h"
 #include "../../module/scene-tree/v.h"
 #include "../../module/motion/v.h"
+#include "../../module/navigation/v.h"
 #include "../../module/render-slots/v.h"
 #include "app/sr3d/event/navigation.h"
 #include "app/sr3d/event/lens-aspect.h"
@@ -140,10 +141,8 @@ AioView::AioView(
         const bool perspective = preferred_perspective_ && !(standard_view_ && state_.MeshEditing());
         if (state_.perspective_ != perspective) {
             state_.perspective_ = perspective;
-            // Repaint the dock without interrupting the active navigation gesture.
-            if (!size_.isEmpty()) {
-                Compose(false);
-            }
+            // Never replace canvas-input while the platform owns mouse capture.
+            RefreshProjectionButtons(*surface_, perspective, send_);
         }
     });
     NotifyNavigation(false);
@@ -750,7 +749,7 @@ void AioView::Compose(bool motion, bool liveText) {
     dashboard_->Present(
         panes_.canvas_,
         {framing,
-         state_.perspective_,
+         state_.MeshEditing() ? preferred_perspective_ : state_.perspective_,
          false,
          state_.page_ != Page::SCAN && framing != Framing::OBJECT && state_.outline_,
          (framing == Framing::DETAIL || framing == Framing::COMPARE) && state_.patch_,

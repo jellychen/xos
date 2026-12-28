@@ -808,7 +808,7 @@ DashboardView::DashboardView(const std::shared_ptr<WindowEvents>& events, bool s
                 controller_.Frame(
                     *box,
                     SkSize::Make(bounds_.width(), bounds_.height()),
-                    display_.perspective_,
+                    display_.perspective_ && !pose_.axis_view_,
                     request.initial_text_,
                     request.face_normal_ ? renderer_.WorkplanePose() : std::nullopt,
                     request.first_mesh_);
@@ -826,7 +826,11 @@ DashboardView::DashboardView(const std::shared_ptr<WindowEvents>& events, bool s
     });
     camera_subscription_ = events->Subscribe<CameraChanged>([this](const CameraChanged& event) {
         light_hint_->Clear();
+        const bool wasStandard = pose_.axis_view_ != 0;
         pose_ = event.Read();
+        if (wasStandard != (pose_.axis_view_ != 0)) {
+            TransitionProjection();
+        }
         if (marquee_) {
             std::static_pointer_cast<Marquee>(marquee_)->Present({});
         }
@@ -1159,8 +1163,34 @@ void DashboardView::Present(
         YGNodeStyleSetHeight(node, bounds.height());
     });
     bounds_  = bounds;
+    const bool resetLens = display_.perspective_ != display.perspective_ ||
+                           display_.framing_ != display.framing_ || !input.edit_;
     display_ = display;
+    if (resetLens) {
+        if (projection_motion_) CancelAnimation(projection_motion_);
+        projection_motion_ = 0;
+        perspective_weight_ = input.edit_ && pose_.axis_view_ ? 0.f : 1.f;
+    }
     RefreshCamera();
+}
+
+/** @brief Reverse in place when orbit starts before the axis snap has settled. */
+void DashboardView::TransitionProjection() {
+    if (projection_motion_) CancelAnimation(projection_motion_);
+    projection_motion_ = 0;
+    const float from = perspective_weight_;
+    const float to = pose_.axis_view_ ? 0.f : 1.f;
+    if (controller_.AnimateProjection() && display_.perspective_ && from != to &&
+        content_ && display_.framing_ == Framing::OBJECT) {
+        projection_motion_ = Animate(
+            std::chrono::milliseconds(150), UI::Easing::EaseInOut(),
+            [from, to](UI::Element& element, double t) {
+                auto& view = static_cast<DashboardView&>(element);
+                view.perspective_weight_ = std::lerp(from, to, float(t));
+                view.RefreshCamera();
+            });
+    }
+    if (!projection_motion_) perspective_weight_ = to;
 }
 
 void DashboardView::ShowSurfaceDimension() {
@@ -1183,7 +1213,9 @@ void DashboardView::ShowSurfaceDimension() {
  */
 void DashboardView::RefreshCamera() {
     controller_.SetFrameSpan(display_.FrameSpan(bounds_.width() / bounds_.height()));
-    FitViewport(renderer_, *this, display_, bounds_.width(), bounds_.height(), pose_);
+    auto optics = display_;
+    optics.perspective_weight_ = perspective_weight_;
+    FitViewport(renderer_, *this, optics, bounds_.width(), bounds_.height(), pose_);
     ShowSurfaceDimension();
     if (ruler_.Start()) {
         ShowRuler();

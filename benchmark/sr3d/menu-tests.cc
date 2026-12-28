@@ -20,6 +20,9 @@
 #include "app/sr3d/components/module/transform-field/v.h"
 #include "app/sr3d/components/module/surface/shortcuts.h"
 #include "app/sr3d/components/module/dashboard/m.h"
+#include "app/sr3d/components/module/dashboard/c.h"
+#include "app/sr3d/components/module/navigation/v.h"
+#include "app/sr3d/event/navigation.h"
 #include "app/sr3d/components/module/surface/tools.h"
 #include "app/sr3d/components/module/surface/palette.h"
 #include "app/sr3d/model/surface/inspection-map.h"
@@ -146,6 +149,58 @@ public:
         rect.offset(node->GetBounds().left(), node->GetBounds().top());
     }
     return rect;
+}
+
+/** @brief Axis projection updates must not detach the node holding the pointer. */
+void CheckOrbitCapture(const std::shared_ptr<WindowEvents>& events, const Dispatch& send) {
+    State state;
+    state.mode_ = Mode::EDIT;
+    const auto root = Mount(Build::Column().Children(
+        Build::Column().Id("canvas-input").Height(200), Navigation(state, send)), 660);
+    const auto canvas = root->FindViewById("canvas-input");
+    const auto dock = root->FindViewById("projection-slot");
+    Check(canvas && dock && Bounds(*dock).width() > 80, "Projection dock missing");
+    const float width = Bounds(*dock).width();
+    CameraController controller(events, *root);
+    OrbitPose pose;
+    auto binding = events->Subscribe<CameraChanged>([&](const CameraChanged& event) {
+        const bool changed = bool(pose.axis_view_) != event.StandardView();
+        pose = event.Read();
+        if (changed) {
+            RefreshProjectionButtons(*root, !event.StandardView(), send);
+            root->Layout(SkSize::Make(660, 800));
+            Check(root->FindViewById("canvas-input") == canvas &&
+                      root->FindViewById("projection-slot") == dock &&
+                      std::abs(Bounds(*dock).width() - width) < .1f,
+                  "Projection change replaced canvas input or moved the dock");
+        }
+    });
+    const NavigationChanged policy{.enabled_ = true, .animate_ = false,
+                                   .reset_history_ = false, .standard_views_ = true};
+    events->Publish(policy);
+    using Event = UI::PointerEvent;
+    for (int axis : {1, -1, 2, -2, 3, -3}) {
+        for (bool control : {false, true}) {
+            send(Command::VIEW_DIRECTION, axis);
+            Check(pose.axis_view_ == axis, "Axis snap missed target");
+            Event pointer;
+            pointer.control_ = control;
+            pointer.button_ = control ? Event::Button::PRIMARY : Event::Button::SECONDARY;
+            pointer.type_ = Event::Type::DOWN;
+            const auto size = SkSize::Make(660, 200);
+            Check(controller.Pointer(pointer, size), "Orbit press");
+            pointer.type_ = Event::Type::MOVE;
+            for (float x : {12.f, 65.f, 0.f, -45.f}) {
+                pointer.x_ = x;
+                const auto previous = pose;
+                Check(controller.Pointer(pointer, size) && controller.PointerDown() &&
+                          !pose.axis_view_ && previous != pose, "Lost orbit during projection");
+                events->Publish(policy);
+            }
+            pointer.type_ = Event::Type::UP;
+            Check(controller.Pointer(pointer, size) && !controller.PointerDown(), "Orbit release");
+        }
+    }
 }
 
 /**
@@ -2186,6 +2241,7 @@ int main(int argc, char** argv) {
         }
         for (const auto& language : kLanguages) {
             Check(SetLanguage(language.locale_), language.locale_);
+            CheckOrbitCapture(events, send);
             for (float width : {960.f, 1139.f, 1140.f, 1280.f, 1600.f}) {
                 CheckEditAnchors(width, send);
                 State state;

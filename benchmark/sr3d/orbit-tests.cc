@@ -127,6 +127,17 @@ void TestCameraLens() {
      * keeps horizontal coverage stable as the window or output aspect changes.
      */
     for (const float aspect : {.6f, 1.f, 1.5f, 16.f / 9.f, 2.4f}) {
+        for (const auto& lens : {automatic, normal, tele}) {
+            const auto targetHeight = lens.FrameSpan(aspect) / std::min(aspect, 1.f);
+            for (int i = 1; i <= 100; ++i) {
+                const float weight = .01f * i;
+                const float fov = ProjectionFov(lens.Fov(aspect, true), weight);
+                const double span = 2. * kEyeDistance / weight *
+                                    std::tan(fov * std::numbers::pi / 360.);
+                Require(std::abs(span / targetHeight - 1.) < 1.e-6,
+                        "Changing projection altered the pivot-plane scale");
+            }
+        }
         const float height = kFrameSpan / std::min(aspect, 1.f);
         const float legacy =
             360.f * std::atan(height / (2.f * kEyeDistance)) / std::numbers::pi_v<float>;
@@ -2586,6 +2597,19 @@ void TestAxes() {
         Require(camera.Restore(false) && camera.Get() == panned && camera.Restore(true) &&
                     !camera.Get().axis_view_,
                 "Undo and redo lost standard view state");
+        camera.Replay(target);
+        camera.Begin();
+        camera.Drag(target, 0, 0);
+        Require(camera.Get().axis_view_ == axis, "Click lost orthographic lock");
+        for (float dx : {.001f, .12f, 0.f, -.15f}) {
+            camera.Drag(target, dx, 0);
+            Require(!camera.Get().axis_view_ && camera.Get().radius_ == target.radius_ &&
+                        camera.Get().target_ == target.target_,
+                    "Crossing the press position recaptured the standard view");
+        }
+        camera.Finish();
+        Require(camera.Restore(false) && camera.Get() == target,
+                "Interrupted orbit created more than one history item");
         const auto frame    = BasisFor(target);
         const auto opposite = BasisFor(AxisView(target, axis));
         const int  front    = axis > 0 ? axis - 1 : 2 - axis;

@@ -8,6 +8,7 @@
 
 #include "../base/base.h"
 #include "../base/state.h"
+#include "components/ui/view/base/element-group.h"
 
 namespace XOS::Sr3d::Detail {
 
@@ -18,6 +19,9 @@ namespace XOS::Sr3d::Detail {
  * @return A detached declaration owned by the caller.
  */
 [[nodiscard]] Node Navigation(const State& state, const Dispatch& send);
+
+/** @brief Synchronize only the bottom dock's projection toggle. */
+void RefreshProjectionButtons(UI::ElementGroup& root, bool perspective, const Dispatch& send);
 
 }
 

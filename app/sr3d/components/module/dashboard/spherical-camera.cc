@@ -95,7 +95,7 @@ void SphericalCamera::Drag(const OrbitPose& start, float dx, float dy, std::arra
             next.target_[i] += dy * span[1] * basis.up_[i] - dx * span[0] * basis.right_[i];
         }
     } else {
-        if (dx == 0 && dy == 0) {
+        if (dx == 0 && dy == 0 && pose_.axis_view_ == start.axis_view_) {
             return Apply(start);
         }
         next.axis_view_ = 0;

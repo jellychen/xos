@@ -456,10 +456,11 @@ void DashboardRenderer::Configure(
         camera_.reset();
         view_.reset();
     }
-    const bool perspective = display.perspective_ && !(input_.edit_ && cameraPose.axis_view_);
+    const float weight = input_.edit_ ? display.perspective_weight_ : 1.f;
+    const bool perspective = display.perspective_ && weight > .01f;
     const ViewProjection next{
         area, display.lens_, cameraPose.radius_, fit_, framed_depth_,
-        perspective, display.hidden_, input_.TraceGuides()};
+        perspective, display.hidden_, input_.TraceGuides(), weight};
     const bool retained = freeView && camera_ && next == projection_ && view_.lock().get() == &view;
     const auto install = [&](const std::shared_ptr<Nerion::Camera>& camera) {
         if (freeView) {
@@ -532,7 +533,7 @@ void DashboardRenderer::Configure(
     const float scale    = freeView ? fit_ : 1.f;
     const float orbit    = kEyeDistance * scale * cameraPose.radius_;
     const float distance = freeView && perspective
-                               ? orbit
+                               ? orbit / weight
                                : std::max({3500.f * scale, 1.05f * framed_depth_, orbit});
     if (retained) {
         place(*camera_, distance);
@@ -546,9 +547,11 @@ void DashboardRenderer::Configure(
      */
     if (freeView && perspective) {
         const float aspect    = area.width() / area.height();
-        const float angle     = display.lens_.Fov(aspect, true);
+        const float angle = ProjectionFov(display.lens_.Fov(aspect, true), weight);
         const float far       = std::max(8000.f * fit_, distance * 2.f);
-        const float nearPlane = kNearPlane * fit_ * cameraPose.radius_;
+        // Preserve foreground clearance while the eye moves back during a lens blend.
+        const float nearPlane = std::max(kNearPlane * fit_ * cameraPose.radius_,
+            distance - std::max({orbit, 3500.f * scale, 1.05f * framed_depth_}));
         auto        camera    = std::make_shared<Nerion::PerspectiveCamera>(angle, nearPlane, far);
         camera->SetFilmGauge(display.lens_.sensor_mm_ / std::min(1.f, aspect));
         place(*camera, distance);

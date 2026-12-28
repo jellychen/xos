@@ -262,6 +262,9 @@ target("sr3d_menu_tests")
     local root = "../../app/sr3d/"
     add_files("menu-tests.cc", root .. "components/act/aio/m.cc", root .. "components/res/assets.cc",
               root .. "event/action.cc", root .. "event/window.cc")
+    add_files(root .. "components/module/navigation/v.cc", root .. "event/camera.cc",
+              root .. "components/module/dashboard/c.cc", root .. "components/module/dashboard/menu/v.cc",
+              root .. "components/module/dashboard/spherical-camera.cc")
     for _, name in ipairs({
         "action-layer", "add-menu", "application-menu", "button", "document-menu", "edit-header", "edit-picking", "icon",
         "import-menu", "label", "language-menu", "layout", "light-menu", "light-picker",
