@@ -58,6 +58,7 @@ XOS_COMPONENTS = {
     rof                       = true,
     rtc                       = true,
     sensors                   = true,
+    setupman                  = true,
     service                   = true,
     store                     = true,
     ["strata"]                = true,

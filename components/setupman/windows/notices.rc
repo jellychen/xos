@@ -1,0 +1,2 @@
+/* Keep the compression library notice in every self-contained installer. */
+1 RCDATA "miniz-license.txt"

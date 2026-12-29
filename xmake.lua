@@ -474,6 +474,12 @@ option("ini_only")
     set_description("Configure only the INI component and its tests")
 option_end()
 
+option("setupman_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the desktop installer generator and its package tests")
+option_end()
+
 option("include_blob_only")
     set_default(false)
     set_showmenu(true)
@@ -1225,6 +1231,7 @@ local profiles = {
     {"gl_context_only", "gl-context"},
     {"val_only", "val"}, {"ini_only", "ini"}, {"toml_only", "toml"}, {"timer_only", "timer"},
     {"include_blob_only", "include-blob"},
+    {"setupman_only", "setupman", "ini"},
     {"net_p2p_only", "net-p2p"}, {"dll_only", "dll"}, {"xcom_only", "xcom", "dll"},
     {"memora_only", "memora"},
     {"subscriber_only", "subscriber"},
@@ -1451,6 +1458,7 @@ local components = {
     {"val", enabled("val")},
     {"gl-context", enabled("gl-context")},
     {"ini", enabled("ini")},
+    {"setupman", desktop and enabled("setupman") and enabled("ini")},
     {"include-blob", enabled("include-blob")},
     {"toml", enabled("toml")},
     {"service", enabled("service")},
