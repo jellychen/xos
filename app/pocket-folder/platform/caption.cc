@@ -4,6 +4,7 @@
  */
 
 #include "desktop.h"
+#include <components/ui/view/x/window-controls.h>
 #include "../interaction/shared/view.h"
 
 namespace XOS::PocketFolder::Platform {
@@ -28,7 +29,6 @@ void ConfigureClientFrame(UI::WindowOptions& options) {
  * @param title Active disk filename or localized application title.
  */
 void ClientCaption(UI::ElementGroup& root, UI::Window& window, std::string_view title) {
-    using Action = UI::WindowFrameAction;
     auto bar     = Box(root, 0, true);
     Style(
         *bar,
@@ -48,31 +48,21 @@ void ClientCaption(UI::ElementGroup& root, UI::Window& window, std::string_view 
     Grow(*caption);
     caption->SetWindowDrag(true);
     caption->SetAttribute("id", "caption-title");
-    auto button = [&](const char* id, const char* icon, const char* size, Action action) {
-        const bool close   = action == Action::CLOSE;
-        auto       control = Act(
-            *bar,
-            "",
-            [&window, action] { (void)window.PerformFrameAction(action); },
-            kCanvas,
-            icon);
-        Style(
-            *control,
-            {
-                {                 "id",                            id},
-                {              "width",                          "46"},
-                {             "height",                          "36"},
-                {      "corner-radius",                           "0"},
-                {"accessibility-label",    Text(close ? "close" : id)},
-                {            "padding",                           "0"},
-                {          "icon-size",                          size},
-                {   "hover-background", close ? "#c42b39" : "#333333"},
-                {      "pressed-color", close ? "#a01d2b" : "#414141"}
-        });
+    if (!window.HasCaptionButtons()) return;
+    using Glyph = UI::CaptionButton::Glyph;
+    UI::WindowControls controls;
+    controls.SetLayout({.width_ = 36, .height_ = 36});
+    controls.AttachTo(Box(*bar, 0, true));
+    controls.Sync(window, true, true);
+    const auto configure = [&](const char* id, Glyph glyph) {
+        auto control = controls.GetButton(glyph);
+        control->SetFocusable(true);
+        control->SetAttribute("id", id);
+        control->SetAttribute("accessibility-label", Text(glyph == Glyph::Close ? "close" : id));
     };
-    button("captionMinimize", "Minus", "15", Action::MINIMIZE);
-    button("captionMaximize", "Square", "12", Action::TOGGLE_MAXIMIZE);
-    button("captionClose", "X", "16", Action::CLOSE);
+    configure("captionMinimize", Glyph::Minimize);
+    configure("captionMaximize", Glyph::Zoom);
+    configure("captionClose", Glyph::Close);
 }
 
 #ifndef __APPLE__

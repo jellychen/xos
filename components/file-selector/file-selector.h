@@ -72,6 +72,7 @@ using Host = std::function<void(Mode, const Options&, Completion)>;
  * @details Desktop dialogs complete inline. UIKit completes after dismissal. Access to scoped
  *          documents is guaranteed only during the callback. Copy or bookmark them for later use.
  *          Unsupported backends and validation failures complete inline with an error.
+ *          Only the first result submitted on the UI thread is delivered, even through copies.
  * @throws std::bad_alloc If submission storage cannot be allocated.
  * @throws Any exception raised by the supplied host during submission.
  */

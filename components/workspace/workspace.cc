@@ -2332,7 +2332,6 @@ Workspace::Result<std::vector<Workspace::FileInfo>>
 Workspace::SearchText(const Path& path, std::string_view text, bool recursive) const {
     /*
      * Open the files under the same binding used to enumerate them.
-     * Retain only a suffix that could still begin a match across a chunk boundary.
      */
     const Workspace bound = *this;
     using Matches         = Result<std::vector<FileInfo>>;
@@ -2346,27 +2345,49 @@ Workspace::SearchText(const Path& path, std::string_view text, bool recursive) c
     if (!files) {
         return files;
     }
+    /*
+     * Build one Knuth-Morris-Pratt prefix table for all candidate files. A mismatch
+     * resumes at the longest matching proper prefix without rescanning earlier bytes.
+     */
+    std::vector<std::size_t> prefix;
+    const auto advance = [&](std::size_t matched, char unit) {
+        while (matched && text[matched] != unit) {
+            matched = prefix[matched - 1];
+        }
+        return matched + (text[matched] == unit);
+    };
     std::vector<FileInfo> matches;
     for (auto& info : files.GetValue()) {
         if (info.size_ < text.size()) {
             continue;
         }
-        std::string window;
-        bool        found = false;
-        const auto  status =
+        if (prefix.empty()) {
+            if (text.size() > prefix.max_size()) {
+                return Matches::Failure(std::make_error_code(std::errc::value_too_large));
+            }
+            prefix.resize(text.size());
+            for (std::size_t i = 1; i < text.size(); ++i) {
+                prefix[i] = advance(prefix[i - 1], text[i]);
+            }
+        }
+
+        /*
+         * Only the matched length crosses block boundaries. Reset it for each file
+         * and stop at the first complete match, including embedded zero bytes.
+         */
+        std::size_t matched = 0;
+        const auto status =
             bound.ReadChunks(info.relative_path_, [&](std::span<const std::uint8_t> bytes) {
-                window.append(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-                if (window.find(text) != std::string::npos) {
-                    found = true;
-                    return false;
-                }
-                if (window.size() >= text.size()) {
-                    window.erase(0, window.size() - text.size() + 1);
+                for (const auto unit : bytes) {
+                    matched = advance(matched, static_cast<char>(unit));
+                    if (matched == text.size()) {
+                        return false;
+                    }
                 }
                 return true;
             });
         if (!status) {
-            if (!found || status.GetError() != std::errc::operation_canceled) {
+            if (matched != text.size() || status.GetError() != std::errc::operation_canceled) {
                 return Matches::Failure(status.GetError());
             }
             matches.push_back(std::move(info));

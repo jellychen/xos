@@ -372,7 +372,7 @@ void TabsView::ShowList(bool canTransfer) {
         Panel()
             .Attr("position", "absolute")
             .Attr("top", kTabHeight)
-            .Attr("right", client_ ? 120 : 12)
+            .Attr("right", TabActionRight(client_, 0))
             .Width(302)
             .Children(
                 Row(8).Children(

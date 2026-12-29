@@ -23,11 +23,15 @@ if (font) {
 
 `path` 是本机文件路径，`Draw` 代表调用方的网格消费接口。内存入口为
 `Face::FromMemory(bytes, index)`，其中 `bytes` 是完整文件的 `std::span<const std::uint8_t>`。
-返回后可以释放原始内存。集合索引从 0 开始。支持 TrueType 和 stb_truetype 能读取的 CFF 轮廓。
+返回后可以释放原始内存。文件路径不能包含内嵌 NUL。集合索引从 0 开始。支持 TrueType 和 stb_truetype 能读取的 CFF 轮廓。
 解析器对嵌套字体数据的检查有限，请勿传入不可信文件。
 
 默认字号为 12 个模型单位，生成总厚度 1 的直壁实体。默认按轮廓高度自动控制弦误差，单条贝塞尔最多 16 段。
 直接调用和 `Pipeline` 使用相同默认值。只需要平面时调用 `SetExtrusion(false)`。
+
+## 测量单行文本
+
+`font->GetTextAdvance("AV ", 24)` 返回 `std::optional<double>`，表示绘制完这行字后笔尖沿基线前进的距离。它和 `GetOutline` 共用字宽与字偶距计算，包含末尾空格，无需生成轮廓或网格。该距离可用于定位下一段文字，可见轮廓可能伸出这段范围。空文本返回 0，缺字、非法 UTF-8、无效字号或结果溢出时返回 `std::nullopt`。
 
 ## 交互编辑
 

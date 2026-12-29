@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <functional>
 #include <numeric>
 
 namespace XOS::UI::Sample {
@@ -115,7 +116,8 @@ void AttachTreeTableDemo(ElementGroup& group, std::shared_ptr<DataModel> index) 
         const auto            model = view->GetDataModel();
         const auto            sort  = view->GetSort();
         std::vector<TreeNode> order;
-        const auto            append = [&](auto&& self, std::optional<RowId> parent) -> void {
+        // MSVC 19.33 fails to instantiate the nested generic recursive lambda.
+        const std::function<void(std::optional<RowId>)> append = [&](std::optional<RowId> parent) {
             std::vector<TreeNode> group;
             for (const auto& entry : files) {
                 if (model->ParentId(entry.id_) == parent) {
@@ -145,11 +147,11 @@ void AttachTreeTableDemo(ElementGroup& group, std::shared_ptr<DataModel> index) 
                 }
                 order.push_back(node);
                 if (node.expandable_) {
-                    self(self, node.id_);
+                    append(node.id_);
                 }
             }
         };
-        append(append, {});
+        append({});
         model->SetNodes(order);
         refresh();
     };

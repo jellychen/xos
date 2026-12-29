@@ -10,7 +10,9 @@
 #include "../functional/scope-exit.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
+#include <memory>
 #include <windows.h>
 
 namespace XOS::Common::Detail {
@@ -123,6 +125,59 @@ DWORD NativeCount(std::size_t count) noexcept {
 }
 
 }  // namespace
+
+/**
+ * @brief Replace a file without closing existing readers or removing the old name first.
+ * @param source Absolute name of the regular file to move.
+ * @param destination Absolute name to replace on the same volume.
+ * @return Empty status or the original Win32 error if neither rename is available.
+ * @throws std::bad_alloc If the extended rename request cannot be allocated.
+ */
+std::error_code ReplaceFileByRename(
+    const std::filesystem::path& source,
+    const std::filesystem::path& destination) {
+    if (MoveFileExW(source.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        return {};
+    }
+    const std::error_code error(static_cast<int>(GetLastError()), std::system_category());
+#if defined(FILE_RENAME_FLAG_POSIX_SEMANTICS) && defined(NTDDI_WIN10_RS1) && \
+    NTDDI_VERSION >= NTDDI_WIN10_RS1
+    /*
+     * An open destination can block a classic rename even with FILE_SHARE_DELETE.
+     * On supporting filesystems a single extended rename preserves the old handles.
+     */
+    if (error.value() != ERROR_ACCESS_DENIED && error.value() != ERROR_SHARING_VIOLATION) {
+        return error;
+    }
+    constexpr DWORD kShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    const auto file = CreateFileW(
+        source.c_str(), DELETE, kShare, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return error;
+    }
+    ScopeExit close([file]() noexcept { CloseHandle(file); });
+
+    /*
+     * FileNameLength counts UTF-16 bytes without a terminator. The fixed header
+     * already reserves one WCHAR, so the zeroed buffer also holds a trailing NUL.
+     */
+    const auto& name = destination.native();
+    if (name.size() > (MAXDWORD - sizeof(FILE_RENAME_INFO)) / sizeof(wchar_t)) {
+        return error;
+    }
+    const auto bytes = name.size() * sizeof(wchar_t);
+    const auto size  = static_cast<DWORD>(sizeof(FILE_RENAME_INFO) + bytes);
+    auto       data  = std::make_unique<std::byte[]>(size);
+    auto*      info  = reinterpret_cast<FILE_RENAME_INFO*>(data.get());
+    info->Flags          = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+    info->FileNameLength = static_cast<DWORD>(bytes);
+    std::memcpy(info->FileName, name.data(), bytes);
+    if (SetFileInformationByHandle(file, FileRenameInfoEx, info, size)) {
+        return {};
+    }
+#endif
+    return error;
+}
 
 /**
  * @brief Open without inheritance and allow other owners to replace the path by rename.

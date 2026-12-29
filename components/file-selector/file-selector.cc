@@ -8,6 +8,7 @@
 #include "../../common/strings/utf8.h"
 
 #include <algorithm>
+#include <memory>
 #include <utility>
 
 namespace XOS::FileSelector {
@@ -104,22 +105,29 @@ Selection Check(Mode mode, const std::vector<std::string>& extensions, Selection
      * Inspect the final component in place. Directory names must never satisfy a file filter.
      */
     for (const auto& path : paths) {
-        if (!IsPath(path) || (mode != Mode::FOLDER && !path.has_filename())) {
+        if (!IsPath(path)) {
             return Detail::Fail(std::errc::io_error);
         }
-        if (!extensions.empty()) {
-            /*
-             * Both separators are accepted in native Windows paths.
-             */
-            const std::basic_string_view<std::filesystem::path::value_type> name(path.native());
+        if (mode == Mode::FOLDER) {
+            continue;
+        }
+
+        /*
+         * A trailing separator, "." or ".." denotes a directory even without a filter.
+         * Inspect native code units so no path conversion or filesystem access is needed.
+         */
+        const std::basic_string_view<std::filesystem::path::value_type> native(path.native());
 #ifdef _WIN32
-            const auto separator = name.find_last_of(L"/\\");
+        const auto name = native.substr(native.find_last_of(L"/\\") + 1);
 #else
-            const auto separator = name.rfind('/');
+        const auto name = native.substr(native.rfind('/') + 1);
 #endif
-            if (!Detail::Matches(name.substr(separator + 1), extensions)) {
-                return Detail::Fail(std::errc::invalid_argument);
-            }
+        if (!path.has_filename() ||
+            (name.size() <= 2 && name.find_first_not_of('.') == name.npos)) {
+            return Detail::Fail(std::errc::io_error);
+        }
+        if (!Detail::Matches(name, extensions)) {
+            return Detail::Fail(std::errc::invalid_argument);
         }
     }
     return std::move(selection);
@@ -247,12 +255,15 @@ void Present(Mode mode, const Options& options, Completion complete, const Host&
     }
 
     /*
-     * Only the suffixes are needed after submission. Never retain references to caller options.
+     * Copies of the host callback share one receiver. Consume it before invoking user code
+     * so a second UI event or a reentrant dismissal cannot deliver the same request twice.
      */
-    Completion checked =
-        [mode, extensions = options.extensions_, done = std::move(complete)](Selection selection) {
+    auto receiver = std::make_shared<Completion>(std::move(complete));
+    Completion checked = [mode, extensions = options.extensions_, receiver](Selection selection) {
+        if (auto done = std::exchange(*receiver, {})) {
             done(Check(mode, extensions, std::move(selection)));
-        };
+        }
+    };
     if (host) {
         host(mode, options, std::move(checked));
         return;

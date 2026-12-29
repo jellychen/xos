@@ -13,6 +13,7 @@
 #endif
 
 #if defined(_WIN32) && !defined(__CYGWIN__)
+#include <sys/stat.h>
 #include <windows.h>
 #elif !defined(__wasi__) && !defined(__EMSCRIPTEN__) && !defined(XOS_ME_TEST_GENERIC)
 #include <unistd.h>
@@ -172,7 +173,22 @@ using namespace std::string_view_literals;
         return false;
     }
 #endif
-#if !defined(_WIN32) || defined(__CYGWIN__)
+#if defined(_WIN32) && !defined(__CYGWIN__)
+    /*
+     * The Windows CRT accepts only owner read and write bits. A rejected
+     * request must leave the active mask intact until we restore it.
+     */
+    for (const unsigned mask : {0, _S_IREAD, _S_IWRITE, _S_IREAD | _S_IWRITE}) {
+        const auto previous = SetFileCreationMask(mask);
+        if (!previous) {
+            return false;
+        }
+        const auto invalid = SetFileCreationMask(0001);
+        if (SetFileCreationMask(*previous) != mask || invalid) {
+            return false;
+        }
+    }
+#else
     /*
      * The soft bound may change, but a finite request cannot exceed the hard ceiling.
      */

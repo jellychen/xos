@@ -525,6 +525,20 @@ Windows 下可以用 `xmake run ui_tests --native-win32-window` 单独验证普�
 
 四个桌面后端共用 `Window::AllowsFrameAction` 和 `Window::HasCaptionButtons`。将 `WindowControls::Attach(root)` 绑定到含有空横排容器 `frame-controls` 的布局，在初始显示和窗口状态变化时调用 `Sync(window, dark)`。可选的 `native-inset` 容器为 AppKit 左侧按钮预留空间。不可用的操作置灰，三项都不可用时隐藏整组。工具窗、模态对话框和定位弹窗不显示按钮组，应用可在内容中提供确认和取消按钮。
 
+自绘窗口可以在挂载前或运行时调用 `WindowControls::SetLayout`。每个实例单独保存配置，修改尺寸会保留已有按钮和回调。也可以用 `AttachTo(slot)` 直接传入空的 `ElementGroup`，省去查找 ID 的步骤。
+
+```cpp
+XOS::UI::WindowControls controls;
+controls.SetLayout({
+    .width_ = 36, .height_ = 43, .gap_ = 0,
+    .icon_size_ = 8.8f, .radius_ = 0, .icon_offset_y_ = 2.5f
+});
+controls.AttachTo(slot);
+controls.Sync(window, dark);
+```
+
+以上尺寸均为逻辑像素。将容器贴紧右上角，高度与标题栏相同，间距和圆角取零，悬停背景就会一直铺到边缘。图标中心在距顶 24 的位置。左侧工具按钮宽 28、间距 8 时，最后一个工具按钮与系统按钮容器之间留 4，两组的图标中心距就是 36。用 `controls.GetLayout().StripWidth()` 获取整组宽度。若想让每个按钮独立显示圆角背景，可以设置宽高 28、间距 8、圆角 8，并让父容器垂直居中。
+
 Win32 同步限制窗口样式、系统命令和标题栏双击。macOS 保留 AppKit 按钮的位置和原生缩放行为。X11 发送 Motif 装饰和操作提示，Wayland 协商客户端装饰。Linux 服务端标题栏的按钮和系统快捷键由窗口管理器或合成器决定。
 
 自绘标题栏可在 XML 中加 `window-drag="true"`。子元素用 `window-drag="false"` 排除拖动区域，用 `window-drag="auto"` 恢复继承。内部控件优先处理点击，未消费的主键按下才会进入平台的窗口移动操作。自定义拖动代码也可在同一个按下事件中直接调用 `Window::BeginMove()`。`draggable_ = false` 关闭应用提供的拖动。Wayland 在同一次配置中应用尺寸、最大化状态和装饰模式。普通的可缩放客户端装饰窗口把边缘按下交给合成器，弹出层、最大化及全屏窗口不触发边缘缩放。Wayland 工具窗通过 xdg-shell 所属关系实现，未显式给出所属窗口时使用本应用最近打开的普通窗口。合成器仍决定服务端装饰、系统快捷动作及任务栏显示。

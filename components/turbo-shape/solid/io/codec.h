@@ -11,6 +11,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <type_traits>
 
 namespace XOS::TS::Solid {
 
@@ -42,7 +43,8 @@ constexpr std::size_t kMaxControls = 1u << 21;
  * @param value Destination on success.
  * @return False for invalid characters, range or precision overflow.
  */
-[[nodiscard]] inline bool Number(std::string_view text, auto& value) noexcept {
+template <class T>
+[[nodiscard]] inline bool Number(std::string_view text, T& value) noexcept {
     if (text.starts_with('+')) {
         text.remove_prefix(1);
         if (text.starts_with('-')) {
@@ -54,7 +56,13 @@ constexpr std::size_t kMaxControls = 1u << 21;
     }
     const auto end    = text.data() + text.size();
     const auto result = std::from_chars(text.data(), end, value);
-    return result.ec == std::errc{} && result.ptr == end && std::isfinite(value);
+    if (result.ec != std::errc{} || result.ptr != end) {
+        return false;
+    }
+    if constexpr (std::is_floating_point_v<T>) {
+        return std::isfinite(value);
+    }
+    return true;
 }
 
 /**

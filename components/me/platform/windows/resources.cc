@@ -5,6 +5,7 @@
 
 #include "../../native.h"
 
+#include <io.h>
 #include <sys/stat.h>
 #include <windows.h>
 #include <psapi.h>
@@ -260,7 +261,15 @@ namespace {
     if (mask & ~static_cast<unsigned>(_S_IREAD | _S_IWRITE)) {
         return std::nullopt;
     }
+#if defined(_MSC_VER)
+    int previous = 0;
+    if (_umask_s(static_cast<int>(mask), &previous) != 0) {
+        return std::nullopt;
+    }
+    return static_cast<unsigned>(previous);
+#else
     return _umask(static_cast<int>(mask));
+#endif
 }
 
 namespace Detail {

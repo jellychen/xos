@@ -164,7 +164,10 @@ T Number(Text token) {
     T          value{};
     const auto end           = token.data() + token.size();
     const auto [last, error] = std::from_chars(token.data(), end, value);
-    Check(error == std::errc{} && last == end && std::isfinite(value), "Invalid numeric value");
+    Check(error == std::errc{} && last == end, "Invalid numeric value");
+    if constexpr (std::is_floating_point_v<T>) {
+        Check(std::isfinite(value), "Invalid numeric value");
+    }
     return value;
 }
 
@@ -185,7 +188,10 @@ inline glm::vec3 Vector(Text& text) {
 inline std::string Decimal(auto value) {
     char buffer[64];
     const auto [end, error] = std::to_chars(buffer, buffer + sizeof(buffer), value);
-    Check(error == std::errc{} && std::isfinite(value), "Invalid output coordinate");
+    Check(error == std::errc{}, "Invalid output coordinate");
+    if constexpr (std::is_floating_point_v<decltype(value)>) {
+        Check(std::isfinite(value), "Invalid output coordinate");
+    }
     return {buffer, end};
 }
 

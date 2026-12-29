@@ -37,6 +37,10 @@ if XOS_UI_ENABLED_VIEWS.nerion_view and XOS_UI_ENABLED_VIEWS.button and XOS_UI_E
             add_deps("nerion", "common")
             add_packages("eigen", {public = true})
             add_defines("GLM_ENABLE_EXPERIMENTAL", "TS_SERIAL=1", "TS_HAS_VOXELS", "TS_HAS_CONVERT", "TS_HAS_BVH", {public = true})
+            if is_plat("windows") then
+                -- The surface headers use the math constants exposed by the Windows CRT.
+                add_defines("_USE_MATH_DEFINES", {public = true})
+            end
             local ts = "../../components/turbo-shape/"
             add_includedirs(ts)
             -- Share the editor scheduler for sculpt batches. Other standalone operators stay serial.

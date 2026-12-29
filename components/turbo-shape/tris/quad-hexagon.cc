@@ -6,6 +6,7 @@
 #include "quad-stars.h"
 
 #include <cmath>
+#include <iterator>
 
 #include <glm/geometric.hpp>
 

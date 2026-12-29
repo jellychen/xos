@@ -7551,6 +7551,136 @@ void CheckSparseFrameMutation() {
 }
 
 /**
+ * @brief Verify alignment with an adjacent tool and in-place per-window resizing.
+ */
+void CheckCaptionLayout() {
+    std::string error;
+    auto row = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex flex-direction="row" align-items="center" gap="8">
+             <View id="tool" width="28" height="28"/><Flex id="frame-controls"/>
+           </Flex>)", {}, error));
+    Require(row != nullptr, "create a title bar with a leading tool");
+    WindowControls controls;
+    Require(controls.SetLayout({28, 28, 8, 11, 8}), "set a compact caption before attachment");
+    controls.Attach(row);
+    const auto slot = row->FindViewById("frame-controls");
+    const auto tool = row->FindViewById("tool");
+    const auto zoom = controls.GetButton(CaptionButton::Glyph::Zoom);
+    row->Layout({320, 48});
+    Require(slot && tool && zoom && slot->GetBounds().width() == 100 &&
+            slot->GetBounds().left() - tool->GetBounds().right() == 8 &&
+            slot->GetBounds().centerY() == tool->GetBounds().centerY(),
+            "match the gap and center line across the tool and caption groups");
+    using Glyph = CaptionButton::Glyph;
+    float x = 0;
+    for (auto glyph : {Glyph::Minimize, Glyph::Zoom, Glyph::Close}) {
+        auto button = controls.GetButton(glyph);
+        Require(button && button->GetBounds() == SkRect::MakeXYWH(x, 0, 28, 28) &&
+                button->GetIconSize() == 11, "apply shared target and glyph geometry");
+        x += 36;
+    }
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 48));
+    Require(surface != nullptr, "create a compact caption raster");
+    surface->getCanvas()->clear(SK_ColorTRANSPARENT);
+    zoom->SetStatePreview(ElementState::HOVER);
+    row->Paint(*surface->getCanvas());
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels) && !SkColorGetA(pixels.getColor(72, 10)) &&
+            SkColorGetA(pixels.getColor(86, 10)) > 0, "round only the corners of the hover surface");
+    Require(controls.SetLayout({40, 32, 4, 12, 6}) && !controls.SetLayout({40, 32, -1}) &&
+            !controls.SetLayout({40, 0}) && !controls.SetLayout({28, 28, 8, 40}),
+            "reject invalid dimensions without disturbing the last valid layout");
+    row->Layout({320, 48});
+    Require(controls.GetButton(Glyph::Zoom) == zoom && zoom->GetIconSize() == 12 &&
+            zoom->GetBounds() == SkRect::MakeXYWH(44, 0, 40, 32) &&
+            slot->GetBounds().width() == 128 && slot->GetBounds().centerY() == tool->GetBounds().centerY(),
+            "reflow a live strip while preserving button identity");
+    WindowControls other;
+    Require(other.GetLayout().StripWidth() == 138, "window layout choices stay independent");
+
+    auto strip = std::make_shared<ElementGroup>();
+    other.AttachTo(strip);
+    Require(other.SetLayout({.width_ = 36, .height_ = 43, .icon_offset_y_ = 2.5f}),
+            "align caption artwork independently of the top edge");
+    strip->Layout({108, 43});
+    for (auto glyph : {Glyph::Minimize, Glyph::Zoom, Glyph::Close}) {
+        const auto button = other.GetButton(glyph);
+        button->SetStatePreview(ElementState::HOVER);
+        surface->getCanvas()->clear(SK_ColorTRANSPARENT);
+        strip->Paint(*surface->getCanvas());
+        const int left = glyph == Glyph::Minimize ? 0 : glyph == Glyph::Zoom ? 36 : 72;
+        const auto first = pixels.getColor(left, 0);
+        Require(SkColorGetA(first) && pixels.getColor(left + 35, 0) == first &&
+                pixels.getColor(left + 35, 42) == first && !SkColorGetA(pixels.getColor(left + 36, 0)),
+                "fill the exact caption cell from its top edge without painting its neighbor");
+        if (glyph == Glyph::Close) {
+            Require(first == 0xffe81123, "close hover reaches the top right corner");
+        } else if (glyph == Glyph::Minimize) {
+            Require(SkColorGetA(pixels.getColor(18, 24)) == 255 && pixels.getColor(18, 21) == first,
+                    "offset only the glyph on the shared toolbar center line");
+        }
+        button->SetStatePreview(ElementState::NORMAL);
+    }
+    auto window = std::make_shared<TestWindow>();
+    auto host = ElementHost::Attach(window, strip);
+    Require(host != nullptr, "host the edge-to-edge caption");
+    host->Draw(*surface->getCanvas(), {108, 43, 1, 0});
+    window->SendPointer({PointerEvent::Type::DOWN, 107, 0});
+    window->SendPointer({PointerEvent::Type::UP, 107, 0});
+    Require(window->IsClosed(), "dispatch close from the last pixel on the top row");
+}
+
+/**
+ * @brief Measure caption artwork on the device grid, including fractional title bar origins.
+ */
+void CheckCaptionArtwork() {
+    using Glyph = CaptionButton::Glyph;
+    for (const auto scale : {1.f, 1.25f, 1.5f, 1.75f, 2.f, 3.f}) {
+        auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(150, 110));
+        Require(surface != nullptr, "allocate a title bar button raster");
+        auto& canvas = *surface->getCanvas();
+        canvas.translate(.25f, .75f);
+        canvas.scale(scale, scale);
+        const auto side = int(std::round(8.8f * scale));
+        const auto x = int(std::round(23 * scale + .25f - side * .5f));
+        const auto y = int(std::round(17 * scale + .75f - side * .5f));
+        for (auto glyph : {Glyph::Minimize, Glyph::Zoom, Glyph::Close}) {
+            CaptionButton button(glyph, "none", "Test");
+            button.Layout({46, 34});
+            for (bool dark : {false, true}) {
+                for (bool zoomed : {false, true}) {
+                    button.Update(dark, zoomed);
+                    button.SetStatePreview(ElementState::NORMAL);
+                    canvas.clear(SK_ColorTRANSPARENT);
+                    button.Paint(canvas);
+                    SkPixmap pixels;
+                    Require(surface->peekPixels(&pixels), "read caption artwork");
+                    SkIRect ink = SkIRect::MakeEmpty();
+                    for (int row = 0; row < pixels.height(); ++row) {
+                        for (int col = 0; col < pixels.width(); ++col) {
+                            if (SkColorGetA(pixels.getColor(col, row)) > 15) {
+                                ink.join(SkIRect::MakeXYWH(col, row, 1, 1));
+                            }
+                        }
+                    }
+                    const auto height = glyph == Glyph::Minimize ? int(std::round(scale)) : side;
+                    Require(ink == SkIRect::MakeXYWH(x, y + (side - height + 1) / 2, side, height),
+                            "all caption symbols share the same physical footprint and center");
+                }
+                button.SetStatePreview(ElementState::HOVER);
+                canvas.clear(SK_ColorTRANSPARENT);
+                button.Paint(canvas);
+                SkPixmap pixels;
+                Require(surface->peekPixels(&pixels), "read caption hover fill");
+                const auto fill = pixels.getColor(4, 4);
+                Require(glyph == Glyph::Close ? fill == 0xffe81123 : SkColorGetA(fill) > 0,
+                        "highlight the full caption target and reserve red for close");
+            }
+        }
+    }
+}
+
+/**
  * @brief Verify self-drawn caption buttons honor click cancellation and the window close policy.
  */
 void CheckFrameActions() {
@@ -13847,6 +13977,8 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSparseFrameMutation();
     XOS::UI::CheckAnimationInterface();
     XOS::UI::CheckAnimationKeyframes();
+    XOS::UI::CheckCaptionLayout();
+    XOS::UI::CheckCaptionArtwork();
     XOS::UI::CheckFrameActions();
     XOS::UI::CheckListReentrancyAndInput();
     XOS::UI::CheckContainers();

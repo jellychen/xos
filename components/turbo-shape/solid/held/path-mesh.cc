@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <glm/geometric.hpp>
 
 namespace XOS::TS::Solid {

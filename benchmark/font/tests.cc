@@ -448,6 +448,10 @@ void CheckFont(const std::filesystem::path& path) {
     const auto                file   = Face::FromFile(path);
     const auto                memory = Face::FromMemory(bytes);
     Check(file && memory, "open Inter");
+    auto truncatedName = path;
+    truncatedName += std::filesystem::path::value_type{};
+    truncatedName += ".other";
+    Check(!Face::FromFile(truncatedName), "embedded NUL in font path");
     CheckPipeline(file);
     Check(
         !Face::FromMemory({}) && !Face::FromMemory(std::span(bytes).first(bytes.size() / 2)),
@@ -485,6 +489,25 @@ void CheckFont(const std::filesystem::path& path) {
     const auto plain  = file->GetOutline("A", 24);
     const auto spaced = file->GetOutline(" A", 24);
     Check(plain && spaced && spaced->front().end_.x_ > plain->front().end_.x_, "space advance");
+    const auto blank = file->GetTextAdvance(" ", 24);
+    Check(blank && *blank == spaced->front().end_.x_ - plain->front().end_.x_, "measure space");
+    Check(file->GetTextAdvance("") == 0.0, "measure empty line");
+
+    /*
+     * Locate the second glyph independently in the kerned outline. The measured pen
+     * also includes its advance and a trailing space, which have no visible endpoint.
+     */
+    const auto pair    = file->GetOutline("AV", 24);
+    const auto second  = file->GetOutline("V", 24);
+    const auto advance = memory->GetTextAdvance("AV ", 24);
+    const auto last    = file->GetTextAdvance("V", 24);
+    Check(pair && second && pair->size() > plain->size() && advance && last, "measure AV");
+    const auto origin = (*pair)[plain->size()].end_.x_ - second->front().end_.x_;
+    Check(*advance == origin + *last + *blank, "advance and outlines disagree");
+    Check(file->GetTextAdvance("AV ") == *advance / 2, "default measurement scale");
+    Check(!file->GetTextAdvance("A", 0) && !file->GetTextAdvance("A", -1), "invalid em size");
+    constexpr auto kHuge = std::numeric_limits<double>::max();
+    Check(!file->GetOutline("WWWW", kHuge) && !file->GetTextAdvance("WWWW", kHuge), "overflow");
     Check(!file->GetMesh(" ", 24), "empty fill");
     Check(!file->GetOutline("A", std::numeric_limits<double>::infinity()), "infinite size");
     for (const auto text :
@@ -495,6 +518,7 @@ void CheckFont(const std::filesystem::path& path) {
           "\xf4\x90\x80\x80",
           "\xf4\x8f\xbf\xbf"}) {
         Check(!file->GetOutline(text, 24), "invalid UTF-8 or missing glyph");
+        Check(!file->GetTextAdvance(text, 24), "invalid text measurement");
     }
 
     /*

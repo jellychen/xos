@@ -55,11 +55,11 @@ int main(int argc, char** argv) {
     const auto  root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
         R"(<Flex width="100%" height="100%" background="@color/shell">
              <Flex flex-direction="row" height="42" align-items="center" padding-left="16"
-                   gap="12" window-drag="true">
+                   gap="8" window-drag="true">
                <Flex id="native-inset" visible="false"/>
                <Label id="title" text="网页浏览" font-size="14" font-weight="600" text-align="center" flex-grow="1" min-width="0"/>
                <Label id="renderer" text-color="@color/muted" font-size="11" width="74"/>
-               <Flex id="frame-controls" flex-direction="row" align-self="start" width="138" height="34" flex-shrink="0" visible="false"/>
+               <Flex id="frame-controls" visible="false"/>
              </Flex>
              <Flex flex-direction="row" align-items="center" gap="6" padding-horizontal="14" padding-bottom="10">
                <Button id="back" style="DesktopQuiet" icon="back" icon-size="16" borderless="true" width="32" height="30" accessibility-label="后退"/>
@@ -178,6 +178,7 @@ background:#2357b9;color:white;padding:12px 24px;cursor:pointer}output{margin-le
         });
     if (!window) return 1;
     WindowControls chrome;
+    chrome.SetLayout({.width_ = 36, .height_ = 42});
     chrome.Attach(root);
     chrome.Sync(*window, window->GetAppearance().dark_);
     const auto applyAppearance = [theme](WindowAppearance appearance) {

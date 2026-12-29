@@ -504,7 +504,7 @@ bool Footprint::PrepareBlocks(
             block.contributions_.clear();
             size_t budget = 0;
             for (auto i = block.first_; i < block.end_; ++i) {
-                const auto local      = i % width;
+                const auto local      = i % DrawBlock::kSize;
                 block.weights_[local] = 0.;
                 if (mirrored && !block.copies_[local]) {
                     continue;

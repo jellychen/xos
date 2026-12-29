@@ -121,6 +121,9 @@ void CheckFiles(const Fs::path& base) {
     WORKSPACE_CHECK(original);
     WORKSPACE_CHECK(space.WriteText(name, "x"));
     WORKSPACE_CHECK(original.GetValue().GetLength().GetValue() == kText.size() + 4);
+    std::array<std::uint8_t, kText.size() + 4> before{};
+    WORKSPACE_CHECK(original.GetValue().ReadAtBestEffort(0, before).IsComplete(before.size()));
+    WORKSPACE_CHECK(std::string(before.begin(), before.end()) == std::string(kText) + "tail");
     WORKSPACE_CHECK(!original.GetValue().Close());
     WORKSPACE_CHECK(space.ReadText(name).GetValue() == "x");
     WORKSPACE_CHECK(space.WriteText(name, {}));
@@ -523,11 +526,21 @@ void CheckTransfers(const Fs::path& base) {
     WORKSPACE_CHECK(renamed && renamed.GetValue() == "target/a (1).txt");
     WORKSPACE_CHECK(space.GenerateUniquePath("target/a.txt").GetValue() == "target/a (2).txt");
     WORKSPACE_CHECK(space.ReadText("target/a.txt").GetValue() == "prior");
+    auto beforeCopy = space.OpenFile("target/a.txt");
+    WORKSPACE_CHECK(beforeCopy);
     WORKSPACE_CHECK(space.CopyFileTo("source/b", "target/a.txt", Policy::OVERWRITE));
+    WORKSPACE_CHECK(beforeCopy.GetValue().GetLength().GetValue() == 5);
+    WORKSPACE_CHECK(!beforeCopy.GetValue().Close());
     WORKSPACE_CHECK(space.ReadText("target/a.txt").GetValue() == "next");
     WORKSPACE_CHECK(!space.Move("source/b", "source/b", Policy::OVERWRITE));
+    WORKSPACE_CHECK(space.WriteText("source/b", "moved"));
+    auto beforeMove = space.OpenFile("target/a.txt");
+    WORKSPACE_CHECK(beforeMove);
     WORKSPACE_CHECK(space.Move("source/b", "target/a.txt", Policy::OVERWRITE));
+    WORKSPACE_CHECK(beforeMove.GetValue().GetLength().GetValue() == 4);
+    WORKSPACE_CHECK(!beforeMove.GetValue().Close());
     WORKSPACE_CHECK(!space.Exists("source/b").GetValue());
+    WORKSPACE_CHECK(space.ReadText("target/a.txt").GetValue() == "moved");
 
     /*
      * Cancellation, skipped items and failed operations have distinct report states.
@@ -541,7 +554,7 @@ void CheckTransfers(const Fs::path& base) {
         space.RunBatch(requests, [](auto done, auto total) { return total == 3 && done < 1; })
             .GetValue();
     WORKSPACE_CHECK(cancelled.cancelled_ && cancelled.items_.size() == 1);
-    WORKSPACE_CHECK(space.ReadText("result").GetValue() == "next");
+    WORKSPACE_CHECK(space.ReadText("result").GetValue() == "moved");
     const auto stopped = space.RunBatch(requests).GetValue();
     WORKSPACE_CHECK(
         stopped.items_.size() == 2 && stopped.failed_ == 1 && stopped.items_[0].skipped_);

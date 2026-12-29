@@ -21,6 +21,7 @@ inline constexpr float kDisplaySize     = 16;
  * @brief Keep native chrome, overlays, pointer targets and render clips on the same grid.
  */
 inline constexpr float kTabHeight       = 43;
+inline constexpr float kTabActionTop    = 10;
 inline constexpr float kTabActionSize   = 28;
 inline constexpr float kTabActionGap    = 8;
 inline constexpr float kTabActionPitch  = kTabActionSize + kTabActionGap;
@@ -32,9 +33,7 @@ inline constexpr float kTabActionCount  = 4;
  * @param following Number of buttons following the requested action.
  * @return Logical inset from the right-hand edge.
  */
-[[nodiscard]] constexpr float TabActionRight(bool client, int following) noexcept {
-    return (client ? 120.f : 12.f) + kTabActionPitch * following;
-}
+[[nodiscard]] float TabActionRight(bool client, int following) noexcept;
 
 /**
  * @brief Workspace and inspector sizes in logical points.

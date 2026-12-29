@@ -42,7 +42,7 @@ public:
 
     /**
      * @brief Load a trusted TrueType or CFF font from a file or collection.
-     * @param path Native file path borrowed for this call.
+     * @param path Native file path without embedded NUL, borrowed for this call.
      * @param index Zero-based face number, zero for individual fonts.
      * @return Shared face or nullptr on I/O, format or index failure.
      * @throws std::bad_alloc If storage cannot be allocated.
@@ -66,6 +66,17 @@ public:
      * @brief Release the parser before its backing bytes.
      */
     ~Face();
+
+    /**
+     * @brief Measure horizontal pen advance without constructing curves or triangles.
+     * @param text Borrowed UTF-8 line in drawing order, including trailing spaces.
+     * @param emSize Positive finite size of one em in model units.
+     * @return Advance including pair kerning, zero for empty text, or no value for
+     * invalid input, a missing glyph or an unrepresentable advance.
+     */
+    [[nodiscard]] std::optional<double> GetTextAdvance(
+        std::string_view text,
+        double           emSize = kDefaultSize) const;
 
     /**
      * @brief Lay out one UTF-8 line with horizontal advances and pair kerning.
@@ -111,6 +122,20 @@ private:
      * @throws std::bad_alloc If face allocation fails.
      */
     [[nodiscard]] static FontHandle Open(std::vector<std::uint8_t>&& bytes, std::uint32_t index);
+
+    /**
+     * @brief Share glyph lookup, kerning and metrics between measurement and extraction.
+     * @param text UTF-8 run borrowed for this call.
+     * @param emSize Size in model units per em.
+     * @param output Optional initially empty destination, discarded by the caller on failure.
+     * @return Final horizontal advance or no value on invalid input or extraction failure.
+     * @throws std::bad_alloc If curve allocation fails.
+     * @throws std::length_error If the outline exceeds container capacity.
+     */
+    [[nodiscard]] std::optional<double> Layout(
+        std::string_view text,
+        double           emSize,
+        Outline*         output) const;
 
     /**
      * @brief Immutable storage referenced by the parser throughout its lifetime.

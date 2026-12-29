@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Flex width="100%" height="100%" background="@color/window-shell">
-  <Flex flex-direction="row" align-items="center" height="56" padding-left="17" gap="12" window-drag="true">
+  <Flex flex-direction="row" align-items="center" height="56" padding-left="17" gap="8" window-drag="true">
     <Flex id="native-inset" visible="false"/>
     <Label text="Component Workbench" font-size="15" font-weight="650" flex-grow="1" />
     <Label id="renderer" text="Skia" style="Caption" />
     <ComboBox id="theme" items="System|Light|Dark" selected-index="0" width="102" height="28" window-drag="false"
-              accessibility-label="Appearance" on-selection-changed="theme" margin-right="5" />
-    <Flex id="frame-controls" flex-direction="row" align-self="start" width="138" height="34" flex-shrink="0" visible="false"/>
+              accessibility-label="Appearance" on-selection-changed="theme" />
+    <Flex id="frame-controls" visible="false"/>
   </Flex>
   <Divider />
   <Flex flex-direction="row" flex-grow="1" min-height="0">

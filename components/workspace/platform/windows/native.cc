@@ -5,6 +5,7 @@
 
 #include "../native.h"
 
+#include "../../../../common/files/file-native.h"
 #include "../../../../common/path/path.h"
 
 #include <windows.h>
@@ -125,9 +126,10 @@ std::error_code Rename(
     const std::filesystem::path& source,
     const std::filesystem::path& destination,
     bool                         replace) {
-    return MoveFileExW(source.c_str(), destination.c_str(), replace ? MOVEFILE_REPLACE_EXISTING : 0)
-               ? std::error_code{}
-               : LastError();
+    if (replace) {
+        return Common::Detail::ReplaceFileByRename(source, destination);
+    }
+    return MoveFileExW(source.c_str(), destination.c_str(), 0) ? std::error_code{} : LastError();
 }
 
 }

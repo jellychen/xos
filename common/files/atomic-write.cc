@@ -5,6 +5,7 @@
 
 #include "util.h"
 #include "atomic-file-writer.h"
+#include "file-native.h"
 
 #include <cerrno>
 #include <utility>
@@ -113,9 +114,13 @@ std::error_code AtomicFileWriter::Publish() {
     if (!flushed_) {
         return std::make_error_code(std::errc::operation_not_permitted);
     }
+#ifdef _WIN32
+    return Detail::ReplaceFileByRename(staging_, destination_);
+#else
     std::error_code error;
     std::filesystem::rename(staging_, destination_, error);
     return error;
+#endif
 }
 
 /**

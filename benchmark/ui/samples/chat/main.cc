@@ -145,6 +145,13 @@ int RunWindow(
          .min_height_  = kMinimumSize.height(),
          .render_mode_ = renderMode,
          .custom_title_bar_ = customFrame});
+    if (!window) return 1;
+    WindowControls controls;
+    if (frameless || customFrame) {
+        controls.SetLayout({.width_ = 42, .height_ = 70});
+        controls.Attach(demo.GetRoot());
+        controls.Sync(*window, true, frameless);
+    }
     auto host = ElementHost::Attach(window, demo.GetRoot());
     if (!host) {
         std::cerr << "Could not attach the chat window.\n";
@@ -214,7 +221,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         if (frameless || customFrame) {
-            demo->GetRoot()->FindViewById("frame-controls")->SetVisible(true);
+            demo->GetRoot()->FindViewById("chat-titlebar")->SetAttribute("padding-right", "0");
         }
         if (layered) {
             static_cast<void>(demo->GetRoot()->SetCornerRadius(14));

@@ -92,7 +92,8 @@ int DirectoryOffset(std::span<const std::uint8_t> bytes, std::uint32_t index) no
          * Initialization reads fixed fields in the header and maximum profile, and
          * walks the encoding records to select a Unicode character map.
          */
-        if ((std::memcmp(entry, "head", 4) == 0 && size < 54) ||
+        if ((std::memcmp(entry, "head", 4) == 0 &&
+             (size < 54 || Read16(bytes.data() + start + 18) == 0)) ||
             (std::memcmp(entry, "maxp", 4) == 0 && size < 6) ||
             (std::memcmp(entry, "hhea", 4) == 0 && size < 36)) {
             return -1;
@@ -208,6 +209,15 @@ bool AppendGlyph(
             break;
         default: return false;
         }
+
+        /*
+         * A finite scale can still overflow when multiplied by a large pen position.
+         * Unused controls are zero-initialized by Curve.
+         */
+        const auto finite = [](Point p) { return std::isfinite(p.x_) && std::isfinite(p.y_); };
+        if (!finite(curve.end_) || !finite(curve.first_) || !finite(curve.second_)) {
+            return false;
+        }
         output.push_back(curve);
     }
     return true;
@@ -271,6 +281,13 @@ FontHandle Face::Open(std::vector<std::uint8_t>&& bytes, std::uint32_t index) {
  */
 FontHandle Face::FromFile(const std::filesystem::path& path, std::uint32_t index) {
     /*
+     * Reject a truncated native name before the stream opens a different file.
+     */
+    if (path.native().find(std::filesystem::path::value_type{}) != path.native().npos) {
+        return nullptr;
+    }
+
+    /*
      * A failed open or seek yields a negative position.
      */
     std::ifstream        file(path, std::ios::binary | std::ios::ate);
@@ -304,7 +321,17 @@ FontHandle Face::FromMemory(std::span<const std::uint8_t> bytes, std::uint32_t i
 }
 
 /**
- * @brief Decode one horizontal run and accumulate advances in design units.
+ * @brief Measure the baseline distance including blank glyphs and pair kerning.
+ * @param text UTF-8 run borrowed for this call.
+ * @param emSize Positive finite em size in model units.
+ * @return Horizontal advance or no value for invalid text, size or metrics.
+ */
+std::optional<double> Face::GetTextAdvance(std::string_view text, double emSize) const {
+    return Layout(text, emSize, nullptr);
+}
+
+/**
+ * @brief Decode one horizontal run and preserve its curve commands.
  * @param text UTF-8 scalar sequence in drawing order.
  * @param emSize Positive finite em size in model units.
  * @return Owned path or no value if any glyph cannot be resolved.
@@ -312,6 +339,23 @@ FontHandle Face::FromMemory(std::span<const std::uint8_t> bytes, std::uint32_t i
  * @throws std::length_error If the outline exceeds container capacity.
  */
 std::optional<Outline> Face::GetOutline(std::string_view text, double emSize) const {
+    Outline result;
+    if (!Layout(text, emSize, &result)) {
+        return std::nullopt;
+    }
+    return result;
+}
+
+/**
+ * @brief Accumulate advances in design units, optionally extracting each positioned glyph.
+ * @param text UTF-8 run borrowed for this call.
+ * @param emSize Positive finite em size in model units.
+ * @param output Optional destination for the positioned curves.
+ * @return Finite advance or no value if the run cannot be laid out.
+ * @throws std::bad_alloc If curve allocation fails.
+ * @throws std::length_error If the outline exceeds container capacity.
+ */
+std::optional<double> Face::Layout(std::string_view text, double emSize, Outline* output) const {
     /*
      * Read the integer em denominator directly to avoid float rounding on CFF fonts.
      */
@@ -323,9 +367,8 @@ std::optional<Outline> Face::GetOutline(std::string_view text, double emSize) co
     /*
      * Preserve a previous glyph for kerning across the entire line, including spaces.
      */
-    Outline result;
-    double  pen      = 0.0;
-    int     previous = 0;
+    double pen      = 0.0;
+    int    previous = 0;
     while (!text.empty()) {
         /*
          * A missing character must not silently become a .notdef solid.
@@ -345,7 +388,7 @@ std::optional<Outline> Face::GetOutline(std::string_view text, double emSize) co
         if (previous != 0) {
             pen += stbtt_GetGlyphKernAdvance(info_.get(), previous, glyph);
         }
-        if (!AppendGlyph(*info_, glyph, pen, scale, result)) {
+        if (output && !AppendGlyph(*info_, glyph, pen, scale, *output)) {
             return std::nullopt;
         }
 
@@ -357,7 +400,11 @@ std::optional<Outline> Face::GetOutline(std::string_view text, double emSize) co
         pen += advance;
         previous = glyph;
     }
-    return result;
+    const double advance = pen * scale;
+    if (!std::isfinite(advance)) {
+        return std::nullopt;
+    }
+    return advance;
 }
 
 /**

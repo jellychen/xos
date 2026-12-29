@@ -9,6 +9,10 @@
 #include <cstdlib>
 #include <utility>
 
+#if defined(_WIN32) && !defined(__CYGWIN__) && !defined(XOS_TEST_GENERIC_SELECTOR)
+#include <objbase.h>
+#endif
+
 namespace {
 using namespace XOS::FileSelector;
 
@@ -64,6 +68,29 @@ void TestDeferred() {
     Require(pending && !delivered, "deferred submission");
     pending(Selection::Success({image, archive}));
     Require(delivered, "deferred completion");
+}
+
+/**
+ * @brief Ignore duplicate events through copies, including reentry from the receiver.
+ * @throws std::bad_alloc If test data cannot be allocated.
+ */
+void TestSingleDelivery() {
+    const auto path = std::filesystem::current_path() / "item.txt";
+    Completion pending;
+    int        calls = 0;
+    Present(
+        Mode::FILE,
+        {},
+        [&](Selection result) {
+            ++calls;
+            Require(!result && result.GetError() == std::errc::operation_canceled, "first event");
+            pending(Selection::Success({path}));
+        },
+        [&](Mode, const Options&, Completion done) { pending = std::move(done); });
+    auto copy = pending;
+    copy(Selection::Failure(std::make_error_code(std::errc::operation_canceled)));
+    pending(Selection::Success({path}));
+    Require(calls == 1, "duplicate delivery");
 }
 
 /**
@@ -148,6 +175,11 @@ void TestValidation() {
     }
     CheckHost(Mode::FILE, {}, Selection::Success({root / "README"}));
     CheckHost(Mode::FOLDER, {}, Selection::Success({root}));
+    for (const auto* leaf : {"", ".", ".."}) {
+        CheckHost(Mode::FILE, {}, Selection::Success({root / leaf}), std::errc::io_error);
+        CheckHost(
+            Mode::FILES, {}, Selection::Success({root / "ok", root / leaf}), std::errc::io_error);
+    }
     CheckHost(Mode::FILE, {}, Selection::Success({root / "a", root / "b"}), std::errc::io_error);
     CheckHost(Mode::FILES, {}, Selection::Success({}), std::errc::io_error);
     CheckHost(Mode::FOLDER, {}, Selection::Success({"relative"}), std::errc::io_error);
@@ -184,8 +216,21 @@ int main() {
         "generic picker");
 #else
     Require(IsCurrentSystemSupported() == XOS::SystemSupport::SUPPORTED, "desktop support");
+#if defined(_WIN32) && !defined(__CYGWIN__)
+    /*
+     * A caller in an MTA must get the original COM error without showing a picker
+     * or losing its own apartment initialization.
+     */
+    Require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)), "initialize MTA");
+    const auto result = SelectFile();
+    Require(!result && result.GetError().value() == RPC_E_CHANGED_MODE, "incompatible apartment");
+    Require(CoInitializeEx(nullptr, COINIT_MULTITHREADED) == S_FALSE, "preserve caller MTA");
+    CoUninitialize();
+    CoUninitialize();
+#endif
 #endif
     TestDeferred();
+    TestSingleDelivery();
     TestValidation();
     return 0;
 }

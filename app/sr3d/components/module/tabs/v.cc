@@ -191,7 +191,7 @@ Node Small(Key icon, Key title, const Click& action) {
 TabsView::TabsView(const std::shared_ptr<UI::Window>& window, std::shared_ptr<WindowEvents> events)
     : window_(window), events_(std::move(events)) {
     animate_ = !window->GetAppearance().reduced_motion_;
-    client_  = window->GetAppearance().client_title_bar_required_;
+    client_  = window->GetAppearance().client_title_bar_required_ && window->HasCaptionButtons();
     SetAttribute("id", "tabs");
     SetAttribute("position", "absolute");
     SetWindowDrag(false);
@@ -283,7 +283,7 @@ void TabsView::Compose(const TabList& before, TabLayout old) {
                 At(plus, 11, 28, 28)
                     .Id("tab-new-slot")
                     .Children(Small("plus", "@tabNew", request(Kind::NEW)).Id("tab-new")),
-                At(tools, 10, kActions, kTabActionSize)
+                At(tools, kTabActionTop, kActions, kTabActionSize)
                     .Children(Row(kTabActionGap).Children(
                         Glyph("ai-spark", "@aiAssistant", request(Kind::ASSISTANT, list_.active_),
                               list_.assistant_)
@@ -302,7 +302,7 @@ void TabsView::Compose(const TabList& before, TabLayout old) {
                             .Attr("button-color", Tone("#252527", "#eef0f3"))
                             .IconSize(15))),
                 Build::If(client_, [&] {
-                    return At(trailing + 6, 9, 106, 30).Children(WindowButtons(send));
+                    return WindowButtonSlot(width_);
                 }));
     if (incoming_) {
         row.Children(Landing(display, incoming_title_));
@@ -390,9 +390,14 @@ void TabsView::Compose(const TabList& before, TabLayout old) {
         row.Children(std::move(tab));
     }
     std::string error;
-    auto        next = UI::BuildLayout(row, {}, error);
+    auto        next = std::dynamic_pointer_cast<UI::ElementGroup>(UI::BuildLayout(row, {}, error));
     if (!next) {
         return;
+    }
+    if (client_) {
+        if (const auto window = window_.lock()) {
+            AttachWindowButtons(*next, *window, send);
+        }
     }
     const bool reordered =
         !changed && &before != &list_ &&

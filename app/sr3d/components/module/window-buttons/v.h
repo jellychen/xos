@@ -11,11 +11,19 @@
 namespace XOS::Sr3d::Detail {
 
 /**
- * @brief Expose native window frame actions.
- * @param send Event sink copied into the declaration.
- * @return A detached declaration owned by the caller.
+ * @brief Reserve the top right of the document strip for the window actions.
+ * @param width Available window width.
+ * @return Absolute slot anchored to the right edge.
  */
-[[nodiscard]] Node WindowButtons(const Dispatch& send);
+[[nodiscard]] Node WindowButtonSlot(float width);
+
+/**
+ * @brief Keep application command dispatch and the shared desktop caption artwork.
+ * @param root Newly built tab row.
+ * @param window Owner supplying window policy and zoom state.
+ * @param send Desktop event sink.
+ */
+void AttachWindowButtons(UI::ElementGroup& root, const UI::Window& window, const Dispatch& send);
 
 }
 

@@ -161,6 +161,34 @@ void CheckLines(const Fs::path& base) {
 }
 
 /**
+ * @brief Exercise overlapping prefixes, binary literals and independent file boundaries.
+ * @param base Existing private parent directory.
+ * @throws std::exception On fixture or assertion failure.
+ */
+void CheckTextSearch(const Fs::path& base) {
+    const auto            space  = Workspace::Open(base).GetValue();
+    constexpr std::size_t kBlock = 64 * 1024;
+    const std::string     prefix(kBlock + 9, 'a');
+    const std::string     suffix("\0\xff!", 3);
+    const auto            needle = prefix + suffix;
+
+    /*
+     * Neither of the first two files matches on its own. The third one has many
+     * false starts before a complete match spanning three read buffers.
+     */
+    WORKSPACE_CHECK(space.WriteText("a", "start" + prefix));
+    WORKSPACE_CHECK(space.WriteText("b", suffix + prefix));
+    WORKSPACE_CHECK(space.WriteText("sub/c", std::string(kBlock * 2 - 1, 'a') + suffix));
+    WORKSPACE_CHECK(!space.SearchText(".", ""));
+    WORKSPACE_CHECK(space.SearchText(".", needle).GetValue().empty());
+    const auto hits = space.SearchText(".", needle, true).GetValue();
+    WORKSPACE_CHECK(hits.size() == 1 && hits.front().relative_path_ == "sub/c");
+    WORKSPACE_CHECK(space.SearchText(".", std::string_view("\0", 1), true).GetValue().size() == 2);
+    WORKSPACE_CHECK(space.SearchText(".", "a", true).GetValue().size() == 3);
+    WORKSPACE_CHECK(space.SearchText(".", needle + "?", true).GetValue().empty());
+}
+
+/**
  * @brief Compare every bounded sort with a slice of the corresponding unbounded result.
  * @param base Existing private parent directory.
  * @throws std::exception On fixture or assertion failure.
@@ -229,6 +257,8 @@ void RunCase(std::string_view name, const Fs::path& base) {
         CheckInvalidOpen(base);
     } else if (name == "lines") {
         CheckLines(base);
+    } else if (name == "text-search") {
+        CheckTextSearch(base);
     } else if (name == "pagination") {
         CheckPages(base);
     } else {

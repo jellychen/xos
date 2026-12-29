@@ -10,6 +10,19 @@
 
 namespace XOS::Common::Detail {
 
+#ifdef _WIN32
+/**
+ * @brief Publish a file by rename, retaining existing readers of the old file where supported.
+ * @param source Absolute name of the regular file to move.
+ * @param destination Absolute name to replace on the same volume.
+ * @return Empty status or the native rename error.
+ * @throws std::bad_alloc If the extended rename request cannot be allocated.
+ */
+[[nodiscard]] std::error_code ReplaceFileByRename(
+    const std::filesystem::path& source,
+    const std::filesystem::path& destination);
+#endif
+
 /**
  * @brief Open and verify a regular file before committing any requested truncation.
  * @param path Valid native filesystem path.

@@ -47,15 +47,15 @@ public:
             if (track.vertex_.Index() != first++ || !Bounded(track.start_)) {
                 return false;
             }
-            if constexpr (requires { track.target_; }) {
+            if constexpr (requires(const Track& t) { t.target_; }) {
                 if (!Bounded(track.target_)) {
                     return false;
                 }
-            } else if constexpr (requires { track.dir_; }) {
+            } else if constexpr (requires(const Track& t) { t.dir_; }) {
                 if (!Bounded(track.dir_)) {
                     return false;
                 }
-            } else if constexpr (requires { track.normal_; }) {
+            } else if constexpr (requires(const Track& t) { t.normal_; }) {
                 if (!Bounded(track.normal_)) {
                     return false;
                 }

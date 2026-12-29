@@ -93,9 +93,11 @@ void PickDocument(Picker::Completion complete) {
 
 没有内置后端时，省略适配器会返回 `std::errc::operation_not_supported`。传入的 `Host` 只覆盖当前请求，接收选择模式、借用的设置和可移交的完成回调。异步提交时复制需要的设置，在 UI 线程回调一次。宿主须提供可访问的绝对路径，不能将 Android 的 `content://` URI 或浏览器文件名直接当作本地路径。取消时传递 `Picker::Selection::Failure(std::make_error_code(std::errc::operation_canceled))`。
 
+同一请求的回调即使被宿主复制，也只交付 UI 线程上提交的第一个结果。取消后再次上报成功或在回调内重入都不会重复通知。文件模式拒绝以分隔符、`.` 或 `..` 结尾的目录路径，返回 `std::errc::io_error`。
+
 ## 构建与验证
 
-在仓库根目录执行以下命令。第一条验证默认后端，第二条验证仅使用宿主适配器的构建。
+在仓库根目录执行以下命令。第一条验证默认后端，第二条验证仅使用宿主适配器的构建。要从 `generic` 显式切回系统后端，使用 `--file_selector_backend=native`。xmake 3.0.4 将显式的 `auto` 视为未设置，可能报只读配置错误。
 
 ```sh
 python3 benchmark/run-clean.py --file_selector_only=y -m release

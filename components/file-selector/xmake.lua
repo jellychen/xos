@@ -12,9 +12,9 @@ end
 
 option("file_selector_backend")
     set_default("auto")
-    set_values("auto", "generic")
+    set_values("auto", "native", "generic")
     set_showmenu(true)
-    set_description("Use the native picker or rely on application-provided dialogs")
+    set_description("Prefer the platform picker (native) or rely on application dialogs (generic)")
 option_end()
 
 local platform = xos_common_platform(get_config("plat") or os.host(), get_config("target_os"),

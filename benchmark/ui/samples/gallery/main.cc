@@ -488,6 +488,7 @@ int Run(int argc, char** argv) {
     }
     gallery.BindWindow(*app, window);
     WindowControls controls;
+    controls.SetLayout({.width_ = 36, .height_ = 56});
     controls.Attach(gallery.GetRoot());
     controls.Sync(*window, gallery.IsDark());
     auto host = ElementHost::Attach(window, gallery.GetRoot());
