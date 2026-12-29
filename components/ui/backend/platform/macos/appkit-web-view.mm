@@ -40,7 +40,9 @@ namespace {
  * @return Borrowed immutable suffix, or nil if the system Safari version is unavailable.
  */
 NSString* DesktopWebKitUserAgentSuffix() {
-    // Cache the system version so constructing more controls does no bundle lookup.
+    /*
+     * Cache the system version so constructing more controls does no bundle lookup.
+     */
     static NSString* const suffix = []() -> NSString* {
         NSURL* bundleUrl =
             [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.Safari"];
@@ -52,7 +54,10 @@ NSString* DesktopWebKitUserAgentSuffix() {
         if (![version isKindOfClass:NSString.class]) {
             return nil;
         }
-        // WebKit generates the platform and engine tokens. Its Safari product build is frozen.
+
+        /*
+         * WebKit generates the platform and engine tokens. Its Safari product build is frozen.
+         */
         return [NSString stringWithFormat:@"Version/%@ Safari/605.1.15", version];
     }();
     return suffix;
@@ -184,8 +189,12 @@ public:
         }
         switch (command) {
         case Command::RELOAD:
-            // Inline HTML has no network request for WebKit to replay.
-            if (html_ && (!browser_.URL || [browser_.URL.absoluteString isEqualToString:@"about:blank"])) {
+
+            /*
+             * Inline HTML has no network request for WebKit to replay.
+             */
+            if (html_ &&
+                (!browser_.URL || [browser_.URL.absoluteString isEqualToString:@"about:blank"])) {
                 return LoadDocument();
             }
             return [browser_ reload] != nil;
@@ -255,7 +264,9 @@ public:
                    }
                    callback(std::string(static_cast<const char*>(json.bytes), json.length), {});
                } catch (...) {
-                   // The completion is invoked by WebKit, outside the C++ event dispatch.
+                   /*
+                    * The completion is invoked by WebKit, outside the C++ event dispatch.
+                    */
                }
              }];
         return true;
@@ -336,7 +347,10 @@ private:
      */
     void CreateBrowser() {
         auto* settings = [[WKWebViewConfiguration alloc] init];
-        // Some sites send a reduced page to WebKit clients without a desktop product token.
+
+        /*
+         * Some sites send a reduced page to WebKit clients without a desktop product token.
+         */
         settings.applicationNameForUserAgent = DesktopWebKitUserAgentSuffix();
         browser_ = [[WKWebView alloc] initWithFrame:page_frame_ configuration:settings];
         if (browser_) {

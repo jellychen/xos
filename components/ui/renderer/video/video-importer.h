@@ -23,28 +23,56 @@ namespace XOS::UI::Detail {
 class VideoImporter {
 public:
 
-    /** @brief Associate the importer with its window context on this thread. */
+    /**
+     * @brief Associate the importer with its window context on this thread.
+     * @param context Context for the current operation.
+     */
     explicit VideoImporter(GrDirectContext& context) noexcept;
-    /** @brief Unregister before abandoning the window's rendering context. */
+
+    /**
+     * @brief Unregister before abandoning the window's rendering context.
+     */
     virtual ~VideoImporter();
 
-    VideoImporter(const VideoImporter&)            = delete;
+    /**
+     * @brief Prevent copying of the video importer instance.
+     */
+    VideoImporter(const VideoImporter&) = delete;
+
+    /**
+     * @brief Disallow assignment to preserve instance identity.
+     */
     VideoImporter& operator=(const VideoImporter&) = delete;
 
-    /** @brief Report whether this window can accept native surfaces. */
+    /**
+     * @brief Report whether this window can accept native surfaces.
+     * @return True if the operation succeeds.
+     */
     [[nodiscard]] virtual bool Available() const noexcept {
         return true;
     }
 
-    /** @brief Request only the representation supported by this specific rendering device. */
+    /**
+     * @brief Request only the representation supported by this specific rendering device.
+     * @return Frame format negotiated with the video decoder.
+     */
     [[nodiscard]] virtual AV::FrameOutput Output() const noexcept {
         return AV::FrameOutput::PRESENTATION;
     }
 
-    /** @brief Resolve the actual destination even when multiple windows paint on one thread. */
+    /**
+     * @brief Resolve the actual destination even when multiple windows paint on one thread.
+     * @param context Context for the current operation.
+     * @return Matching implementation, or null if unavailable.
+     */
     static VideoImporter* Find(GrDirectContext* context) noexcept;
 
-    /** @brief Start an independent attempt. Contention belongs only to this picture. */
+    /**
+     * @brief Start an independent attempt. Contention belongs only to this picture.
+     * @param surface Native or rendering surface.
+     * @param info Metadata for the current operation.
+     * @return GPU image, or null to allow another import path.
+     */
     sk_sp<SkImage> TryImport(
         const std::shared_ptr<const AV::VideoSurface>& surface,
         const SkYUVAInfo&                              info) {
@@ -52,7 +80,10 @@ public:
         return Import(surface, info);
     }
 
-    /** @brief A busy texture can be retried without downloading pixels. */
+    /**
+     * @brief A busy texture can be retried without downloading pixels.
+     * @return True if the operation succeeds.
+     */
     [[nodiscard]] bool Busy() const noexcept {
         return busy_;
     }
@@ -69,12 +100,22 @@ public:
 
 protected:
 
-    GrDirectContext& context_;  ///< Borrowed from the owning renderer.
-    bool busy_{};  ///< The pool or a producer fence was not ready during the last attempt.
+    /**
+     * @brief Borrowed from the owning renderer.
+     */
+    GrDirectContext& context_;
+
+    /**
+     * @brief The pool or a producer fence was not ready during the last attempt.
+     */
+    bool busy_{};
 
 private:
 
-    VideoImporter* next_;  ///< Next live renderer on this UI thread.
+    /**
+     * @brief Next live renderer on this UI thread.
+     */
+    VideoImporter* next_;
 };
 
 }  // namespace XOS::UI::Detail

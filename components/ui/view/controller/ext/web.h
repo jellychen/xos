@@ -6,8 +6,8 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_ADVANCED_WEB_H
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_WEB_H
 
-#include "view/base/element.h"
-#include "backend/native-web-view.h"
+#include "../../base/element.h"
+#include "../../../backend/native-web-view.h"
 #include "web-navigation-delegate.h"
 
 #include "include/core/SkImage.h"
@@ -33,14 +33,17 @@ public:
          * @brief The element has no browser attached to a window yet.
          */
         DETACHED,
+
         /**
          * @brief The platform is creating the browser asynchronously.
          */
         STARTING,
+
         /**
          * @brief The browser can receive documents and input.
          */
         READY,
+
         /**
          * @brief The window or runtime cannot provide a browser.
          */
@@ -144,9 +147,11 @@ public:
      */
     void SetForegroundImage(sk_sp<SkImage> image, const SkRect& bounds);
 
-    /** @brief Mirror a later, untransformed sibling above the native browser.
+    /**
+     * @brief Mirror a later, untransformed sibling above the native browser.
      * The sibling stays in the host tree for layout, hit testing and keyboard focus.
      * Use a layered window for WebView2. Pass null to remove the overlay.
+     * @param element Element receiving the operation.
      */
     void SetForegroundElement(const std::shared_ptr<Element>& element);
 
@@ -175,8 +180,12 @@ private:
      * @param clip Visible browser rectangle in logical window coordinates.
      * @param scale Window pixel scale.
      */
-    void Synchronize(Window& window, SkCanvas& canvas, const SkRect& bounds, const SkRect& clip,
-                     float scale);
+    void Synchronize(
+        Window&       window,
+        SkCanvas&     canvas,
+        const SkRect& bounds,
+        const SkRect& clip,
+        float         scale);
 
     /**
      * @brief Draw a browser frame and foreground in the element's local paint order.
@@ -281,15 +290,29 @@ private:
      */
     sk_sp<SkImage> scene_image_;
 
-    /** @brief Logical size of the retained frame before any later resize or DPI change. */
+    /**
+     * @brief Logical size of the retained frame before any later resize or DPI change.
+     */
     SkSize scene_size_ = SkSize::MakeEmpty();
 
     /**
      * @brief Optional passive Skia overlay composited over the browser by the platform.
      */
     sk_sp<SkImage> foreground_;
+
+    /**
+     * @brief UI subtree composited above native browser content.
+     */
     std::weak_ptr<Element> foreground_element_;
+
+    /**
+     * @brief Version of the overlay used to reject stale snapshots.
+     */
     std::uint64_t foreground_revision_ = 0;
+
+    /**
+     * @brief Device scale used to rasterize the foreground overlay.
+     */
     float foreground_scale_ = 0;
 
     /**

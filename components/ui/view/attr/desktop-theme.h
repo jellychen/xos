@@ -7,7 +7,7 @@
 #define NXR_UI_VIEW_ATTR_DESKTOP_THEME_H
 
 #include "theme.h"
-#include "backend/window-appearance.h"
+#include "../../backend/window-appearance.h"
 
 namespace XOS::UI {
 
@@ -33,7 +33,11 @@ enum class DesktopThemePreset {
  */
 [[nodiscard]] SkColor GetDesktopMarkColor(WindowAppearance appearance) noexcept;
 
-/** @brief Retain the system accent hue and darken it only as needed for white captions. */
+/**
+ * @brief Retain the system accent hue and darken it only as needed for white captions.
+ * @param accent Accent.
+ * @return The current desktop white caption fill.
+ */
 [[nodiscard]] SkColor GetDesktopWhiteCaptionFill(SkColor accent);
 
 /**

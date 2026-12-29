@@ -10,7 +10,12 @@
 
 namespace XOS::UI::Detail {
 
-/** @brief The resource is immutable after publication, with no outstanding decoder writes. */
+/**
+ * @brief The resource is immutable after publication, with no outstanding decoder writes.
+ * @param source Source of the operation.
+ * @param info Metadata for the current operation.
+ * @return Imported image, or null when this path cannot handle the frame.
+ */
 sk_sp<SkImage> D3dVideoImporter::Import(
     const std::shared_ptr<const AV::VideoSurface>& source,
     const SkYUVAInfo&                              info) {
@@ -41,7 +46,9 @@ sk_sp<SkImage> D3dVideoImporter::Import(
 #else
     const GrBackendTexture texture(size.width(), size.height(), resource);
 #endif
-    // The D3D12 resource owns a reference to the allocation after OpenSharedHandle.
+    /*
+     * The D3D12 resource owns a reference to the allocation after OpenSharedHandle.
+     */
     return SkImages::BorrowTextureFrom(
         &context_,
         texture,

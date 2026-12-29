@@ -38,7 +38,7 @@ constexpr int kDefaultFrameDelayMs = 100;
  * @return Owned animation or null on failure.
  */
 std::unique_ptr<GifAnimation> GifAnimation::Load(sk_sp<const SkData> data) {
-    if (!data || data->isEmpty() || data->size() > kMaxEncodedBytes) {
+    if (!data || data->isEmpty() || data->size() > max_encoded_bytes_) {
         return {};
     }
     auto codec = SkCodec::MakeFromData(std::move(data));

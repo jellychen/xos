@@ -8,7 +8,7 @@
 #include "chart-drawing.h"
 
 #include "charts.h"
-#include "renderer/paint-device-transform.h"
+#include "../../../../renderer/paint-device-transform.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -43,6 +43,8 @@ constexpr std::int64_t kMaxLayerPixels = 8 * 1024 * 1024;
 
 /**
  * @brief Expands an empty or zero-width numeric domain to a drawable interval.
+ * @param low Low.
+ * @param high High.
  */
 void ExpandRange(double& low, double& high) {
     if (low == kInfinity) {
@@ -57,6 +59,9 @@ void ExpandRange(double& low, double& high) {
 
 /**
  * @brief Chooses a human-readable tick spacing.
+ * @param extent Extent.
+ * @param count Number of entries in the range.
+ * @return Interval between adjacent axis ticks.
  */
 [[nodiscard]] double TickStep(double extent, int count) {
     const auto target = extent / count;
@@ -72,6 +77,8 @@ void ExpandRange(double& low, double& high) {
 
 /**
  * @brief Identifies a non-Cartesian series.
+ * @param type Kind of event or operation.
+ * @return True when the target is radial.
  */
 bool IsRadial(ChartType type) noexcept {
     return type == ChartType::PIE || type == ChartType::DONUT;
@@ -79,6 +86,8 @@ bool IsRadial(ChartType type) noexcept {
 
 /**
  * @brief Draws immutable chart commands and builds their local hit index.
+ * @param view View involved in this operation.
+ * @param bounds Rectangle delimiting the operation.
  */
 ChartPlot::ChartPlot(const Charts& view, SkRect bounds)
     : bounds_(bounds), plot_(bounds.makeInset(14, 12)) {
@@ -129,6 +138,8 @@ ChartPlot::~ChartPlot() = default;
 
 /**
  * @brief Measures legend captions and only creates hit regions for displayed entries.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param view View involved in this operation.
  */
 void ChartPlot::DrawHeader(SkCanvas& canvas, const Charts& view) {
     if (!view.title_.empty()) {
@@ -189,6 +200,8 @@ void ChartPlot::DrawHeader(SkCanvas& canvas, const Charts& view) {
 
 /**
  * @brief Builds linear/categorical scales, draws axes and places all visible marks.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param view View involved in this operation.
  */
 void ChartPlot::DrawCartesian(SkCanvas& canvas, const Charts& view) {
     plot_.fLeft += 45;
@@ -328,7 +341,9 @@ void ChartPlot::DrawCartesian(SkCanvas& canvas, const Charts& view) {
     const float barWidth       = group / std::max<std::size_t>(1, view.stack_bars_ ? 1 : bars);
     std::size_t barIndex       = 0;
     const auto  containsSample = [&](float x, float y) {
-        // The Skia clip preserves the visible half of symbols centered on an axis edge.
+        /*
+         * The Skia clip preserves the visible half of symbols centered on an axis edge.
+         */
         return x >= plot_.left() && x <= plot_.right() && y >= plot_.top() && y <= plot_.bottom();
     };
     for (std::size_t index = 0; index < view.series_.size(); ++index) {
@@ -344,7 +359,10 @@ void ChartPlot::DrawCartesian(SkCanvas& canvas, const Charts& view) {
         if (!scatter) {
             first = std::ranges::lower_bound(series.points_, loX, {}, &ChartPoint::x_);
             end   = std::ranges::upper_bound(series.points_, hiX, {}, &ChartPoint::x_);
-            // Retain adjacent samples so line segments cross the edges of a zoomed plot.
+
+            /*
+             * Retain adjacent samples so line segments cross the edges of a zoomed plot.
+             */
             if (first != series.points_.begin()) {
                 --first;
             }
@@ -452,6 +470,8 @@ void ChartPlot::DrawCartesian(SkCanvas& canvas, const Charts& view) {
 
 /**
  * @brief Builds angular spans and renders pie or donut sectors.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param view View involved in this operation.
  */
 void ChartPlot::DrawRadial(SkCanvas& canvas, const Charts& view) {
     if (plot_.isEmpty()) {
@@ -504,6 +524,9 @@ void ChartPlot::DrawRadial(SkCanvas& canvas, const Charts& view) {
 
 /**
  * @brief Applies an explicit series color or a themed palette index.
+ * @param view View involved in this operation.
+ * @param index Zero-based position in the collection.
+ * @return Color selected for drawing.
  */
 SkColor ChartPlot::Color(const Charts& view, std::size_t index) noexcept {
     const bool radial = !view.series_.empty() && IsRadial(view.series_.front().type_);
@@ -540,7 +563,9 @@ void ChartPlot::RecordMark(ChartItem item, SkRect bounds, bool small) {
     const auto cell   = PointCell(bounds.center());
     auto&      bucket = point_buckets_[cell.y() * point_grid_.width() + cell.x()];
     if (!bucket.empty() && bucket.back().bounds_ == bounds) {
-        // Coincident points share a hit area. The most recently drawn is the topmost item.
+        /*
+         * Coincident points share a hit area. The most recently drawn is the topmost item.
+         */
         bucket.back().item_ = item;
     } else {
         bucket.push_back({item, bounds});
@@ -564,6 +589,8 @@ SkIPoint ChartPlot::PointCell(SkPoint point) const noexcept {
 
 /**
  * @brief Resolves the original item at a point using the current plot's geometry.
+ * @param point Position to test in the target coordinate space.
+ * @return The matching value, or no value if unavailable.
  */
 std::optional<ChartItem> ChartPlot::Pick(SkPoint point) const noexcept {
     if (!plot_.contains(point.x(), point.y())) {
@@ -619,6 +646,8 @@ std::optional<ChartItem> ChartPlot::Pick(SkPoint point) const noexcept {
 
 /**
  * @brief Returns the legend entry with a drawn row under the pointer.
+ * @param point Position to test in the target coordinate space.
+ * @return The matching position, or no value if unavailable.
  */
 std::optional<std::size_t> ChartPlot::PickLegend(SkPoint point) const noexcept {
     const auto item = std::ranges::find_if(
@@ -661,6 +690,10 @@ void ChartPlot::PaintBase(SkCanvas& canvas) const {
 
 /**
  * @brief Replays base commands and paints a clamped tooltip when something is hovered.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param view View involved in this operation.
+ * @param item Item.
+ * @param pointer Whether focus was requested by a pointer.
  */
 void ChartPlot::Paint(
     SkCanvas&                       canvas,
@@ -714,6 +747,7 @@ void ChartPlot::Paint(
 
 /**
  * @brief Returns the chart's current local data rectangle.
+ * @return The current plot bounds.
  */
 SkRect ChartPlot::GetPlotBounds() const noexcept {
     return plot_;
@@ -721,6 +755,8 @@ SkRect ChartPlot::GetPlotBounds() const noexcept {
 
 /**
  * @brief Reuses the current local recording when the logical viewport is unchanged.
+ * @param bounds Rectangle delimiting the operation.
+ * @return True when the input matches the shortcut.
  */
 bool ChartPlot::Matches(SkRect bounds) const noexcept {
     return bounds_ == bounds;

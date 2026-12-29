@@ -15,10 +15,25 @@ namespace XOS::UI {
  * @brief Allowed routes from the decoder to the final drawing device.
  */
 enum class VideoPresentationPolicy {
-    AUTO,    ///< Share hardware pictures on GPU canvases. Software and raster remain supported.
-    GPU,     ///< Hardware decode and GPU presentation, including GPU-only interop copies.
-    DIRECT,  ///< Sample decoder storage directly without an intermediate picture.
-    COMPATIBLE,  ///< Explicitly allow hardware readback and CPU texture uploads on GPU canvases.
+    /**
+     * @brief Share hardware pictures on GPU canvases. Software and raster remain supported.
+     */
+    AUTO,
+
+    /**
+     * @brief Hardware decode and GPU presentation, including GPU-only interop copies.
+     */
+    GPU,
+
+    /**
+     * @brief Sample decoder storage directly without an intermediate picture.
+     */
+    DIRECT,
+
+    /**
+     * @brief Explicitly allow hardware readback and CPU texture uploads on GPU canvases.
+     */
+    COMPATIBLE,
 };
 
 /**
@@ -29,38 +44,141 @@ struct VideoPlaybackStatus {
      * @brief Loading, playback, and failure states presented by a video view.
      */
     enum class State {
-        EMPTY,      ///< No source opened.
-        LOADING,    ///< Input probing or initial decode is in progress.
-        PAUSED,     ///< A source is prepared and transport is paused.
-        PLAYING,    ///< Video transport is advancing.
-        BUFFERING,  ///< Playback is waiting for correlated audio or input.
-        SCRUBBING,  ///< Previewing requested positions with audio suspended.
-        ENDED,      ///< The transport reached the end of the source.
-        FAILED,     ///< An open, decode, control, or output operation failed.
+        /**
+         * @brief No source opened.
+         */
+        EMPTY,
+
+        /**
+         * @brief Input probing or initial decode is in progress.
+         */
+        LOADING,
+
+        /**
+         * @brief A source is prepared and transport is paused.
+         */
+        PAUSED,
+
+        /**
+         * @brief Video transport is advancing.
+         */
+        PLAYING,
+
+        /**
+         * @brief Playback is waiting for correlated audio or input.
+         */
+        BUFFERING,
+
+        /**
+         * @brief Previewing requested positions with audio suspended.
+         */
+        SCRUBBING,
+
+        /**
+         * @brief The transport reached the end of the source.
+         */
+        ENDED,
+
+        /**
+         * @brief An open, decode, control, or output operation failed.
+         */
+        FAILED,
     };
 
-    /** @brief Actual path used to draw the current frame, independent of the decoder. */
+    /**
+     * @brief Actual path used to draw the current frame, independent of the decoder.
+     */
     enum class Presentation {
-        NONE,            ///< No draw yet for this frame.
-        RGBA,            ///< Packed CPU pixels, also used by the compatibility path.
-        YUV_UPLOAD,      ///< GPU conversion from uploaded YUV planes.
-        SHARED_TEXTURE,  ///< Direct sampling of an imported decoder surface.
-        GPU_COPY,        ///< GPU-only interop copy without CPU staging.
+        /**
+         * @brief No draw yet for this frame.
+         */
+        NONE,
+
+        /**
+         * @brief Packed CPU pixels, also used by the compatibility path.
+         */
+        RGBA,
+
+        /**
+         * @brief GPU conversion from uploaded YUV planes.
+         */
+        YUV_UPLOAD,
+
+        /**
+         * @brief Direct sampling of an imported decoder surface.
+         */
+        SHARED_TEXTURE,
+
+        /**
+         * @brief GPU-only interop copy without CPU staging.
+         */
+        GPU_COPY,
     };
 
-    State                        state_{State::EMPTY};  ///< Current observed state.
-    AV::MediaTime                position_{};           ///< Last observed source timeline position.
-    std::optional<AV::MediaTime> duration_;         ///< Known duration, if declared by the media.
-    std::optional<AV::Error>     error_;            ///< Most recent failed operation, if any.
-    Presentation presentation_{Presentation::NONE};  ///< Last draw of this picture.
-    std::string                  hardware_device_;  ///< Active hardware decoder, when in use.
-    std::optional<AV::MediaTime> frame_time_;  ///< Timestamp of the selected picture, if present.
-    std::optional<AV::MediaTime> requested_position_;  ///< Latest outstanding seek or preview.
-    std::uint64_t                loop_count_{};  ///< Number of automatic restarts of this source.
-    float                        volume_{1};     ///< Configured gain, before muting.
-    bool                         muted_{};       ///< Whether playback is muted.
-    bool                         looping_{};     ///< Whether playback restarts at the end.
-    bool buffering_{};  ///< Waiting for input, including during loading and seeking.
+    /**
+     * @brief Current observed state.
+     */
+    State state_{State::EMPTY};
+
+    /**
+     * @brief Last observed source timeline position.
+     */
+    AV::MediaTime position_{};
+
+    /**
+     * @brief Known duration, if declared by the media.
+     */
+    std::optional<AV::MediaTime> duration_;
+
+    /**
+     * @brief Most recent failed operation, if any.
+     */
+    std::optional<AV::Error> error_;
+
+    /**
+     * @brief Last draw of this picture.
+     */
+    Presentation presentation_{Presentation::NONE};
+
+    /**
+     * @brief Active hardware decoder, when in use.
+     */
+    std::string hardware_device_;
+
+    /**
+     * @brief Timestamp of the selected picture, if present.
+     */
+    std::optional<AV::MediaTime> frame_time_;
+
+    /**
+     * @brief Latest outstanding seek or preview.
+     */
+    std::optional<AV::MediaTime> requested_position_;
+
+    /**
+     * @brief Number of automatic restarts of this source.
+     */
+    std::uint64_t loop_count_{};
+
+    /**
+     * @brief Configured gain, before muting.
+     */
+    float volume_{1};
+
+    /**
+     * @brief Whether playback is muted.
+     */
+    bool muted_{};
+
+    /**
+     * @brief Whether playback restarts at the end.
+     */
+    bool looping_{};
+
+    /**
+     * @brief Waiting for input, including during loading and seeking.
+     */
+    bool buffering_{};
 };
 
 }  // namespace XOS::UI

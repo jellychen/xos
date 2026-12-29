@@ -23,14 +23,17 @@ enum class AlertKind {
      * @brief General information.
      */
     INFO,
+
     /**
      * @brief Successful completion.
      */
     SUCCESS,
+
     /**
      * @brief A choice requiring attention.
      */
     WARNING,
+
     /**
      * @brief An irreversible action. Focus defaults to cancel.
      */
@@ -91,10 +94,12 @@ public:
          * @brief The primary action was explicitly selected.
          */
         PRIMARY,
+
         /**
          * @brief Cancel, Escape or window dismissal.
          */
         CANCEL,
+
         /**
          * @brief The optional leading action was selected.
          */

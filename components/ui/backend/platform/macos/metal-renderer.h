@@ -6,9 +6,9 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_MACOS_METAL_RENDERER_H
 #define NXR_UI_BACKEND_PLATFORM_MACOS_METAL_RENDERER_H
 
-#include "renderer/nerion-host.h"
+#include "../../../renderer/nerion-host.h"
 
-#include "backend/window-metrics.h"
+#include "../../window-metrics.h"
 
 #include "include/core/SkSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
@@ -36,10 +36,34 @@ class MetalVideoImporter;
 class MetalRenderer final {
 public:
 
-    /** Normal frames, deferrable mouse tracking, and geometry AppKit has already committed. */
-    enum class Presentation { ASYNC, RETAINED, TRANSACTION, FULLSCREEN };
+    /**
+     * @brief Normal frames, deferrable mouse tracking, and geometry AppKit has already committed.
+     */
+    enum class Presentation {
+        /**
+         * @brief Async presentation for the metal renderer.
+         */
+        ASYNC,
 
-    /** Keep a temporary CPU image visible until the next matching Metal frame. */
+        /**
+         * @brief Retained presentation for the metal renderer.
+         */
+        RETAINED,
+
+        /**
+         * @brief Transaction presentation for the metal renderer.
+         */
+        TRANSACTION,
+
+        /**
+         * @brief Fullscreen presentation for the metal renderer.
+         */
+        FULLSCREEN
+    };
+
+    /**
+     * @brief Keep a temporary CPU image visible until the next matching Metal frame.
+     */
     void ShowRaster() noexcept;
 
     /**
@@ -79,7 +103,8 @@ public:
      * @param presentation How the compositor must pair this frame with native geometry.
      * @return Surface for one frame, or empty while no drawable is available.
      */
-    [[nodiscard]] sk_sp<SkSurface> Acquire(WindowMetrics metrics, CGRect bounds, Presentation presentation);
+    [[nodiscard]] sk_sp<SkSurface>
+    Acquire(WindowMetrics metrics, CGRect bounds, Presentation presentation);
 
     /**
      * @brief Flush Skia drawing and present the same texture on the shared queue.
@@ -96,7 +121,9 @@ public:
      */
     void Finish() noexcept;
 
-    /** Warm the drawable pool only when an animated window is leaving resize mode. */
+    /**
+     * @brief Warm the drawable pool only when an animated window is leaving resize mode.
+     */
     void PrepareAnimatedDrawable() noexcept;
 
     /**
@@ -110,7 +137,15 @@ private:
      * @brief Retain at most one outstanding display texture request across native ticks.
      */
     struct DrawableRequest;
+
+    /**
+     * @brief Shared request retained while the metal renderer needs it.
+     */
     std::shared_ptr<DrawableRequest> request_;
+
+    /**
+     * @brief Request the next Metal drawable without blocking the input loop.
+     */
     void BeginDrawableRequest() noexcept;
 
     /**
@@ -136,7 +171,10 @@ private:
     sk_sp<GrDirectContext> context_;
 
 #if defined(XOS_UI_HAS_VIDEO)
-    std::unique_ptr<MetalVideoImporter> video_;  ///< Device-local import cache for video planes.
+    /**
+     * @brief Device-local import cache for video planes.
+     */
+    std::unique_ptr<MetalVideoImporter> video_;
 #endif
 
 #if defined(XOS_UI_HAS_NERION)
@@ -147,7 +185,7 @@ private:
 #endif
 
     /**
-     * @brief Drawable acquired during the current native paint pass.
+     * @brief Metal drawable associated with the pending presentation.
      */
     id<CAMetalDrawable> drawable_ = nil;
 
@@ -157,10 +195,18 @@ private:
      */
     id<MTLTexture> resize_texture_ = nil;
 
-    /** @brief Allocate a shareable render target for one viewport size. */
+    /**
+     * @brief Allocate a shareable render target for one viewport size.
+     * @param metrics Dimensions and pixel scale of the target.
+     * @return Texture used during interactive resize, or nil when unavailable.
+     */
     [[nodiscard]] id<MTLTexture> ResizeTexture(WindowMetrics metrics) const;
 
-    /** @brief Publish the ready surface, retaining the previous one on timeout. */
+    /**
+     * @brief Publish the ready surface, retaining the previous one on timeout.
+     * @param commands Commands in display order.
+     * @return True if the operation succeeds.
+     */
     [[nodiscard]] bool PresentResize(id<MTLCommandBuffer> commands);
 
     /**
@@ -168,13 +214,36 @@ private:
      */
     bool failed_ = false;
 
-    /** Switch to transaction scheduling after an over-budget resize instead of retrying the same fence. */
+    /**
+     * @brief Switch to transaction scheduling after an over-budget resize instead of retrying the
+     * same fence.
+     */
     bool missed_resize_ = false;
-    bool verify_recovery_ = false;  ///< Check the first drawable after pool starvation.
-    bool retain_recovery_ = false;  ///< Publish completed pixels after a skipped recovery drawable.
-    bool fullscreen_ = false;  ///< Keep completed pixels on the parent during a Space change.
-    std::uint64_t submission_ = 0;  ///< Ignore completion notifications for superseded drawables.
-    int schedule_budget_ms_ = 8;  ///< One output interval for geometry, capped for responsiveness.
+
+    /**
+     * @brief Check the first drawable after pool starvation.
+     */
+    bool verify_recovery_ = false;
+
+    /**
+     * @brief Publish completed pixels after a skipped recovery drawable.
+     */
+    bool retain_recovery_ = false;
+
+    /**
+     * @brief Keep completed pixels on the parent during a Space change.
+     */
+    bool fullscreen_ = false;
+
+    /**
+     * @brief Ignore completion notifications for superseded drawables.
+     */
+    std::uint64_t submission_ = 0;
+
+    /**
+     * @brief One output interval for geometry, capped for responsiveness.
+     */
+    int schedule_budget_ms_ = 8;
 };
 
 }

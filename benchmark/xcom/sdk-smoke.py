@@ -50,13 +50,13 @@ def main() -> None:
     if args.sdk:
         shutil.copytree(args.sdk, sdk)
     else:
-        run(["xmake", "build", "-j", "2", "xcom", "xcom_idl", "xcom_inspect"],
-            directory=repository, environment=dict(os.environ))
-        run(
-            ["xmake", "install", "-y", "-o", sdk, "xcom", "xcom_sdk", "dll", "xcom_idl", "xcom_inspect"],
-            directory=repository,
-            environment=dict(os.environ),
-        )
+        # xmake 3.0 accepts one target per invocation. The inspector builds the runtime and DLL.
+        for target in ("xcom_idl", "xcom_inspect"):
+            run(["xmake", "build", "-j", "2", target],
+                directory=repository, environment=dict(os.environ))
+        for target in ("xcom", "xcom_sdk", "dll", "xcom_idl", "xcom_inspect"):
+            run(["xmake", "install", "-y", "-o", sdk, target],
+                directory=repository, environment=dict(os.environ))
 
     capability = (sdk / "share/xcom/loader.lua").read_text(encoding="utf-8").strip()
     assert capability == f"XCOM_HAS_NATIVE_LOADER = {int(not args.linked_only)}", capability
@@ -136,8 +136,12 @@ def main() -> None:
         path for path in (project / "build").rglob("*")
         if path.is_file() and path.name in {"plugin.dll", "libplugin.dll", "libplugin.dylib", "libplugin.so"}
     )
+    # Exercise native command-line paths outside a single Windows ANSI code page.
+    plugin_dir = scratch / "插件 테스트"
+    plugin_dir.mkdir()
+    copied_image = shutil.copy2(image, plugin_dir)
     inspect = moved / "bin" / inspect.name
-    report = json.loads(run([inspect, "--json", image], directory=scratch, environment=environment))
+    report = json.loads(run([inspect, "--json", copied_image], directory=scratch, environment=environment))
     assert set(report) == {"module_id", "classes"} and uuid.UUID(report["module_id"]).version == 4
     (entry,) = report["classes"]
     assert uuid.UUID(entry["cid"]).version == 4
@@ -164,7 +168,7 @@ def main() -> None:
     run(["ctest", "--test-dir", cmake_build, "-C", "Release", "--output-on-failure"],
         directory=scratch, environment=environment)
     cmake_host = next(path for path in cmake_build.rglob(f"host{extension}") if path.is_file())
-    cross_build = run([cmake_host, image], directory=scratch, environment=environment)
+    cross_build = run([cmake_host, copied_image], directory=scratch, environment=environment)
     assert "XCOM counter value: 3" in cross_build, cross_build
     cmake_image = next(path for path in cmake_build.rglob("*") if path.is_file() and
                        path.name in {"plugin.dll", "libplugin.dll", "libplugin.dylib", "libplugin.so"})

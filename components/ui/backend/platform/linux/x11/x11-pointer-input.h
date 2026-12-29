@@ -6,7 +6,7 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_LINUX_X11_POINTER_INPUT_H
 #define NXR_UI_BACKEND_PLATFORM_LINUX_X11_POINTER_INPUT_H
 
-#include "backend/pointer-event.h"
+#include "../../../pointer-event.h"
 
 #include <X11/extensions/XInput2.h>
 

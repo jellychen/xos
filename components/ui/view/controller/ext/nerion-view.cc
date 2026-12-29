@@ -159,7 +159,7 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     /*
      * Pin the scene across user callbacks that may replace or clear this element.
      */
-    const auto root = content_;
+    const auto root         = content_;
     const bool rendererRoot = use_renderer_root_;
     if ((!root && !rendererRoot) || drawing_) {
         return;
@@ -180,6 +180,7 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         targets_ = {};
         dirty_   = true;
     }
+
     /*
      * A window may recreate its producer on the same Ganesh context. Its old logical
      * renderer has been retired, so the next paint must replay this widget's setup.
@@ -195,6 +196,7 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     if (metrics.physical_size_.isEmpty()) {
         return;
     }
+
     /*
      * The surface may precede the host registration by one or more paint traversals.
      * Look up only dirty or deferred views. A cached frame needs no registry access,
@@ -225,6 +227,7 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
                 }
             }
         });
+
         /*
          * Keep the previous texture leased until the replacement has been submitted and
          * published. A rejected submission leaves the last successful image available.
@@ -254,6 +257,7 @@ void NerionView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
             if (!*entry) {
                 throw std::runtime_error("Could not allocate the NerionView output texture");
             }
+
             /*
              * Keep the active callable alive if it installs a successor while executing.
              * Only acknowledge this setup after the host has successfully published it.

@@ -7,7 +7,7 @@
 #define NXR_UI_BACKEND_PLATFORM_LINUX_WPE_INPUT_CONTEXT_H
 
 #if defined(NXR_UI_WPE)
-#include "backend/text-input-state.h"
+#include "../../text-input-state.h"
 
 #include <wpe/webkit.h>
 

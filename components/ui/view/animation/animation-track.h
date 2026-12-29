@@ -41,7 +41,15 @@ enum class AnimationProperty {
      * @brief Opacity and transform sharing one playback track.
      */
     OPACITY_AND_TRANSFORM = 3,
+
+    /**
+     * @brief Width animation property for the animation track.
+     */
     WIDTH = 4,
+
+    /**
+     * @brief Height animation property for the animation track.
+     */
     HEIGHT = 8,
 };
 
@@ -79,11 +87,19 @@ struct AnimationTrack {
      */
     AnimationProperty property_ = AnimationProperty::CUSTOM;
 
-    /** Only observers allocate storage. The live callback may unsubscribe or stop itself. */
+    /**
+     * @brief Only observers allocate storage. The live callback may unsubscribe or stop itself.
+     */
     std::shared_ptr<const AnimationStateCallback> observer_;
+
+    /**
+     * @brief Monotonic state version used to distinguish repeated playback notifications.
+     */
     std::uint64_t state_revision_ = 0;
 
-    /** @brief Last automatic sample. Extra native exposures can reuse the same pose. */
+    /**
+     * @brief Last automatic sample. Extra native exposures can reuse the same pose.
+     */
     std::optional<std::chrono::steady_clock::time_point> sampled_;
 
     /**

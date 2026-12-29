@@ -6,7 +6,7 @@
 #include "wpe-input-context.h"
 
 #if defined(NXR_UI_WPE)
-#include "backend/unicode.h"
+#include "../../unicode.h"
 
 #include <algorithm>
 #include <limits>
@@ -20,7 +20,9 @@ namespace {
 /**
  * @brief Input state owned by the WebKit context on the UI thread.
  */
-struct InputState {
+class InputState {
+public:
+
     /**
      * @brief Last committed context and caret reported by the web process.
      */
@@ -55,7 +57,9 @@ struct InputState {
                 observer();
             }
         } catch (...) {
-            // GLib callbacks cannot propagate application exceptions.
+            /*
+             * GLib callbacks cannot propagate application exceptions.
+             */
         }
     }
 
@@ -314,7 +318,9 @@ bool Replace(WebKitInputMethodContext* context, InputState& state, const TextInp
         return false;
     }
 
-    // A single signal can delete one span and leave a collapsed caret at the span.
+    /*
+     * A single signal can delete one span and leave a collapsed caret at the span.
+     */
     const auto expected = first + event.text_.size();
     if (first > selectionStart || last < selectionEnd ||
         (event.selection_after_ && *event.selection_after_ != std::pair(expected, expected))) {

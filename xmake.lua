@@ -1071,6 +1071,7 @@ local function validate_component(name)
 end
 
 XOS_BUILD_UI_CLIPBOARD = XOS_COMPONENTS["clipboard"] and get_config("clipboard") ~= false
+XOS_BUILD_UI_ROF = XOS_COMPONENTS.rof and not XOS_ROF_STUB
 -- Each configuration pass starts without a renderer dependency until its profile selects one.
 XOS_BUILD_UI_NERION = false
 local nerion_support_only = get_config("nerion_support_only") == true or
@@ -1097,6 +1098,11 @@ local function include_component(name, with_benchmarks)
         end
     end
     return true
+end
+
+-- Desktop-only profiles skip the main component loop, so supply the same asset dependencies.
+local function include_ui_assets()
+    return not XOS_BUILD_UI_ROF or (include_component("zlib", false) and include_component("rof", false))
 end
 
 includes("components/interpreter/targets.lua")
@@ -1144,6 +1150,9 @@ if has_config("pocket_folder_only") then
         raise("PocketFolder requires a desktop target.")
     end
     XOS_POCKET_SHARED = true
+    if not include_ui_assets() then
+        return
+    end
     if is_plat("windows") then
         add_rules("utils.symbols.export_all")
     elseif is_plat("macosx") then
@@ -1279,6 +1288,9 @@ for _, profile in ipairs(profiles) do
             return
         end
         if name == "rof" and not XOS_ROF_STUB and not include_component("zlib", false) then
+            return
+        end
+        if name == "ui" and not include_ui_assets() then
             return
         end
         if name == "ui" and get_config("ui_nerion") == true then

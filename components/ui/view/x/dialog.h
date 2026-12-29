@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_X_DIALOG_H
 #define NXR_UI_VIEW_X_DIALOG_H
 
-#include "backend/window-options.h"
+#include "../../backend/window-options.h"
 
 #include <functional>
 
@@ -31,10 +31,10 @@ public:
      * @details Application teardown releases the dialog without invoking user callbacks.
      */
     [[nodiscard]] static std::shared_ptr<Window> Open(
-        Application& app,
-        WindowOptions options,
+        Application&             app,
+        WindowOptions            options,
         std::shared_ptr<Element> content,
-        std::function<void()> onClosed = {});
+        std::function<void()>    onClosed = {});
 };
 
 }

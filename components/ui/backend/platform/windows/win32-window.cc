@@ -4,9 +4,11 @@
  */
 
 #include "win32-window.h"
+#include "win32-accent-policy.h"
+
 #include "win32-dpi.h"
 
-#include "backend/key-event.h"
+#include "../../key-event.h"
 
 #include "layered-surface.h"
 #include "vertical-blank.h"
@@ -16,10 +18,10 @@
 #include "win32-composition.h"
 #include "win32-gpu-renderer.h"
 
-#include "backend/pointer-event.h"
-#include "backend/text-input-event.h"
-#include "backend/text-input-state.h"
-#include "backend/window-options.h"
+#include "../../pointer-event.h"
+#include "../../text-input-event.h"
+#include "../../text-input-state.h"
+#include "../../window-options.h"
 
 #include "common/functional/scope-exit.h"
 
@@ -42,26 +44,50 @@
 namespace XOS::UI::Detail {
 namespace {
 
-// Win32 has no nonactivating equivalent of SW_MAXIMIZE. During this
-// synchronous show only, veto activation of the requested palette on its
-// own GUI thread. Other HWNDs and other threads keep their normal policy.
+/*
+ * Win32 has no nonactivating equivalent of SW_MAXIMIZE. During this
+ * synchronous show only, veto activation of the requested palette on its
+ * own GUI thread. Other HWNDs and other threads keep their normal policy.
+ */
 thread_local HWND passiveShowWindow = nullptr;
 
+/**
+ * @brief Decide whether an auxiliary palette may take native activation.
+ * @param code Code.
+ * @param wParam W param.
+ * @param lParam L param.
+ * @return Native window procedure result for the activation message.
+ */
 LRESULT CALLBACK FilterPaletteActivation(int code, WPARAM wParam, LPARAM lParam) {
-    if (code == HCBT_ACTIVATE && reinterpret_cast<HWND>(wParam) == passiveShowWindow) return 1;
+    if (code == HCBT_ACTIVATE && reinterpret_cast<HWND>(wParam) == passiveShowWindow) {
+        return 1;
+    }
     return CallNextHookEx(nullptr, code, wParam, lParam);
 }
 
+/**
+ * @brief Present an auxiliary window without activating it.
+ * @param window Native window associated with the operation.
+ * @param command Command associated with this action.
+ * @return True if the operation succeeds.
+ */
 bool ShowPassiveWindow(HWND window, int command) {
-    if (command == SW_MINIMIZE) command = SW_SHOWMINNOACTIVE;
-    if (command == SW_RESTORE) command = SW_SHOWNOACTIVATE;
+    if (command == SW_MINIMIZE) {
+        command = SW_SHOWMINNOACTIVE;
+    }
+    if (command == SW_RESTORE) {
+        command = SW_SHOWNOACTIVATE;
+    }
     if (command != SW_MAXIMIZE) {
         ShowWindow(window, command);
         return true;
     }
-    const auto hook = SetWindowsHookExW(WH_CBT, FilterPaletteActivation, nullptr, GetCurrentThreadId());
-    if (!hook) return false;
-    const auto previous = std::exchange(passiveShowWindow, window);
+    const auto hook =
+        SetWindowsHookExW(WH_CBT, FilterPaletteActivation, nullptr, GetCurrentThreadId());
+    if (!hook) {
+        return false;
+    }
+    const auto             previous = std::exchange(passiveShowWindow, window);
     XOS::Common::ScopeExit cleanup([&]() noexcept {
         passiveShowWindow = previous;
         UnhookWindowsHookEx(hook);
@@ -96,36 +122,52 @@ SkColor ReadSystemColor(int index) noexcept {
  * @return Desktop preferences for Skia controls and DWM chrome.
  */
 WindowAppearance ReadWindowsAppearance(std::optional<bool> frameDark) noexcept {
-    constexpr wchar_t kPersonalize[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    constexpr wchar_t kPersonalize[] =
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
     constexpr wchar_t kAppsUseLightTheme[] = L"AppsUseLightTheme";
-    DWORD light = 1;
-    DWORD bytes = sizeof(light);
-    const bool dark = frameDark ? *frameDark : RegGetValueW(
-        HKEY_CURRENT_USER, kPersonalize, kAppsUseLightTheme, RRF_RT_REG_DWORD,
-        nullptr, &light, &bytes) == ERROR_SUCCESS && light == 0;
-    HIGHCONTRASTW contrast{};
+    DWORD             light                = 1;
+    DWORD             bytes                = sizeof(light);
+    const bool        dark                 = frameDark ? *frameDark
+                                                       : RegGetValueW(
+                                      HKEY_CURRENT_USER,
+                                      kPersonalize,
+                                      kAppsUseLightTheme,
+                                      RRF_RT_REG_DWORD,
+                                      nullptr,
+                                      &light,
+                                      &bytes) == ERROR_SUCCESS &&
+                                      light == 0;
+    HIGHCONTRASTW     contrast{};
     contrast.cbSize = sizeof(contrast);
     const bool highContrast =
         SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
         (contrast.dwFlags & HCF_HIGHCONTRASTON);
-    DWORD tint = 0;
-    BOOL opaque = FALSE;
-    const auto accent = !highContrast && SUCCEEDED(DwmGetColorizationColor(&tint, &opaque))
-                            ? SkColorSetA(tint, 255) : ReadSystemColor(COLOR_HIGHLIGHT);
-    const auto background = ReadSystemColor(COLOR_WINDOW);
+    DWORD            tint   = 0;
+    BOOL             opaque = FALSE;
+    const auto       accent = !highContrast && SUCCEEDED(DwmGetColorizationColor(&tint, &opaque))
+                                  ? SkColorSetA(tint, 255)
+                                  : ReadSystemColor(COLOR_HIGHLIGHT);
+    const auto       background = ReadSystemColor(COLOR_WINDOW);
     WindowAppearance appearance;
-    appearance.dark_ = highContrast
-        ? SkColorGetR(background) + SkColorGetG(background) + SkColorGetB(background) < 3 * 128
-        : dark;
-    appearance.increased_contrast_ = highContrast;
-    DWORD transparency = 1;
-    bytes = sizeof(transparency);
+    appearance.dark_ =
+        highContrast
+            ? SkColorGetR(background) + SkColorGetG(background) + SkColorGetB(background) < 3 * 128
+            : dark;
+    appearance.increased_contrast_   = highContrast;
+    DWORD transparency               = 1;
+    bytes                            = sizeof(transparency);
     appearance.reduced_transparency_ = RegGetValueW(
-        HKEY_CURRENT_USER, kPersonalize, L"EnableTransparency", RRF_RT_REG_DWORD,
-        nullptr, &transparency, &bytes) == ERROR_SUCCESS && transparency == 0;
+                                           HKEY_CURRENT_USER,
+                                           kPersonalize,
+                                           L"EnableTransparency",
+                                           RRF_RT_REG_DWORD,
+                                           nullptr,
+                                           &transparency,
+                                           &bytes) == ERROR_SUCCESS &&
+                                       transparency == 0;
     appearance.accent_ = accent;
     if (!highContrast) {
-        appearance.window_background_ = dark ? 0xFF202020 : ReadSystemColor(COLOR_3DFACE);
+        appearance.window_background_  = dark ? 0xFF202020 : ReadSystemColor(COLOR_3DFACE);
         appearance.content_background_ = dark ? 0xFF1B1B1B : background;
     }
     return appearance;
@@ -138,14 +180,16 @@ WindowAppearance ReadWindowsAppearance(std::optional<bool> frameDark) noexcept {
  * @return True when the desktop accepted both settings.
  */
 bool InstallBackdrop(HWND window, WindowBackdrop backdrop) noexcept {
-    // Use the documented attribute values even when building with an SDK older than 22621.
-    constexpr DWORD kSystemBackdrop = 38;
+    /*
+     * Use the documented attribute values even when building with an SDK older than 22621.
+     */
+    constexpr DWORD kSystemBackdrop         = 38;
     constexpr DWORD kRedirectionBitmapAlpha = 39;
-    constexpr DWORD kNone = 1;
-    constexpr DWORD kMainWindow = 2;
-    constexpr DWORD kTransientWindow = 3;
-    constexpr DWORD kTabbedWindow = 4;
-    DWORD material = kMainWindow;
+    constexpr DWORD kNone                   = 1;
+    constexpr DWORD kMainWindow             = 2;
+    constexpr DWORD kTransientWindow        = 3;
+    constexpr DWORD kTabbedWindow           = 4;
+    DWORD           material                = kMainWindow;
     if (backdrop == WindowBackdrop::TRANSIENT || backdrop == WindowBackdrop::GLASS) {
         material = kTransientWindow;
     } else if (backdrop == WindowBackdrop::SIDEBAR || backdrop == WindowBackdrop::TABBED) {
@@ -156,7 +200,9 @@ bool InstallBackdrop(HWND window, WindowBackdrop backdrop) noexcept {
     }
     const MARGINS glass{-1, -1, -1, -1};
     if (SUCCEEDED(DwmExtendFrameIntoClientArea(window, &glass))) {
-        // Windows 11 24H2 can explicitly opt the redirection bitmap into premultiplied alpha.
+        /*
+         * Windows 11 24H2 can explicitly opt the redirection bitmap into premultiplied alpha.
+         */
         const BOOL alpha = TRUE;
         DwmSetWindowAttribute(window, kRedirectionBitmapAlpha, &alpha, sizeof(alpha));
         return true;
@@ -165,21 +211,47 @@ bool InstallBackdrop(HWND window, WindowBackdrop backdrop) noexcept {
     return false;
 }
 
-// Older Windows 10 builds have no DWMWA_SYSTEMBACKDROP_TYPE. This optional
-// accent policy is undocumented. Never require it for window creation.
+/**
+ * @brief Older Windows 10 builds have no DWMWA_SYSTEMBACKDROP_TYPE. This optional
+ * accent policy is undocumented. Never require it for window creation.
+ * @param window Native window associated with the operation.
+ * @return True if the operation succeeds.
+ */
 bool TryLegacyGlass(HWND window) noexcept {
-    struct AccentPolicy { int state; DWORD flags; DWORD tint; int animation; };
-    struct Attribute { int id; void* data; SIZE_T size; };
-    using SetAttribute = BOOL (WINAPI*)(HWND, Attribute*);
-    const auto module = GetModuleHandleW(L"user32.dll");
-    if (!module) return false;
-    const auto set = reinterpret_cast<SetAttribute>(
-        GetProcAddress(module, "SetWindowCompositionAttribute"));
-    if (!set) return false;
-    constexpr int kBlurBehind = 3;
-    constexpr int kAccentPolicy = 19;
-    AccentPolicy policy{kBlurBehind, 0, 0, 0};
-    Attribute attr{kAccentPolicy, &policy, sizeof(policy)};
+    /**
+     * @brief Native attribute identifier and the byte range supplied to the Windows API.
+     */
+    struct Attribute {
+        /**
+         * @brief Stable identity used for lookup across updates.
+         */
+        int id_;
+
+        /**
+         * @brief Data used by the win32 window.
+         */
+        void* data_;
+
+        /**
+         * @brief Size of the attribute payload in bytes.
+         */
+        SIZE_T size_;
+    };
+
+    using SetAttribute = BOOL(WINAPI*)(HWND, Attribute*);
+    const auto module  = GetModuleHandleW(L"user32.dll");
+    if (!module) {
+        return false;
+    }
+    const auto set =
+        reinterpret_cast<SetAttribute>(GetProcAddress(module, "SetWindowCompositionAttribute"));
+    if (!set) {
+        return false;
+    }
+    constexpr int                 kBlurBehind   = 3;
+    constexpr int                 kAccentPolicy = 19;
+    XOS::UI::Detail::AccentPolicy policy{kBlurBehind, 0, 0, 0};
+    Attribute                     attr{kAccentPolicy, &policy, sizeof(policy)};
     return set(window, &attr) != FALSE;
 }
 
@@ -220,7 +292,9 @@ std::wstring ToWide(std::string_view text) {
  * @return Portable command if the virtual key is used for editing or focus.
  */
 std::optional<TextCommand> GetCommand(WPARAM key, bool editor, bool shift) {
-    // AltGr can report both Ctrl and Alt while producing a printable character.
+    /*
+     * AltGr can report both Ctrl and Alt while producing a printable character.
+     */
     const bool control =
         (GetKeyState(VK_CONTROL) & 0x8000) != 0 && (GetKeyState(VK_MENU) & 0x8000) == 0;
     const bool word = control && editor;
@@ -352,9 +426,15 @@ Win32Window::Win32Window(const WindowOptions& options, bool auxiliary, bool fram
     if (borderless_ && resizable_) {
         style |= WS_THICKFRAME;
     }
-    if (!resizable_) style &= ~WS_THICKFRAME;
-    if (!AllowsFrameAction(WindowFrameAction::MINIMIZE)) style &= ~WS_MINIMIZEBOX;
-    if (!AllowsFrameAction(WindowFrameAction::MAXIMIZE)) style &= ~WS_MAXIMIZEBOX;
+    if (!resizable_) {
+        style &= ~WS_THICKFRAME;
+    }
+    if (!AllowsFrameAction(WindowFrameAction::MINIMIZE)) {
+        style &= ~WS_MINIMIZEBOX;
+    }
+    if (!AllowsFrameAction(WindowFrameAction::MAXIMIZE)) {
+        style &= ~WS_MAXIMIZEBOX;
+    }
     if (!options.closable_ && !(style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX))) {
         style &= ~WS_SYSMENU;
     }
@@ -383,10 +463,10 @@ Win32Window::Win32Window(const WindowOptions& options, bool auxiliary, bool fram
     if (!borderless_) {
         AdjustWindowRectExForDpi(&size, style, FALSE, extended, dpi);
     }
-    auto width = size.right - size.left;
+    auto width  = size.right - size.left;
     auto height = size.bottom - size.top;
-    int x = CW_USEDEFAULT;
-    int y = CW_USEDEFAULT;
+    int  x      = CW_USEDEFAULT;
+    int  y      = CW_USEDEFAULT;
     if (options.custom_title_bar_ && !owner) {
         RECT work{};
         if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) {
@@ -395,44 +475,54 @@ Win32Window::Win32Window(const WindowOptions& options, bool auxiliary, bool fram
         }
     }
     if (options.modal_ && owner) {
-        RECT ownerBounds{};
+        RECT        ownerBounds{};
         MONITORINFO monitor{};
         monitor.cbSize = sizeof(monitor);
         if (GetWindowRect(owner->handle_, &ownerBounds) &&
-            GetMonitorInfoW(MonitorFromWindow(owner->handle_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            GetMonitorInfoW(
+                MonitorFromWindow(owner->handle_, MONITOR_DEFAULTTONEAREST), &monitor)) {
             const auto& work = monitor.rcWork;
             if (options.resizable_) {
-                RECT minimum{0, 0, MulDiv(options.min_width_, dpi, 96),
-                             MulDiv(options.min_height_, dpi, 96)};
+                RECT minimum{
+                    0,
+                    0,
+                    MulDiv(options.min_width_, dpi, 96),
+                    MulDiv(options.min_height_, dpi, 96)};
                 if (!borderless_) {
                     AdjustWindowRectExForDpi(&minimum, style, FALSE, extended, dpi);
                 }
                 const auto margin = MulDiv(16, dpi, 96);
-                const auto maxWidth = std::max(minimum.right - minimum.left,
-                                               work.right - work.left - margin);
-                const auto maxHeight = std::max(minimum.bottom - minimum.top,
-                                                work.bottom - work.top - margin);
-                width = std::min(width, maxWidth);
+                const auto maxWidth =
+                    std::max(minimum.right - minimum.left, work.right - work.left - margin);
+                const auto maxHeight =
+                    std::max(minimum.bottom - minimum.top, work.bottom - work.top - margin);
+                width  = std::min(width, maxWidth);
                 height = std::min(height, maxHeight);
             }
             x = std::clamp(
                 ownerBounds.left + (ownerBounds.right - ownerBounds.left - width) / 2,
-                work.left, std::max(work.left, work.right - width));
+                work.left,
+                std::max(work.left, work.right - width));
             y = std::clamp(
                 ownerBounds.top + (ownerBounds.bottom - ownerBounds.top - height) / 2,
-                work.top, std::max(work.top, work.bottom - height));
+                work.top,
+                std::max(work.top, work.bottom - height));
         }
     }
     if (options.anchor_) {
         MONITORINFO monitor{sizeof(MONITORINFO)};
-        if (GetMonitorInfoW(MonitorFromWindow(owner ? owner->handle_ : nullptr,
-                                              MONITOR_DEFAULTTOPRIMARY), &monitor)) {
+        if (GetMonitorInfoW(
+                MonitorFromWindow(owner ? owner->handle_ : nullptr, MONITOR_DEFAULTTOPRIMARY),
+                &monitor)) {
             const auto& work = monitor.rcWork;
-            const auto rect = Detail::AnchorFrame(*options.anchor_,
-                SkIRect::MakeLTRB(work.left, work.top, work.right, work.bottom), width, height);
-            x = rect.left();
-            y = rect.top();
-            width = rect.width();
+            const auto  rect = Detail::AnchorFrame(
+                *options.anchor_,
+                SkIRect::MakeLTRB(work.left, work.top, work.right, work.bottom),
+                width,
+                height);
+            x      = rect.left();
+            y      = rect.top();
+            width  = rect.width();
             height = rect.height();
         }
     }
@@ -452,20 +542,29 @@ Win32Window::Win32Window(const WindowOptions& options, bool auxiliary, bool fram
         this);
     if (handle) {
         RefreshAppearance();
-        if ((auxiliary || options.custom_title_bar_) && options.render_mode_ != RenderMode::EXTERNAL) {
+        if ((auxiliary || options.custom_title_bar_) &&
+            options.render_mode_ != RenderMode::EXTERNAL) {
             const bool dropdown = options.popup_placement_.has_value();
-            frame_ = std::make_unique<Win32Frame>(
+            frame_              = std::make_unique<Win32Frame>(
                 handle, layered_, dropdown, auxiliary && !dropdown && !options.layered_);
             if (!layered_ && !frame_->NativeCorners()) {
-                // The Windows 10 region API has no partial coverage. Preserve
-                // premultiplied alpha through both DXGI and raster presentation.
+                /*
+                 * The Windows 10 region API has no partial coverage. Preserve
+                 * premultiplied alpha through both DXGI and raster presentation.
+                 */
                 extended |= useGpu ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED;
                 SetLastError(0);
                 if (SetWindowLongPtrW(handle, GWL_EXSTYLE, extended) || !GetLastError()) {
                     layered_ = true;
                     RequireClientAlpha();
-                    SetWindowPos(handle, nullptr, 0, 0, 0, 0,
-                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                    SetWindowPos(
+                        handle,
+                        nullptr,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
                 } else {
                     frame_.reset();
                 }
@@ -475,9 +574,10 @@ Win32Window::Win32Window(const WindowOptions& options, bool auxiliary, bool fram
         if (!layered_ && !options.popup_placement_ && options.backdrop_ != WindowBackdrop::NONE &&
             InstallBackdrop(handle, options.backdrop_)) {
             SetNativeBackdrop(options.backdrop_, WindowBackdropProvider::DWM);
-        } else if (options.backdrop_ == WindowBackdrop::GLASS && (!options.layered_ || frameAlpha) &&
-                   !options.popup_placement_ && !GetAppearance().increased_contrast_ &&
-                   TryLegacyGlass(handle)) {
+        } else if (
+            options.backdrop_ == WindowBackdrop::GLASS && (!options.layered_ || frameAlpha) &&
+            !options.popup_placement_ && !GetAppearance().increased_contrast_ &&
+            TryLegacyGlass(handle)) {
             SetNativeBackdrop(WindowBackdrop::GLASS, WindowBackdropProvider::WIN32_ACCENT);
         }
         if (useGpu) {
@@ -498,8 +598,10 @@ Win32Window::Win32Window(const WindowOptions& options, bool auxiliary, bool fram
                 return;
             }
         } else {
-            // Recheck after creation, when the owner's monitor DPI and native
-            // nonclient constraints have resolved to an actual outer rectangle.
+            /*
+             * Recheck after creation, when the owner's monitor DPI and native
+             * nonclient constraints have resolved to an actual outer rectangle.
+             */
             if (options.anchor_ && !PlaceNative(*options.anchor_)) {
                 DestroyNative();
                 return;
@@ -517,8 +619,11 @@ Win32Window::Win32Window(const WindowOptions& options, bool auxiliary, bool fram
             startup_cloaked_ =
                 SUCCEEDED(DwmSetWindowAttribute(handle, DWMWA_CLOAK, &cloak, sizeof(cloak)));
         }
-        ShowWindow(handle, IsFocusable() && !options.popup_placement_ && !options.show_without_activation_
-                               ? SW_SHOW : SW_SHOWNOACTIVATE);
+        ShowWindow(
+            handle,
+            IsFocusable() && !options.popup_placement_ && !options.show_without_activation_
+                ? SW_SHOW
+                : SW_SHOWNOACTIVATE);
         UpdateMetrics();
     }
 }
@@ -527,14 +632,13 @@ Win32Window::Win32Window(const WindowOptions& options, bool auxiliary, bool fram
  * @brief Keep the native nonclient area and the Skia client in the same color scheme.
  */
 void Win32Window::RefreshAppearance() noexcept {
-    auto appearance = ReadWindowsAppearance(frame_dark_);
+    auto appearance            = ReadWindowsAppearance(frame_dark_);
     appearance.reduced_motion_ = PrefersReducedMotion();
-    const auto previous = GetAppearance();
-    if (!borderless_ &&
-        (appearance.dark_ != previous.dark_ ||
-         appearance.increased_contrast_ != previous.increased_contrast_)) {
+    const auto previous        = GetAppearance();
+    if (!borderless_ && (appearance.dark_ != previous.dark_ ||
+                         appearance.increased_contrast_ != previous.increased_contrast_)) {
         constexpr DWORD kUseImmersiveDarkMode = 20;
-        const BOOL dark = appearance.dark_ && !appearance.increased_contrast_;
+        const BOOL      dark                  = appearance.dark_ && !appearance.increased_contrast_;
         DwmSetWindowAttribute(handle_, kUseImmersiveDarkMode, &dark, sizeof(dark));
     }
     SetNativeAppearance(appearance);
@@ -575,7 +679,7 @@ bool Win32Window::PositionNativeToolPopup(Window& owner, const ToolPopupPlacemen
     if (!handle_ || !parent || !parent->handle_ || !ClientToScreen(parent->handle_, &origin)) {
         return false;
     }
-    const float scale = parent->GetFrameMetrics().scale_;
+    const float scale  = parent->GetFrameMetrics().scale_;
     const auto& anchor = placement.anchor_;
     const auto  screen = SkRect::MakeXYWH(
         origin.x + anchor.left() * scale,
@@ -645,7 +749,9 @@ Win32Window::HandleMessage(HWND handle, UINT message, WPARAM wParam, LPARAM lPar
         self = nullptr;
     }
     if (self) {
-        // Native dispatch can enter a nested loop that closes this window.
+        /*
+         * Native dispatch can enter a nested loop that closes this window.
+         */
         const auto retained = self->weak_from_this().lock();
         return self->DispatchNativeMessage(message, wParam, lParam);
     }
@@ -707,18 +813,24 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         }
         return 0;
     case WM_WINDOWPOSCHANGING: {
-        const auto result = DefWindowProcW(handle_, message, wParam, lParam);
-        auto& position = *reinterpret_cast<WINDOWPOS*>(lParam);
-        // An opaque host composition visual retains the preceding frame itself.
-        // Copying the HWND bitmap during resize needlessly synchronizes with DWM.
+        const auto result   = DefWindowProcW(handle_, message, wParam, lParam);
+        auto&      position = *reinterpret_cast<WINDOWPOS*>(lParam);
+
+        /*
+         * An opaque host composition visual retains the preceding frame itself.
+         * Copying the HWND bitmap during resize needlessly synchronizes with DWM.
+         */
         if (!(position.flags & SWP_NOSIZE) && gpu_ && !gpu_->GetNativeDrawable() &&
             !IsPerPixelTransparent()) {
             position.flags |= SWP_NOCOPYBITS;
             return result;
         }
-        // Preserve the last client pixels during right/bottom edge drags. Only
-        // suppress the copy when resizing also moves the origin (left/top drag,
-        // Snap or restore), where Windows can briefly shift the previous frame.
+
+        /*
+         * Preserve the last client pixels during right/bottom edge drags. Only
+         * suppress the copy when resizing also moves the origin (left/top drag,
+         * Snap or restore), where Windows can briefly shift the previous frame.
+         */
         RECT previous{};
         if (!(position.flags & (SWP_NOSIZE | SWP_NOMOVE)) &&
             GetRequestedRenderMode() != RenderMode::EXTERNAL && GetWindowRect(handle_, &previous) &&
@@ -785,12 +897,14 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
             (command == SC_CLOSE && !AllowsFrameAction(WindowFrameAction::CLOSE)) ||
             (command == SC_MINIMIZE && !AllowsFrameAction(WindowFrameAction::MINIMIZE)) ||
             (command == SC_MAXIMIZE && !AllowsFrameAction(WindowFrameAction::MAXIMIZE)) ||
-            (!draggable_window_ && command == SC_MOVE) ||
-            (!resizable_ && command == SC_SIZE)) {
+            (!draggable_window_ && command == SC_MOVE) || (!resizable_ && command == SC_SIZE)) {
             return 0;
         }
-        // System-menu and keyboard commands must obey the same policy as
-        // custom title bar buttons. DefWindowProc would activate this HWND.
+
+        /*
+         * System-menu and keyboard commands must obey the same policy as
+         * custom title bar buttons. DefWindowProc would activate this HWND.
+         */
         if (!IsFocusable()) {
             if (command == SC_MAXIMIZE) {
                 static_cast<void>(Maximize());
@@ -849,7 +963,10 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         break;
     case WM_CLOSE: static_cast<void>(RequestClose()); return 0;
     case WM_IME_SETCONTEXT:
-        // IMM can activate its context before the HWND receives WM_SETFOCUS.
+
+        /*
+         * IMM can activate its context before the HWND receives WM_SETFOCUS.
+         */
         if (editor_enabled_ || (wParam && QueryTextInput(TextInputQuery::SUMMARY).enabled_)) {
             lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
         }
@@ -882,6 +999,7 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         }
         break;
     case WM_SYSKEYDOWN:
+
         /*
          * Offer unclaimed Alt shortcuts only outside text entry. Preserve native
          * system keys (including Alt+F4) and AltGr input.
@@ -894,7 +1012,7 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         [[fallthrough]];
     case WM_KEYUP:
     case WM_SYSKEYUP:
-    case WM_KEYDOWN: {
+    case WM_KEYDOWN:  {
         const bool pressed = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         if (pressed) {
             character_input_.Reset();
@@ -902,40 +1020,53 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         if (pressed && editor_enabled_ && wParam == VK_PROCESSKEY) {
             ime_session_.OnImeKey();
         }
-        const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        const bool shift   = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
         const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-        const bool letter = wParam >= 'A' && wParam <= 'Z';
-        // Keep the same non-text navigation and numeric symbols as XKB. Unhandled
-        // events still go to the focused control through GetCommand.
-        const auto toolKey = wParam == VK_RETURN ? 13u : wParam == VK_TAB ? 9u
-                           : wParam == VK_UP ? 0xff52u : wParam == VK_DOWN ? 0xff54u
-                           : wParam == VK_LEFT ? 0xff51u : wParam == VK_RIGHT ? 0xff53u
-                           : wParam == VK_BACK ? 8u : wParam == VK_DELETE ? 0xffffu
-                           : wParam == VK_OEM_MINUS || wParam == VK_SUBTRACT ? 0x2du
-                           : wParam == VK_OEM_COMMA ? 0x2cu
-                           : wParam == VK_OEM_PLUS ? 0x3du
-                           : wParam == VK_OEM_2 || wParam == VK_DIVIDE ? 0x2fu
-                           : wParam == VK_SPACE ? 0x20u
-                           : wParam >= VK_NUMPAD0 && wParam <= VK_NUMPAD9
-                               ? static_cast<std::uint32_t>('0' + wParam - VK_NUMPAD0) : 0u;
+        const bool letter  = wParam >= 'A' && wParam <= 'Z';
+
+        /*
+         * Keep the same non-text navigation and numeric symbols as XKB. Unhandled
+         * events still go to the focused control through GetCommand.
+         */
+        const auto toolKey = wParam == VK_RETURN                               ? 13u
+                             : wParam == VK_TAB                                ? 9u
+                             : wParam == VK_UP                                 ? 0xff52u
+                             : wParam == VK_DOWN                               ? 0xff54u
+                             : wParam == VK_LEFT                               ? 0xff51u
+                             : wParam == VK_RIGHT                              ? 0xff53u
+                             : wParam == VK_BACK                               ? 8u
+                             : wParam == VK_DELETE                             ? 0xffffu
+                             : wParam == VK_OEM_MINUS || wParam == VK_SUBTRACT ? 0x2du
+                             : wParam == VK_OEM_COMMA                          ? 0x2cu
+                             : wParam == VK_OEM_PLUS                           ? 0x3du
+                             : wParam == VK_OEM_2 || wParam == VK_DIVIDE       ? 0x2fu
+                             : wParam == VK_SPACE                              ? 0x20u
+                             : wParam >= VK_NUMPAD0 && wParam <= VK_NUMPAD9
+                                 ? static_cast<std::uint32_t>('0' + wParam - VK_NUMPAD0)
+                                 : 0u;
         if (((letter && (control || !editor_enabled_)) ||
              (control && (wParam == VK_TAB || (wParam >= '1' && wParam <= '9'))) ||
              (wParam == VK_SHIFT && (!editor_enabled_ || !pressed)) ||
-             (!editor_enabled_ && (toolKey || wParam == VK_ESCAPE || wParam == VK_HOME || wParam == VK_F2 ||
-                                   wParam == VK_PRIOR || wParam == VK_NEXT ||
-                                   wParam == VK_DECIMAL || wParam == VK_OEM_PERIOD ||
-                                   (wParam >= '0' && wParam <= '9')))) && DispatchKeyInput({
-                .code_ = static_cast<std::uint32_t>((lParam >> 16) & 0xff),
-                .symbol_ = toolKey ? toolKey : wParam == VK_SHIFT ? 0xffe1u : wParam == VK_HOME ? 0xff50u
-                           : wParam == VK_PRIOR ? 0xff55u : wParam == VK_NEXT ? 0xff56u
-                           : wParam == VK_F2 ? 0xffbfu
-                           : wParam == VK_DECIMAL ? 0xffaeu : wParam == VK_OEM_PERIOD ? 0x2eu
-                           : static_cast<std::uint32_t>(wParam),
-                .pressed_ = wParam == VK_SHIFT ? shift : pressed,
-                .shift_ = shift,
-                .control_ = control,
-                .alt_ = (GetKeyState(VK_MENU) & 0x8000) != 0,
-                .super_ = ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0})) {
+             (!editor_enabled_ &&
+              (toolKey || wParam == VK_ESCAPE || wParam == VK_HOME || wParam == VK_F2 ||
+               wParam == VK_PRIOR || wParam == VK_NEXT || wParam == VK_DECIMAL ||
+               wParam == VK_OEM_PERIOD || (wParam >= '0' && wParam <= '9')))) &&
+            DispatchKeyInput(
+                {.code_    = static_cast<std::uint32_t>((lParam >> 16) & 0xff),
+                 .symbol_  = toolKey                   ? toolKey
+                             : wParam == VK_SHIFT      ? 0xffe1u
+                             : wParam == VK_HOME       ? 0xff50u
+                             : wParam == VK_PRIOR      ? 0xff55u
+                             : wParam == VK_NEXT       ? 0xff56u
+                             : wParam == VK_F2         ? 0xffbfu
+                             : wParam == VK_DECIMAL    ? 0xffaeu
+                             : wParam == VK_OEM_PERIOD ? 0x2eu
+                                                       : static_cast<std::uint32_t>(wParam),
+                 .pressed_ = wParam == VK_SHIFT ? shift : pressed,
+                 .shift_   = shift,
+                 .control_ = control,
+                 .alt_     = (GetKeyState(VK_MENU) & 0x8000) != 0,
+                 .super_   = ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0})) {
             return 0;
         }
         if (!pressed) {
@@ -955,7 +1086,10 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         if (editor_enabled_) {
             ime_session_.ObserveText();
         }
-        // This is a Unicode HWND. Interpret IMM's character as the UTF-16 unit it supplies.
+
+        /*
+         * This is a Unicode HWND. Interpret IMM's character as the UTF-16 unit it supplies.
+         */
         [[fallthrough]];
     case WM_CHAR:
     case WM_UNICHAR:
@@ -1020,18 +1154,25 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
             ValidateRect(handle_, nullptr);
             return 0;
         }
-        const auto window = handle_;
-        const auto revision = GetPlacementRevision();
+        const auto window      = handle_;
+        const auto revision    = GetPlacementRevision();
         const auto paintClient = [&] {
             PAINTSTRUCT paint{};
-            const auto previousDc = std::exchange(paint_dc_, BeginPaint(window, &paint));
-            // A clipped host can have an empty paint rectangle even when the child needs pixels.
+            const auto  previousDc = std::exchange(paint_dc_, BeginPaint(window, &paint));
+
+            /*
+             * A clipped host can have an empty paint rectangle even when the child needs pixels.
+             */
             const bool exposed = std::exchange(gpu_drawable_exposed_, false) ||
-                (!layered_ && !IsRectEmpty(&paint.rcPaint));
-            // WM_SIZE can synchronously enter WM_PAINT ahead of a queued DXGI
-            // message. Use an already completed animation tick in this paint.
-            // Never wait for a new tick or consume a clock-only subscription.
-            if (!previousDc && resize_pending_ && HasPendingDisplayPaint() && output_ && vertical_blank_) {
+                                 (!layered_ && !IsRectEmpty(&paint.rcPaint));
+
+            /*
+             * WM_SIZE can synchronously enter WM_PAINT ahead of a queued DXGI
+             * message. Use an already completed animation tick in this paint.
+             * Never wait for a new tick or consume a clock-only subscription.
+             */
+            if (!previousDc && resize_pending_ && HasPendingDisplayPaint() && output_ &&
+                vertical_blank_) {
                 if (auto delivered = vertical_blank_->TakeDeliveryTime(display_generation_)) {
                     SignalVSync({}, {}, delivered);
                 }
@@ -1061,18 +1202,24 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
             EndPaint(window, &paint);
         };
         paintClient();
-        // A nested resize invalidates both the acquired surface and the old DC's clip.
-        // Retry once after releasing them. Further changes stay queued for the next paint.
-        if (!preparing_resize_ && !paint_dc_ && resize_pending_ && revision != GetPlacementRevision() &&
-            handle_ == window && !IsClosed() && !IsIconic(window)) {
+
+        /*
+         * A nested resize invalidates both the acquired surface and the old DC's clip.
+         * Retry once after releasing them. Further changes stay queued for the next paint.
+         */
+        if (!preparing_resize_ && !paint_dc_ && resize_pending_ &&
+            revision != GetPlacementRevision() && handle_ == window && !IsClosed() &&
+            !IsIconic(window)) {
             InvalidateRect(window, nullptr, FALSE);
             paintClient();
         }
         return 0;
     }
     case WM_DPICHANGED: {
-        // SetWindowPos can synchronously dispatch WM_NCCALCSIZE, WM_SIZE and WM_PAINT.
-        // Use the new density throughout, including a detached prepaint of the future client.
+        /*
+         * SetWindowPos can synchronously dispatch WM_NCCALCSIZE, WM_SIZE and WM_PAINT.
+         * Use the new density throughout, including a detached prepaint of the future client.
+         */
         pending_dpi_ = LOWORD(wParam);
         if (lParam) {
             const RECT bounds = *reinterpret_cast<const RECT*>(lParam);
@@ -1082,12 +1229,21 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
                     pending_dpi_ / 96.f != metrics_.scale_) {
                     flags |= SWP_NOCOPYBITS;
                 }
-                SetWindowPos(handle_, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
-                             bounds.bottom - bounds.top, flags);
+                SetWindowPos(
+                    handle_,
+                    nullptr,
+                    bounds.left,
+                    bounds.top,
+                    bounds.right - bounds.left,
+                    bounds.bottom - bounds.top,
+                    flags);
             }
         }
-        // An unchanged physical rectangle need not produce WM_SIZE. A nested, newer
-        // notification may already have consumed the transition.
+
+        /*
+         * An unchanged physical rectangle need not produce WM_SIZE. A nested, newer
+         * notification may already have consumed the transition.
+         */
         if (pending_dpi_) {
             UpdateMetrics();
             pending_dpi_ = 0;
@@ -1116,20 +1272,24 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         break;
     case WM_THEMECHANGED:
     case WM_SYSCOLORCHANGE:
-    case WM_DWMCOLORIZATIONCOLORCHANGED:
-        RefreshAppearance();
-        break;
+    case WM_DWMCOLORIZATIONCOLORCHANGED: RefreshAppearance(); break;
     case WM_MOVE:
         NotifyDesktopPlacementChanged();
-        // UpdateMetrics handles any accompanying resize, DPI or monitor change.
+
+        /*
+         * UpdateMetrics handles any accompanying resize, DPI or monitor change.
+         */
         if (NeedsPaintOnWindowMove()) {
             RequestFrame();
         }
         UpdateMetrics();
         break;
     case WM_SIZING:
-        // The system move loop also covers caption moves and snap animations.
-        // Only an edge sizing notification opts into synchronous modal paints.
+
+        /*
+         * The system move loop also covers caption moves and snap animations.
+         * Only an edge sizing notification opts into synchronous modal paints.
+         */
         sizing_ = true;
         break;
     case WM_EXITSIZEMOVE:
@@ -1138,7 +1298,9 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         }
         UpdateMetrics();
         if (resize_pending_ && !IsClosed() && !IsIconic(handle_)) {
-            // The last GPU acquisition may have missed the modal loop's final WM_PAINT.
+            /*
+             * The last GPU acquisition may have missed the modal loop's final WM_PAINT.
+             */
             RetryGeometryFrame();
             ScheduleNativePaint();
             if (!paint_dc_) {
@@ -1169,7 +1331,10 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         SetNativeKeyboardFocus(false);
         CancelTextComposition();
         UpdateTextInput();
-        // Moving focus into a browser child keeps the window's active mouse gesture.
+
+        /*
+         * Moving focus into a browser child keeps the window's active mouse gesture.
+         */
         if (IsChild(handle_, reinterpret_cast<HWND>(wParam))) {
             break;
         }
@@ -1177,7 +1342,9 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
 #if defined(WM_POINTERDOWN) && _WIN32_WINNT >= 0x0602
     case WM_POINTERDOWN:
     case WM_POINTERUPDATE: {
-        // Leave dispatch to DefWindowProc so each sample is delivered exactly once.
+        /*
+         * Leave dispatch to DefWindowProc so each sample is delivered exactly once.
+         */
         POINTER_PEN_INFO pen{};
         if (GetPointerPenInfo(GET_POINTERID_WPARAM(wParam), &pen) &&
             (pen.pointerInfo.pointerFlags & POINTER_FLAG_PRIMARY)) {
@@ -1218,20 +1385,20 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
     case WM_MBUTTONUP:
     case WM_RBUTTONDOWN:
     case WM_RBUTTONDBLCLK:
-    case WM_RBUTTONUP: {
+    case WM_RBUTTONUP:     {
         /*
          * Unclaimed presses continue to DefWindowProc and WM_CONTEXTMENU.
          * End the logical drag before releasing the reentrant native grab.
          */
         const bool down = message != WM_RBUTTONUP && message != WM_MBUTTONUP;
-        const bool middle = message == WM_MBUTTONDOWN || message == WM_MBUTTONDBLCLK ||
-                            message == WM_MBUTTONUP;
-        const auto window = handle_;
+        const bool middle =
+            message == WM_MBUTTONDOWN || message == WM_MBUTTONDBLCLK || message == WM_MBUTTONUP;
+        const auto   window = handle_;
         PointerEvent event{
             down ? PointerEvent::Type::DOWN : PointerEvent::Type::UP,
             GET_X_LPARAM(lParam) / metrics_.scale_,
             GET_Y_LPARAM(lParam) / metrics_.scale_};
-        event.control_ = (wParam & MK_CONTROL) != 0;
+        event.control_          = (wParam & MK_CONTROL) != 0;
         event.extend_selection_ = (wParam & MK_SHIFT) != 0;
         event.button_ = middle ? PointerEvent::Button::MIDDLE : PointerEvent::Button::SECONDARY;
         if (!pressed_ && DispatchAuxiliaryButton(event)) {
@@ -1249,8 +1416,10 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
     case WM_CONTEXTMENU: {
         POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         if (lParam != -1 && ScreenToClient(handle_, &point)) {
-            DispatchPointer({PointerEvent::Type::CONTEXT_MENU, point.x / metrics_.scale_,
-                             point.y / metrics_.scale_});
+            DispatchPointer(
+                {PointerEvent::Type::CONTEXT_MENU,
+                 point.x / metrics_.scale_,
+                 point.y / metrics_.scale_});
             return 0;
         }
         break;
@@ -1258,7 +1427,7 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONUP:
-    case WM_MOUSEMOVE:   {
+    case WM_MOUSEMOVE:     {
         if (!pointer_tracking_) {
             TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT), TME_LEAVE, handle_, 0};
             pointer_tracking_ = TrackMouseEvent(&track);
@@ -1269,7 +1438,10 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         event.extend_selection_ = (wParam & MK_SHIFT) != 0;
         event.toggle_selection_ = (wParam & MK_CONTROL) != 0;
         event.control_          = event.toggle_selection_;
-        // Use pen pressure only for synthetic pen mouse messages, never for a real mouse.
+
+        /*
+         * Use pen pressure only for synthetic pen mouse messages, never for a real mouse.
+         */
         if ((GetMessageExtraInfo() & 0xffffff80) == 0xff515700) {
             event.pressure_ = pen_pressure_;
         }
@@ -1286,13 +1458,16 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
             if (IsFocusable() && IsChild(window, GetFocus())) {
                 SetFocus(window);
             }
-            // Focus and capture changes can run application callbacks synchronously.
+
+            /*
+             * Focus and capture changes can run application callbacks synchronously.
+             */
             if (IsClosed() || IsInputBlocked() || handle_ != window) {
                 return 0;
             }
-            pressed_ = true;
+            pressed_            = true;
             double_click_press_ = message == WM_LBUTTONDBLCLK;
-            press_screen_ = hasScreenPoint ? std::optional(screen) : std::nullopt;
+            press_screen_       = hasScreenPoint ? std::optional(screen) : std::nullopt;
             SetCapture(window);
             if (!pressed_ || IsClosed() || IsInputBlocked() || handle_ != window) {
                 pressed_ = false;
@@ -1344,7 +1519,8 @@ void Win32Window::PrepareResize(const NCCALCSIZE_PARAMS& bounds) noexcept {
     const auto& client = bounds.rgrc[0];
     const int   width  = client.right - client.left;
     const int   height = client.bottom - client.top;
-    const auto target = Detail::Win32ClientMetrics(metrics_, width, height, GetDpiForWindow(handle_), pending_dpi_);
+    const auto  target =
+        Detail::Win32ClientMetrics(metrics_, width, height, GetDpiForWindow(handle_), pending_dpi_);
     if (!target.IsDrawable() || target.MatchesFrame(metrics_)) {
         return;
     }
@@ -1364,10 +1540,19 @@ void Win32Window::PrepareResize(const NCCALCSIZE_PARAMS& bounds) noexcept {
     }
 }
 
+/**
+ * @brief DPI for native hit tests and logical sizes, including a proposed WM_DPICHANGED extent.
+ * @return Dots per inch used to convert window metrics.
+ */
 UINT Win32Window::LayoutDpi() const noexcept {
-    if (pending_dpi_) return pending_dpi_;
-    if (const auto dpi = GetDpiForWindow(handle_)) return dpi;
-    return metrics_.IsDrawable() ? static_cast<UINT>(std::lround(metrics_.scale_ * 96)) : GetDpiForSystem();
+    if (pending_dpi_) {
+        return pending_dpi_;
+    }
+    if (const auto dpi = GetDpiForWindow(handle_)) {
+        return dpi;
+    }
+    return metrics_.IsDrawable() ? static_cast<UINT>(std::lround(metrics_.scale_ * 96))
+                                 : GetDpiForSystem();
 }
 
 /**
@@ -1380,11 +1565,14 @@ void Win32Window::UpdateMetrics(bool displayChanged) noexcept {
         return;
     }
     const auto previous = metrics_;
-    const bool iconic = IsIconic(handle_) != FALSE;
-    metrics_ = Detail::Win32ClientMetrics(
-        previous, iconic ? 0 : rect.right - rect.left, iconic ? 0 : rect.bottom - rect.top,
-        GetDpiForWindow(handle_), pending_dpi_);
-    const auto handle      = MonitorFromWindow(handle_, MONITOR_DEFAULTTONEAREST);
+    const bool iconic   = IsIconic(handle_) != FALSE;
+    metrics_            = Detail::Win32ClientMetrics(
+        previous,
+        iconic ? 0 : rect.right - rect.left,
+        iconic ? 0 : rect.bottom - rect.top,
+        GetDpiForWindow(handle_),
+        pending_dpi_);
+    const auto handle = MonitorFromWindow(handle_, MONITOR_DEFAULTTONEAREST);
     if (displayChanged || handle != monitor_) {
         UpdateOutput(handle);
 
@@ -1404,13 +1592,15 @@ void Win32Window::UpdateMetrics(bool displayChanged) noexcept {
         }
     }
     const bool sizeChanged = metrics_.pixel_width_ != previous.pixel_width_ ||
-        metrics_.pixel_height_ != previous.pixel_height_;
+                             metrics_.pixel_height_ != previous.pixel_height_;
     if (sizeChanged || metrics_.scale_ != previous.scale_) {
         resize_pending_ = GetRequestedRenderMode() != RenderMode::EXTERNAL;
         RequestGeometryFrame();
         if (metrics_.pixel_width_ > 0 && metrics_.pixel_height_ > 0) {
             if (const auto drawable = sizeChanged && gpu_ ? gpu_->GetNativeDrawable() : nullptr) {
-                // Match the host before its next paint, preserving child visibility and stacking.
+                /*
+                 * Match the host before its next paint, preserving child visibility and stacking.
+                 */
                 SetWindowPos(
                     drawable,
                     nullptr,
@@ -1421,10 +1611,15 @@ void Win32Window::UpdateMetrics(bool displayChanged) noexcept {
                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             if (!paint_dc_ && resize_pending_ && (sizing_ || IsWindowVisible(handle_))) {
-                // Maximize, restore, Snap and DPI changes also need the new frame before
-                // returning to Windows, even when a GPU child clips the host update region.
-                RedrawWindow(handle_, nullptr, nullptr,
-                             RDW_INVALIDATE | RDW_INTERNALPAINT | RDW_NOCHILDREN | RDW_UPDATENOW);
+                /*
+                 * Maximize, restore, Snap and DPI changes also need the new frame before
+                 * returning to Windows, even when a GPU child clips the host update region.
+                 */
+                RedrawWindow(
+                    handle_,
+                    nullptr,
+                    nullptr,
+                    RDW_INVALIDATE | RDW_INTERNALPAINT | RDW_NOCHILDREN | RDW_UPDATENOW);
             } else {
                 ScheduleNativePaint();
             }
@@ -1494,14 +1689,16 @@ void Win32Window::UpdateNativeInputBlocked(bool blocked) {
  * @return True if a native drag was started.
  */
 bool Win32Window::BeginNativeMove() {
-    const auto window = handle_;
-    const auto press  = press_screen_;
+    const auto window      = handle_;
+    const auto press       = press_screen_;
     const bool doubleClick = double_click_press_;
     if (!window || !pressed_ || !press) {
         return false;
     }
     if (GetCapture() == window) {
-        // The capture notification retires this press. A new press may arrive in its callback.
+        /*
+         * The capture notification retires this press. A new press may arrive in its callback.
+         */
         if (!ReleaseCapture() || pressed_) {
             return false;
         }
@@ -1529,7 +1726,9 @@ bool Win32Window::SetNativeClipboardText(std::u16string_view text) {
     std::u16string normalized;
     normalized.reserve(text.size());
     for (const auto unit : text) {
-        // CF_UNICODETEXT represents line endings using CRLF.
+        /*
+         * CF_UNICODETEXT represents line endings using CRLF.
+         */
         if (unit == u'\n' && (normalized.empty() || normalized.back() != u'\r')) {
             normalized.push_back(u'\r');
         }
@@ -1543,7 +1742,7 @@ bool Win32Window::SetNativeClipboardText(std::u16string_view text) {
         return false;
     }
     XOS::Common::ScopeExit freeMemory([&]() noexcept { GlobalFree(memory); });
-    auto*             bytes = static_cast<char16_t*>(GlobalLock(memory));
+    auto*                  bytes = static_cast<char16_t*>(GlobalLock(memory));
     if (!bytes) {
         return false;
     }
@@ -1569,12 +1768,12 @@ bool Win32Window::RequestNativeClipboardText(ClipboardTextCallback callback) {
     std::optional<std::u16string> result;
     if (OpenClipboard(handle_)) {
         XOS::Common::ScopeExit close([]() noexcept { CloseClipboard(); });
-        const auto        memory = GetClipboardData(CF_UNICODETEXT);
+        const auto             memory = GetClipboardData(CF_UNICODETEXT);
         if (memory) {
             const auto* bytes = static_cast<const char16_t*>(GlobalLock(memory));
             if (bytes) {
                 XOS::Common::ScopeExit unlock([&]() noexcept { GlobalUnlock(memory); });
-                const auto        capacity =
+                const auto             capacity =
                     std::min(GlobalSize(memory) / sizeof(char16_t), kClipboardTextLimit + 1);
                 const auto* end = std::find(bytes, bytes + capacity, u'\0');
                 if (end != bytes + capacity) {
@@ -1599,9 +1798,11 @@ TextInputQuery Win32Window::GetTextInputUpdateQuery() const noexcept {
  * @brief Refresh editor ownership before a nested loop can route text to a newly focused view.
  */
 void Win32Window::SynchronizeEditorFocus() {
-    // The host changes logical focus before running blur and focus listeners. Query only the
-    // summary here because those listeners may dispatch another native message before the full
-    // candidate-position update at the end of the focus transition.
+    /*
+     * The host changes logical focus before running blur and focus listeners. Query only the
+     * summary here because those listeners may dispatch another native message before the full
+     * candidate-position update at the end of the focus transition.
+     */
     const auto state   = QueryTextInput(TextInputQuery::SUMMARY);
     const bool enabled = state.enabled_ && HasNativeKeyboardFocus();
     if (enabled != editor_enabled_ || editor_focus_session_ != state.focus_session_) {
@@ -1627,7 +1828,9 @@ void Win32Window::DispatchCharacter(UINT message, WPARAM value, LPARAM flags) {
     const auto editor     = editor_focus_session_;
     const auto generation = ime_session_.GetGeneration();
     do {
-        // Repeats must obey length and numeric constraints one character at a time.
+        /*
+         * Repeats must obey length and numeric constraints one character at a time.
+         */
         if (!DispatchTextInput(event) || --remaining == 0 || IsClosed() || IsInputBlocked()) {
             return;
         }
@@ -1661,7 +1864,9 @@ void Win32Window::UpdateNativeTextInput(const TextInputState& state) {
     }
     const XOS::Common::ScopeExit release([&]() noexcept { ImmReleaseContext(window, context); });
     if (editorChanged && !canceling_composition_) {
-        // IMM may send composition messages synchronously while closing the previous editor.
+        /*
+         * IMM may send composition messages synchronously while closing the previous editor.
+         */
         canceling_composition_ = true;
         const XOS::Common::ScopeExit finish([&]() noexcept { canceling_composition_ = false; });
         ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
@@ -1671,11 +1876,10 @@ void Win32Window::UpdateNativeTextInput(const TextInputState& state) {
         return;
     }
 
-    const auto scale = GetFrameMetrics().scale_;
-    const auto x = static_cast<LONG>(std::lround(state.x_ * scale));
-    const auto y = static_cast<LONG>(std::lround(state.y_ * scale));
-    const auto bottom =
-        static_cast<LONG>(std::lround((state.y_ + state.height_) * scale));
+    const auto      scale  = GetFrameMetrics().scale_;
+    const auto      x      = static_cast<LONG>(std::lround(state.x_ * scale));
+    const auto      y      = static_cast<LONG>(std::lround(state.y_ * scale));
+    const auto      bottom = static_cast<LONG>(std::lround((state.y_ + state.height_) * scale));
     COMPOSITIONFORM composition{};
     composition.dwStyle      = CFS_POINT;
     composition.ptCurrentPos = {x, y};
@@ -1734,14 +1938,20 @@ bool Win32Window::HandleComposition(LPARAM flags) {
         character_input_.Reset();
         ime_session_.ObserveText();
     }
-    // A missing or empty result must never replace the user's selected text.
+
+    /*
+     * A missing or empty result must never replace the user's selected text.
+     */
     if (result && !result->empty()) {
         TextInputEvent event;
         event.type_ = TextInputEvent::Type::COMMIT;
         event.text_ = std::move(*result);
         DispatchTextInput(event);
     }
-    // Committing can run a change listener that focuses another editor.
+
+    /*
+     * Committing can run a change listener that focuses another editor.
+     */
     if (editor_enabled_ && generation == ime_session_.GetGeneration() && (marked || cursor >= 0)) {
         TextInputEvent event;
         event.type_ = marked ? TextInputEvent::Type::MARK : TextInputEvent::Type::MARK_SELECTION;
@@ -1763,6 +1973,10 @@ void Win32Window::SetNativeTitle(std::string_view title) {
     SetWindowTextW(handle_, ToWide(title).c_str());
 }
 
+/**
+ * @brief Query the current zoom state of the native window.
+ * @return True while the window is maximized.
+ */
 bool Win32Window::IsWindowMaximized() const noexcept {
     return handle_ && IsZoomed(handle_);
 }
@@ -1828,17 +2042,34 @@ bool Win32Window::SetClientSize(int width, int height) {
                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
 }
 
+/**
+ * @brief Apply a window anchor using the platform work area.
+ * @param anchor Reference point or element for positioning.
+ * @return True if the operation succeeds.
+ */
 bool Win32Window::PlaceNative(WindowAnchor anchor) {
     MONITORINFO monitor{sizeof(MONITORINFO)};
-    RECT outer{};
+    RECT        outer{};
     if (!handle_ || IsZoomed(handle_) || IsIconic(handle_) || !GetWindowRect(handle_, &outer) ||
-        !GetMonitorInfoW(MonitorFromWindow(handle_, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
+        !GetMonitorInfoW(MonitorFromWindow(handle_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        return false;
+    }
     const auto& work = monitor.rcWork;
-    const auto rect = Detail::AnchorFrame(anchor,
+    const auto  rect = Detail::AnchorFrame(
+        anchor,
         SkIRect::MakeLTRB(work.left, work.top, work.right, work.bottom),
-        outer.right - outer.left, outer.bottom - outer.top);
-    if (rect.isEmpty() || !SetWindowPos(handle_, nullptr, rect.left(), rect.top(), rect.width(),
-            rect.height(), SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER)) return false;
+        outer.right - outer.left,
+        outer.bottom - outer.top);
+    if (rect.isEmpty() || !SetWindowPos(
+                              handle_,
+                              nullptr,
+                              rect.left(),
+                              rect.top(),
+                              rect.width(),
+                              rect.height(),
+                              SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER)) {
+        return false;
+    }
     return GetWindowRect(handle_, &outer) && outer.left == rect.left() && outer.top == rect.top() &&
            outer.right == rect.right() && outer.bottom == rect.bottom();
 }
@@ -1855,9 +2086,13 @@ bool Win32Window::SetDesktopPosition(int x, int y) {
                FALSE;
 }
 
+/**
+ * @brief Read the current client area in desktop coordinates.
+ * @return Client rectangle in desktop coordinates.
+ */
 std::optional<SkRect> Win32Window::GetDesktopClientBounds() const {
     POINT origin{};
-    RECT rect{};
+    RECT  rect{};
     if (IsClosed() || !handle_ || IsIconic(handle_) || !IsWindowVisible(handle_) ||
         !ClientToScreen(handle_, &origin) || !GetClientRect(handle_, &rect)) {
         return std::nullopt;
@@ -1900,13 +2135,17 @@ bool Win32Window::HasNativeVSync() const noexcept {
  * @brief Invalidate the client so Windows owns paint dispatch and clipping.
  */
 void Win32Window::ScheduleNativePaint() noexcept {
-    // An animation tick has already waited for the display and the application work
-    // dispatch. Don't queue it behind another batch of messages before WM_PAINT.
-    // Keep ordinary invalidations asynchronous and never nest into an existing paint.
+    /*
+     * An animation tick has already waited for the display and the application work
+     * dispatch. Don't queue it behind another batch of messages before WM_PAINT.
+     * Keep ordinary invalidations asynchronous and never nest into an existing paint.
+     */
     const bool animate = HasPendingDisplayPaint() && !resize_pending_ && !paint_dc_ &&
                          IsWindowVisible(handle_) && !IsIconic(handle_);
     if (gpu_ || animate) {
-        // A GPU child can cover the entire host update region.
+        /*
+         * A GPU child can cover the entire host update region.
+         */
         const UINT flags = RDW_INVALIDATE | RDW_NOCHILDREN | (gpu_ ? RDW_INTERNALPAINT : 0) |
                            (animate ? RDW_UPDATENOW : 0);
         RedrawWindow(handle_, nullptr, nullptr, flags);
@@ -1953,8 +2192,12 @@ sk_sp<SkSurface> Win32Window::CreateSurface(int width, int height) {
 void Win32Window::RestoreLayeredBitmap() noexcept {
     if (handle_) {
         const auto style = GetWindowLongPtrW(handle_, GWL_EXSTYLE);
-        SetWindowLongPtrW(handle_, GWL_EXSTYLE, (style & ~WS_EX_NOREDIRECTIONBITMAP) | WS_EX_LAYERED);
-        // Apply the cached window style before UpdateLayeredWindowIndirect receives a bitmap.
+        SetWindowLongPtrW(
+            handle_, GWL_EXSTYLE, (style & ~WS_EX_NOREDIRECTIONBITMAP) | WS_EX_LAYERED);
+
+        /*
+         * Apply the cached window style before UpdateLayeredWindowIndirect receives a bitmap.
+         */
         SetWindowPos(
             handle_,
             nullptr,
@@ -2023,8 +2266,10 @@ sk_sp<SkSurface> Win32Window::AcquireFrameSurface(WindowMetrics metrics) {
  * @return True when the native transport accepted the frame.
  */
 bool Win32Window::PresentFrameSurface(SkSurface& surface) {
-    // A nested message can change the client before WM_SIZE, even on the first
-    // snap, restore or programmatic resize outside the modal sizing loop.
+    /*
+     * A nested message can change the client before WM_SIZE, even on the first
+     * snap, restore or programmatic resize outside the modal sizing loop.
+     */
     RECT client{};
     if (!handle_ || !GetClientRect(handle_, &client)) {
         return false;
@@ -2033,8 +2278,11 @@ bool Win32Window::PresentFrameSurface(SkSurface& surface) {
     if (IsIconic(handle_) || surface.width() != client.right || surface.height() != client.bottom ||
         (dpi && metrics_.scale_ != dpi / 96.f)) {
         UpdateMetrics();
-        // A live DPI query can lag the in-flight notification. Keep the replacement
-        // pending even if the proposed client is already in our metrics cache.
+
+        /*
+         * A live DPI query can lag the in-flight notification. Keep the replacement
+         * pending even if the proposed client is already in our metrics cache.
+         */
         if (pending_dpi_ && dpi && pending_dpi_ != dpi && !IsIconic(handle_)) {
             RetryGeometryFrame();
         }
@@ -2042,23 +2290,34 @@ bool Win32Window::PresentFrameSurface(SkSurface& surface) {
     }
     if (const auto drawable = gpu_ ? gpu_->GetNativeDrawable() : nullptr) {
         RECT child{};
-        if (!GetClientRect(drawable, &child) || child.right != client.right || child.bottom != client.bottom) {
+        if (!GetClientRect(drawable, &child) || child.right != client.right ||
+            child.bottom != client.bottom) {
             RetryGeometryFrame();
             return false;
         }
     }
     if (frame_) {
-        const float radius = frame_->Radius(metrics_.scale_);
-        const auto appearance = GetAppearance();
-        frame_->Finish(surface, radius, metrics_.scale_,
-                       IsModal() && !appearance.dark_ && !appearance.increased_contrast_);
+        const float radius     = frame_->Radius(metrics_.scale_);
+        const auto  appearance = GetAppearance();
+        frame_->Finish(
+            surface,
+            radius,
+            metrics_.scale_,
+            IsModal() && !appearance.dark_ && !appearance.increased_contrast_);
 #if defined(NXR_UI_WEBVIEW2)
-        if (composition_) composition_->ClipFrame(surface.width(), surface.height(), radius);
+        if (composition_) {
+            composition_->ClipFrame(surface.width(), surface.height(), radius);
+        }
 #endif
     }
-    // The DXGI worker can wait concurrently with the upload or GPU submit.
-    // Only overlap a requested animation, never an idle expose or clock-only callback.
-    if (HasPendingDisplayPaint()) ArmPendingVSync();
+
+    /*
+     * The DXGI worker can wait concurrently with the upload or GPU submit.
+     * Only overlap a requested animation, never an idle expose or clock-only callback.
+     */
+    if (HasPendingDisplayPaint()) {
+        ArmPendingVSync();
+    }
     const auto revision  = GetPlacementRevision();
     const bool submitted = gpu_ ? gpu_->Present(surface) : Window::PresentFrameSurface(surface);
     if (submitted && revision == GetPlacementRevision()) {
@@ -2095,7 +2354,9 @@ void Win32Window::FinishFrameSurface() noexcept {
     if (gpu_) {
         gpu_->Finish();
         if (!gpu_->IsValid()) {
-            // Retire the child before the next WM_PAINT acquires a newly clipped native DC.
+            /*
+             * Retire the child before the next WM_PAINT acquires a newly clipped native DC.
+             */
             gpu_.reset();
             gpu_drawable_exposed_ = false;
             if (!IsClosed()) {
@@ -2116,10 +2377,13 @@ void Win32Window::FinishFrameSurface() noexcept {
  */
 bool Win32Window::Present(const SkPixmap& pixels) {
     if (layered_) {
-        if (!layered_surface_ || pixels.addr() != layered_surface_->GetPixels()) return false;
+        if (!layered_surface_ || pixels.addr() != layered_surface_->GetPixels()) {
+            return false;
+        }
         const auto& clip = PaintBounds();
-        const RECT damage{clip.left(), clip.top(), clip.right(), clip.bottom()};
-        const bool partial = !clip.isEmpty() && clip != SkIRect::MakeWH(pixels.width(), pixels.height());
+        const RECT  damage{clip.left(), clip.top(), clip.right(), clip.bottom()};
+        const bool  partial =
+            !clip.isEmpty() && clip != SkIRect::MakeWH(pixels.width(), pixels.height());
         return layered_surface_->Present(handle_, partial ? &damage : nullptr);
     }
     if (GetBackdrop() != WindowBackdrop::NONE) {
@@ -2206,7 +2470,9 @@ bool Win32Window::PerformNativeFrameAction(WindowFrameAction action) {
         return false;
     }
     const auto show = [&](int command) {
-        if (!IsFocusable()) return ShowPassiveWindow(handle_, command);
+        if (!IsFocusable()) {
+            return ShowPassiveWindow(handle_, command);
+        }
         ShowWindow(handle_, command);
         return true;
     };
@@ -2214,9 +2480,7 @@ bool Win32Window::PerformNativeFrameAction(WindowFrameAction action) {
     case WindowFrameAction::ACTIVATE:
         ShowWindow(handle_, IsIconic(handle_) ? SW_RESTORE : SW_SHOW);
         return SetForegroundWindow(handle_) != FALSE;
-    case WindowFrameAction::HIDE:
-        ShowWindow(handle_, SW_HIDE);
-        return !IsWindowVisible(handle_);
+    case WindowFrameAction::HIDE: ShowWindow(handle_, SW_HIDE); return !IsWindowVisible(handle_);
     case WindowFrameAction::TOGGLE_MAXIMIZE:
         return show(IsZoomed(handle_) ? SW_RESTORE : SW_MAXIMIZE);
     case WindowFrameAction::MINIMIZE: return show(SW_MINIMIZE);

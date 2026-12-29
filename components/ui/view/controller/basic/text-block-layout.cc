@@ -5,7 +5,7 @@
 
 #include "text-block-layout.h"
 
-#include "renderer/text/text-layout.h"
+#include "../../../renderer/text/text-layout.h"
 
 #include "modules/skparagraph/include/FontCollection.h"
 #include "modules/skparagraph/include/ParagraphBuilder.h"
@@ -126,8 +126,8 @@ bool TextBlockLayout::Prepare(
     bool                                    hardLines,
     bool                                    chunkLongLines) {
     ClearPreedit();
-    const bool sameStyle = style_ == style && hard_lines_ == hardLines &&
-                           chunk_long_lines_ == chunkLongLines;
+    const bool sameStyle =
+        style_ == style && hard_lines_ == hardLines && chunk_long_lines_ == chunkLongLines;
     const bool sameLayout = sameStyle && width_ == width;
     if (sameStyle && !ranges_.empty() && text_ == text) {
         return Reflow(width);
@@ -150,19 +150,23 @@ bool TextBlockLayout::Prepare(
     for (std::size_t line = 0;;) {
         const auto separator = text.find_first_of(kParagraphBreaks, line);
         const auto end       = std::min(separator, text.size());
-        // Rich and regular text retain the whole bidi paragraph by default.
+
+        /*
+         * Rich and regular text retain the whole bidi paragraph by default.
+         */
         if (end - line > kIsolatedParagraphLength && count != 0) {
             append(previousEnd);
             first = line;
         }
         if (chunkLongLines && end - line > kIsolatedParagraphLength) {
             const auto unicode = GetTextUnicode();
-            auto breaks = unicode ? unicode->makeBreakIterator(SkUnicode::BreakType::kGraphemes)
-                                  : nullptr;
+            auto       breaks =
+                unicode ? unicode->makeBreakIterator(SkUnicode::BreakType::kGraphemes) : nullptr;
             if (breaks && breaks->setText(text.data() + line, static_cast<int>(end - line))) {
                 constexpr std::size_t kChunkLength = 1536;
-                auto preferred = first;
-                for (auto position = breaks->first(); !breaks->isDone(); position = breaks->next()) {
+                auto                  preferred    = first;
+                for (auto position = breaks->first(); !breaks->isDone();
+                     position      = breaks->next()) {
                     const auto boundary = line + static_cast<std::size_t>(position);
                     if (boundary == end) {
                         break;
@@ -171,11 +175,14 @@ bool TextBlockLayout::Prepare(
                         preferred = boundary;
                     }
                     if (boundary - first >= kChunkLength) {
-                        // Keep source offsets contiguous, including the space before a soft wrap.
-                        const auto split = preferred > first + kChunkLength - 96 ? preferred : boundary;
+                        /*
+                         * Keep source offsets contiguous, including the space before a soft wrap.
+                         */
+                        const auto split =
+                            preferred > first + kChunkLength - 96 ? preferred : boundary;
                         count = 1;
                         append(split);
-                        first = split;
+                        first     = split;
                         preferred = split;
                     }
                 }
@@ -236,12 +243,12 @@ bool TextBlockLayout::Prepare(
     text_.assign(text);
     cached_block_.reset();
     visual_line_prefix_.clear();
-    ranges_      = std::move(ranges);
-    line_counts_ = std::move(lineCounts);
-    heights_     = std::move(next);
-    width_       = width;
-    style_       = style;
-    hard_lines_  = hardLines;
+    ranges_           = std::move(ranges);
+    line_counts_      = std::move(lineCounts);
+    heights_          = std::move(next);
+    width_            = width;
+    style_            = style;
+    hard_lines_       = hardLines;
     chunk_long_lines_ = chunkLongLines;
     return true;
 }
@@ -318,7 +325,9 @@ bool TextBlockLayout::SetPreedit(
         return false;
     }
 
-    // Allocate the entire new block before replacing the previous overlay.
+    /*
+     * Allocate the entire new block before replacing the previous overlay.
+     */
     auto replacement = text_.substr(first, last - first);
     replacement.replace(offset - first, erased, inserted);
     if (preedit_ && preedit_->index_ != index) {
@@ -387,13 +396,18 @@ bool TextBlockLayout::UpdateSpan(
         std::u16string_view(text_).substr(offset, erased).find_first_of(kParagraphBreaks) !=
             std::u16string_view::npos;
 
-    // Keep the old index intact on allocation failure. Prepare can rebuild from the editor value.
+    /*
+     * Keep the old index intact on allocation failure. Prepare can rebuild from the editor value.
+     */
     try {
         if (changesBreaks) {
             if (hard_lines_) {
                 return false;
             }
-            // Edits touching a partition boundary can join its CRLF separator across blocks.
+
+            /*
+             * Edits touching a partition boundary can join its CRLF separator across blocks.
+             */
             if (offset == current->first || endOfEdit == current->second ||
                 length - erased + inserted.size() > kBlockLimit) {
                 return false;
@@ -547,7 +561,10 @@ TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index, bool measureHei
     }
     const auto last    = first + text.size();
     const auto context = context_ ? context_(source, first, last) : std::u16string_view{};
-    // Caret, viewport and paint can all request the same large paragraph in one frame.
+
+    /*
+     * Caret, viewport and paint can all request the same large paragraph in one frame.
+     */
     const bool sameBlock = cached_block_ == index && shapes_.front().first.second == context;
     const auto matches   = [&](const auto& shape) {
         return shape.first.first == text && shape.first.second == context;
@@ -577,7 +594,9 @@ TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index, bool measureHei
             return {nullptr, first, last, static_cast<float>(heights_.GetTop(index))};
         }
         if (text.size() >= kLargeEditorTextLength) {
-            // Release stale large shapes before allocating another glyph and line index.
+            /*
+             * Release stale large shapes before allocating another glyph and line index.
+             */
             auto        spare = kLargeShapeBudget - std::min(kLargeShapeBudget, text.size());
             std::size_t large = 1;
             shapes_.remove_if([&](const auto& shape) {

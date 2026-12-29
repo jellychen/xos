@@ -15,9 +15,12 @@
 - `renderer` 负责 Skia 绘制、排版和 `renderer/tile` 光栅缓存。
 - `builder` 负责 C++ 和 XML 声明式构建、主题合并、组件注册和事件绑定，通用解析器位于 `builder/xml`。
 - [scripter](scripter/README.md) 提供可选的 QuickJS 和 V8 原生绑定。用 C++ 的 `Builder::FromXml` 或 JS 的 `UI.FromXml` 可以在创建窗口前先构建组件树。
+- [assets](assets/assets.h) 统一读取本地目录和 ROF 归档中的界面资源。
 - `intl` 管理启动语言和本地化文本模板。
 
 ## 用 C++ 或 XML 创建同一个界面
+
+`ui.h` 只汇总公开头文件。按需引用时，[控件工厂和组合模板](builder/controls.h)、[窗口构建器](builder/window-builder.h)和[组件树操作](builder/document.h)可以分别引入。应用需要链接同一版本的 `ui` 库，普通工厂函数和窗口方法由库提供。
 
 引入 `<ui/ui.h>`，用 `Window::Content` 传入 C++ 声明，或用 `Window::Xml`、`Window::File` 加载 XML。两者经过同一套组件注册、属性校验、布局、主题和事件绑定。查看[两种写法与模板复用](component-api.md#用-c-或-xml-声明界面)和可运行的名片示例（[入口](../../benchmark/ui/samples/quick-start/main.cc)、[C++](../../benchmark/ui/samples/quick-start/profile.h)、[XML](../../benchmark/ui/samples/quick-start/profile.xml)）。
 
@@ -34,6 +37,59 @@ xmake run ui_layout_tests --native gpu
 ```
 
 原生测试需要图形桌面，测试会检查实际提交帧的渲染模式。Linux 可在末尾追加 `--x11` 或 `--wayland` 指定后端。
+
+### C++ 源码迁移
+
+使用旧版头文件的应用需要同步更新以下名称并重新编译。XML 属性名保持不变。
+
+| 原名称 | 现名称 |
+| --- | --- |
+| `CaptionButton::Glyph::Minimize`、`Zoom`、`Close` | `CaptionButton::Glyph::MINIMIZE`、`ZOOM`、`CLOSE` |
+| `ListView::kScrollbarGutterWidth` | `ListView::scrollbar_gutter_width_` |
+| `DataModel::MaxRows` | `DataModel::max_rows_` |
+| `ColorPickerWindow::kDefaultColor` | `ColorPickerWindow::default_color_` |
+
+在仓库根目录运行 `python3 benchmark/ui/check-style.py` 可检查文件头、头文件保护、类型数量、入口头和排版。可用 `--clang-format` 指定工具路径。字段含义、回调所有权和线程约束还需要人工审查。
+
+## 挂载界面资源
+
+在创建组件树之前挂载目录或 ROF 包。省略名称时注册默认挂载，`assets://a/b2.txt` 从这里读取。指定名称后使用 `assets://abc:/a/b2.txt`。名称区分大小写。默认挂载和多个命名挂载可以同时存在，查找失败时不会改读其他挂载或当前工作目录。
+
+```cpp
+#include <ui/ui.h>
+
+namespace Assets = XOS::UI::Assets;
+
+bool ConfigureResources(bool release) {
+    auto main = release ? Assets::MountArchive("res.rof") : Assets::MountDirectory("res");
+    if (!main) {
+        return false;
+    }
+    auto extra = Assets::MountDirectory("abc", "extra");
+    if (!extra) {
+        static_cast<void>(Assets::Unmount());
+        return false;
+    }
+    return true;
+}
+```
+
+用 `xmake run rof-pack pack ./res ./res.rof --compress` 打包。将命名目录换成包时调用 `Assets::MountArchive("abc", "extra.rof")`。同名挂载返回 `file_exists`。运行中切换前先用 `Assets::Unmount("abc")` 或 `Assets::Unmount()` 卸载。后台正在读取的内容仍有效。已加载的组件保持原有内容，重新加载时读取新挂载。构建关闭 zlib 后仍支持目录，挂载归档会返回 `operation_not_supported`。
+
+```cpp
+std::string error;
+auto root = XOS::UI::BuildLayoutFile("assets://views/main.xml", {}, error);
+auto text = Assets::ReadText("assets://abc:/a/b2.txt", 64 * 1024);
+```
+
+```xml
+<Flex>
+    <ImageView src="../images/logo.png" />
+    <Button text="保存" svg-icon-src="assets://abc:/icons/save.svg" />
+</Flex>
+```
+
+这里的图片相对于布局所在目录，解析为 `assets://images/logo.png`。路径使用 UTF-8 和正斜杠，不能用 `..` 越过挂载根目录。普通本地路径和 HTTP(S) 地址沿用原有规则。脚本创建的组件使用同一套属性加载逻辑。WebView 可将挂载的 HTML 文件读入内联页面，浏览器内部发起的网络请求不经过 UI 资源模块。视频视图将挂载的视频读入内存后交给播放器。
 
 ## 构建
 

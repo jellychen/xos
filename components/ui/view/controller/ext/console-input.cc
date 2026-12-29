@@ -46,7 +46,9 @@ bool ConsoleInput::OnTextInput(const TextInputEvent& event) {
             on_shortcut_ &&
             (command == TextCommand::ENTER ||
              (!event.extend_ && (command == TextCommand::UP || command == TextCommand::DOWN)))) {
-            // Command delivery can release the console and disconnect this callback.
+            /*
+             * Command delivery can release the console and disconnect this callback.
+             */
             const auto handler = on_shortcut_;
             return handler(command);
         }

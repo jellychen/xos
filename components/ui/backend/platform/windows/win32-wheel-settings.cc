@@ -51,15 +51,18 @@ Win32WheelSettings::Translate(UINT message, WPARAM parameter, float x, float y) 
     const float  detents = static_cast<float>(units) / WHEEL_DELTA;
     PointerEvent event{PointerEvent::Type::SCROLL, x, y};
     event.scroll_native_units_ = units;
-    event.scroll_source_ = units % WHEEL_DELTA == 0 ? PointerEvent::ScrollSource::WHEEL
-                                                    : PointerEvent::ScrollSource::WHEEL_FRACTION;
-    const bool pages     = amount == WHEEL_PAGESCROLL;
+    event.scroll_source_       = units % WHEEL_DELTA == 0 ? PointerEvent::ScrollSource::WHEEL
+                                                          : PointerEvent::ScrollSource::WHEEL_FRACTION;
+    const bool pages           = amount == WHEEL_PAGESCROLL;
     if (pages) {
         event.scroll_unit_ = PointerEvent::ScrollUnit::PAGES;
     } else {
         event.scroll_page_limit_ = std::abs(detents);
     }
-    // One nominal line is 16 logical pixels. Three lines keep the default 48-pixel step.
+
+    /*
+     * One nominal line is 16 logical pixels. Three lines keep the default 48-pixel step.
+     */
     const float distance = pages ? detents : detents * static_cast<float>(amount) * 16.f;
     if (horizontal) {
         event.scroll_x_ = distance;

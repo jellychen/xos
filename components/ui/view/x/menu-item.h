@@ -56,10 +56,31 @@ struct MenuItem {
      */
     bool checked_ = false;
 
-    /** Resolve the latest command state on menu open and re-check it at activation. */
+    /**
+     * @brief Resolve the latest command state on menu open and re-check it at activation.
+     */
     std::shared_ptr<Command> command_;
-    // Optional metadata for a registered command. Keep the title independent of its hint.
-    std::string command_name_, shortcut_, glyph_;
+
+    /**
+     * @brief Registry key for the command invoked on activation.
+     */
+    std::string command_name_;
+
+    /**
+     * @brief Keyboard gesture displayed at the trailing edge.
+     */
+    std::string shortcut_;
+
+    /**
+     * @brief Vector mark displayed before the item label.
+     */
+    std::string glyph_;
+
+    /**
+     * @brief Build a menu item that forwards activation to its source command.
+     * @param command Command associated with this action.
+     * @return Menu item associated with the command.
+     */
     [[nodiscard]] static MenuItem FromCommand(std::shared_ptr<Command> command);
 };
 

@@ -5,8 +5,8 @@
 
 #include "carousel.h"
 
-#include "backend/text-input-event.h"
-#include "view/controller/basic/button.h"
+#include "../../../backend/text-input-event.h"
+#include "../basic/button.h"
 
 #include "include/core/SkMatrix.h"
 
@@ -38,6 +38,7 @@ constexpr double kCardFraction = .74;
 
 /**
  * @brief Builder alignment that preserves the page's own size and transforms.
+ * @param wrapper Wrapper.
  */
 void ConfigureWrapper(ElementGroup& wrapper) {
     wrapper.EditLayout([](YGNodeRef node) {
@@ -99,6 +100,8 @@ Carousel::Carousel()
 
 /**
  * @brief Validate and update the effective configuration.
+ * @param options Configuration for this request.
+ * @return True if the change to options was accepted.
  */
 bool Carousel::SetOptions(const CarouselOptions& options) {
     constexpr auto kDurationLimit = std::chrono::hours(24);
@@ -126,6 +129,7 @@ bool Carousel::SetOptions(const CarouselOptions& options) {
 
 /**
  * @brief Read the complete configuration for copying and updating it atomically.
+ * @return The current options.
  */
 const CarouselOptions& Carousel::GetOptions() const noexcept {
     return options_;
@@ -133,6 +137,7 @@ const CarouselOptions& Carousel::GetOptions() const noexcept {
 
 /**
  * @brief Install the typed observer while allowing a delivery to replace it safely.
+ * @param callback Handler for subsequent notifications.
  */
 void Carousel::SetOnCurrentChanged(SelectionChanged callback) {
     on_changed_ = callback ? std::make_shared<SelectionChanged>(std::move(callback)) : nullptr;
@@ -140,6 +145,7 @@ void Carousel::SetOnCurrentChanged(SelectionChanged callback) {
 
 /**
  * @brief Report the number of pages without allocating or visiting children.
+ * @return The current slide count.
  */
 std::size_t Carousel::GetSlideCount() const noexcept {
     return GetChildren().size() - kNavigationCount;
@@ -147,6 +153,8 @@ std::size_t Carousel::GetSlideCount() const noexcept {
 
 /**
  * @brief Expose the original page view held by the layout wrapper.
+ * @param index Zero-based position in the collection.
+ * @return Shared element, or null if unavailable.
  */
 std::shared_ptr<Element> Carousel::GetSlide(std::size_t index) const noexcept {
     if (index >= GetSlideCount()) {
@@ -159,6 +167,7 @@ std::shared_ptr<Element> Carousel::GetSlide(std::size_t index) const noexcept {
 
 /**
  * @brief Read the committed destination even while it is moving into view.
+ * @return The matching position, or no value if unavailable.
  */
 std::optional<std::size_t> Carousel::GetCurrentIndex() const noexcept {
     return current_;
@@ -166,6 +175,9 @@ std::optional<std::size_t> Carousel::GetCurrentIndex() const noexcept {
 
 /**
  * @brief Attach a detached child inside an independently transformed page wrapper.
+ * @param index Zero-based position in the collection.
+ * @param child Child.
+ * @return True if the operation succeeds.
  */
 bool Carousel::InsertChild(std::size_t index, std::shared_ptr<Element> child) {
     if (index == GetChildren().size()) {
@@ -192,6 +204,9 @@ bool Carousel::InsertChild(std::size_t index, std::shared_ptr<Element> child) {
 
 /**
  * @brief Keep the selected child and the current visible wrappers through a reorder.
+ * @param from From.
+ * @param to To.
+ * @return True if the operation succeeds.
  */
 bool Carousel::MoveChild(std::size_t from, std::size_t to) {
     if (from >= GetSlideCount() || to >= GetSlideCount()) {
@@ -223,6 +238,8 @@ bool Carousel::MoveChild(std::size_t from, std::size_t to) {
 
 /**
  * @brief Detach the original view so it can be used immediately in another container.
+ * @param child Child.
+ * @return Shared element, or null if unavailable.
  */
 std::shared_ptr<Element> Carousel::RemoveChild(const Element& child) {
     const auto pages = GetChildren().subspan(kNavigationCount);
@@ -241,7 +258,10 @@ std::shared_ptr<Element> Carousel::RemoveChild(const Element& child) {
     } else if (previous) {
         current_ = std::min(*previous - (*previous > index ? 1 : 0), nextCount - 1);
     }
-    // The base can deliver pointer cancellation once the old wrapper is detached.
+
+    /*
+     * The base can deliver pointer cancellation once the old wrapper is detached.
+     */
     auto detached = std::static_pointer_cast<ElementGroup>(ElementGroup::RemoveChild(**found));
     const auto contents = detached->GetChildren();
     auto       content  = contents.empty() ? nullptr : detached->RemoveChild(*contents.front());
@@ -251,6 +271,7 @@ std::shared_ptr<Element> Carousel::RemoveChild(const Element& child) {
 
 /**
  * @brief Choose the highest index allowed by the visible page count and terminal alignment.
+ * @return Final page index for the current item count.
  */
 std::size_t Carousel::LastIndex() const noexcept {
     const auto count = GetSlideCount();
@@ -266,6 +287,8 @@ std::size_t Carousel::LastIndex() const noexcept {
 
 /**
  * @brief Return a legal neighboring index in the configured boundary mode.
+ * @param direction Direction of traversal.
+ * @return The matching position, or no value if unavailable.
  */
 std::optional<std::size_t> Carousel::Adjacent(int direction) const noexcept {
     if (!current_ || LastIndex() == 0 ||
@@ -277,6 +300,8 @@ std::optional<std::size_t> Carousel::Adjacent(int direction) const noexcept {
 
 /**
  * @brief Wrap track coordinates including positions on the negative side of page zero.
+ * @param index Zero-based position in the collection.
+ * @return Index adjusted for circular navigation.
  */
 std::size_t Carousel::Wrap(std::int64_t index) const noexcept {
     const auto count     = static_cast<std::int64_t>(GetSlideCount());
@@ -286,6 +311,9 @@ std::size_t Carousel::Wrap(std::int64_t index) const noexcept {
 
 /**
  * @brief Select a valid anchor and use the shortest direction when looping.
+ * @param index Zero-based position in the collection.
+ * @param animate Animate.
+ * @return True if the operation succeeds.
  */
 bool Carousel::To(std::size_t index, bool animate) {
     if (!current_ || index > LastIndex()) {
@@ -302,6 +330,7 @@ bool Carousel::To(std::size_t index, bool animate) {
 
 /**
  * @brief Select the previous page, retaining the requested direction across the seam.
+ * @return True if the operation succeeds.
  */
 bool Carousel::Prev() {
     return Step(-1);
@@ -309,6 +338,7 @@ bool Carousel::Prev() {
 
 /**
  * @brief Select the next page, retaining the requested direction across the seam.
+ * @return True if the operation succeeds.
  */
 bool Carousel::Next() {
     return Step(1);
@@ -316,6 +346,8 @@ bool Carousel::Next() {
 
 /**
  * @brief Coalesce rapid page advances while keeping single-step wrap direction.
+ * @param direction Direction of traversal.
+ * @return True if the operation succeeds.
  */
 bool Carousel::Step(int direction) {
     const auto index = Adjacent(direction);
@@ -332,6 +364,7 @@ bool Carousel::Step(int direction) {
 
 /**
  * @brief Dispatch one logical selection change independently of animation frames.
+ * @param previous State before the update.
  */
 void Carousel::NotifySelection(std::optional<std::size_t> previous) {
     const auto retained = weak_from_this().lock();
@@ -348,6 +381,9 @@ void Carousel::NotifySelection(std::optional<std::size_t> previous) {
 
 /**
  * @brief Retarget from the currently presented position without sampling a new clock.
+ * @param index Zero-based position in the collection.
+ * @param destination Destination.
+ * @param animate Animate.
  */
 void Carousel::Select(std::size_t index, double destination, bool animate) {
     const auto previous = current_;
@@ -363,7 +399,9 @@ void Carousel::Select(std::size_t index, double destination, bool animate) {
     if (animate && viewport_.width() > 0 && viewport_.height() > 0 &&
         options_.duration_.count() > 0 && !GetWindowAppearance().reduced_motion_ &&
         distance > .001) {
-        // A late press can restart the easing, but starts at the exact pose currently visible.
+        /*
+         * A late press can restart the easing, but starts at the exact pose currently visible.
+         */
         start_position_   = position_;
         destination_      = destination;
         transition_start_ = Window::Clock::now();
@@ -389,6 +427,8 @@ void Carousel::Select(std::size_t index, double destination, bool animate) {
 
 /**
  * @brief Settle an in-flight pose after its collection or layout options change.
+ * @param previous State before the update.
+ * @param selectedRemoved Selected removed.
  */
 void Carousel::ResetPages(std::optional<std::size_t> previous, bool selectedRemoved) {
     current_ =
@@ -421,6 +461,7 @@ void Carousel::OnLayout() {
 
 /**
  * @brief Return the main-axis width or height of the current content box.
+ * @return Length of the content along the layout axis.
  */
 double Carousel::Extent() const noexcept {
     return options_.direction_ == CarouselDirection::HORIZONTAL ? viewport_.width()
@@ -429,6 +470,7 @@ double Carousel::Extent() const noexcept {
 
 /**
  * @brief Resolve the page width while respecting both the gap and visible page count.
+ * @return Length of one page along the scrolling axis.
  */
 double Carousel::SlideExtent() const noexcept {
     if (options_.effect_ == CarouselEffect::FADE) {
@@ -445,6 +487,7 @@ double Carousel::SlideExtent() const noexcept {
 
 /**
  * @brief Derive the track step from the slide size and usable gap.
+ * @return Distance between successive item origins.
  */
 double Carousel::Pitch() const noexcept {
     if (options_.effect_ == CarouselEffect::FADE) {
@@ -524,7 +567,9 @@ void Carousel::RefreshSlides() {
                 const auto last     = static_cast<double>(LastIndex());
                 const auto previous = last - 1;
                 if (track > previous) {
-                    // Keep the final partial step moving until the easing reaches its endpoint.
+                    /*
+                     * Keep the final partial step moving until the easing reaches its endpoint.
+                     */
                     const auto end = static_cast<double>(pages.size()) - options_.slides_per_view_;
                     track          = previous + (track - previous) * (end - previous);
                 }

@@ -6,8 +6,8 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_DESKTOP_BACKEND_H
 #define NXR_UI_BACKEND_PLATFORM_DESKTOP_BACKEND_H
 
-#include "backend/backend-kind.h"
-#include "backend/screen.h"
+#include "../backend-kind.h"
+#include "../screen.h"
 
 #include <chrono>
 #include <functional>

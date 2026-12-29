@@ -1,12 +1,23 @@
-#include "drag-drop.h"
+/**
+ * @file drag-drop.cc
+ * @brief Transfer application-owned payloads between participating views during a drag.
+ */
 
-#include "view/base/element-host.h"
-#include "view/base/element.h"
+#include "drag-drop.h"
+#include "drop-receiver.h"
+
+#include "../base/element-host.h"
+#include "../base/element.h"
 
 #include <utility>
 
 namespace XOS::UI {
 namespace {
+/**
+ * @brief Check whether the element can participate in a drag session.
+ * @param view View involved in this operation.
+ * @return True if the operation succeeds.
+ */
 bool Available(const Element& view) {
     for (auto* item = &view; item; item = item->GetParent()) {
         if (!item->IsVisible() || !item->IsEnabled()) {
@@ -16,24 +27,52 @@ bool Available(const Element& view) {
     return true;
 }
 
+/**
+ * @brief Check the interaction state of the candidate drop target.
+ * @param window Native window associated with the operation.
+ * @return True if the operation succeeds.
+ */
 bool Interactive(const std::shared_ptr<Window>& window) {
     return window && !window->IsClosed() && !window->IsInputBlocked();
 }
 }
 
-struct DragDrop::Receiver {
-    std::weak_ptr<Element> view_;
-    Target                 callbacks_;
-};
-
+/**
+ * @brief Source, payload and feedback retained until a drag ends or is cancelled.
+ */
 struct DragDrop::Session {
-    std::weak_ptr<Element>  source_;
-    std::weak_ptr<Window>   origin_;
-    std::any                payload_;
+    /**
+     * @brief Origin of the data retained for the current operation.
+     */
+    std::weak_ptr<Element> source_;
+
+    /**
+     * @brief Weak reference to the origin so the drag drop does not extend its lifetime.
+     */
+    std::weak_ptr<Window> origin_;
+
+    /**
+     * @brief Data offered to a prospective drop target.
+     */
+    std::any payload_;
+
+    /**
+     * @brief Temporary feedback shown before committing a change.
+     */
     std::weak_ptr<Receiver> preview_;
-    bool                    native_ = false;
+
+    /**
+     * @brief Whether this session uses platform drag facilities.
+     */
+    bool native_ = false;
 };
 
+/**
+ * @brief Associate a new entry with its owner.
+ * @param target Destination of the operation.
+ * @param callbacks Callbacks.
+ * @return A token that keeps the subscription active until released.
+ */
 Observation DragDrop::Register(Element& target, Target callbacks) {
     if (!callbacks.drop_ || target.weak_from_this().expired()) {
         return {};
@@ -45,16 +84,32 @@ Observation DragDrop::Register(Element& target, Target callbacks) {
     return Observation(std::move(receiver));
 }
 
+/**
+ * @brief Check whether the drag drop is native.
+ * @return True when the drag drop is native.
+ */
 bool DragDrop::IsNative() const noexcept {
     return session_ && session_->native_;
 }
 
+/**
+ * @brief Check whether the drag drop is source.
+ * @param source Originating element.
+ * @return True when the drag drop is source.
+ */
 bool DragDrop::IsSource(const Element& source) const noexcept {
     const auto owner = source.weak_from_this();
     return session_ && !owner.owner_before(session_->source_) &&
            !session_->source_.owner_before(owner);
 }
 
+/**
+ * @brief Begin after crossing the gesture threshold. Points are local to the captured source.
+ * @param source Originating element.
+ * @param point Position to test in the target coordinate space.
+ * @param payload Payload.
+ * @return True if the operation succeeds.
+ */
 bool DragDrop::Begin(Element& source, SkPoint point, std::any payload) {
     const auto self = weak_from_this().lock();
     if (!self || !payload.has_value() || !point.isFinite() || !Available(source)) {
@@ -81,7 +136,9 @@ bool DragDrop::Begin(Element& source, SkPoint point, std::any payload) {
     session->payload_ = std::move(payload);
     session_          = session;
     if (!window->GetDesktopClientBounds()) {
-        // Transferring capture can synchronously cancel the original pointer sequence.
+        /*
+         * Transferring capture can synchronously cancel the original pointer sequence.
+         */
         session->native_ = true;
         session->native_ = window->BeginSurfaceDrag(
             nullptr,
@@ -102,14 +159,30 @@ bool DragDrop::Begin(Element& source, SkPoint point, std::any payload) {
     return session_ == session;
 }
 
+/**
+ * @brief Track the current drop target under the pointer.
+ * @param point Position to test in the target coordinate space.
+ * @return True if the operation succeeds.
+ */
 bool DragDrop::Update(SkPoint point) {
     return Route(point, false);
 }
 
+/**
+ * @brief Offer the payload to the target at the release position.
+ * @param point Position to test in the target coordinate space.
+ * @return True if the operation succeeds.
+ */
 bool DragDrop::Drop(SkPoint point) {
     return Route(point, true);
 }
 
+/**
+ * @brief Route the drag event through the element tree.
+ * @param point Position to test in the target coordinate space.
+ * @param release Release.
+ * @return True if the operation succeeds.
+ */
 bool DragDrop::Route(SkPoint point, bool release) {
     const auto session = session_;
     if (!session || session->native_) {
@@ -135,7 +208,10 @@ bool DragDrop::Route(SkPoint point, bool release) {
         SkRect::MakeWH(w, h).contains(client.x(), client.y())) {
         return Deliver(origin, client, release);
     }
-    // Scale each surface independently. Window desktop units may be physical pixels.
+
+    /*
+     * Scale each surface independently. Window desktop units may be physical pixels.
+     */
     const float             x = desktop->left() + client.x() * desktop->width() / w;
     const float             y = desktop->top() + client.y() * desktop->height() / h;
     std::shared_ptr<Window> destination;
@@ -165,6 +241,11 @@ bool DragDrop::Route(SkPoint point, bool release) {
     return Deliver(std::move(destination), local, release);
 }
 
+/**
+ * @brief Remove transient drop feedback from the current target.
+ * @param session Session.
+ * @return True if the operation succeeds.
+ */
 bool DragDrop::ClearPreview(const std::shared_ptr<Session>& session) {
     auto previous = std::exchange(session->preview_, {}).lock();
     if (previous && previous->callbacks_.preview_) {
@@ -173,8 +254,12 @@ bool DragDrop::ClearPreview(const std::shared_ptr<Session>& session) {
     return session_ == session;
 }
 
+/**
+ * @brief Check whether the drag drop can cel.
+ * @return True when the drag drop can cel.
+ */
 bool DragDrop::Cancel() {
-    const auto keep = weak_from_this().lock();
+    const auto keep    = weak_from_this().lock();
     const auto session = std::exchange(session_, {});
     if (!session) {
         return false;
@@ -183,6 +268,13 @@ bool DragDrop::Cancel() {
     return true;
 }
 
+/**
+ * @brief Dispatch a drag event to the chosen target.
+ * @param window Native window associated with the operation.
+ * @param point Position to test in the target coordinate space.
+ * @param release Release.
+ * @return True if the operation succeeds.
+ */
 bool DragDrop::Deliver(std::shared_ptr<Window> window, SkPoint point, bool release) {
     const auto keep    = weak_from_this().lock();
     const auto session = session_;
@@ -231,7 +323,10 @@ bool DragDrop::Deliver(std::shared_ptr<Window> window, SkPoint point, bool relea
     if (release) {
         session_.reset();
     }
-    // An application callback can detach its view or unsubscribe synchronously.
+
+    /*
+     * An application callback can detach its view or unsubscribe synchronously.
+     */
     if (!target || target.use_count() == 1 || !Available(*view) ||
         view->GetElementHost() != other || !Interactive(window) ||
         source->GetElementHost() != host || !Available(*source)) {

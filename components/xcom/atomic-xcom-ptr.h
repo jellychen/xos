@@ -133,7 +133,11 @@ private:
     /**
      * @brief Immutable pointer owner accessed only through atomic shared-pointer operations.
      */
+#if defined(__cpp_lib_atomic_shared_ptr)
+    std::atomic<std::shared_ptr<const Pointer>> current_;
+#else
     std::shared_ptr<const Pointer> current_;
+#endif
 #endif
 };
 

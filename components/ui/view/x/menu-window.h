@@ -24,21 +24,56 @@ class Element;
 class MenuWindow final {
 public:
 
-    /** Keyboard traversal and activation routing for menus attached to command bars. */
+    /**
+     * @brief Keyboard traversal and activation routing for menus attached to command bars.
+     */
     struct Navigation {
+        /**
+         * @brief Whether to select the first enabled item on opening.
+         */
         bool select_first_ = false;
+
+        /**
+         * @brief Whether to select the last enabled item on opening.
+         */
         bool select_last_ = false;
+
+        /**
+         * @brief Callback for switching between neighboring menu groups.
+         */
         std::function<bool(bool forward)> adjacent_;
+
+        /**
+         * @brief Callback reporting the selected command.
+         */
         std::function<void(std::string_view name)> invoked_;
     };
 
-    [[nodiscard]] static bool Open(Element& anchor, std::vector<MenuItem> items,
-                                   std::optional<SkPoint> position, const MenuStyle& style,
-                                   Navigation navigation);
-
-    /** Use the owning window's palette, contrast and motion preferences. */
+    /**
+     * @brief Open the requested menu with the current input mode.
+     * @param anchor Reference point or element for positioning.
+     * @param items Entries in display order.
+     * @param position Location within the target.
+     * @param style Appearance settings for the control.
+     * @param navigation Navigation.
+     * @return True if the operation succeeds.
+     */
     [[nodiscard]] static bool Open(
-        Element& anchor, std::vector<MenuItem> items, std::optional<SkPoint> position = {});
+        Element&               anchor,
+        std::vector<MenuItem>  items,
+        std::optional<SkPoint> position,
+        const MenuStyle&       style,
+        Navigation             navigation);
+
+    /**
+     * @brief Use the owning window's palette, contrast and motion preferences.
+     * @param anchor Reference point or element for positioning.
+     * @param items Entries in display order.
+     * @param position Location within the target.
+     * @return True if the operation succeeds.
+     */
+    [[nodiscard]] static bool
+    Open(Element& anchor, std::vector<MenuItem> items, std::optional<SkPoint> position = {});
 
     /**
      * @brief Show entries from a point in a visible element, or below the element.

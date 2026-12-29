@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_X_POPUP_H
 #define NXR_UI_VIEW_X_POPUP_H
 
-#include "backend/render-mode.h"
+#include "../../backend/render-mode.h"
 
 #include "include/core/SkSize.h"
 #include "include/core/SkPoint.h"

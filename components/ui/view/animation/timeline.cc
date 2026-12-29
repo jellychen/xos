@@ -8,7 +8,7 @@
 #include "animation-timeline.h"
 #include "timeline-membership.h"
 #include "animation-tween.h"
-#include "view/base/element.h"
+#include "../base/element.h"
 
 #include <algorithm>
 #include <charconv>
@@ -79,8 +79,12 @@ public:
         if (values.HasTransform() && !base_.transform_) {
             base_.transform_ = base.transform_;
         }
-        if (values.HasWidth() && !base_.width_) base_.width_ = base.width_;
-        if (values.HasHeight() && !base_.height_) base_.height_ = base.height_;
+        if (values.HasWidth() && !base_.width_) {
+            base_.width_ = base.width_;
+        }
+        if (values.HasHeight() && !base_.height_) {
+            base_.height_ = base.height_;
+        }
         options.autoplay_ = true;
         const Detail::AnimationTimeline timing(
             Detail::AnimationTween::GetTiming(values, options),
@@ -166,8 +170,12 @@ public:
                 first_->tween_.Sample(values, sample->progress_);
             }
         }
-        if (!values.width_) values.width_ = base_.width_;
-        if (!values.height_) values.height_ = base_.height_;
+        if (!values.width_) {
+            values.width_ = base_.width_;
+        }
+        if (!values.height_) {
+            values.height_ = base_.height_;
+        }
         if (!values.opacity_) {
             values.opacity_ = base_.opacity_;
         }
@@ -289,7 +297,9 @@ Timeline& Timeline::Add(
         return *this;
     }
 
-    // Bound the furthest clip before multiplying the interval by its distance.
+    /*
+     * Bound the furthest clip before multiplying the interval by its distance.
+     */
     const auto batchEnd = at + options.delay_ + options.duration_ * options.iterations_;
     const auto count    = targets.size();
     const auto furthest = std::max(
@@ -304,7 +314,10 @@ Timeline& Timeline::Add(
     const auto offset = [&](std::size_t distance) {
         return stagger.interval_ * static_cast<std::chrono::milliseconds::rep>(distance);
     };
-    // Keep the input order for equal starts, which also defines the order of repeated targets.
+
+    /*
+     * Keep the input order for equal starts, which also defines the order of repeated targets.
+     */
     if (count > clips_.capacity()) {
         clips_.reserve(clips_.size() + count);
     }
@@ -456,8 +469,10 @@ AnimationHandle Timeline::Start(bool autoplay, std::function<void(Element&)> com
         std::ranges::stable_sort(ordered, {}, start);
     }
 
-    // Consecutive targets of the same keyframed batch often start from the same pose.
-    // Their immutable compiled curves can share storage after the builder is destroyed.
+    /*
+     * Consecutive targets of the same keyframed batch often start from the same pose.
+     * Their immutable compiled curves can share storage after the builder is destroyed.
+     */
     std::optional<Detail::AnimationTween> sharedTween;
     const Detail::TimelineClipSettings*   sharedBatch = nullptr;
     Detail::AnimationPose                 sharedPose;
@@ -470,7 +485,10 @@ AnimationHandle Timeline::Start(bool autoplay, std::function<void(Element&)> com
             return {};
         }
         const auto base = target->CaptureAnimationPose(batches_[clip->batch_].values_);
-        // The first clip fixes the start and preserves target order for equal starts.
+
+        /*
+         * The first clip fixes the start and preserves target order for equal starts.
+         */
         const auto [entry, inserted] = targetIndices.try_emplace(target.get(), tracks.size());
         if (inserted) {
             tracks.emplace_back(clip->target_);
@@ -504,7 +522,8 @@ AnimationHandle Timeline::Start(bool autoplay, std::function<void(Element&)> com
     }
     const auto id = clock->RegisterAnimation(
         {.duration_ = duration_, .easing_ = Easing{}, .autoplay_ = autoplay},
-        [members, tracks = std::move(tracks),
+        [members,
+         tracks   = std::move(tracks),
          active   = std::move(active),
          next     = std::size_t{},
          last     = Window::Clock::time_point{},
@@ -513,10 +532,14 @@ AnimationHandle Timeline::Start(bool autoplay, std::function<void(Element&)> com
                 std::chrono::duration<double, std::milli>(duration.count() * progress));
             const auto now = Window::Clock::time_point{} + offset;
             if (now < last) {
-                // Restore only targets crossed by this rewind. Future untouched targets stay idle.
+                /*
+                 * Restore only targets crossed by this rewind. Future untouched targets stay idle.
+                 */
                 while (next != 0 && tracks[next - 1].GetStart() > now) {
                     --next;
-                    if (!members->entries_[next].previous_) continue;
+                    if (!members->entries_[next].previous_) {
+                        continue;
+                    }
                     const auto& track  = tracks[next];
                     const auto  target = track.LockTarget();
                     if (Contains(target.get(), owner)) {
@@ -527,13 +550,20 @@ AnimationHandle Timeline::Start(bool autoplay, std::function<void(Element&)> com
                 next = 0;
             }
             last = now;
-            // An overdue or explicitly completed timeline still samples every crossed endpoint.
+
+            /*
+             * An overdue or explicitly completed timeline still samples every crossed endpoint.
+             */
             while (next < tracks.size() && tracks[next].GetStart() <= now) {
-                if (members->entries_[next].previous_) active.push_back(next);
+                if (members->entries_[next].previous_) {
+                    active.push_back(next);
+                }
                 ++next;
             }
             std::erase_if(active, [&](std::size_t index) {
-                if (!members->entries_[index].previous_) return true;
+                if (!members->entries_[index].previous_) {
+                    return true;
+                }
                 const auto& track  = tracks[index];
                 const auto  target = track.LockTarget();
                 if (!target) {
@@ -550,8 +580,8 @@ AnimationHandle Timeline::Start(bool autoplay, std::function<void(Element&)> com
     if (id == 0) {
         return {};
     }
-    const auto handle = AnimationHandle(clock_, id);
-    members->playback_ = handle;
+    const auto handle   = AnimationHandle(clock_, id);
+    members->playback_  = handle;
     const auto previous = std::exchange(playback_, handle);
     previous.Cancel();
     clock->AnnounceAnimation(id);

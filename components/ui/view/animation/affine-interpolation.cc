@@ -53,33 +53,57 @@ enum Component : std::size_t {
  * @brief Store the endpoints and prepare aligned decompositions when both are invertible.
  * @param from Finite starting affine matrix.
  * @param to Finite target affine matrix.
+ * @param rotation Rotation applied to the content.
  */
 AffineInterpolation::AffineInterpolation(
-    const SkMatrix& from, const SkMatrix& to, std::optional<double> rotation) noexcept
+    const SkMatrix&       from,
+    const SkMatrix&       to,
+    std::optional<double> rotation) noexcept
     : from_(from), to_(to), decomposed_(Decompose(from_, start_) && Decompose(to_, end_)) {
     if (decomposed_) {
-        // An explicitly requested turn (e.g. 360 degrees) cannot be inferred from a matrix.
-        end_[ROTATION] = rotation.value_or(start_[ROTATION] +
+        /*
+         * An explicitly requested turn (e.g. 360 degrees) cannot be inferred from a matrix.
+         */
+        end_[ROTATION] = rotation.value_or(
+            start_[ROTATION] +
             std::remainder(end_[ROTATION] - start_[ROTATION], 2 * std::numbers::pi));
         decomposed_ = start_[ROTATION] != end_[ROTATION];
     }
 }
 
+/**
+ * @brief Set only the requested linear components, retaining the current offset and shear.
+ * @param base Base.
+ * @param scale Scale factor applied to local coordinates.
+ * @param rotation Rotation applied to the content.
+ * @return Matrix assembled from the supplied transform components.
+ */
 SkMatrix AffineInterpolation::WithComponents(
-    const SkMatrix& base, std::optional<float> scale, std::optional<double> rotation) noexcept {
+    const SkMatrix&       base,
+    std::optional<float>  scale,
+    std::optional<double> rotation) noexcept {
     Components parts{};
     if (!Decompose(base, parts)) {
-        // A fully collapsed transform has no observable orientation.
+        /*
+         * A fully collapsed transform has no observable orientation.
+         */
         parts[SCALE_X] = parts[SCALE_Y] = 0;
     }
-    const double angle = rotation.value_or(parts[ROTATION]);
+    const double angle  = rotation.value_or(parts[ROTATION]);
     const double cosine = std::cos(angle);
-    const double sine = std::sin(angle);
-    const double x = scale ? *scale : parts[SCALE_X];
-    const double y = scale ? *scale : parts[SCALE_Y];
-    return SkMatrix::MakeAll(cosine * x, cosine * parts[SHEAR] - sine * y, base.getTranslateX(),
-                             sine * x, sine * parts[SHEAR] + cosine * y, base.getTranslateY(),
-                             0, 0, 1);
+    const double sine   = std::sin(angle);
+    const double x      = scale ? *scale : parts[SCALE_X];
+    const double y      = scale ? *scale : parts[SCALE_Y];
+    return SkMatrix::MakeAll(
+        cosine * x,
+        cosine * parts[SHEAR] - sine * y,
+        base.getTranslateX(),
+        sine * x,
+        sine * parts[SHEAR] + cosine * y,
+        base.getTranslateY(),
+        0,
+        0,
+        1);
 }
 
 /**
@@ -94,15 +118,17 @@ bool AffineInterpolation::Decompose(const SkMatrix& matrix, Components& componen
     const double c           = matrix.getSkewX();
     const double d           = matrix.getScaleY();
     const double determinant = a * d - b * c;
-    const double scaleX = std::hypot(a, b);
+    const double scaleX      = std::hypot(a, b);
     if (scaleX == 0) {
         const double scaleY = std::hypot(c, d);
-        if (scaleY == 0) return false;
-        components = {matrix.getTranslateX(), matrix.getTranslateY(),
-                      std::atan2(-c, d), 0, scaleY, 0};
+        if (scaleY == 0) {
+            return false;
+        }
+        components = {
+            matrix.getTranslateX(), matrix.getTranslateY(), std::atan2(-c, d), 0, scaleY, 0};
         return true;
     }
-    components          = {
+    components = {
         matrix.getTranslateX(),
         matrix.getTranslateY(),
         std::atan2(b, a),
@@ -125,7 +151,10 @@ AffineInterpolation::Velocity AffineInterpolation::MeasureVelocity(
     double          interval) noexcept {
     Components first;
     Components last;
-    // Preserve the explicitly resolved angle if the new tween already has a decomposition.
+
+    /*
+     * Preserve the explicitly resolved angle if the new tween already has a decomposition.
+     */
     decomposed_ = (decomposed_ || (Decompose(from_, start_) && Decompose(to_, end_))) &&
                   Decompose(before, first) && Decompose(after, last);
     if (decomposed_) {
@@ -170,7 +199,9 @@ SkMatrix AffineInterpolation::Sample(double progress, const Velocity* velocity, 
         return to_;
     }
 
-    // Keep the six computations in double until the result is validated for Skia's scalar type.
+    /*
+     * Keep the six computations in double until the result is validated for Skia's scalar type.
+     */
     std::array<double, 6> matrix;
     if (decomposed_) {
         const auto lerp = [&](Component component) {

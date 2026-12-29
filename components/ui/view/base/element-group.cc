@@ -13,6 +13,10 @@
 
 namespace XOS::UI {
 
+/**
+ * @brief Detach this element from its parent. An externally retained element remains usable.
+ * @return True if the operation succeeds.
+ */
 bool Element::Remove() {
     auto* group = dynamic_cast<ElementGroup*>(GetParent());
     return group && group->RemoveChild(*this) != nullptr;
@@ -91,7 +95,9 @@ bool ElementGroup::InsertChild(std::size_t index, std::shared_ptr<Element> child
         return false;
     }
 
-    // Check the ancestors before attaching so the tree cannot contain a cycle.
+    /*
+     * Check the ancestors before attaching so the tree cannot contain a cycle.
+     */
     for (const Element* ancestor = this; ancestor; ancestor = ancestor->parent_) {
         if (ancestor == child.get()) {
             return false;
@@ -104,12 +110,15 @@ bool ElementGroup::InsertChild(std::size_t index, std::shared_ptr<Element> child
     if (!children_->layout_order_) {
         YGNodeInsertChild(node_, attached.node_, index);
     }
-    attached.parent_ = this;
+    attached.parent_       = this;
     attached.layout_valid_ = false;
     if (attached.NeedsParentBackdrop()) {
         RefreshBackdropInSubtree();
     }
-    // Inherited state can start or stop a transition after the child's sources are attached.
+
+    /*
+     * Inherited state can start or stop a transition after the child's sources are attached.
+     */
     ChangeFrameSources(attached.frame_sources_, true);
     attached.RefreshEnabled(IsEnabled());
     if (attached.z_index_ != 0) {
@@ -117,7 +126,9 @@ bool ElementGroup::InsertChild(std::size_t index, std::shared_ptr<Element> child
     }
     attached.InvalidateAccessibilityTree();
     Invalidate();
-    if (!attached.CanStartAnimation()) attached.StopAnimationTree();
+    if (!attached.CanStartAnimation()) {
+        attached.StopAnimationTree();
+    }
     return true;
 }
 
@@ -189,7 +200,9 @@ std::shared_ptr<Element> ElementGroup::RemoveChild(const Element& child) {
     Invalidate();
     detached->StopAnimationTree();
     if (host) {
-        // Input cancellation can edit this container again, so publish the detached tree first.
+        /*
+         * Input cancellation can edit this container again, so publish the detached tree first.
+         */
         host->RetireSubtreeInput(*detached);
     }
     return detached;

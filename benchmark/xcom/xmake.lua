@@ -48,6 +48,9 @@ if platform.tools and platform.native then
         add_deps("xcom")
         add_deps(fixtures, {inherit = false})
         add_files("loader-tests.cc")
+        if is_plat("mingw") then
+            add_ldflags("-municode", {force = true})
+        end
         add_tests("loader", {timeout = 30})
         on_test(function (target)
             local args = {}
@@ -67,6 +70,9 @@ if platform.tools then
         set_exceptions("cxx")
         add_deps("xcom")
         add_files("performance.cc")
+        if is_plat("mingw") then
+            add_ldflags("-municode", {force = true})
+        end
     target_end()
 end
 
@@ -77,6 +83,9 @@ target("xcom_tests")
     set_exceptions(platform.wasm and "no-cxx" or "cxx")
     add_deps("xcom")
     add_files("tests.cc", "c-abi.c")
+    if is_plat("mingw") then
+        add_ldflags("-municode", {force = true})
+    end
     add_files("fixture.cc", {defines = "XCOM_STATIC_MODULE=XcomLinkedCounter"})
     add_defines("XCOM_EXPECT_LOADER=" .. (platform.native and "1" or "0"))
     if is_plat("android") then

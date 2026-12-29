@@ -6,7 +6,7 @@
 #include "linux-appearance.h"
 
 #if defined(NXR_UI_LINUX_GIO)
-#include "backend/window.h"
+#include "../../window.h"
 
 #include <gio/gio.h>
 
@@ -221,7 +221,10 @@ struct LinuxAppearance::State : std::enable_shared_from_this<State> {
             return;
         }
         std::erase_if(windows_, [](const auto& window) { return window.expired(); });
-        // Callbacks can open or close other windows.
+
+        /*
+         * Callbacks can open or close other windows.
+         */
         const auto windows = windows_;
         for (const auto& entry : windows) {
             if (const auto window = entry.lock()) {

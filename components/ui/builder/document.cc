@@ -3,12 +3,26 @@
  * @brief Implements live document operations for C++ and XML views.
  */
 
-#include "../ui.h"
+#include "document.h"
+
+#include "../view/base/element-group.h"
 
 #include <algorithm>
 #include <set>
 
 namespace XOS::UI::Builder {
+
+/**
+ * @brief Create an independent native component tree without a window or script engine.
+ * @param xml UTF-8 markup containing exactly one root element.
+ * @param error Diagnostic on failure, cleared on success.
+ * @param options Optional component registry, themes, asset base and action handlers.
+ * @return Shared detached root or null if any node fails validation.
+ */
+std::shared_ptr<Element>
+FromXml(std::string_view xml, std::string& error, const LayoutOptions& options) {
+    return BuildLayoutXml(xml, options, error);
+}
 
 /**
  * @brief Locate the outermost document containing the event source.

@@ -6,6 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_CONTAINER_TREE_VISIBILITY_H
 #define NXR_UI_VIEW_CONTROLLER_CONTAINER_TREE_VISIBILITY_H
 
+#include "tree-disclosure.h"
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -75,15 +76,19 @@ public:
      */
     [[nodiscard]] std::size_t CountBefore(std::size_t index, bool enabledOnly) const noexcept;
 
-    // A single disclosure affects only one subtree. Undo its depth delta while
-    // reading the previous order, without modifying or copying this index.
-    struct Disclosure {
-        std::uint32_t first, end;
-        std::int32_t  delta;
-    };
+    /*
+     * A single disclosure affects only one subtree. Undo its depth delta while
+     * reading the previous order, without modifying or copying this index.
+     */
+    using Disclosure = Detail::TreeDisclosure;
 
-    // Entirely covered segments contribute their old visible count in O(1).
-    // A single lookup visits only the two range boundaries and the target path.
+    /**
+     * @brief Entirely covered segments contribute their old visible count in O(1).
+     * A single lookup visits only the two range boundaries and the target path.
+     * @param change Description of the committed model change.
+     * @param skip Skip.
+     * @param visit Visitor returning false to stop enumeration.
+     */
     template <class Visitor>
     void PreviousSpans(Disclosure change, std::size_t skip, Visitor visit) const {
         const auto walk = [&](const auto&  self,
@@ -92,9 +97,9 @@ public:
                               std::size_t  length,
                               std::int32_t offset) -> bool {
             const auto end    = first + length;
-            const bool inside = change.first <= first && end <= change.end;
-            if (inside || end <= change.first || first >= change.end) {
-                const auto count = Visible(node, offset + (inside ? change.delta : 0), false);
+            const bool inside = change.first_ <= first && end <= change.end_;
+            if (inside || end <= change.first_ || first >= change.end_) {
+                const auto count = Visible(node, offset + (inside ? change.delta_ : 0), false);
                 if (count <= skip) {
                     skip -= count;
                     return true;

@@ -5,7 +5,7 @@
 
 #include "scroll-bar.h"
 
-#include "view/attr/attributes.h"
+#include "../../attr/attributes.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -21,16 +21,16 @@ namespace {
 /**
  * @brief Declarative property names.
  */
-constexpr char kThumbColorAttribute[]      = "thumb-color";
-constexpr char kTrackColorAttribute[]      = "track-color";
-constexpr char kThumbHoverColorAttribute[] = "thumb-hover-color";
-constexpr char kThumbDragColorAttribute[]  = "thumb-drag-color";
+constexpr char kThumbColorAttribute[]       = "thumb-color";
+constexpr char kTrackColorAttribute[]       = "track-color";
+constexpr char kThumbHoverColorAttribute[]  = "thumb-hover-color";
+constexpr char kThumbDragColorAttribute[]   = "thumb-drag-color";
 constexpr char kThumbScrollColorAttribute[] = "thumb-scroll-color";
-constexpr auto kScrollHold = std::chrono::milliseconds(460);
-constexpr auto kScrollFade = std::chrono::milliseconds(170);
-constexpr char kContentSizeAttribute[]     = "content-size";
-constexpr char kViewportSizeAttribute[]    = "viewport-size";
-constexpr char kOffsetAttribute[]          = "offset";
+constexpr auto kScrollHold                  = std::chrono::milliseconds(460);
+constexpr auto kScrollFade                  = std::chrono::milliseconds(170);
+constexpr char kContentSizeAttribute[]      = "content-size";
+constexpr char kViewportSizeAttribute[]     = "viewport-size";
+constexpr char kOffsetAttribute[]           = "offset";
 
 /**
  * @brief Text, formats and tokens used by this implementation.
@@ -82,7 +82,9 @@ bool ScrollBar::SetAttribute(std::string_view name, std::string_view value) {
     if (name == kThumbColorAttribute || name == kTrackColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
             auto& current = name == kThumbColorAttribute ? thumb_color_ : track_color_;
-            if (current == *color) return true;
+            if (current == *color) {
+                return true;
+            }
             current = *color;
             Invalidate();
             return true;
@@ -95,8 +97,9 @@ bool ScrollBar::SetAttribute(std::string_view name, std::string_view value) {
         if (!color && value != kInherit) {
             return false;
         }
-        auto& target = name == kThumbHoverColorAttribute ? thumb_hover_color_ :
-                       name == kThumbDragColorAttribute ? thumb_drag_color_ : thumb_scroll_color_;
+        auto& target = name == kThumbHoverColorAttribute  ? thumb_hover_color_
+                       : name == kThumbDragColorAttribute ? thumb_drag_color_
+                                                          : thumb_scroll_color_;
         if (target != color) {
             target = color;
             Invalidate();
@@ -131,19 +134,25 @@ void ScrollBar::SetMetrics(double content, double viewport, double offset) noexc
     viewport = std::max(0.0, viewport);
     offset   = std::clamp(offset, 0.0, std::max(0.0, content - viewport));
     if (content_ != content || viewport_ != viewport || offset_ != offset) {
-        if (thumb_scroll_color_ && content > viewport && content_ > viewport_ && offset != offset_) {
+        if (thumb_scroll_color_ && content > viewport && content_ > viewport_ &&
+            offset != offset_) {
             scroll_weight_ = 1;
-            fade_start_ = Window::Clock::now() + kScrollHold;
+            fade_start_    = Window::Clock::now() + kScrollHold;
             SetFrameUpdatesEnabled(true);
         }
-        const bool roleChanged = HasAccessibilityLabel() && (content_ > viewport_) != (content > viewport);
-        if (roleChanged && content <= viewport) InvalidateAccessibilityTree();
+        const bool roleChanged =
+            HasAccessibilityLabel() && (content_ > viewport_) != (content > viewport);
+        if (roleChanged && content <= viewport) {
+            InvalidateAccessibilityTree();
+        }
         content_  = content;
         viewport_ = viewport;
         offset_   = offset;
-        if (roleChanged && content > viewport) InvalidateAccessibilityTree();
+        if (roleChanged && content > viewport) {
+            InvalidateAccessibilityTree();
+        }
         if (content_ <= viewport_) {
-            dragging_ = false;
+            dragging_      = false;
             thumb_hovered_ = false;
             scroll_weight_ = 0;
             SetFrameUpdatesEnabled(false);
@@ -235,7 +244,10 @@ void PaintScrollThumb(
         canvas.drawRoundRect(track, 4, 4, paint);
     }
     paint.setColor(thumbColor);
-    // Overlay artwork is slim; the hit-test thumb keeps its original full track width.
+
+    /*
+     * Overlay artwork is slim; the hit-test thumb keeps its original full track width.
+     */
     const auto paintedThumb = SkColorGetA(trackColor) == 0
                                   ? thumb.makeInset(std::min(2.f, thumb.width() * .25f), 0)
                                   : thumb;
@@ -256,8 +268,9 @@ bool ScrollBar::OnFrame(Window::Clock::time_point timestamp) {
         return false;
     }
     const auto elapsed = std::chrono::duration<float, std::milli>(timestamp - fade_start_).count();
-    scroll_weight_ = GetWindowAppearance().reduced_motion_ ? 0.f :
-                     std::max(0.f, 1.f - elapsed / kScrollFade.count());
+    scroll_weight_     = GetWindowAppearance().reduced_motion_
+                             ? 0.f
+                             : std::max(0.f, 1.f - elapsed / kScrollFade.count());
     SetFrameUpdatesEnabled(scroll_weight_ > 0);
     Invalidate();
     return scroll_weight_ > 0;
@@ -269,7 +282,7 @@ bool ScrollBar::OnFrame(Window::Clock::time_point timestamp) {
  * @param bounds Local track bounds.
  */
 void ScrollBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
-    const auto thumb = Detail::GetScrollThumb(bounds, content_, viewport_, offset_);
+    const auto thumb  = Detail::GetScrollThumb(bounds, content_, viewport_, offset_);
     const bool active = dragging_ || GetState() == ElementState::PRESSED;
     if (hover_only_ && !active) {
         const auto* viewport = GetParent() ? GetParent() : this;
@@ -278,17 +291,20 @@ void ScrollBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         }
     }
     const auto hover = thumb_hovered_ || active || GetState() == ElementState::HOVER
-                         ? thumb_hover_color_ : std::nullopt;
+                           ? thumb_hover_color_
+                           : std::nullopt;
     const auto color = active && thumb_drag_color_ ? thumb_drag_color_ : hover;
-    auto fill = color.value_or(thumb_color_);
+    auto       fill  = color.value_or(thumb_color_);
     if (thumb_scroll_color_ && !color && scroll_weight_ > 0) {
         const auto active = *thumb_scroll_color_;
-        const auto mix = [weight = scroll_weight_](int from, int to) {
+        const auto mix    = [weight = scroll_weight_](int from, int to) {
             return static_cast<unsigned>(std::lround(from + weight * (to - from)));
         };
         fill = SkColorSetARGB(
-            mix(SkColorGetA(fill), SkColorGetA(active)), mix(SkColorGetR(fill), SkColorGetR(active)),
-            mix(SkColorGetG(fill), SkColorGetG(active)), mix(SkColorGetB(fill), SkColorGetB(active)));
+            mix(SkColorGetA(fill), SkColorGetA(active)),
+            mix(SkColorGetR(fill), SkColorGetR(active)),
+            mix(SkColorGetG(fill), SkColorGetG(active)),
+            mix(SkColorGetB(fill), SkColorGetB(active)));
     }
     if (!IsEnabled()) {
         fill = SkColorSetA(thumb_color_, SkColorGetA(thumb_color_) / 2);
@@ -340,15 +356,28 @@ bool ScrollBar::OnPointer(const PointerEvent& event) {
     return true;
 }
 
+/**
+ * @brief Apply a value change requested by assistive technology.
+ * @param fraction Fraction for accessible range value.
+ * @return True if the change to accessible range value was accepted.
+ */
 bool ScrollBar::SetAccessibleRangeValue(double fraction) {
-    if (content_ <= viewport_) return false;
+    if (content_ <= viewport_) {
+        return false;
+    }
     ApplyScrollFraction(fraction);
     return true;
 }
 
+/**
+ * @brief Convert a normalized thumb position to a scroll offset.
+ * @param fraction Fraction.
+ */
 void ScrollBar::ApplyScrollFraction(double fraction) {
     const auto offset = fraction * (content_ - viewport_);
-    if (offset == offset_) return;
+    if (offset == offset_) {
+        return;
+    }
     SetMetrics(content_, viewport_, offset);
     if (auto callback = changed_;
         EmitEvent(kScrollChangedEvent, static_cast<float>(fraction)) && callback) {

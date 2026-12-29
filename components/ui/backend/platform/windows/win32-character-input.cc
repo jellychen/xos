@@ -43,8 +43,9 @@ std::u16string Win32CharacterInput::Consume(UINT message, WPARAM value) {
         return std::u16string(1, static_cast<char16_t>(scalar));
     }
     scalar -= 0x10000;
-    return {static_cast<char16_t>(0xd800 + (scalar >> 10)),
-            static_cast<char16_t>(0xdc00 + (scalar & 0x3ff))};
+    return {
+        static_cast<char16_t>(0xd800 + (scalar >> 10)),
+        static_cast<char16_t>(0xdc00 + (scalar & 0x3ff))};
 }
 
 /**

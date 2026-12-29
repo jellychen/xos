@@ -40,11 +40,19 @@ public:
      */
     virtual ~WindowClient() = default;
 
-    /** Change a live slider without moving keyboard focus. */
-    virtual bool SetAccessibilityRangeValue(Element&, double) { return false; }
+    /**
+     * @brief Change a live slider without moving keyboard focus.
+     * @return True if the change to accessibility range value was accepted.
+     */
+    virtual bool SetAccessibilityRangeValue(Element&, double) {
+        return false;
+    }
 
-    /** Release reconstructible raster caches while the window is not in use. */
-    virtual void OnReleaseTileCaches() noexcept {}
+    /**
+     * @brief Release reconstructible raster caches while the window is not in use.
+     */
+    virtual void OnReleaseTileCaches() noexcept {
+    }
 
     /**
      * @brief Detach native child content before the owning window is destroyed.
@@ -67,7 +75,10 @@ public:
         return true;
     }
 
-    /** @brief Whether moving an unchanged client requires updating screen-relative content. */
+    /**
+     * @brief Whether moving an unchanged client requires updating screen-relative content.
+     * @return True if the operation succeeds.
+     */
     [[nodiscard]] virtual bool NeedsPaintOnWindowMove() const noexcept {
         return true;
     }
@@ -75,7 +86,8 @@ public:
     /**
      * @brief Invalidate retained focus drawing after native activation or modal input changes.
      */
-    virtual void OnWindowKeyboardActivityChanged() noexcept {}
+    virtual void OnWindowKeyboardActivityChanged() noexcept {
+    }
 
     /**
      * @brief Dispatch a primary-pointer action to this client.
@@ -215,7 +227,8 @@ public:
      * @return Live properties. Clients with only a full provider may return all properties.
      */
     [[nodiscard]] virtual std::optional<AccessibilityNode> QueryAccessibilityNode(
-        const Element& element, AccessibilityQuery query) const {
+        const Element&     element,
+        AccessibilityQuery query) const {
         static_cast<void>(query);
         return GetAccessibilityNode(element);
     }
@@ -289,7 +302,8 @@ public:
      * @return Row properties, or empty for a stale handle.
      */
     [[nodiscard]] virtual std::optional<AccessibilityNode> GetAccessibilityRow(
-        const Element& list, AccessibilityRowId row) const {
+        const Element&     list,
+        AccessibilityRowId row) const {
         static_cast<void>(list);
         static_cast<void>(row);
         return {};
@@ -303,7 +317,9 @@ public:
      * @return True when the logical row handled the action.
      */
     virtual bool PerformAccessibilityRowAction(
-        Element& list, AccessibilityRowId row, AccessibilityAction action) {
+        Element&            list,
+        AccessibilityRowId  row,
+        AccessibilityAction action) {
         static_cast<void>(list);
         static_cast<void>(row);
         static_cast<void>(action);
@@ -326,7 +342,9 @@ public:
      * @return True when the control handled the action.
      */
     virtual bool PerformAccessibilityAction(
-        Element& element, AccessibilityAction action, std::u16string_view text) {
+        Element&            element,
+        AccessibilityAction action,
+        std::u16string_view text) {
         static_cast<void>(element);
         static_cast<void>(action);
         static_cast<void>(text);

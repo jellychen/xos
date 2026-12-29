@@ -33,6 +33,7 @@ public:
      * @param current Current values for every animated property.
      * @param values Explicit endpoints, with absent endpoints drawn from the current pose.
      * @param easing Inherited curve for animations that specify keyframes.
+     * @param rotation Rotation applied to the content.
      */
     AnimationTween(
         const AnimationPose&   current,
@@ -89,7 +90,15 @@ private:
      * @brief Ordered start and end opacity, present only for an animated fade.
      */
     std::optional<std::pair<float, float>> opacity_;
+
+    /**
+     * @brief Layout width in logical pixels for this animation sample.
+     */
     std::optional<std::pair<float, float>> width_;
+
+    /**
+     * @brief Layout height in logical pixels for this animation sample.
+     */
     std::optional<std::pair<float, float>> height_;
 
     /**

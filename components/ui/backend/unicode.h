@@ -33,7 +33,12 @@ namespace XOS::UI::Detail {
  */
 [[nodiscard]] std::u16string ToUtf16(std::string_view text);
 
-/** Compare a UTF-8 update with committed UTF-16 without allocating a converted document. */
+/**
+ * @brief Compare a UTF-8 update with committed UTF-16 without allocating a converted document.
+ * @param current Current item identity, if available.
+ * @param utf8 Utf8.
+ * @return True if both inputs represent the same text.
+ */
 [[nodiscard]] bool EqualsUtf8(std::u16string_view current, std::string_view utf8) noexcept;
 
 /**

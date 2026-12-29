@@ -7,7 +7,7 @@
 
 #include "element-children.h"
 #include "element-group.h"
-#include "renderer/view-decoration.h"
+#include "../../renderer/view-decoration.h"
 
 #include <algorithm>
 #include <cmath>
@@ -39,9 +39,10 @@ void Detail::ChildSpatialIndex::Search(const SkRect& region, std::vector<int>& m
  */
 const Detail::ChildSpatialIndex* Element::ReadChildSpatialIndex(
     std::span<const std::shared_ptr<Element>> children) {
-    const auto* order = !indexed_children_ && children_
-        ? (children_->layout_order_ ? children_->layout_order_.get() : &children_->order_)
-        : stacked_children_.get();
+    const auto* order =
+        !indexed_children_ && children_
+            ? (children_->layout_order_ ? children_->layout_order_.get() : &children_->order_)
+            : stacked_children_.get();
     if (!order || order->data() != children.data() || order->size() != children.size() ||
         children.size() < spatial_index_min_children_ ||
         children.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
@@ -83,7 +84,9 @@ const Detail::ChildSpatialIndex* Element::ReadChildSpatialIndex(
         bounds.push_back(region.isFinite() ? region : extent);
     }
 
-    // Skia packs neighbors in input order. Group nearby rectangles even when the tree is shuffled.
+    /*
+     * Skia packs neighbors in input order. Group nearby rectangles even when the tree is shuffled.
+     */
     constexpr std::size_t kStripSize = 512;
     auto                  ordinals   = std::span(index->paint_ordinals_);
     std::ranges::sort(ordinals, {}, [&](int ordinal) { return bounds[ordinal].centerY(); });
@@ -117,7 +120,10 @@ bool Element::FindChildHitCandidates(
     if (typeid(*this) != typeid(ElementGroup)) {
         return false;
     }
-    // Repeated geometry changes reset this counter before a pointer can trigger another build.
+
+    /*
+     * Repeated geometry changes reset this counter before a pointer can trigger another build.
+     */
     constexpr std::uint8_t kWarmupQueries = 8;
     if (!child_spatial_index_ && child_hit_queries_ < kWarmupQueries) {
         ++child_hit_queries_;
@@ -137,7 +143,10 @@ bool Element::FindChildHitCandidates(
     if (!probe.isFinite()) {
         return false;
     }
-    // A rounded inverse computation can accept points just outside forward-mapped bounds.
+
+    /*
+     * A rounded inverse computation can accept points just outside forward-mapped bounds.
+     */
     const auto& transformed = index->transformed_ordinals_;
     const auto  cutoff      = static_cast<int>(end);
     const auto  extraEnd    = std::ranges::lower_bound(transformed, cutoff);
@@ -147,7 +156,9 @@ bool Element::FindChildHitCandidates(
     }
     index->Search(probe, candidates);
     if (candidates.size() + extraCount > end / 2) {
-        // Highly overlapping scenes are cheaper to scan than to sort.
+        /*
+         * Highly overlapping scenes are cheaper to scan than to sort.
+         */
         return false;
     }
     std::erase_if(candidates, [cutoff](int ordinal) { return ordinal >= cutoff; });
@@ -163,7 +174,7 @@ bool Element::FindChildHitCandidates(
  */
 void Element::InvalidateChildSpatialIndex() noexcept {
     child_spatial_index_.reset();
-    child_hit_queries_ = 0;
+    child_hit_queries_  = 0;
     child_clip_queries_ = 0;
 }
 

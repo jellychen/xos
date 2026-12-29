@@ -15,22 +15,40 @@
 
 namespace XOS::UI::Detail {
 
-/** @brief One lazily created Core Video cache per Metal context. */
+/**
+ * @brief One lazily created Core Video cache per Metal context.
+ */
 class MetalVideoImporter final : public VideoImporter {
 public:
 
-    /** @brief Register with the same device as the window's Ganesh context. */
+    /**
+     * @brief Register with the same device as the window's Ganesh context.
+     * @param context Context for the current operation.
+     * @param device Native device for this operation.
+     */
     MetalVideoImporter(GrDirectContext& context, id<MTLDevice> device);
 
-    /** @brief Borrow the luma and chroma planes as read-only Metal textures. */
+    /**
+     * @brief Borrow the luma and chroma planes as read-only Metal textures.
+     * @param surface Native or rendering surface.
+     * @param info Metadata for the current operation.
+     * @return Imported image, or null when this path cannot handle the frame.
+     */
     sk_sp<SkImage> Import(
         const std::shared_ptr<const AV::VideoSurface>& surface,
         const SkYUVAInfo&                              info) override;
 
 private:
 
-    id<MTLDevice>                                   device_;  ///< Window's actual Metal device.
-    std::shared_ptr<sk_cfp<CVMetalTextureCacheRef>> cache_;   ///< One owner per live picture.
+    /**
+     * @brief Window's actual Metal device.
+     */
+    id<MTLDevice> device_;
+
+    /**
+     * @brief One owner per live picture.
+     */
+    std::shared_ptr<sk_cfp<CVMetalTextureCacheRef>> cache_;
 };
 
 }  // namespace XOS::UI::Detail

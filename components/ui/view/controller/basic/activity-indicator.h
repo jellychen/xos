@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_ACTIVITY_INDICATOR_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_ACTIVITY_INDICATOR_H
 
-#include "view/base/element.h"
+#include "../../base/element.h"
 
 namespace XOS::UI {
 
@@ -37,6 +37,10 @@ public:
     [[nodiscard]] bool IsRunning() const noexcept;
 
 private:
+
+    /**
+     * @brief Release pending animation state when the host stops advancing frames.
+     */
     void OnAnimationsStopped() noexcept override {
         if (running_) {
             running_ = false;
@@ -44,7 +48,6 @@ private:
             SetFrameUpdatesEnabled(false);
         }
     }
-
 
     /**
      * @brief Compute the next native-clock animation angle.

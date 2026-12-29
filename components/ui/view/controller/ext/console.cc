@@ -5,11 +5,11 @@
 
 #include "console.h"
 
-#include "view/attr/attributes.h"
-#include "backend/pointer-event.h"
-#include "view/controller/container/list-view.h"
+#include "../../attr/attributes.h"
+#include "../../../backend/pointer-event.h"
+#include "../container/list-view.h"
 #include "console-input.h"
-#include "view/controller/basic/label.h"
+#include "../basic/label.h"
 
 #include <algorithm>
 #include <charconv>
@@ -80,6 +80,7 @@ constexpr char kCommandEvent[] = "command";
 /**
  * @brief Default desktop monospace family.
  */
+
 #if defined(__APPLE__)
 constexpr auto kMonospace = "Menlo";
 #elif defined(_WIN32)
@@ -137,7 +138,10 @@ void SetOutputRowText(Label& row, std::string_view text) {
         return;
     }
     auto end = kPaintLineBytes;
-    // Keep the complete text in scrollback and avoid splitting a UTF-8 character in the preview.
+
+    /*
+     * Keep the complete text in scrollback and avoid splitting a UTF-8 character in the preview.
+     */
     while (end != 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) {
         --end;
     }
@@ -177,7 +181,9 @@ ConsoleView::ConsoleView()
         [this](std::size_t index) { return std::string(ReadPublishedLine(index)); });
     AddChild(output_);
 
-    // Keeping the editor outside the recycled row model preserves focus and native composition.
+    /*
+     * Keeping the editor outside the recycled row model preserves focus and native composition.
+     */
     command_row_->SetClipToOutline(true);
     command_row_->EditLayout([](YGNodeRef node) {
         YGNodeStyleSetDirection(node, YGDirectionLTR);
@@ -237,7 +243,9 @@ ConsoleView::~ConsoleView() {
  * @return True if the attribute was applied.
  */
 bool ConsoleView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "accessibility-label") return output_->SetAttribute(name, value);
+    if (name == "accessibility-label") {
+        return output_->SetAttribute(name, value);
+    }
     if (name == kPromptAttribute) {
         SetPrompt(value);
         return true;
@@ -306,7 +314,9 @@ void ConsoleView::AppendOutput(std::string_view text) {
     }
     do {
         if (pending_return_ && text.front() != '\n') {
-            // Progress output using CR reuses its existing row.
+            /*
+             * Progress output using CR reuses its existing row.
+             */
             lines_.back().clear();
             refresh_last_ = refresh_last_ || lines_.size() == published_count_ - evicted_rows_;
         }
@@ -400,7 +410,10 @@ void ConsoleView::SetFollowTail(bool enabled) {
         ScrollToBottom();
     } else {
         seek_tail_ = false;
-        // ListView retains an unclamped requested target when asked to seek beyond its tail.
+
+        /*
+         * ListView retains an unclamped requested target when asked to seek beyond its tail.
+         */
         output_->ScrollTo(output_->GetScrollOffset());
     }
 }
@@ -484,7 +497,10 @@ bool ConsoleView::SubmitCommand() {
     if (command.find_first_not_of(kHorizontalWhitespace) == std::string::npos) {
         return false;
     }
-    // A command listener may remove or replace the root while it handles this event.
+
+    /*
+     * A command listener may remove or replace the root while it handles this event.
+     */
     const auto retained = weak_from_this().lock();
     const auto handler  = on_command_;
     static_cast<void>(SetCommandText({}));
@@ -651,7 +667,7 @@ std::string_view ConsoleView::ReadPublishedLine(std::size_t index) const noexcep
 void ConsoleView::PublishOutput() {
     const auto offset = output_->GetScrollOffset();
     const auto bottom = output_->GetScrollLimit();
-    const bool seek = std::exchange(seek_tail_, false) ||
+    const bool seek   = std::exchange(seek_tail_, false) ||
                       (follow_tail_ && offset + 1 >= bottom && !output_->IsScrollAnimating());
     const auto removed = std::exchange(evicted_rows_, 0);
     const auto count   = lines_.size();

@@ -8,14 +8,14 @@
 #include "rich-delta.h"
 #include "rich-strings.h"
 
-#include "backend/unicode.h"
-#include "backend/system-fonts.h"
+#include "../../../backend/unicode.h"
+#include "../../../backend/system-fonts.h"
 
 #if defined(XOS_UI_HAS_ONETBB)
 #include "common/threading/parallel.h"
 #endif
-#include "renderer/text/text-layout.h"
-#include "renderer/text/text-paragraph.h"
+#include "../../../renderer/text/text-layout.h"
+#include "../../../renderer/text/text-paragraph.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -288,7 +288,7 @@ void RichTextLayout::Build(
     std::span<const std::size_t> runEnds,
     const ParagraphStyle&        style,
     bool                         independent,
-    Common::StopToken               stop) {
+    Common::StopToken            stop) {
     const auto hasFormattedLines =
         std::ranges::any_of(runs, [](const auto& run) { return run.line_ != RichLineStyle{}; });
     if (hard_lines_ != hasFormattedLines) {
@@ -306,7 +306,10 @@ void RichTextLayout::Build(
             Reset();
             return;
         }
-        // An adjacent edit can turn an old CR boundary into the middle of a new CRLF.
+
+        /*
+         * An adjacent edit can turn an old CR boundary into the middle of a new CRLF.
+         */
         while (reuse != retained.end() &&
                (reuse->first_ < first || !IsBlockBoundary(text, reuse->first_) ||
                 !IsBlockBoundary(text, reuse->last_))) {
@@ -319,7 +322,9 @@ void RichTextLayout::Build(
         }
         auto last = hard_lines_ ? FindRichLineEnd(text, first) : FindBlockEnd(text, first);
         if (reuse != retained.end()) {
-            // End the rebuilt interval at the next retained paragraph even after an insertion.
+            /*
+             * End the rebuilt interval at the next retained paragraph even after an insertion.
+             */
             last = std::min(last, reuse->first_);
         }
         blocks_.push_back(Block{.first_ = first, .last_ = last});
@@ -341,9 +346,9 @@ void RichTextLayout::Build(
                     block.line_ = runs[static_cast<std::size_t>(run - runEnds.begin())].line_;
                 }
             }
-            ordinal = block.line_.list_ == RichListMarker::ORDERED
-                          ? (block.line_.ordinal_ ? *block.line_.ordinal_ : ordinal + 1)
-                          : 0;
+            ordinal        = block.line_.list_ == RichListMarker::ORDERED
+                                 ? (block.line_.ordinal_ ? *block.line_.ordinal_ : ordinal + 1)
+                                 : 0;
             block.ordinal_ = ordinal;
         }
     }
@@ -387,7 +392,10 @@ void RichTextLayout::Build(
             } else {
                 builder->pushStyle(MakeRichSpanStyle(run, defaults));
                 const auto runFirst = index == 0 ? 0 : runEnds[index - 1];
-                // Re-encode only the spans intersected by a block boundary.
+
+                /*
+                 * Re-encode only the spans intersected by a block boundary.
+                 */
                 const auto partial = cursor != runFirst || end != runEnds[index];
                 const auto slice =
                     partial ? ToUtf8(text.substr(cursor, end - cursor)) : std::string{};
@@ -418,7 +426,10 @@ void RichTextLayout::Build(
                 fonts->setDefaultFontManager(manager);
                 auto resources = std::make_shared<RichLayoutResources>(
                     std::move(fonts), SkUnicodes::ICU::Make());
-                // A lane owns these mutable caches until all of its paragraphs have been built.
+
+                /*
+                 * A lane owns these mutable caches until all of its paragraphs have been built.
+                 */
                 for (auto* block : lane) {
                     if (stop.stop_requested()) {
                         return;
@@ -433,7 +444,7 @@ void RichTextLayout::Build(
     {
         sk_sp<FontCollection> shortFonts;
         sk_sp<FontCollection> longFonts;
-        const auto unicode = independent ? SkUnicodes::ICU::Make() : GetTextUnicode();
+        const auto            unicode = independent ? SkUnicodes::ICU::Make() : GetTextUnicode();
         for (auto& block : blocks_) {
             if (stop.stop_requested()) {
                 Reset();
@@ -445,7 +456,10 @@ void RichTextLayout::Build(
                     buildBlock(block, GetTextFonts(cacheable), unicode);
                     continue;
                 }
-                // Repeated short paragraphs can share shaping in a worker-local bounded cache.
+
+                /*
+                 * Repeated short paragraphs can share shaping in a worker-local bounded cache.
+                 */
                 auto& fonts = cacheable ? shortFonts : longFonts;
                 if (!fonts) {
                     fonts = sk_make_sp<FontCollection>();
@@ -560,7 +574,9 @@ SkSize RichTextLayout::Layout(float width, Common::StopToken stop) {
         Common::Threading::ParallelForEach(
             jobs,
             [&](const auto& lane) {
-                // Preserved and newly built blocks can interleave. Group by cache ownership.
+                /*
+                 * Preserved and newly built blocks can interleave. Group by cache ownership.
+                 */
                 for (auto* block : lane) {
                     if (stop.stop_requested()) {
                         return;
@@ -579,7 +595,10 @@ SkSize RichTextLayout::Layout(float width, Common::StopToken stop) {
             return size_;
         }
         wrapBlock(block);
-        // The next block owns the empty trailing line after the shared hard break.
+
+        /*
+         * The next block owns the empty trailing line after the shared hard break.
+         */
         const auto height =
             &block == &blocks_.back() ? block.height_ : block.height_ - block.trailing_height_;
         block.top_ = bottom;
@@ -644,7 +663,9 @@ void RichTextLayout::Paint(
             const auto& [offset, run] = *image;
             auto& rectangle           = block->image_rects_[image - sources.begin()];
             if (!rectangle) {
-                // Ask for the actual byte offset so visual bidi order cannot swap the assets.
+                /*
+                 * Ask for the actual byte offset so visual bidi order cannot swap the assets.
+                 */
                 Paragraph::GlyphClusterInfo glyph;
                 rectangle = paragraph->getGlyphClusterAt(offset, &glyph) ? glyph.fBounds
                                                                          : SkRect::MakeEmpty();
@@ -711,8 +732,8 @@ std::optional<std::size_t> RichTextLayout::HitGlyph(SkPoint point) const noexcep
         return {};
     }
     const auto left = block->rtl_ ? 0.f : std::min(block->inset_, std::max(0.f, block->width_ - 1));
-    const auto x = point.x() - left;
-    const auto y = point.y() - block->top_;
+    const auto x    = point.x() - left;
+    const auto y    = point.y() - block->top_;
     Paragraph::GlyphInfo glyph;
     if (block->paragraph_->Get()->getClosestUTF16GlyphInfoAt(x, y, &glyph) &&
         glyph.fGraphemeLayoutBounds.contains(x, y)) {

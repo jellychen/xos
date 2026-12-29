@@ -8,7 +8,7 @@
 
 #include "carousel-options.h"
 
-#include "view/base/element-group.h"
+#include "../../base/element-group.h"
 
 #include <array>
 #include <functional>
@@ -135,11 +135,15 @@ private:
 
     /**
      * @brief Resolve the next frame of motion or the next autoplay deadline.
+     * @param now Now.
+     * @return True when another animation frame is needed.
      */
     bool OnFrame(Window::Clock::time_point now) override;
 
     /**
      * @brief Handle a pointer sequence that passive descendants leave available.
+     * @param event Input or control event being dispatched.
+     * @return True if the control handled the pointer event.
      */
     bool OnPointer(const PointerEvent& event) override;
 
@@ -150,71 +154,94 @@ private:
 
     /**
      * @brief Show a grab cursor over passive draggable content.
+     * @return The current default cursor kind.
      */
     [[nodiscard]] CursorKind GetDefaultCursorKind() const noexcept override;
 
     /**
      * @brief Choose whether the carousel itself participates in tab navigation.
+     * @return True if the control is eligible for keyboard focus.
      */
     [[nodiscard]] bool AcceptsFocus() const noexcept override;
 
     /**
      * @brief Handle navigation keys on the carousel itself.
+     * @param event Input or control event being dispatched.
+     * @return True if the input was consumed.
      */
     bool OnTextInput(const TextInputEvent& event) override;
 
     /**
      * @brief Apply one portable keyboard navigation command.
+     * @param command Command associated with this action.
+     * @return True if the event was handled.
      */
     bool HandleCommand(TextCommand command);
 
     /**
      * @brief Return the highest selectable starting index for the current layout.
+     * @return Final page index for the current item count.
      */
     [[nodiscard]] std::size_t LastIndex() const noexcept;
 
     /**
      * @brief Return the relative selection or no value at a nonlooping edge.
+     * @param direction Direction of traversal.
+     * @return The matching position, or no value if unavailable.
      */
     [[nodiscard]] std::optional<std::size_t> Adjacent(int direction) const noexcept;
 
     /**
      * @brief Select the nearest occurrence in the requested direction.
+     * @param direction Direction of traversal.
+     * @return True if the operation succeeds.
      */
     bool Step(int direction);
 
     /**
      * @brief Normalize a signed track coordinate to an index in the current model.
+     * @param index Zero-based position in the collection.
+     * @return Index adjusted for circular navigation.
      */
     [[nodiscard]] std::size_t Wrap(std::int64_t index) const noexcept;
 
     /**
      * @brief Return how far adjacent slides are spaced along the main axis.
+     * @return Distance between successive item origins.
      */
     [[nodiscard]] double Pitch() const noexcept;
 
     /**
      * @brief Compute the logical main-axis size of an individual page.
+     * @return Length of one page along the scrolling axis.
      */
     [[nodiscard]] double SlideExtent() const noexcept;
 
     /**
      * @brief Read the current main-axis viewport width or height.
+     * @return Length of the content along the layout axis.
      */
     [[nodiscard]] double Extent() const noexcept;
 
     /**
      * @brief Map a logical pointer to the carousel's main axis.
+     * @param event Input or control event being dispatched.
+     * @return Pointer coordinate along the scrolling axis.
      */
     [[nodiscard]] double PointerAxis(const PointerEvent& event) const noexcept;
 
     /**
      * @brief Start or retarget a transition at an explicitly chosen track coordinate.
+     * @param index Zero-based position in the collection.
+     * @param destination Destination.
+     * @param animate Animate.
      */
     void Select(std::size_t index, double destination, bool animate);
 
     /**
      * @brief Update the baseline after inserting, moving or removing a slide.
+     * @param previous State before the update.
+     * @param selectedRemoved Selected removed.
      */
     void ResetPages(std::optional<std::size_t> previous, bool selectedRemoved = false);
 
@@ -225,6 +252,7 @@ private:
 
     /**
      * @brief Rebuild only the finite set of accessible navigation controls.
+     * @param restyle Restyle.
      */
     void RefreshNavigation(bool restyle);
 
@@ -235,6 +263,7 @@ private:
 
     /**
      * @brief Deliver the standard DOM event and the typed callback.
+     * @param previous State before the update.
      */
     void NotifySelection(std::optional<std::size_t> previous);
 

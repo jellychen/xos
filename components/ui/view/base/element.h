@@ -6,17 +6,18 @@
 #ifndef NXR_UI_VIEW_BASE_ELEMENT_H
 #define NXR_UI_VIEW_BASE_ELEMENT_H
 
-#include "view/animation/animation-builder.h"
-#include "view/attr/element-state-style.h"
+#include "element-state-styles.h"
+#include "../animation/animation-builder.h"
+#include "../attr/element-state-style.h"
 #include "element-state.h"
 #include "event.h"
-#include "intl/localization-manager.h"
-#include "backend/pointer-event.h"
-#include "backend/text-input-event.h"
-#include "backend/text-input-state.h"
-#include "backend/window.h"
-#include "renderer/box-shadow.h"
-#include "renderer/background-fill.h"
+#include "../../intl/localization-manager.h"
+#include "../../backend/pointer-event.h"
+#include "../../backend/text-input-event.h"
+#include "../../backend/text-input-state.h"
+#include "../../backend/window.h"
+#include "../../renderer/box-shadow.h"
+#include "../../renderer/background-fill.h"
 
 #include "include/core/SkColor.h"
 #include "include/core/SkMatrix.h"
@@ -134,15 +135,30 @@ public:
      */
     virtual bool SetAttribute(std::string_view name, std::string_view value);
 
-    /** Optional plain text shown on hover and keyboard focus. Empty clears the hint. */
+    /**
+     * @brief Optional plain text shown on hover and keyboard focus. Empty clears the hint.
+     * @param text Text supplied by the caller.
+     */
     void SetTooltip(std::string_view text);
+
+    /**
+     * @brief Read the tooltip.
+     * @return The current tooltip.
+     */
     [[nodiscard]] std::string_view GetTooltip() const noexcept {
         return tooltip_ ? std::string_view(*tooltip_) : std::string_view{};
     }
 
-    /** Apply any component attribute and report its name, view ID and expected format on failure. */
-    [[nodiscard]] bool TrySetAttribute(
-        std::string_view name, std::string_view value, std::string& error);
+    /**
+     * @brief Apply any component attribute and report its name, view ID and expected format on
+     * failure.
+     * @param name Attribute name from the layout declaration.
+     * @param value New property value.
+     * @param error Receives diagnostic text on failure.
+     * @return True if the operation succeeds.
+     */
+    [[nodiscard]] bool
+    TrySetAttribute(std::string_view name, std::string_view value, std::string& error);
 
     /**
      * @brief Reapply an inherited theme binding to an existing element.
@@ -161,20 +177,58 @@ public:
      */
     bool SetSize(SkSize size);
 
-    /** @brief Assign a finite nonnegative point extent without parsing a string. */
+    /**
+     * @brief Assign a finite nonnegative point extent without parsing a string.
+     * @param width Horizontal extent in the target coordinate space.
+     * @return True if the change to width was accepted.
+     */
     bool SetWidth(float width) noexcept;
+
+    /**
+     * @brief Update the height.
+     * @param height Vertical extent in the target coordinate space.
+     * @return True if the change to height was accepted.
+     */
     bool SetHeight(float height) noexcept;
 
-    /** @brief Apply a list of layout properties together. Invalid input leaves all axes unchanged. */
+    /**
+     * @brief Apply a list of layout properties together. Invalid input leaves all axes unchanged.
+     */
     using LayoutAttribute = std::pair<std::string_view, std::string_view>;
+
+    /**
+     * @brief Update the layout.
+     * @param attributes Attributes for layout.
+     * @return True if the change to layout was accepted.
+     */
     bool SetLayout(std::span<const LayoutAttribute> attributes);
+
+    /**
+     * @brief Update the layout.
+     * @param attributes Attributes for layout.
+     * @return True if the change to layout was accepted.
+     */
     bool SetLayout(std::initializer_list<LayoutAttribute> attributes) {
         return SetLayout(std::span(attributes.begin(), attributes.size()));
     }
 
-    /** @brief Report the first rejected property and its one-based index. Clear error on success. */
+    /**
+     * @brief Report the first rejected property and its one-based index. Clear error on success.
+     * @param attributes Attributes for layout.
+     * @param error Receives diagnostic text on failure.
+     * @return True if the change to layout was accepted.
+     */
     [[nodiscard]] bool SetLayout(std::span<const LayoutAttribute> attributes, std::string& error);
-    [[nodiscard]] bool SetLayout(std::initializer_list<LayoutAttribute> attributes, std::string& error) {
+
+    /**
+     * @brief Report the first rejected property and its one-based index. Clear error on success.
+     * @param attributes Attributes for layout.
+     * @param error Receives diagnostic text on failure.
+     * @return True if the change to layout was accepted.
+     */
+    [[nodiscard]] bool SetLayout(
+        std::initializer_list<LayoutAttribute> attributes,
+        std::string&                           error) {
         return SetLayout(std::span(attributes.begin(), attributes.size()), error);
     }
 
@@ -242,12 +296,25 @@ public:
      */
     [[nodiscard]] SkRect GetBounds() const noexcept;
 
-    /** Diagnostic invalidation counter for this subtree. It does not count presented frames. */
-    [[nodiscard]] std::uint64_t GetPaintRevision() const noexcept { return paint_revision_; }
+    /**
+     * @brief Diagnostic invalidation counter for this subtree. It does not count presented frames.
+     * @return The current paint revision.
+     */
+    [[nodiscard]] std::uint64_t GetPaintRevision() const noexcept {
+        return paint_revision_;
+    }
 
-    /** Root declaration for ElementHost::OpenWindow. See Window for the installed material. */
+    /**
+     * @brief Root declaration for ElementHost::OpenWindow. See Window for the installed material.
+     * @return The current window backdrop.
+     */
     [[nodiscard]] WindowBackdrop GetWindowBackdrop() const noexcept;
-    /** Set the material before attaching the root. The native surface owns it thereafter. */
+
+    /**
+     * @brief Set the material before attaching the root. The native surface owns it thereafter.
+     * @param role Semantic role exposed to the platform.
+     * @return True if the change to window backdrop was accepted.
+     */
     [[nodiscard]] bool SetWindowBackdrop(WindowBackdrop role);
 
     /**
@@ -256,11 +323,28 @@ public:
      */
     [[nodiscard]] std::string_view GetId() const noexcept;
 
-    [[nodiscard]] bool AcceptsLayoutChildren() const noexcept { return accepts_layout_children_; }
-    /** Detach this element from its parent. An externally retained element remains usable. */
+    /**
+     * @brief Check whether this element can host children from a layout.
+     * @return True if the builder may attach child views.
+     */
+    [[nodiscard]] bool AcceptsLayoutChildren() const noexcept {
+        return accepts_layout_children_;
+    }
+
+    /**
+     * @brief Detach this element from its parent. An externally retained element remains usable.
+     * @return True if the operation succeeds.
+     */
     bool Remove();
-    /** Set the text property on a supporting component, without replacing child views. */
-    bool SetTextContent(std::string_view text) { return SetAttribute("text", text); }
+
+    /**
+     * @brief Set the text property on a supporting component, without replacing child views.
+     * @param text Text supplied by the caller.
+     * @return True if the change to text content was accepted.
+     */
+    bool SetTextContent(std::string_view text) {
+        return SetAttribute("text", text);
+    }
 
     /**
      * @brief Borrow the immediate parent in the current element tree.
@@ -289,8 +373,18 @@ public:
      */
     bool SetBackgroundGradient(float degrees, SkColor start, SkColor end);
 
-    /** @brief Replace fills, back to front. An invalid layer leaves the old background intact. */
+    /**
+     * @brief Replace fills, back to front. An invalid layer leaves the old background intact.
+     * @param fills Fills for background fills.
+     * @return True if the change to background fills was accepted.
+     */
     bool SetBackgroundFills(std::span<const BackgroundFill> fills);
+
+    /**
+     * @brief Replace fills, back to front. An invalid layer leaves the old background intact.
+     * @param fills Fills for background fills.
+     * @return True if the change to background fills was accepted.
+     */
     bool SetBackgroundFills(std::initializer_list<BackgroundFill> fills) {
         return SetBackgroundFills(std::span(fills.begin(), fills.size()));
     }
@@ -336,29 +430,75 @@ public:
      */
     void SetClipToOutline(bool clip) noexcept;
 
-    /** @brief Clip content and pointer hits to a path in local logical coordinates. */
+    /**
+     * @brief Clip content and pointer hits to a path in local logical coordinates.
+     * @param path File path or resource identifier.
+     * @return True if the change to clip path was accepted.
+     */
     bool SetClipPath(const SkPath& path);
+
+    /**
+     * @brief Remove the custom clipping geometry from subsequent paints.
+     */
     void ClearClipPath() noexcept;
 
-    /** @brief Mask the composed subtree with local shader alpha. Null clears the visual mask. */
+    /**
+     * @brief Mask the composed subtree with local shader alpha. Null clears the visual mask.
+     * @param mask Mask for alpha mask.
+     */
     void SetAlphaMask(sk_sp<SkShader> mask);
 
-    /** @brief Fit a declarative alpha mask to the element on each size change. */
+    /**
+     * @brief Fit a declarative alpha mask to the element on each size change.
+     * @param fill Fill for alpha mask fill.
+     * @return True if the change to alpha mask fill was accepted.
+     */
     bool SetAlphaMaskFill(const BackgroundFill& fill);
 
-    /** @brief Apply a bounded Gaussian blur to the content group, including its children. */
+    /**
+     * @brief Apply a bounded Gaussian blur to the content group, including its children.
+     * @param sigma Sigma for layer blur.
+     * @return True if the change to layer blur was accepted.
+     */
     bool SetLayerBlur(float sigma);
+
+    /**
+     * @brief Read the layer blur.
+     * @return The current layer blur.
+     */
     [[nodiscard]] float GetLayerBlur() const noexcept;
 
-    /** Apply a row-major 4x5 RGBA matrix to the whole group. Offsets use normalized channels. */
+    /**
+     * @brief Apply a row-major 4x5 RGBA matrix to the whole group. Offsets use normalized channels.
+     * @param matrix Matrix for layer color matrix.
+     * @return True if the change to layer color matrix was accepted.
+     */
     bool SetLayerColorMatrix(const std::array<float, 20>& matrix);
+
+    /**
+     * @brief Remove the color transform applied to the composited layer.
+     */
     void ClearLayerColorMatrix() noexcept;
 
-    /** @brief Composite the content group over its parent. Defaults to source-over. */
+    /**
+     * @brief Composite the content group over its parent. Defaults to source-over.
+     * @param mode Mode for layer blend mode.
+     * @return True if the change to layer blend mode was accepted.
+     */
     bool SetLayerBlendMode(SkBlendMode mode);
 
-    /** @brief Set additional strokes, back to front. Pass an empty list to clear. */
+    /**
+     * @brief Set additional strokes, back to front. Pass an empty list to clear.
+     * @param strokes Strokes for outline strokes.
+     * @return True if the change to outline strokes was accepted.
+     */
     bool SetOutlineStrokes(std::span<const OutlineStroke> strokes);
+
+    /**
+     * @brief Set additional strokes, back to front. Pass an empty list to clear.
+     * @param strokes Strokes for outline strokes.
+     * @return True if the change to outline strokes was accepted.
+     */
     bool SetOutlineStrokes(std::initializer_list<OutlineStroke> strokes) {
         return SetOutlineStrokes(std::span(strokes.begin(), strokes.size()));
     }
@@ -406,11 +546,25 @@ public:
      * @return Disabled, focus, hover or normal in that order of precedence.
      */
     [[nodiscard]] ElementState GetState() const noexcept;
+
+    /**
+     * @brief Read the active interaction and semantic flags.
+     * @return The current states.
+     */
     [[nodiscard]] ElementStates GetStates() const noexcept;
-    // Additional presentation flags do not change input or accessibility policy.
+
+    /**
+     * @brief Additional presentation flags do not change input or accessibility policy.
+     * @param state State to apply.
+     * @param enabled Visual state to apply.
+     * @return True if the change to visual state was accepted.
+     */
     bool SetVisualState(ElementState state, bool enabled) noexcept;
 
-    /** Preview a style without dispatching input, moving focus or changing selection. */
+    /**
+     * @brief Preview a style without dispatching input, moving focus or changing selection.
+     * @param state State to apply.
+     */
     void SetStatePreview(std::optional<ElementState> state) noexcept;
 
     /**
@@ -426,6 +580,11 @@ public:
      * @return True after storing the preset.
      */
     bool SetStateTransition();
+
+    /**
+     * @brief Configure the standard interaction spring used by the XML shorthand.
+     * @return True after storing the preset.
+     */
     bool SetDesktopTransition();
 
     /**
@@ -472,17 +631,58 @@ public:
      */
     bool SetTransformOrigin(YGValue x, YGValue y);
 
-    /** Start a group with Animate().X(60).Opacity(.5f).Play(200). */
-    [[nodiscard]] AnimationBuilder Animate() noexcept { return AnimationBuilder(weak_from_this()); }
+    /**
+     * @brief Start a group with Animate().X(60).Opacity(.5f).Play(200).
+     * @return Animation builder bound to this element.
+     */
+    [[nodiscard]] AnimationBuilder Animate() noexcept {
+        return AnimationBuilder(weak_from_this());
+    }
 
-    /** Parse and play the same declaration accepted by XML's animate attribute. */
+    /**
+     * @brief Parse and play the same declaration accepted by XML's animate attribute.
+     * @param declaration Layout declaration to instantiate.
+     * @return Handle for observing or controlling playback.
+     */
     AnimationHandle Animate(std::string_view declaration);
 
-    /** Convenience animations use milliseconds. Keep the returned handle only for playback control. */
+    /**
+     * @brief Convenience animations use milliseconds. Keep the returned handle only for playback
+     * control.
+     * @param ms Duration in milliseconds.
+     * @return Handle for observing or controlling playback.
+     */
     AnimationHandle FadeIn(int ms = 200);
-    AnimationHandle FadeOut(int ms = 200) { return Animate().Opacity(0).Play(ms); }
-    AnimationHandle MoveTo(float x, float y, int ms = 200) { return Animate().Move(x, y).Play(ms); }
-    AnimationHandle ScaleTo(float factor, int ms = 200) { return Animate().Scale(factor).Play(ms); }
+
+    /**
+     * @brief Animate opacity toward transparency.
+     * @param ms Duration in milliseconds.
+     * @return Handle for observing or controlling playback.
+     */
+    AnimationHandle FadeOut(int ms = 200) {
+        return Animate().Opacity(0).Play(ms);
+    }
+
+    /**
+     * @brief Animate the translation to the requested endpoint.
+     * @param x Horizontal coordinate.
+     * @param y Vertical coordinate.
+     * @param ms Duration in milliseconds.
+     * @return Handle for observing or controlling playback.
+     */
+    AnimationHandle MoveTo(float x, float y, int ms = 200) {
+        return Animate().Move(x, y).Play(ms);
+    }
+
+    /**
+     * @brief Animate the view toward the requested scale.
+     * @param factor Factor.
+     * @param ms Duration in milliseconds.
+     * @return Handle for observing or controlling playback.
+     */
+    AnimationHandle ScaleTo(float factor, int ms = 200) {
+        return Animate().Scale(factor).Play(ms);
+    }
 
     /**
      * @brief Animate view properties with a reusable timing curve.
@@ -610,7 +810,9 @@ public:
      */
     bool CancelAnimation(AnimationId id) noexcept;
 
-    /** Stop this view's animations and loop at their current pose, including paused tracks. */
+    /**
+     * @brief Stop this view's animations and loop at their current pose, including paused tracks.
+     */
     void StopAnimations() noexcept;
 
     /**
@@ -633,7 +835,10 @@ public:
      */
     void SetTileCaching(bool enabled);
 
-    /** Release idle tile backings in this subtree, returning nominal pixel bytes released. */
+    /**
+     * @brief Release idle tile backings in this subtree, returning nominal pixel bytes released.
+     * @return Amount of cache storage released.
+     */
     std::size_t ReleaseTileCaches() noexcept;
 
     /**
@@ -679,7 +884,8 @@ public:
 
     /**
      * @brief Choose whether unhandled presses inside this view move its host window.
-     * @param draggable True for a title bar, false to exclude this area from an ancestor's drag region.
+     * @param draggable True for a title bar, false to exclude this area from an ancestor's drag
+     * region.
      */
     void SetWindowDrag(bool draggable) noexcept;
 
@@ -723,29 +929,20 @@ public:
      */
     void RemoveEventListener(ListenerId id) noexcept;
 
-    /** @brief A move-only subscription. Destroying or resetting it removes the listener. */
-    class Subscription final {
-    public:
-        Subscription() = default;
-        Subscription(const Subscription&) = delete;
-        Subscription& operator=(const Subscription&) = delete;
-        Subscription(Subscription&& other) noexcept;
-        Subscription& operator=(Subscription&& other) noexcept;
-        ~Subscription() { Reset(); }
-        void Reset() noexcept;
-        explicit operator bool() const noexcept { return id_ && !owner_.expired(); }
+    /**
+     * @brief A move-only subscription. Destroying or resetting it removes the listener.
+     */
+    class Subscription;
 
-    private:
-        friend class Element;
-        Subscription(std::weak_ptr<Element> owner, ListenerId id) noexcept
-            : owner_(std::move(owner)), id_(id) {}
-        std::weak_ptr<Element> owner_;
-        ListenerId id_ = 0;
-    };
-
-    /** @brief Subscribe on a shared view without having to track a listener ID manually. */
-    [[nodiscard]] Subscription Subscribe(
-        std::string type, EventHandler handler, EventPhase phase = EventPhase::TARGET);
+    /**
+     * @brief Subscribe on a shared view without having to track a listener ID manually.
+     * @param type Kind of event or operation.
+     * @param handler Callback to register for the requested operation.
+     * @param phase Phase.
+     * @return Subscription token controlling the callback lifetime.
+     */
+    [[nodiscard]] Subscription
+    Subscribe(std::string type, EventHandler handler, EventPhase phase = EventPhase::TARGET);
 
     /**
      * @brief Check whether an event would reach a listener on its current propagation path.
@@ -762,14 +959,23 @@ public:
      */
     bool EmitEvent(std::string_view type, ViewEvent::Value value = {});
 
-    /** Borrow UTF-8 until a listener needs an owned snapshot. Rvalue strings are moved as before. */
-    template<class Text>
-        requires (std::is_convertible_v<Text, std::string_view> &&
-                  !std::is_same_v<std::remove_cv_t<Text>, std::string> &&
-                  !std::is_same_v<std::remove_cvref_t<Text>, std::nullptr_t>)
+    /**
+     * @brief Borrow UTF-8 until a listener needs an owned snapshot. Rvalue strings are moved as
+     * before.
+     * @param type Kind of event or operation.
+     * @param text Text supplied by the caller.
+     * @return True if the operation succeeds.
+     */
+    template <class Text>
+        requires(
+            std::is_convertible_v<Text, std::string_view> &&
+            !std::is_same_v<std::remove_cv_t<Text>, std::string> &&
+            !std::is_same_v<std::remove_cvref_t<Text>, std::nullptr_t>)
     bool EmitEvent(std::string_view type, Text&& text) {
         if constexpr (std::is_pointer_v<std::remove_reference_t<Text>>) {
-            if (!text) return false;
+            if (!text) {
+                return false;
+            }
         }
         return EmitSemanticEvent(type, nullptr, std::string_view(text));
     }
@@ -778,13 +984,17 @@ public:
      * @brief Opt this element into native file drops. Disabled by default.
      * @param accepts True to make it eligible for file-drop events.
      */
-    void SetAcceptsFileDrop(bool accepts) noexcept { accepts_file_drop_ = accepts; }
+    void SetAcceptsFileDrop(bool accepts) noexcept {
+        accepts_file_drop_ = accepts;
+    }
 
     /**
      * @brief Read the explicit file-drop setting.
      * @return True when this element can be selected as a file destination.
      */
-    [[nodiscard]] bool AcceptsFileDrop() const noexcept { return accepts_file_drop_; }
+    [[nodiscard]] bool AcceptsFileDrop() const noexcept {
+        return accepts_file_drop_;
+    }
 
     /**
      * @brief Request native keyboard focus through the hosted root.
@@ -806,31 +1016,75 @@ protected:
      */
     [[nodiscard]] std::optional<SkColor> GetStateBackground() const noexcept;
 
-    // Preserve theme decoration when a control temporarily paints only its content.
+    /**
+     * @brief Preserve theme decoration when a control temporarily paints only its content.
+     * @param enabled Content only to apply.
+     */
     void SetContentOnly(bool enabled) {
-        if (content_only_ == enabled) return;
+        if (content_only_ == enabled) {
+            return;
+        }
         content_only_ = enabled;
         InvalidateAppearance();
     }
-    [[nodiscard]] bool IsContentOnly() const noexcept { return content_only_; }
 
-    // Raised controls animate the same interaction weights as borderless controls,
-    // even when the application did not supply a pressed colour or border.
+    /**
+     * @brief Check whether the element is content only.
+     * @return True when the element is content only.
+     */
+    [[nodiscard]] bool IsContentOnly() const noexcept {
+        return content_only_;
+    }
+
+    /**
+     * @brief Raised controls animate the same interaction weights as borderless controls,
+     * even when the application did not supply a pressed colour or border.
+     * @param enabled Relief to apply.
+     */
     void SetRelief(bool enabled) {
-        if (relief_ == enabled) return;
+        if (relief_ == enabled) {
+            return;
+        }
         relief_ = enabled;
         InvalidateAppearance();
     }
-    [[nodiscard]] bool HasRelief() const noexcept { return relief_; }
 
-    // A selector that becomes focusable only after a click retains the mouse modality.
+    /**
+     * @brief Determine whether the element has relief.
+     * @return True if the current style draws relief.
+     */
+    [[nodiscard]] bool HasRelief() const noexcept {
+        return relief_;
+    }
+
+    /**
+     * @brief A selector that becomes focusable only after a click retains the mouse modality.
+     * @return True if the operation succeeds.
+     */
     bool RequestPointerFocus();
 
-    [[nodiscard]] bool HasPointerFocus() const noexcept { return pointer_focus_ && !state_preview_; }
+    /**
+     * @brief Determine whether the element has pointer focus.
+     * @return True when the element has pointer focus.
+     */
+    [[nodiscard]] bool HasPointerFocus() const noexcept {
+        return pointer_focus_ && !state_preview_;
+    }
 
-    // Continuous contribution of an interaction state to custom control artwork.
+    /**
+     * @brief Continuous contribution of an interaction state to custom control artwork.
+     * @param state State to apply.
+     * @return The current state weight.
+     */
     [[nodiscard]] float GetStateWeight(ElementState state) const noexcept;
-    [[nodiscard]] virtual std::optional<SkColor> ResolveTransitionFill(ElementStates state) const noexcept;
+
+    /**
+     * @brief Sample the active fill transition for the current frame.
+     * @param state State to apply.
+     * @return The matching value, or no value if unavailable.
+     */
+    [[nodiscard]] virtual std::optional<SkColor> ResolveTransitionFill(
+        ElementStates state) const noexcept;
 
     /**
      * @brief Create a Yoga-backed view as a leaf or container.
@@ -848,7 +1102,8 @@ protected:
     /**
      * @brief Flag any private retained content when the application requests a redraw.
      */
-    virtual void OnContentInvalidated() noexcept {}
+    virtual void OnContentInvalidated() noexcept {
+    }
 
     /**
      * @brief Schedule a frame for UI layout or styling without changing retained content.
@@ -902,7 +1157,10 @@ protected:
      */
     [[nodiscard]] SkMatrix GetLocalToDeviceTransform() const noexcept;
 
-    /** @brief Physical pixels per logical layout unit, independent of paint transforms. */
+    /**
+     * @brief Physical pixels per logical layout unit, independent of paint transforms.
+     * @return The current layout scale.
+     */
     [[nodiscard]] SkSize GetLayoutScale() const noexcept;
 
     /**
@@ -928,7 +1186,10 @@ protected:
      */
     void InvalidateMeasurement() noexcept;
 
-    /** Both axes are explicit point lengths and the current layout is settled. */
+    /**
+     * @brief Both axes are explicit point lengths and the current layout is settled.
+     * @return True when the element has fixed layout size.
+     */
     [[nodiscard]] bool HasFixedLayoutSize() const noexcept;
 
     /**
@@ -964,7 +1225,10 @@ protected:
      */
     [[nodiscard]] SkRect GetContentBounds() const noexcept;
 
-    /** @brief Content box before pixel alignment, for position-independent text layout. */
+    /**
+     * @brief Content box before pixel alignment, for position-independent text layout.
+     * @return The current layout content bounds.
+     */
     [[nodiscard]] SkRect GetLayoutContentBounds() const noexcept;
 
     /**
@@ -1037,16 +1301,25 @@ protected:
      */
     [[nodiscard]] virtual std::optional<std::u16string> ReadOnlyClipboardSelection() const;
 
-    /** Allow a purely structural overlay to pass empty areas through to lower siblings. */
-    [[nodiscard]] virtual bool HitTestSelf() const noexcept { return true; }
+    /**
+     * @brief Allow a purely structural overlay to pass empty areas through to lower siblings.
+     * @return True if the operation succeeds.
+     */
+    [[nodiscard]] virtual bool HitTestSelf() const noexcept {
+        return true;
+    }
 
-    /** Hover callbacks run once per boundary crossing, including for descendant hits. */
-    virtual void OnPointerEnter() noexcept {}
+    /**
+     * @brief Hover callbacks run once per boundary crossing, including for descendant hits.
+     */
+    virtual void OnPointerEnter() noexcept {
+    }
 
     /**
      * @brief Notify a component after hover moves to another pointer path.
      */
-    virtual void OnPointerLeave() noexcept {}
+    virtual void OnPointerLeave() noexcept {
+    }
 
     /**
      * @brief Discard sampled touchpad velocity and queued scroll motion without dispatching input.
@@ -1136,17 +1409,34 @@ protected:
      */
     virtual void DescribeAccessibility(AccessibilityNode& node) const;
 
-    /** Apply a validated normalized value through the regular control event path. */
-    virtual bool SetAccessibleRangeValue(double) { return false; }
+    /**
+     * @brief Apply a validated normalized value through the regular control event path.
+     * @return True if the change to accessible range value was accepted.
+     */
+    virtual bool SetAccessibleRangeValue(double) {
+        return false;
+    }
 
-    /** Open or dismiss a choice list through its ordinary popup lifecycle. */
-    virtual bool SetAccessibleExpanded(bool) { return false; }
+    /**
+     * @brief Open or dismiss a choice list through its ordinary popup lifecycle.
+     * @return True if the change to accessible expanded was accepted.
+     */
+    virtual bool SetAccessibleExpanded(bool) {
+        return false;
+    }
 
+    /**
+     * @brief Determine whether the element has accessibility label.
+     * @return True when the element has accessibility label.
+     */
     [[nodiscard]] bool HasAccessibilityLabel() const noexcept {
         return accessibility_label_ != nullptr;
     }
 
-    /** Media with no explicit description remains decorative. */
+    /**
+     * @brief Media with no explicit description remains decorative.
+     * @return Role offered to assistive technology for this image.
+     */
     [[nodiscard]] AccessibilityRole AccessibleImageRole() const noexcept {
         return accessibility_label_ ? AccessibilityRole::IMAGE : AccessibilityRole::NONE;
     }
@@ -1238,8 +1528,7 @@ protected:
      * @param action Requested action.
      * @return True when the live model accepts the action.
      */
-    virtual bool PerformAccessibilityRowAction(
-        AccessibilityRowId row, AccessibilityAction action) {
+    virtual bool PerformAccessibilityRowAction(AccessibilityRowId row, AccessibilityAction action) {
         static_cast<void>(row);
         static_cast<void>(action);
         return false;
@@ -1271,8 +1560,16 @@ protected:
      */
     virtual bool OnFrame(Window::Clock::time_point timestamp);
 
-    /** Retire custom animation clocks without stopping unrelated input or media processing. */
-    virtual void OnAnimationsStopped() noexcept {}
+    /**
+     * @brief Retire custom animation clocks without stopping unrelated input or media processing.
+     */
+    virtual void OnAnimationsStopped() noexcept {
+    }
+
+    /**
+     * @brief Check whether the element can start animation.
+     * @return True when the element can start animation.
+     */
     [[nodiscard]] bool CanStartAnimation() const noexcept;
 
     /**
@@ -1304,11 +1601,19 @@ private:
     friend class Timeline;
     friend class AnimationBuilder;
     friend class AnimationHandle;
+    /**
+     * @brief Allow the animation factory to connect the track to its target and handle.
+     * @param target Element that owns the active track.
+     * @param values Property endpoints for this animation.
+     * @param options Timing, easing and repetition settings.
+     * @param complete Optional callback invoked on successful completion.
+     * @return Handle for observing or controlling the track.
+     */
     friend AnimationHandle Animate(
-        Element&,
-        const AnimationValues&,
-        const AnimationOptions&,
-        std::function<void(Element&)>);
+        Element&                      target,
+        const AnimationValues&        values,
+        const AnimationOptions&       options,
+        std::function<void(Element&)> complete);
 
     /**
      * @brief Register a track with an optional empty span at the start of its logical time.
@@ -1337,13 +1642,15 @@ private:
      * @param id Registered animation identity.
      * @return Duration excluding the initial delay, or no value if unavailable.
      */
-    [[nodiscard]] std::optional<std::chrono::milliseconds> GetAnimationDuration(AnimationId id) const noexcept;
+    [[nodiscard]] std::optional<std::chrono::milliseconds> GetAnimationDuration(
+        AnimationId id) const noexcept;
 
     /**
      * @brief Resolve optional state properties, falling back to the normal state.
      * @tparam Value Type of the paint property.
      * @param field Optional property to resolve.
      * @param state Interaction state to read.
+     * @param states States.
      * @return Current state value, then normal value, or no override.
      */
     template <typename Value>
@@ -1351,16 +1658,28 @@ private:
         std::optional<Value> ElementStateStyle::* field,
         ElementStates                             states) const noexcept {
         if (state_styles_) {
-            // Resolve each property independently. A focused outline can coexist
-            // with a hover fill, while validation keeps its error outline.
-            constexpr ElementState order[]{ElementState::DISABLED, ElementState::ERROR_STATE,
-                ElementState::LOADING, ElementState::PRESSED, ElementState::FOCUS,
-                ElementState::HOVER, ElementState::CHECKED, ElementState::SELECTED,
+            /*
+             * Resolve each property independently. A focused outline can coexist
+             * with a hover fill, while validation keeps its error outline.
+             */
+            constexpr ElementState order[]{
+                ElementState::DISABLED,
+                ElementState::ERROR_STATE,
+                ElementState::LOADING,
+                ElementState::PRESSED,
+                ElementState::FOCUS,
+                ElementState::HOVER,
+                ElementState::CHECKED,
+                ElementState::SELECTED,
                 ElementState::READ_ONLY};
             for (auto state : order) {
-                if (!states.Has(state)) continue;
+                if (!states.Has(state)) {
+                    continue;
+                }
                 const auto& value = (*state_styles_)[static_cast<std::size_t>(state)].*field;
-                if (value) return value;
+                if (value) {
+                    return value;
+                }
             }
             return state_styles_->basic_.front().*field;
         }
@@ -1377,7 +1696,9 @@ private:
     template <typename Value>
     [[nodiscard]] std::optional<Value> GetPaintStateValue(
         std::optional<Value> ElementStateStyle::* field) const noexcept {
-        // Transitions only sample installed state styles.
+        /*
+         * Transitions only sample installed state styles.
+         */
         if (!state_styles_) {
             return {};
         }
@@ -1430,6 +1751,11 @@ private:
      * @param hovered True when this element lies on the pointer path.
      */
     void SetHovered(bool hovered) noexcept;
+
+    /**
+     * @brief Update pressed feedback for the active pointer gesture.
+     * @param pressed Pressed for pointer pressed.
+     */
     void SetPointerPressed(bool pressed) noexcept;
 
     /**
@@ -1437,6 +1763,11 @@ private:
      * @param focused True for the active focus target.
      */
     void SetInteractionFocused(bool focused) noexcept;
+
+    /**
+     * @brief Record whether the last focus change came from pointer input.
+     * @param pointer Whether focus was requested by a pointer.
+     */
     void SetPointerFocus(bool pointer) noexcept;
 
     /**
@@ -1444,7 +1775,14 @@ private:
      * @return Borrowed base transform, or Skia's shared identity matrix.
      */
     [[nodiscard]] const SkMatrix& GetBaseTransform() const noexcept;
-    [[nodiscard]] Detail::AnimationPose CaptureAnimationPose(const AnimationValues& values) const noexcept;
+
+    /**
+     * @brief Snapshot the animated properties before changing playback.
+     * @param values Values.
+     * @return Snapshot of the current presentation values.
+     */
+    [[nodiscard]] Detail::AnimationPose CaptureAnimationPose(
+        const AnimationValues& values) const noexcept;
 
     /**
      * @brief Resolve the sampled or steady-state matrix for rendering and hit testing.
@@ -1493,6 +1831,9 @@ private:
      * @brief Subscription owned by a view.
      */
     struct Listener {
+        /**
+         * @brief Identifier used for tree-local document queries.
+         */
         ListenerId id_;
 
         /**
@@ -1512,8 +1853,27 @@ private:
      * @param phase Matching listener registration phase.
      */
     void Notify(ViewEvent& event, EventPhase phase);
+
+    /**
+     * @brief Invoke the listeners registered on the event target.
+     * @param event Input or control event being dispatched.
+     */
     void NotifyTarget(ViewEvent& event);
+
+    /**
+     * @brief Dispatch a control action with the associated value and text.
+     * @param type Kind of event or operation.
+     * @param value New property value.
+     * @param text Text supplied by the caller.
+     * @return True if the operation succeeds.
+     */
     bool EmitSemanticEvent(std::string_view type, ViewEvent::Value* value, std::string_view text);
+
+    /**
+     * @brief Determine whether the element has ancestor subscriber.
+     * @param type Kind of event or operation.
+     * @return True when the element has ancestor subscriber.
+     */
     [[nodiscard]] bool HasAncestorSubscriber(std::string_view type) const noexcept;
 
     /**
@@ -1590,6 +1950,12 @@ private:
      * @param parentClip Optional conservative clip in parent coordinates.
      */
     void PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip = nullptr);
+
+    /**
+     * @brief Paint the configured outline stack above the content.
+     * @param canvas Canvas borrowed for the drawing operation.
+     * @param bounds Rectangle delimiting the operation.
+     */
     void PaintOutlineStrokes(SkCanvas& canvas, const SkRect& bounds);
 
     /**
@@ -1670,8 +2036,8 @@ private:
      * @param tiles Visible missing tile bounds in logical pixels.
      * @return True when the spatial index painted the clipped region.
      */
-    [[nodiscard]] bool PaintClippedChildren(
-        SkCanvas& canvas, const Children& children, std::span<const SkRect> tiles);
+    [[nodiscard]] bool
+    PaintClippedChildren(SkCanvas& canvas, const Children& children, std::span<const SkRect> tiles);
 
     /**
      * @brief Resolve a shared index for the current sibling order of a fixed-position group.
@@ -1752,7 +2118,9 @@ private:
      * @return True when the background and outline were both drawn.
      */
     bool PaintFramedBackground(
-        SkCanvas& canvas, const SkRect& bounds, const Detail::PaintBorderStyle& border) const;
+        SkCanvas&                       canvas,
+        const SkRect&                   bounds,
+        const Detail::PaintBorderStyle& border) const;
 
     /**
      * @brief Paint an inset outline above view content.
@@ -1760,8 +2128,8 @@ private:
      * @param bounds Local view rectangle.
      * @param border Single resolved border.
      */
-    void PaintBorder(
-        SkCanvas& canvas, const SkRect& bounds, const Detail::PaintBorderStyle& border) const;
+    void PaintBorder(SkCanvas& canvas, const SkRect& bounds, const Detail::PaintBorderStyle& border)
+        const;
 
     /**
      * @brief Check whether a shadow or stroke may be visible even when the view itself is culled.
@@ -1806,7 +2174,10 @@ private:
      */
     void PaintBackdrop(SkCanvas& canvas, const SkRect& bounds, float opacity) const;
 
-    /** @brief Whether an ancestor must preserve the destination for this subtree. */
+    /**
+     * @brief Whether an ancestor must preserve the destination for this subtree.
+     * @return True when rendering depends on the parent surface.
+     */
     [[nodiscard]] bool NeedsParentBackdrop() const noexcept;
 
     /**
@@ -1814,13 +2185,24 @@ private:
      */
     void RefreshBackdropInSubtree() noexcept;
 
-    /** @brief Associate a layout root with its host's pixel grid. */
+    /**
+     * @brief Associate a layout root with its host's pixel grid.
+     * @param host Host for host.
+     */
     void SetHost(ElementHost* host) noexcept;
 
-    /** @brief Resolve Yoga edges with the unsnapped remainder of the parent's origin. */
+    /**
+     * @brief Resolve Yoga edges with the unsnapped remainder of the parent's origin.
+     * @param scale Scale factor applied to local coordinates.
+     * @param remainder Remainder.
+     * @param force Whether to bypass the unchanged-state check.
+     * @return True if the operation succeeds.
+     */
     bool UpdateBounds(SkSize scale, SkPoint remainder, bool force);
 
-    /** @brief Propagate each pending layout edit to the host only once. */
+    /**
+     * @brief Propagate each pending layout edit to the host only once.
+     */
     void RequestLayoutIfDirty() noexcept;
 
     /**
@@ -1845,12 +2227,46 @@ private:
      * @param added True to add sources and false to remove them.
      */
     void ChangeFrameSources(std::size_t count, bool added) noexcept;
-    // Hiding a page or closing its host also retires its retained surfaces.
+
+    /**
+     * @brief Hiding a page or closing its host also retires its retained surfaces.
+     * @param releaseTiles Release tiles.
+     */
     void StopAnimationTree(bool releaseTiles = false) noexcept;
+
+    /**
+     * @brief Stop tracks that no longer have a live target.
+     */
     void RetireAnimations() noexcept;
-    void NotifyAnimation(const std::shared_ptr<Detail::AnimationTrack>& track, AnimationState state) noexcept;
+
+    /**
+     * @brief Deliver a playback state change for one animation track.
+     * @param track Track.
+     * @param state State to apply.
+     */
+    void NotifyAnimation(
+        const std::shared_ptr<Detail::AnimationTrack>& track,
+        AnimationState                                 state) noexcept;
+
+    /**
+     * @brief Deliver the initial animation state to registered observers.
+     * @param id Animation identity assigned at creation.
+     */
     void AnnounceAnimation(AnimationId id) noexcept;
+
+    /**
+     * @brief Attach a state observer to a tracked animation by identity.
+     * @param id Animation identity assigned at creation.
+     * @param callback Handler for subsequent notifications.
+     * @return True if the operation succeeds.
+     */
     bool ObserveAnimation(AnimationId id, AnimationStateCallback callback);
+
+    /**
+     * @brief Detach an animation track from the active collection by identity.
+     * @param id Animation identity assigned at creation.
+     * @return Detached track, or null if it is no longer active.
+     */
     std::shared_ptr<Detail::AnimationTrack> TakeAnimation(AnimationId id) noexcept;
 
     /**
@@ -1866,7 +2282,9 @@ private:
      * @param property Property channel to replace.
      * @param duration Positive running time.
      * @param easing Timing function applied to elapsed progress.
+     * @param options Configuration for this request.
      * @param step Applies samples to the element on the UI thread.
+     * @param complete Completion callback for the operation.
      * @return Track ID or zero on invalid input without disturbing the previous animation.
      */
     AnimationId AnimateProperty(
@@ -1880,13 +2298,16 @@ private:
      * @param values Validated endpoints and optional keyframes.
      * @param options Settings for the new animation.
      * @param complete Optional normal or explicit completion callback.
+     * @param rotation Rotation applied to the content.
+     * @param update Update.
      * @return Animation identity, or zero when registration failed.
      */
     AnimationId AnimateValues(
-        const AnimationValues& values,
-        const AnimationOptions& options,
+        const AnimationValues&        values,
+        const AnimationOptions&       options,
         std::function<void(Element&)> complete,
-        std::optional<double> rotation = {}, AnimationStep update = {});
+        std::optional<double>         rotation = {},
+        AnimationStep                 update   = {});
 
     /**
      * @brief Queue the first useful paint for a started or resumed track.
@@ -1959,7 +2380,14 @@ private:
      */
     bool frame_animated_ = false;
 
+    /**
+     * @brief Whether a layout pass has been requested.
+     */
     bool layout_pending_ = false;
+
+    /**
+     * @brief Whether the cached bounds reflect the latest layout.
+     */
     bool layout_valid_ = false;
 
     /**
@@ -1981,7 +2409,10 @@ private:
      * @brief Property animation registry, allocated only after an animation is scheduled.
      */
     std::unique_ptr<Detail::AnimationTracks> animations_;
-    // Non-owning list of ancestor-driven timeline clips targeting this view.
+
+    /**
+     * @brief Non-owning list of ancestor-driven timeline clips targeting this view.
+     */
     Detail::TimelineEntry* timeline_entry_ = nullptr;
 
     /**
@@ -1997,29 +2428,11 @@ private:
     /**
      * @brief State-specific paint overrides, allocated only when configured.
      */
-    struct StateStyles {
-        static constexpr auto kBasic = static_cast<std::size_t>(ElementState::SELECTED);
-        static constexpr auto kTotal = static_cast<std::size_t>(ElementState::ERROR_STATE) + 1;
-        std::array<ElementStateStyle, kBasic> basic_;
-        // Only allocate semantic overrides actually used by this element.
-        std::array<std::unique_ptr<ElementStateStyle>, kTotal - kBasic> extra_;
+    using StateStyles = Detail::ElementStateStyles;
 
-        const ElementStateStyle& operator[](std::size_t index) const noexcept {
-            if (index < kBasic) return basic_[index];
-            static const ElementStateStyle empty{};
-            const auto& slot = extra_[index - kBasic];
-            return slot ? *slot : empty;
-        }
-        void Set(std::size_t index, const ElementStateStyle& style) {
-            if (index < kBasic) {
-                basic_[index] = style;
-                return;
-            }
-            auto& slot = extra_[index - kBasic];
-            if (slot) *slot = style;
-            else slot = std::make_unique<ElementStateStyle>(style);
-        }
-    };
+    /**
+     * @brief Visual overrides for hover, press, focus and disabled states.
+     */
     std::unique_ptr<StateStyles> state_styles_;
 
     /**
@@ -2031,6 +2444,10 @@ private:
      * @brief Whether input is allowed by this element's own configuration.
      */
     bool enabled_ = true;
+
+    /**
+     * @brief Whether the builder may attach child elements to this control.
+     */
     bool accepts_layout_children_ = true;
 
     /**
@@ -2047,15 +2464,35 @@ private:
      * @brief Whether the pointer is over this element or a descendant.
      */
     ElementStates visual_states_;
+
+    /**
+     * @brief Whether the pointer is currently over this element.
+     */
     bool hovered_ = false;
+
+    /**
+     * @brief Whether the element is tracking a pointer press.
+     */
     bool pointer_pressed_ = false;
+
+    /**
+     * @brief Whether a pressed style is available for interaction feedback.
+     */
     bool has_pressed_style_ = false;
+
+    /**
+     * @brief Optional state override for explicit style previews.
+     */
     std::optional<ElementState> state_preview_;
 
     /**
      * @brief Whether the host has granted interaction focus to this element.
      */
     bool interaction_focused_ = false;
+
+    /**
+     * @brief Whether the focus indication originated from pointer interaction.
+     */
     bool pointer_focus_ = false;
 
     /**
@@ -2079,7 +2516,7 @@ private:
     YGDirection direction_ = YGDirectionInherit;
 
     /**
-     * @brief Declarative identifier used by the application.
+     * @brief Identifier used for tree-local document queries.
      */
     std::string id_;
 
@@ -2087,6 +2524,10 @@ private:
      * @brief Optional explicit accessible name from XML or SetAttribute.
      */
     std::unique_ptr<std::string> accessibility_label_;
+
+    /**
+     * @brief Help text presented by the host on hover or focus.
+     */
     std::unique_ptr<std::string> tooltip_;
 
     /**
@@ -2103,6 +2544,10 @@ private:
      * @brief Registered event listeners in subscription order.
      */
     using ListenerMap = std::map<std::string, std::vector<Listener>, std::less<>>;
+
+    /**
+     * @brief Event subscriptions removed when the element is released.
+     */
     std::unique_ptr<ListenerMap> listeners_;
 
     /**
@@ -2129,11 +2574,30 @@ private:
      * @brief True to use the rounded surface shape for descendant clipping and hit testing.
      */
     bool clip_to_outline_ = false;
+
+    /**
+     * @brief Whether painting is restricted to the control content.
+     */
     bool content_only_ = false;
+
+    /**
+     * @brief Shading applied to the control surface and edges.
+     */
     bool relief_ = false;
+
+    /**
+     * @brief Determine whether pointer presses need to be tracked through release.
+     * @return True while the control needs press tracking.
+     */
     [[nodiscard]] bool TracksPress() const noexcept {
         return has_pressed_style_ || content_only_ || relief_;
     }
+
+    /**
+     * @brief Request keyboard focus with the appropriate pointer or keyboard focus indication.
+     * @param pointer Whether focus was requested by a pointer.
+     * @return True if the focus request succeeded.
+     */
     bool RequestFocusImpl(bool pointer);
 
     /**
@@ -2150,7 +2614,15 @@ private:
      * @brief Whether the owning container currently presents the view.
      */
     bool presented_ = true;
+
+    /**
+     * @brief Guards callbacks against recursive animation cancellation.
+     */
     bool stopping_animations_ = false;
+
+    /**
+     * @brief Cached clip information used when traversing children.
+     */
     std::uint8_t child_clip_queries_ = 0;
 
     /**
@@ -2166,4 +2638,5 @@ using View = Element;
 
 }
 
+#include "element-subscription.h"
 #endif

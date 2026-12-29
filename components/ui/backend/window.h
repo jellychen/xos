@@ -175,7 +175,8 @@ public:
      * @return Live properties, or empty for unavailable controls.
      */
     [[nodiscard]] std::optional<AccessibilityNode> QueryAccessibilityNode(
-        const Element& element, AccessibilityQuery query) const;
+        const Element&     element,
+        AccessibilityQuery query) const;
 
     /**
      * @brief Read a UTF-16 span without serializing the entire editor.
@@ -225,7 +226,8 @@ public:
      * @return Live properties, or empty when the row or container is unavailable.
      */
     [[nodiscard]] std::optional<AccessibilityNode> GetAccessibilityRow(
-        const Element& list, AccessibilityRowId row) const;
+        const Element&     list,
+        AccessibilityRowId row) const;
 
     /**
      * @brief Apply an operation to a validated logical row.
@@ -235,7 +237,9 @@ public:
      * @return True when the registered client handles the action.
      */
     bool PerformAccessibilityRowAction(
-        Element& list, AccessibilityRowId row, AccessibilityAction action);
+        Element&            list,
+        AccessibilityRowId  row,
+        AccessibilityAction action);
 
     /**
      * @brief Get the registered client's focused semantic control.
@@ -251,14 +255,21 @@ public:
      * @return True when handled by a live control.
      */
     bool PerformAccessibilityAction(
-        Element& element, AccessibilityAction action, std::u16string_view text = {});
+        Element&            element,
+        AccessibilityAction action,
+        std::u16string_view text = {});
 
     /**
      * @brief Notify the native adapter after the logical keyboard focus settles.
      */
     void NotifyAccessibilityFocusChanged();
 
-    /** Set an enabled, visible slider to a finite value in [0, 1]. */
+    /**
+     * @brief Set an enabled, visible slider to a finite value in [0, 1].
+     * @param element Element receiving the operation.
+     * @param value Accessibility range value to apply.
+     * @return True if the change to accessibility range value was accepted.
+     */
     bool SetAccessibilityRangeValue(Element& element, double value);
 
     /**
@@ -286,11 +297,20 @@ public:
      */
     [[nodiscard]] bool PerformFrameAction(WindowFrameAction action);
 
-    /** Persistent caption policy. Modal blocking is applied separately during dispatch. */
+    /**
+     * @brief Persistent caption policy. Modal blocking is applied separately during dispatch.
+     * @param action Action to perform.
+     * @return True when the requested capability is available.
+     */
     [[nodiscard]] bool AllowsFrameAction(WindowFrameAction action) const noexcept;
 
-    /** Whether this window role and its permissions call for a caption button group. */
-    [[nodiscard]] bool HasCaptionButtons() const noexcept { return caption_buttons_; }
+    /**
+     * @brief Whether this window role and its permissions call for a caption button group.
+     * @return True when the window has caption buttons.
+     */
+    [[nodiscard]] bool HasCaptionButtons() const noexcept {
+        return caption_buttons_;
+    }
 
     /**
      * @brief Request the largest usable frame according to native window policy.
@@ -298,8 +318,13 @@ public:
      */
     [[nodiscard]] bool Maximize();
 
-    /** Current native zoom state, false on backends without a state query. */
-    [[nodiscard]] virtual bool IsWindowMaximized() const noexcept { return false; }
+    /**
+     * @brief Current native zoom state, false on backends without a state query.
+     * @return True while the window is maximized.
+     */
+    [[nodiscard]] virtual bool IsWindowMaximized() const noexcept {
+        return false;
+    }
 
     /**
      * @brief Ask the system to minimize this window.
@@ -334,7 +359,11 @@ public:
      */
     [[nodiscard]] WindowMetrics GetMetrics() const noexcept;
 
-    /** @brief Renderer preference before hardware initialization. See FrameSubmission for actual use. */
+    /**
+     * @brief Renderer preference before hardware initialization. See FrameSubmission for actual
+     * use.
+     * @return The current requested render mode.
+     */
     [[nodiscard]] RenderMode GetRequestedRenderMode() const noexcept {
         return render_mode_;
     }
@@ -348,18 +377,39 @@ public:
         return backdrop_;
     }
 
-    /** Inspect the requested role, installed provider and client alpha independently. */
+    /**
+     * @brief Inspect the requested role, installed provider and client alpha independently.
+     * @return The current backdrop state.
+     */
     [[nodiscard]] WindowBackdropState GetBackdropState() const noexcept {
         const bool suppressed = requested_backdrop_ == WindowBackdrop::GLASS &&
-            (!glass_.enabled_ || appearance_.increased_contrast_ || appearance_.reduced_transparency_);
-        return {requested_backdrop_, backdrop_, backdrop_provider_, IsPerPixelTransparent(), suppressed};
+                                (!glass_.enabled_ || appearance_.increased_contrast_ ||
+                                 appearance_.reduced_transparency_);
+        return {
+            requested_backdrop_,
+            backdrop_,
+            backdrop_provider_,
+            IsPerPixelTransparent(),
+            suppressed};
     }
 
-    [[nodiscard]] WindowGlassOptions GetGlassOptions() const noexcept { return glass_; }
+    /**
+     * @brief Read the glass options.
+     * @return The current glass options.
+     */
+    [[nodiscard]] WindowGlassOptions GetGlassOptions() const noexcept {
+        return glass_;
+    }
 
-    // Retain the native material and surface while switching client opacity.
+    /**
+     * @brief Retain the native material and surface while switching client opacity.
+     * @param options Configuration for this request.
+     * @return True if the change to glass options was accepted.
+     */
     bool SetGlassOptions(WindowGlassOptions options) noexcept {
-        if (requested_backdrop_ != WindowBackdrop::GLASS || IsClosed()) return false;
+        if (requested_backdrop_ != WindowBackdrop::GLASS || IsClosed()) {
+            return false;
+        }
         if (glass_ != options) {
             glass_ = options;
             RequestFrame();
@@ -397,10 +447,15 @@ public:
      */
     void RequestFrame() noexcept;
 
-    /** Release idle tile caches on the UI thread without requesting a repaint. */
+    /**
+     * @brief Release idle tile caches on the UI thread without requesting a repaint.
+     */
     void ReleaseTileCaches() noexcept;
 
-    /** Invalidate a bounded client region, in logical coordinates. Unknown damage wins. */
+    /**
+     * @brief Invalidate a bounded client region, in logical coordinates. Unknown damage wins.
+     * @param damage Region requiring a repaint.
+     */
     void RequestFrameRegion(SkRect damage) noexcept;
 
     /**
@@ -421,7 +476,10 @@ public:
      */
     [[nodiscard]] WindowAppearance GetAppearance() const noexcept;
 
-    /** @brief Bounds of visible system buttons in client points, empty on client-drawn frames. */
+    /**
+     * @brief Bounds of visible system buttons in client points, empty on client-drawn frames.
+     * @return Bounds reserved for the native window controls.
+     */
     [[nodiscard]] virtual SkRect GetTitleBarButtonsBounds() const noexcept {
         return SkRect::MakeEmpty();
     }
@@ -455,7 +513,9 @@ public:
      * @brief Inspect the desktop role resolved at window creation.
      * @return Logical role even on desktops without window-list control.
      */
-    [[nodiscard]] WindowRole GetRole() const noexcept { return role_; }
+    [[nodiscard]] WindowRole GetRole() const noexcept {
+        return role_;
+    }
 
     /**
      * @brief Return the live owner of this native window.
@@ -479,11 +539,13 @@ public:
 
     /**
      * @brief Request one coalesced animation paint at the next native display tick.
+     * @return True if the operation succeeds.
      */
     [[nodiscard]] bool RequestAnimationFrame();
 
     /**
      * @brief Monotonic tick driving this paint, empty for exposure and unpaced paints.
+     * @return The matching value, or no value if unavailable.
      */
     [[nodiscard]] std::optional<Clock::time_point> GetFrameDisplayTime() const noexcept {
         return frame_display_time_;
@@ -534,11 +596,13 @@ public:
 
     /**
      * @brief Set the tick-driven producer for an EXTERNAL window; an empty handler detaches it.
+     * @param callback Handler for subsequent notifications.
      */
     void SetExternalFrameHandler(VSyncCallback callback);
 
     /**
      * @brief Borrow the drawable and its current output. A closed window returns an empty record.
+     * @return The current external drawable.
      */
     [[nodiscard]] virtual NativeDrawable GetExternalDrawable() const noexcept {
         return {};
@@ -547,6 +611,7 @@ public:
     /**
      * @brief Changes only on geometry or output notifications, so animation need not enumerate
      * screens.
+     * @return The current placement revision.
      */
     [[nodiscard]] std::uint64_t GetPlacementRevision() const noexcept {
         return placement_revision_;
@@ -560,25 +625,72 @@ public:
 
     /**
      * @brief Request logical client dimensions, returning false for an unsupported request.
+     * @param width Horizontal extent in the target coordinate space.
+     * @param height Vertical extent in the target coordinate space.
+     * @return True if the change to client size was accepted.
      */
     virtual bool SetClientSize(int width, int height) {
         return false;
     }
 
-    /** Request work-area placement. A compositor may deny absolute positioning. */
+    /**
+     * @brief Request work-area placement. A compositor may deny absolute positioning.
+     * @param anchor Reference point or element for positioning.
+     * @return True if the operation succeeds.
+     */
     [[nodiscard]] bool Place(WindowAnchor anchor) {
         return !IsClosed() && !IsInputBlocked() && !anchored_popup_ &&
                static_cast<unsigned>(anchor) <= 8 && PlaceNative(anchor);
     }
-    [[nodiscard]] bool IsFocusable() const noexcept { return focusable_; }
-    [[nodiscard]] bool IsPointerInside() const noexcept { return pointer_inside_; }
-    enum class PointerPhase { ENTER, LEAVE, INPUT };
+
+    /**
+     * @brief Check whether the window is focusable.
+     * @return True if the window may receive focus.
+     */
+    [[nodiscard]] bool IsFocusable() const noexcept {
+        return focusable_;
+    }
+
+    /**
+     * @brief Check whether the window is pointer inside.
+     * @return True while the pointer is over the window.
+     */
+    [[nodiscard]] bool IsPointerInside() const noexcept {
+        return pointer_inside_;
+    }
+
+    /**
+     * @brief Pointer transition relative to the client area.
+     */
+    enum class PointerPhase {
+        /**
+         * @brief Enter pointer phase reported by the window.
+         */
+        ENTER,
+
+        /**
+         * @brief Leave pointer phase reported by the window.
+         */
+        LEAVE,
+
+        /**
+         * @brief Input pointer phase reported by the window.
+         */
+        INPUT
+    };
     using PointerHandler = std::function<void(PointerPhase, const PointerEvent&)>;
-    /** Observe client-area boundary changes and input without replacing the view host. */
+
+    /**
+     * @brief Observe client-area boundary changes and input without replacing the view host.
+     * @param handler Callback to register for the requested operation.
+     */
     void SetPointerHandler(PointerHandler handler);
 
     /**
      * @brief Request a top-left desktop position in the coordinate system of GetScreens().
+     * @param x Horizontal coordinate.
+     * @param y Vertical coordinate.
+     * @return True if the change to desktop position was accepted.
      */
     virtual bool SetDesktopPosition(int x, int y) {
         return false;
@@ -588,11 +700,19 @@ public:
      * @brief Lifecycle of a compositor-routed drag between windows of one application.
      */
     enum class SurfaceDragPhase {
-        /** Pointer motion or exit, with a null receiver outside this application. */
+        /**
+         * @brief Pointer motion or exit, with a null receiver outside this application.
+         */
         PREVIEW,
-        /** Physical release, including a drop outside the application's windows. */
+
+        /**
+         * @brief Physical release, including a drop outside the application's windows.
+         */
         DROP,
-        /** Lost seat or aborted drag. */
+
+        /**
+         * @brief Lost seat or aborted drag.
+         */
         CANCEL
     };
 
@@ -617,20 +737,33 @@ public:
      * @param handler UI-thread callback receiving preview and one terminal event.
      * @return Whether the compositor took over the drag.
      */
-    [[nodiscard]] virtual bool BeginSurfaceDrag(Window* moving, SkPoint grip, SurfaceDragHandler handler) {
+    [[nodiscard]] virtual bool
+    BeginSurfaceDrag(Window* moving, SkPoint grip, SurfaceDragHandler handler) {
         return false;
     }
 
-    /** @brief Client bounds in native desktop units, absent on positionless compositors. */
+    /**
+     * @brief Client bounds in native desktop units, absent on positionless compositors.
+     * @return Client rectangle in desktop coordinates.
+     */
     [[nodiscard]] virtual std::optional<SkRect> GetDesktopClientBounds() const {
         return std::nullopt;
     }
 
 protected:
 
-    virtual bool PlaceNative(WindowAnchor) { return false; }
+    /**
+     * @brief Apply a window anchor using the platform work area.
+     * @return True if the operation succeeds.
+     */
+    virtual bool PlaceNative(WindowAnchor) {
+        return false;
+    }
 
-    /** @brief Check if the current client tracks desktop coordinates during a move. */
+    /**
+     * @brief Check if the current client tracks desktop coordinates during a move.
+     * @return True if the operation succeeds.
+     */
     [[nodiscard]] bool NeedsPaintOnWindowMove() const noexcept;
 
     /**
@@ -641,20 +774,27 @@ protected:
         return transparent_ || backdrop_ != WindowBackdrop::NONE;
     }
 
-    /** Request alpha after probing native frame support, before creating any surfaces. */
-    void RequireClientAlpha() noexcept { transparent_ = true; }
+    /**
+     * @brief Request alpha after probing native frame support, before creating any surfaces.
+     */
+    void RequireClientAlpha() noexcept {
+        transparent_ = true;
+    }
 
     /**
      * @brief Record an installed material or a change in compositor support.
      * @param backdrop Material role accepted by the platform.
+     * @param provider Provider for native backdrop.
      */
-    void SetNativeBackdrop(WindowBackdrop backdrop,
-                           WindowBackdropProvider provider = WindowBackdropProvider::NONE) noexcept;
+    void SetNativeBackdrop(
+        WindowBackdrop         backdrop,
+        WindowBackdropProvider provider = WindowBackdropProvider::NONE) noexcept;
 
     /**
      * @brief Initialize the shared state before constructing the native window.
      * @param options Window properties.
-     * @param transparentPopup True if the backend can composite popup alpha without a layered top-level role.
+     * @param transparentPopup True if the backend can composite popup alpha without a layered
+     * top-level role.
      */
     explicit Window(const WindowOptions& options, bool transparentPopup = false);
 
@@ -891,13 +1031,21 @@ protected:
      */
     virtual bool ArmVSync();
 
-    /** Start a display wait unless a tick is already queued or in flight. */
+    /**
+     * @brief Start a display wait unless a tick is already queued or in flight.
+     */
     void ArmPendingVSync();
 
-    /** @brief Stage native buffer state only when an external producer has a display tick. */
-    virtual void PrepareExternalFrame() noexcept {}
+    /**
+     * @brief Stage native buffer state only when an external producer has a display tick.
+     */
+    virtual void PrepareExternalFrame() noexcept {
+    }
 
-    /** @brief Target of the next paint, which may precede native window placement. */
+    /**
+     * @brief Target of the next paint, which may precede native window placement.
+     * @return The current frame metrics.
+     */
     [[nodiscard]] virtual WindowMetrics GetFrameMetrics() const noexcept {
         return GetNativeMetrics();
     }
@@ -918,13 +1066,21 @@ protected:
      * @brief Distinguish scheduled work from a spontaneous native paint.
      * @return True after application dispatch has requested a platform paint.
      */
-    [[nodiscard]] bool HasPendingNativePaint() const noexcept { return native_paint_pending_; }
+    [[nodiscard]] bool HasPendingNativePaint() const noexcept {
+        return native_paint_pending_;
+    }
 
-    /** A subsequent display tick will need pixels even without additional damage. */
-    [[nodiscard]] bool HasPendingDisplayPaint() const noexcept { return vsync_paint_requested_; }
+    /**
+     * @brief A subsequent display tick will need pixels even without additional damage.
+     * @return True when the window has pending display paint.
+     */
+    [[nodiscard]] bool HasPendingDisplayPaint() const noexcept {
+        return vsync_paint_requested_;
+    }
 
     /**
      * @brief Drop an armed wait after the native drawable changes visibility or configuration.
+     * @param sourceChanged Source changed.
      */
     void ResetVSync(bool sourceChanged = true) noexcept;
 
@@ -949,7 +1105,14 @@ protected:
      * @return True when accepted by the platform.
      */
     [[nodiscard]] virtual bool PresentFrameSurface(SkSurface& surface);
-    [[nodiscard]] const SkIRect& PaintBounds() const noexcept { return paint_bounds_; }
+
+    /**
+     * @brief Determine the device-pixel rectangle covered by the frame.
+     * @return Rectangle in device pixels.
+     */
+    [[nodiscard]] const SkIRect& PaintBounds() const noexcept {
+        return paint_bounds_;
+    }
 
     /**
      * @brief End the native drawing scope, including after an aborted frame.
@@ -1082,14 +1245,40 @@ private:
      * @brief Native keyboard focus. Hosts without native focus events start active.
      */
     bool keyboard_focused_ = true;
+
+    /**
+     * @brief Whether activation may transfer keyboard focus to the window.
+     */
     bool focusable_ = true;
+
+    /**
+     * @brief Whether placement is relative to the popup anchor.
+     */
     bool anchored_popup_ = false;
+
+    /**
+     * @brief Whether the last pointer position was inside the client area.
+     */
     bool pointer_inside_ = false;
 #if defined(__linux__)
+    /**
+     * @brief Press retained for native drag detection.
+     */
     Clock::time_point last_drag_press_{};
+
+    /**
+     * @brief Most recent position during a native move gesture.
+     */
     SkPoint last_drag_point_{};
 #endif
+    /**
+     * @brief Last reported pointer position used when synthesizing boundary events.
+     */
     PointerEvent last_pointer_{PointerEvent::Type::MOVE};
+
+    /**
+     * @brief Listener receiving pointer entry, movement and exit events.
+     */
     std::shared_ptr<PointerHandler> pointer_handler_;
 
     /**
@@ -1143,8 +1332,20 @@ private:
      * @brief Reusable Skia raster backing in physical pixels.
      */
     sk_sp<SkSurface> surface_;
+
+    /**
+     * @brief Damage accumulated before the next frame.
+     */
     std::optional<SkRect> pending_region_;
+
+    /**
+     * @brief Device-pixel extent of the current paint surface.
+     */
     SkIRect paint_bounds_ = SkIRect::MakeEmpty();
+
+    /**
+     * @brief Surface dimensions associated with the retained frame.
+     */
     std::optional<WindowMetrics> retained_metrics_;
 
     /**
@@ -1296,8 +1497,20 @@ private:
      * @brief Whether the application allows user-initiated close requests.
      */
     bool closable_ = true;
+
+    /**
+     * @brief Whether native and custom title bars permit minimization.
+     */
     bool minimizable_ = true;
+
+    /**
+     * @brief Whether native and custom title bars permit maximization.
+     */
     bool maximizable_ = true;
+
+    /**
+     * @brief Layout and interaction state of the client-drawn system controls.
+     */
     bool caption_buttons_ = true;
 
     /**
@@ -1309,8 +1522,20 @@ private:
      * @brief Native material visible under the premultiplied client surface.
      */
     WindowGlassOptions glass_;
+
+    /**
+     * @brief Effective material after platform fallback.
+     */
     WindowBackdrop backdrop_ = WindowBackdrop::NONE;
+
+    /**
+     * @brief Material requested before checking platform support.
+     */
     WindowBackdrop requested_backdrop_ = WindowBackdrop::NONE;
+
+    /**
+     * @brief Native mechanism implementing the effective material.
+     */
     WindowBackdropProvider backdrop_provider_ = WindowBackdropProvider::NONE;
 
     /**

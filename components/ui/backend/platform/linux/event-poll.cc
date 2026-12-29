@@ -27,7 +27,10 @@ LinuxEventPoll::LinuxEventPoll(std::span<pollfd> descriptors) : native_(descript
     }
     context_.reset(context);
     g_main_context_prepare(context, &priority_);
-    // GLib may add sources from another thread between two size queries.
+
+    /*
+     * GLib may add sources from another thread between two size queries.
+     */
     const auto nativeCount = native_.size();
     combined_.resize(nativeCount + 8);
     for (;;) {

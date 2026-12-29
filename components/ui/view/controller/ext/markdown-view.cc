@@ -5,10 +5,12 @@
 
 #include "markdown-view.h"
 
+#include "../../../assets/assets.h"
+
 #include "markdown-parser.h"
 #include "markdown-preview-job.h"
 #include "rich-text-layout-request.h"
-#include "view/attr/attributes.h"
+#include "../../attr/attributes.h"
 #include "common/functional/scope-exit.h"
 
 #include "include/core/SkString.h"
@@ -70,8 +72,9 @@ bool MarkdownView::SetAttribute(std::string_view name, std::string_view value) {
         return SetMarkdown(value);
     }
     if (name == kSrcAttribute) {
-        return LoadFile(std::filesystem::path(
-            std::u8string_view(reinterpret_cast<const char8_t*>(value.data()), value.size())));
+        return LoadFile(
+            std::filesystem::path(
+                std::u8string_view(reinterpret_cast<const char8_t*>(value.data()), value.size())));
     }
     constexpr std::pair<std::string_view, SkColor MarkdownStyle::*> colors[]{
         {     kMarkdownLinkColorAttribute,      &MarkdownStyle::link_color_},
@@ -117,7 +120,8 @@ bool MarkdownView::SetAttribute(std::string_view name, std::string_view value) {
  * @return True on success.
  */
 bool MarkdownView::SetMarkdown(std::string_view markdown) {
-    return IsPreviewCurrent(markdown, style_) || Update(std::string(markdown), style_, images_);
+    return (asset_directory_.empty() && IsPreviewCurrent(markdown, style_)) ||
+           Update(std::string(markdown), style_, images_);
 }
 
 /**
@@ -134,8 +138,9 @@ std::string_view MarkdownView::GetMarkdown() const noexcept {
  * @return True when read and published.
  */
 bool MarkdownView::LoadFile(const std::filesystem::path& path) {
-    auto source = Detail::ReadMarkdownFile(path);
-    return source && Update(std::move(*source), style_, images_);
+    auto       source    = Detail::ReadMarkdownFile(path);
+    const auto directory = Assets::IsAsset(path) ? Assets::Parent(path) : std::filesystem::path{};
+    return source && Update(std::move(*source), style_, images_, directory);
 }
 
 /**
@@ -155,7 +160,7 @@ bool MarkdownView::SetMarkdownStyle(MarkdownStyle style) {
         style_          = std::move(style);
         return true;
     }
-    return Update(markdown_, std::move(style), images_);
+    return Update(markdown_, std::move(style), images_, asset_directory_);
 }
 
 /**
@@ -202,7 +207,7 @@ bool MarkdownView::IsPreviewCurrent(std::string_view source, const MarkdownStyle
  * @return True when applied.
  */
 bool MarkdownView::SetImageResolver(MarkdownImageResolver resolver) {
-    return Update(markdown_, style_, std::move(resolver));
+    return Update(markdown_, style_, std::move(resolver), asset_directory_);
 }
 
 /**
@@ -210,6 +215,7 @@ bool MarkdownView::SetImageResolver(MarkdownImageResolver resolver) {
  * @param source Owned source.
  * @param style Owned Markdown presentation settings.
  * @param images Image resolver for this document.
+ * @param directory Base for document-relative images.
  * @param prepared Parsed native runs from an immutable worker snapshot, when available.
  * @param layout Matching worker shaping for the live view's current style.
  * @return True if native rich display accepted the parsed document.
@@ -218,6 +224,7 @@ bool MarkdownView::Update(
     std::string                             source,
     MarkdownStyle                           style,
     MarkdownImageResolver                   images,
+    std::filesystem::path                   directory,
     std::optional<std::vector<RichTextRun>> prepared,
     std::unique_ptr<Detail::RichTextLayout> layout) {
     if (updating_) {
@@ -226,8 +233,8 @@ bool MarkdownView::Update(
     const auto keepAlive = weak_from_this().lock();
     updating_            = true;
     const XOS::Common::ScopeExit finish([&]() noexcept { updating_ = false; });
-    auto                         runs =
-        prepared && !images ? std::move(prepared) : Detail::ParseMarkdown(source, style, images);
+    auto                         runs = prepared && !images ? std::move(prepared)
+                                                            : Detail::ParseMarkdown(source, style, images, {}, directory);
     if (!runs) {
         return false;
     }
@@ -243,8 +250,9 @@ bool MarkdownView::Update(
         rendered_style_ = std::move(previousStyle);
         return false;
     }
-    style_  = std::move(style);
-    images_ = std::move(images);
+    style_           = std::move(style);
+    images_          = std::move(images);
+    asset_directory_ = std::move(directory);
     return true;
 }
 

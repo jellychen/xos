@@ -182,7 +182,10 @@ bool ListRowHeights::AppendRows(std::size_t count, std::span<const float> height
     }
 
     constexpr auto kLevels = std::numeric_limits<std::size_t>::digits;
-    // Only blocks whose bits are set in the previous prefix can be read by a carry.
+
+    /*
+     * Only blocks whose bits are set in the previous prefix can be read by a carry.
+     */
     std::array<double, kLevels>                      pending;
     std::array<std::size_t, Estimated ? kLevels : 0> pendingMeasured;
     for (auto index = oldSize; index != 0; index -= BlockSize(index)) {
@@ -200,7 +203,10 @@ bool ListRowHeights::AppendRows(std::size_t count, std::span<const float> height
         auto       sum      = static_cast<double>(height);
         auto       measured = static_cast<std::size_t>(known);
         const auto level    = std::countr_zero(index);
-        // The lower set bits of the previous prefix merge into the block ending here.
+
+        /*
+         * The lower set bits of the previous prefix merge into the block ending here.
+         */
         for (int lower = 0; lower < level; ++lower) {
             sum += pending[lower];
             if constexpr (Estimated) {
@@ -310,7 +316,9 @@ template <bool Estimated>
 std::size_t ListRowHeights::UpdateRange(
     std::size_t            first,
     std::span<const float> heights) noexcept {
-    // Point edits visit a single ancestor path without preparing a batch.
+    /*
+     * Point edits visit a single ancestor path without preparing a batch.
+     */
     if (heights.size() == 1) {
         const auto height = heights.front();
         const auto old    = std::exchange(heights_[first], height);
@@ -331,8 +339,10 @@ std::size_t ListRowHeights::UpdateRange(
         return 1;
     }
 
-    // Keep the changes for the disjoint blocks covering the prefix processed so far.
-    // Crossing a block boundary merges its smaller blocks once, like a binary carry.
+    /*
+     * Keep the changes for the disjoint blocks covering the prefix processed so far.
+     * Crossing a block boundary merges its smaller blocks once, like a binary carry.
+     */
     constexpr auto              kLevels = std::numeric_limits<std::size_t>::digits;
     std::array<double, kLevels> pending{};
     std::array<std::size_t, Estimated ? kLevels : 0> pendingMeasured{};
@@ -368,8 +378,10 @@ std::size_t ListRowHeights::UpdateRange(
         return 0;
     }
 
-    // Any touched block ending after the batch contains its last row. Walk that
-    // ancestor path once and expand the accumulated change as the blocks grow.
+    /*
+     * Any touched block ending after the batch contains its last row. Walk that
+     * ancestor path once and expand the accumulated change as the blocks grow.
+     */
     int         covered      = 0;
     double      tail         = 0;
     std::size_t tailMeasured = 0;
@@ -420,8 +432,11 @@ double ListRowHeights::GetBlock(std::size_t index) const noexcept {
     if (!IsEstimated()) {
         return sums_[index];
     }
-    // Round each estimated block once before adding it to the prefix. Both callers
-    // need the same rounding even when the compiler inlines and contracts their arithmetic.
+
+    /*
+     * Round each estimated block once before adding it to the prefix. Both callers
+     * need the same rounding even when the compiler inlines and contracts their arithmetic.
+     */
     const auto unknown = static_cast<double>(BlockSize(index) - measured_counts_[index]);
     return std::fma(unknown, estimate_, sums_[index]);
 }
@@ -448,8 +463,10 @@ double ListRowHeights::GetTop(std::size_t index) const noexcept {
  * @return Cumulative coordinate in storage order.
  */
 double ListRowHeights::GetIndexedTop(std::size_t index) const noexcept {
-    // Sum the same prefixes as Find. Reversing their order can round an
-    // estimated row boundary to the opposite side of an exact scroll target.
+    /*
+     * Sum the same prefixes as Find. Reversing their order can round an
+     * estimated row boundary to the opposite side of an exact scroll target.
+     */
     double      offset = 0;
     std::size_t prefix = 0;
     while (index != 0) {

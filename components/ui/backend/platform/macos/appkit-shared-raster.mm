@@ -40,6 +40,10 @@ id GetRasterColorSpace() {
  * @brief Publish sRGB as an IOSurface attachment, not just an allocation property.
  * @details WindowServer reads the attachment when it composites layer contents.
  * Without it the same RGB bytes can change color between a drawable and a shared frame.
+ * @param width Horizontal extent in the target coordinate space.
+ * @param height Vertical extent in the target coordinate space.
+ * @param cpuWrites Cpu writes.
+ * @return A retained surface, or null on allocation failure.
  */
 IOSurfaceRef CreateDisplaySurface(int width, int height, bool cpuWrites) {
     @autoreleasepool {
@@ -56,7 +60,7 @@ IOSurfaceRef CreateDisplaySurface(int width, int height, bool cpuWrites) {
         IOSurfaceRef backing = nullptr;
 #if defined(__aarch64__)
         if (cpuWrites) {
-            NSMutableDictionary* cached = [properties mutableCopy];
+            NSMutableDictionary* cached                     = [properties mutableCopy];
             cached[(__bridge NSString*)kIOSurfaceCacheMode] = @(kIOSurfaceMapWriteThruCache);
             backing = IOSurfaceCreate((__bridge CFDictionaryRef)cached);
         }
@@ -96,8 +100,11 @@ sk_sp<SkSurface> AppKitSharedRaster::Acquire(WindowMetrics metrics, bool opaque)
         kBGRA_8888_SkColorType,
         opaque ? kOpaque_SkAlphaType : kPremul_SkAlphaType,
         SkColorSpace::MakeSRGB());
-    // Keep the reusable bitmap path for frequent geometry changes in medium-sized windows.
-    // Large frames already benefit from sharing even when the drawable size changes every frame.
+
+    /*
+     * Keep the reusable bitmap path for frequent geometry changes in medium-sized windows.
+     * Large frames already benefit from sharing even when the drawable size changes every frame.
+     */
     constexpr std::size_t kStableThreshold = 8 * 1024 * 1024;
     constexpr std::size_t kResizeThreshold = 16 * 1024 * 1024;
     const auto            size             = info.dimensions();
@@ -115,7 +122,10 @@ sk_sp<SkSurface> AppKitSharedRaster::Acquire(WindowMetrics metrics, bool opaque)
                      IOSurfaceGetHeight(item.get()) != static_cast<std::size_t>(info.height()))) {
             item.reset();
         }
-        // Keep storage exclusive while its prior Skia wrapper or the display server can read it.
+
+        /*
+         * Keep storage exclusive while its prior Skia wrapper or the display server can read it.
+         */
         if (!frame_ && item && item.use_count() == 1 && IOSurfaceGetID(item.get()) != displayed_ &&
             !IOSurfaceIsInUse(item.get())) {
             frame_ = std::move(item);
@@ -177,7 +187,9 @@ IOSurfaceRef AppKitSharedRaster::Publish(const SkPixmap& pixels) noexcept {
 void AppKitSharedRaster::ObservePresentation() noexcept {
     displayed_ = IOSurfaceGetID(frame_.get());
     if (!IOSurfaceIsInUse(frame_.get())) {
-        // A deferred transaction may not have taken its native reference yet.
+        /*
+         * A deferred transaction may not have taken its native reference yet.
+         */
         return;
     }
     constexpr std::size_t kPoolBytes = 128 * 1024 * 1024;

@@ -1,9 +1,21 @@
+/**
+ * @file notification.cc
+ * @brief Deliver passive application notifications with a window-local fallback.
+ */
+
 #include "notification.h"
 
-#include "view/base/element-host.h"
+#include "../base/element-host.h"
 
 namespace XOS::UI {
 
+/**
+ * @brief Never prompts for OS permission. Completion runs once on the UI thread.
+ * @param owner Owner associated with the operation.
+ * @param options Configuration for this request.
+ * @param done Done.
+ * @param appId Application identity used by the platform.
+ */
 void Notification::Show(Element& owner, ToastOptions options, Completion done, std::string appId) {
     const auto host = owner.GetElementHost();
     if (!host || host->GetWindow()->IsClosed() || options.title_.empty()) {
@@ -12,7 +24,10 @@ void Notification::Show(Element& owner, ToastOptions options, Completion done, s
         }
         return;
     }
-    // Keep actions, progress, custom lifetime and metadata under application control.
+
+    /*
+     * Keep actions, progress, custom lifetime and metadata under application control.
+     */
     const bool interactive = options.progress_ || !options.action_.empty() ||
                              !options.secondary_.empty() || options.duration_ ||
                              !options.meta_.empty();

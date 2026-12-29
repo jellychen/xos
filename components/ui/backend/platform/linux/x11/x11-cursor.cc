@@ -58,7 +58,7 @@ unsigned SystemGlyph(CursorKind shape) {
     case CursorKind::COL_RESIZE:    return XC_sb_h_double_arrow;
     case CursorKind::NS_RESIZE:
     case CursorKind::ROW_RESIZE:    return XC_sb_v_double_arrow;
-    default:                         return XC_left_ptr;
+    default:                        return XC_left_ptr;
     }
 }
 

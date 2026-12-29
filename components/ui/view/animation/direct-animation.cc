@@ -15,23 +15,28 @@ namespace XOS::UI::Detail {
  * @param values Validated properties containing a transform.
  * @param options Timing for the new forward traversal.
  * @param previous Live tween eligible to transfer motion, or null.
+ * @param rotation Rotation applied to the content.
+ * @param update Update.
  */
 DirectAnimation::DirectAnimation(
-    const AnimationPose&    current,
-    const AnimationValues&  values,
-    const AnimationOptions& options,
-    const DirectAnimation*  previous,
-    std::optional<double>   rotation,
+    const AnimationPose&                  current,
+    const AnimationValues&                values,
+    const AnimationOptions&               options,
+    const DirectAnimation*                previous,
+    std::optional<double>                 rotation,
     std::function<void(Element&, double)> update)
     : tween_(current, values, options.easing_, rotation),
       easing_(AnimationTween::GetTiming(values, options).easing_),
-      duration_(options.duration_), update_(std::move(update)) {
+      duration_(options.duration_),
+      update_(std::move(update)) {
     if (!previous || !previous->position_ || *previous->position_ == 1 ||
         previous->Sample(*previous->position_).transform_ != current.transform_) {
         return;
     }
 
-    // Sample around the rendered pose so a missed frame does not affect the measured velocity.
+    /*
+     * Sample around the rendered pose so a missed frame does not affect the measured velocity.
+     */
     constexpr double kStep    = 0.0001;
     const auto       position = *previous->position_;
     const auto       first    = std::max(0.0, position - kStep);
@@ -48,13 +53,16 @@ DirectAnimation::DirectAnimation(
 /**
  * @brief Evaluate the trajectory with the incoming spring response applied to the transform.
  * @param position Linear traversal position.
+ * @param eased Eased.
  * @return Resolved endpoint values for the sampled time.
  */
 AnimationPose DirectAnimation::Sample(double position, double* eased) const noexcept {
-    const auto*   velocity = velocity_ ? &*velocity_ : nullptr;
-    double        weight   = 0;
-    const auto    progress = easing_.Evaluate(position, velocity ? &weight : nullptr);
-    if (eased) *eased = progress;
+    const auto* velocity = velocity_ ? &*velocity_ : nullptr;
+    double      weight   = 0;
+    const auto  progress = easing_.Evaluate(position, velocity ? &weight : nullptr);
+    if (eased) {
+        *eased = progress;
+    }
     AnimationPose sample;
     tween_.Sample(sample, progress, velocity, weight);
     return sample;
@@ -69,7 +77,9 @@ void DirectAnimation::operator()(Element& target, double position) {
     position_ = position;
     double progress;
     AnimationTween::Apply(target, Sample(position, &progress));
-    if (update_) update_(target, progress);
+    if (update_) {
+        update_(target, progress);
+    }
 }
 
 }

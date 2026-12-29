@@ -1,14 +1,26 @@
+/**
+ * @file command-history.cc
+ * @brief Manage grouped undo and redo operations on the UI thread.
+ */
+
 #include "command-history.h"
 #include "common/functional/scope-exit.h"
 
 namespace XOS::UI {
 
+/**
+ * @brief Apply an action and record its inverse for undo.
+ * @param label Label.
+ * @param apply Apply.
+ * @param revert Revert.
+ * @return True if the operation succeeds.
+ */
 bool CommandHistory::Execute(std::string label, Operation apply, Operation revert) {
     if (busy_ || !apply || !revert || !limit_) {
         return false;
     }
     const auto keep = weak_from_this().lock();
-    busy_ = true;
+    busy_           = true;
     const Common::ScopeExit finish([&]() noexcept { busy_ = false; });
     if (!apply()) {
         return false;
@@ -25,12 +37,16 @@ bool CommandHistory::Execute(std::string label, Operation apply, Operation rever
     return true;
 }
 
+/**
+ * @brief Restore the state preceding the latest committed edit.
+ * @return True if the operation succeeds.
+ */
 bool CommandHistory::Undo() {
     if (busy_ || !CanUndo()) {
         return false;
     }
     const auto keep = weak_from_this().lock();
-    busy_ = true;
+    busy_           = true;
     const Common::ScopeExit finish([&]() noexcept { busy_ = false; });
     if (!entries_[cursor_ - 1].revert_()) {
         return false;
@@ -40,12 +56,16 @@ bool CommandHistory::Undo() {
     return true;
 }
 
+/**
+ * @brief Reapply the next edit on the redo stack.
+ * @return True if the operation succeeds.
+ */
 bool CommandHistory::Redo() {
     if (busy_ || !CanRedo()) {
         return false;
     }
     const auto keep = weak_from_this().lock();
-    busy_ = true;
+    busy_           = true;
     const Common::ScopeExit finish([&]() noexcept { busy_ = false; });
     if (!entries_[cursor_].apply_()) {
         return false;
@@ -55,6 +75,10 @@ bool CommandHistory::Redo() {
     return true;
 }
 
+/**
+ * @brief Discard both undo and redo entries.
+ * @return True if the operation succeeds.
+ */
 bool CommandHistory::Clear() {
     if (busy_) {
         return false;
@@ -63,7 +87,7 @@ bool CommandHistory::Clear() {
         return true;
     }
     const auto keep = weak_from_this().lock();
-    busy_ = true;
+    busy_           = true;
     const Common::ScopeExit finish([&]() noexcept { busy_ = false; });
     entries_.clear();
     cursor_ = 0;
@@ -71,10 +95,18 @@ bool CommandHistory::Clear() {
     return true;
 }
 
+/**
+ * @brief Read the action label displayed for the next undo operation.
+ * @return A borrowed view of the undo label.
+ */
 std::string_view CommandHistory::UndoLabel() const noexcept {
     return CanUndo() ? std::string_view(entries_[cursor_ - 1].label_) : std::string_view{};
 }
 
+/**
+ * @brief Read the action label displayed for the next redo operation.
+ * @return A borrowed view of the redo label.
+ */
 std::string_view CommandHistory::RedoLabel() const noexcept {
     return CanRedo() ? std::string_view(entries_[cursor_].label_) : std::string_view{};
 }

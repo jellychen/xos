@@ -70,10 +70,15 @@ private:
      * @brief Stroke color.
      */
     SkColor color_;
+
     /**
      * @brief Orientation in logical space.
      */
     bool vertical_;
+
+    /**
+     * @brief Whether dashed is active for the hairline.
+     */
     bool dashed_;
 };
 

@@ -9,7 +9,7 @@
 #include "element-host.h"
 #include "element-children.h"
 #include "element-spatial-index.h"
-#include "renderer/tile/tile-cache.h"
+#include "../../renderer/tile/tile-cache.h"
 
 #include "include/core/SkCanvas.h"
 
@@ -29,11 +29,17 @@ void Element::SetTileCaching(bool enabled) {
     }
 }
 
+/**
+ * @brief Release idle tile backings in this subtree, returning nominal pixel bytes released.
+ * @return Amount of cache storage released.
+ */
 std::size_t Element::ReleaseTileCaches() noexcept {
     const auto cache = tile_cache_;
-    auto bytes = cache ? cache->ReleaseBacking() : 0;
+    auto       bytes = cache ? cache->ReleaseBacking() : 0;
     if (const auto children = children_) {
-        for (const auto& child : children->order_) bytes += child->ReleaseTileCaches();
+        for (const auto& child : children->order_) {
+            bytes += child->ReleaseTileCaches();
+        }
     }
     return bytes;
 }
@@ -89,10 +95,14 @@ Element* Element::MarkClippedPaintDirty(const SkRect& damage) noexcept {
     for (auto* view = this;; view = view->parent_) {
         const auto revision = ++view->paint_revision_;
         if (known && view->tile_cache_) {
-            // Resolve offsets only when an ancestor can use the local damage.
+            /*
+             * Resolve offsets only when an ancestor can use the local damage.
+             */
             while (coordinateOwner != view) {
-                // The blur is applied after reading this view's tiles. Enclosing caches
-                // must refresh both sides of a tile boundary reached by the kernel.
+                /*
+                 * The blur is applied after reading this view's tiles. Enclosing caches
+                 * must refresh both sides of a tile boundary reached by the kernel.
+                 */
                 if (const float sigma = coordinateOwner->GetLayerBlur(); sigma > 0) {
                     const auto pad = std::ceil(3 * sigma) + 1;
                     projected.outset(pad, pad);
@@ -143,18 +153,24 @@ bool Element::PaintClippedChildren(
     if (area >= extent.width() * extent.height() * (direct ? 0.25f : 0.5f)) {
         return false;
     }
-    // Only build for stable groups with recurring partial damage. Moving a child resets this.
+
+    /*
+     * Only build for stable groups with recurring partial damage. Moving a child resets this.
+     */
     if (direct && !child_spatial_index_ && child_clip_queries_ < 3) {
         ++child_clip_queries_;
         return false;
     }
-    // Custom drawing may have changed the stack since the snapshot was captured.
+
+    /*
+     * Custom drawing may have changed the stack since the snapshot was captured.
+     */
     const auto* index = ReadChildSpatialIndex(children);
     if (!index) {
         return false;
     }
     static thread_local std::vector<int> spare;
-    std::vector<int> candidates;
+    std::vector<int>                     candidates;
     candidates.swap(spare);
     const Common::ScopeExit recycle([&]() noexcept {
         if (candidates.capacity() <= 16384 && candidates.capacity() > spare.capacity()) {
@@ -163,9 +179,13 @@ bool Element::PaintClippedChildren(
         }
     });
     if (tiles.size() == 1) {
-        // Raster canvases outset their reported clip for AA. The damage region
-        // already includes that allowance, so avoid visiting an extra row/column.
-        if (clip.intersect(tiles.front())) index->Search(clip, candidates);
+        /*
+         * Raster canvases outset their reported clip for AA. The damage region
+         * already includes that allowance, so avoid visiting an extra row/column.
+         */
+        if (clip.intersect(tiles.front())) {
+            index->Search(clip, candidates);
+        }
     } else if (direct || area >= clip.width() * clip.height() * 0.9f) {
         index->Search(clip, candidates);
     } else {
@@ -175,16 +195,22 @@ bool Element::PaintClippedChildren(
             }
         }
     }
-    if (direct && candidates.size() > children.size() / 2) return false;
+    if (direct && candidates.size() > children.size() / 2) {
+        return false;
+    }
     const auto revision = paint_revision_;
-    if (!std::ranges::is_sorted(candidates)) std::ranges::sort(candidates);
+    if (!std::ranges::is_sorted(candidates)) {
+        std::ranges::sort(candidates);
+    }
     const auto unique = std::ranges::unique(candidates);
     for (auto current = candidates.begin(); current != unique.begin(); ++current) {
         const auto& child = children[*current];
         if (child->parent_ == this) {
             child->PaintAt(canvas, SkPoint::Make(0, 0));
             if (paint_revision_ != revision || !child_spatial_index_) {
-                // Custom paint may have moved a previously culled sibling into this clip.
+                /*
+                 * Custom paint may have moved a previously culled sibling into this clip.
+                 */
                 PaintChildren(canvas, std::span(children).subspan(*current + 1));
                 break;
             }

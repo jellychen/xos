@@ -7,7 +7,7 @@
 #include "rich-strings.h"
 
 #include "common/json/codec.h"
-#include "backend/unicode.h"
+#include "../../../backend/unicode.h"
 
 #include <algorithm>
 #include <climits>

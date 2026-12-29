@@ -5,13 +5,14 @@
 
 #include "string-catalog.h"
 
-#include "builder/xml/xml-element.h"
+#include "../assets/assets.h"
+
+#include "../builder/xml/xml-element.h"
 
 #include "common/format/fmt/args.h"
 #include "common/format/format.h"
 
 #include <cmath>
-#include <fstream>
 #include <type_traits>
 #include <utility>
 
@@ -158,21 +159,14 @@ std::optional<StringCatalog> StringCatalog::Load(
     constexpr std::uintmax_t kMaxBytes = 8 * 1024 * 1024;
     StringCatalog            combined;
     for (const auto& file : files) {
-        std::error_code failure;
-        const auto      size = std::filesystem::file_size(file, failure);
-        std::ifstream   input(file, std::ios::binary);
-        if (failure || size > kMaxBytes || !input) {
-            error = "Could not read locale catalog: " + file.string();
+        const auto xml = Assets::ReadText(file, kMaxBytes);
+        if (!xml) {
+            error = "Could not read locale catalog: " + Assets::ToUtf8(file);
             return {};
         }
-        std::string xml(static_cast<std::size_t>(size), '\0');
-        if (!input.read(xml.data(), static_cast<std::streamsize>(xml.size()))) {
-            error = "Incomplete locale catalog: " + file.string();
-            return {};
-        }
-        auto catalog = Parse(xml, error);
+        auto catalog = Parse(xml.GetValue(), error);
         if (!catalog) {
-            error = file.string() + ": " + error;
+            error = Assets::ToUtf8(file) + ": " + error;
             return {};
         }
         if (combined.fallback_.empty()) {
@@ -180,7 +174,7 @@ std::optional<StringCatalog> StringCatalog::Load(
         }
         combined.languages_.merge(catalog->languages_);
         if (!catalog->languages_.empty()) {
-            error = "Duplicate locale in " + file.string();
+            error = "Duplicate locale in " + Assets::ToUtf8(file);
             return {};
         }
     }
@@ -258,7 +252,9 @@ std::optional<std::string> StringCatalog::Format(
         std::visit(
             [&](const auto& value) {
                 if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>, std::string>) {
-                    // The argument map remains alive through the synchronous format call.
+                    /*
+                     * The argument map remains alive through the synchronous format call.
+                     */
                     values.push_back(Common::Fmt::arg(name.c_str(), std::string_view(value)));
                 } else {
                     values.push_back(Common::Fmt::arg(name.c_str(), value));

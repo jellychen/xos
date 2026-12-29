@@ -6,7 +6,7 @@
 #include "theme-bindings.h"
 
 #include "theme.h"
-#include "view/base/element.h"
+#include "../base/element.h"
 #include "common/functional/scope-exit.h"
 
 #include <algorithm>
@@ -30,8 +30,11 @@ void ThemeBindings::Add(
     if (!applying_ && bindings_.size() == bindings_.capacity()) {
         std::erase_if(bindings_, [](const auto& binding) { return binding.view_.expired(); });
     }
-    bindings_.push_back({view, std::string(property), std::string(resource),
-                         applied ? std::optional(std::string(*applied)) : std::nullopt});
+    bindings_.push_back(
+        {view,
+         std::string(property),
+         std::string(resource),
+         applied ? std::optional(std::string(*applied)) : std::nullopt});
 }
 
 /**
@@ -46,11 +49,11 @@ bool ThemeBindings::Apply(const Theme& theme) {
     applying_ = true;
     const Common::ScopeExit finish([&]() noexcept { applying_ = false; });
     std::erase_if(bindings_, [](const auto& binding) { return binding.view_.expired(); });
-    std::map<std::string, std::string, std::less<>> palette;
+    std::map<std::string, std::string, std::less<>>         palette;
     std::vector<std::pair<std::size_t, const std::string*>> changes;
     for (std::size_t index = 0; index < bindings_.size(); ++index) {
         const auto& binding = bindings_[index];
-        auto found = palette.find(binding.resource_);
+        auto        found   = palette.find(binding.resource_);
         if (found == palette.end()) {
             auto color = theme.Resolve(binding.resource_);
             if (!color) {
@@ -65,7 +68,10 @@ bool ThemeBindings::Apply(const Theme& theme) {
     auto next = changes.begin();
     for (; next != changes.end(); ++next) {
         const auto [index, color] = *next;
-        // Copy the property while a setter can grow the live registry.
+
+        /*
+         * Copy the property while a setter can grow the live registry.
+         */
         if (const auto view = bindings_[index].view_.lock()) {
             const auto property = bindings_[index].property_;
             if (!view->ApplyThemeBinding(property, *color)) {
@@ -74,10 +80,13 @@ bool ThemeBindings::Apply(const Theme& theme) {
         }
     }
     if (next != changes.end()) {
-        // Roll back earlier setters in reverse registration order when their original value is known.
+        /*
+         * Roll back earlier setters in reverse registration order when their original value is
+         * known.
+         */
         while (next != changes.begin()) {
             const auto index = (--next)->first;
-            const auto old = bindings_[index].applied_;
+            const auto old   = bindings_[index].applied_;
             if (const auto view = bindings_[index].view_.lock(); view && old) {
                 const auto property = bindings_[index].property_;
                 static_cast<void>(view->ApplyThemeBinding(property, *old));

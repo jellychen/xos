@@ -1,23 +1,41 @@
-#pragma once
+/**
+ * @file choice-button.h
+ * @brief Handle keyboard traversal between peer choice controls.
+ */
+
+#ifndef XOS_UI_VIEW_CONTROLLER_BASIC_CHOICE_BUTTON_H
+#define XOS_UI_VIEW_CONTROLLER_BASIC_CHOICE_BUTTON_H
 
 #include "button.h"
-#include "backend/text-input-event.h"
-#include "view/base/element-group.h"
-#include "view/base/element-host.h"
+#include "../../../backend/text-input-event.h"
+#include "../../base/element-group.h"
+#include "../../base/element-host.h"
 
 namespace XOS::UI::Detail {
 
-// A segmented control and a tab strip each contribute one Tab stop. Arrow keys
-// change the selection without synthesizing a click on an unrelated sibling.
+/**
+ * @brief A segmented control and a tab strip each contribute one Tab stop. Arrow keys
+ * change the selection without synthesizing a click on an unrelated sibling.
+ */
 class ChoiceButton : public Button {
 public:
 
+    /**
+     * @brief Initialize the choice button.
+     * @param index Zero-based position in the collection.
+     * @param title User-visible title.
+     */
     explicit ChoiceButton(std::size_t index, std::string_view title = {})
         : Button(title), index_(index) {
         SetTextEllipsis(true);
         SetDesktopTransition();
     }
 
+    /**
+     * @brief Move keyboard focus with the selected choice.
+     * @param group Group.
+     * @param index Zero-based position in the collection.
+     */
     static void FollowSelection(const ElementGroup& group, std::size_t index) {
         const auto host = group.GetElementHost();
         if (!host || index >= group.GetChildren().size()) {
@@ -41,8 +59,16 @@ public:
 
 protected:
 
+    /**
+     * @brief Select the item at a position in the control.
+     * @param index Zero-based position in the collection.
+     */
     virtual void Choose(std::size_t index) = 0;
 
+    /**
+     * @brief Check whether the control can receive keyboard focus.
+     * @return True if the control is eligible for keyboard focus.
+     */
     bool AcceptsFocus() const noexcept override {
         if (!Button::AcceptsFocus()) {
             return false;
@@ -50,8 +76,11 @@ protected:
         if (GetStates().Has(ElementState::SELECTED)) {
             return true;
         }
-        // If the selected item is unavailable, leave one route into the strip.
-        // Tab alone must not change the application's selection.
+
+        /*
+         * If the selected item is unavailable, leave one route into the strip.
+         * Tab alone must not change the application's selection.
+         */
         const auto* group = dynamic_cast<ElementGroup*>(GetParent());
         if (!group) {
             return false;
@@ -74,20 +103,31 @@ protected:
         return first;
     }
 
+    /**
+     * @brief Invoke the action associated with this choice.
+     */
     void Activate() override {
         if (!DispatchClick() || !IsEnabled() || !IsVisible()) {
             return;
         }
         const auto host = GetElementHost();
         Choose(index_);
-        // An inactive choice cannot take focus on pointer down. Respect any
-        // focus or selection changes made by the application's callbacks.
+
+        /*
+         * An inactive choice cannot take focus on pointer down. Respect any
+         * focus or selection changes made by the application's callbacks.
+         */
         if (host && !host->GetFocusedElement() && GetElementHost() == host &&
             GetStates().Has(ElementState::SELECTED)) {
             RequestPointerFocus();
         }
     }
 
+    /**
+     * @brief Route text editing commands from the native input system.
+     * @param event Input or control event being dispatched.
+     * @return True if the input was consumed.
+     */
     bool OnTextInput(const TextInputEvent& event) override {
         if (event.type_ != TextInputEvent::Type::COMMAND || !IsEnabled()) {
             return Button::OnTextInput(event);
@@ -132,7 +172,12 @@ protected:
 
 private:
 
+    /**
+     * @brief Zero-based position in the parent collection.
+     */
     std::size_t index_;
 };
 
 }
+
+#endif  // XOS_UI_VIEW_CONTROLLER_BASIC_CHOICE_BUTTON_H

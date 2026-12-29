@@ -23,48 +23,147 @@ namespace XOS::UI {
 class VideoView final : public Element {
 public:
 
-    /** @brief UI-thread notifications. A preview is distinct from a committed seek. */
+    /**
+     * @brief UI-thread notifications. A preview is distinct from a committed seek.
+     */
     enum class Event {
+        /**
+         * @brief Loading event reported by the video view.
+         */
         LOADING,
+
+        /**
+         * @brief Ready event reported by the video view.
+         */
         READY,
+
+        /**
+         * @brief Playback is advancing on the media clock.
+         */
         PLAYING,
+
+        /**
+         * @brief Preserve the current position while playback is suspended.
+         */
         PAUSED,
+
+        /**
+         * @brief Buffering event reported by the video view.
+         */
         BUFFERING,
+
+        /**
+         * @brief Buffered event reported by the video view.
+         */
         BUFFERED,
+
+        /**
+         * @brief Buffer failed event reported by the video view.
+         */
         BUFFER_FAILED,
+
+        /**
+         * @brief Seeking event reported by the video view.
+         */
         SEEKING,
+
+        /**
+         * @brief Seeked event reported by the video view.
+         */
         SEEKED,
+
+        /**
+         * @brief Scrub started event reported by the video view.
+         */
         SCRUB_STARTED,
+
+        /**
+         * @brief Scrubbed event reported by the video view.
+         */
         SCRUBBED,
+
+        /**
+         * @brief Looped event reported by the video view.
+         */
         LOOPED,
+
+        /**
+         * @brief Ended event reported by the video view.
+         */
         ENDED,
+
+        /**
+         * @brief Position event reported by the video view.
+         */
         POSITION,
+
+        /**
+         * @brief Frame event reported by the video view.
+         */
         FRAME,
+
+        /**
+         * @brief Presentation changed event reported by the video view.
+         */
         PRESENTATION_CHANGED,
+
+        /**
+         * @brief Settings changed event reported by the video view.
+         */
         SETTINGS_CHANGED,
+
+        /**
+         * @brief Decoder changed event reported by the video view.
+         */
         DECODER_CHANGED,
+
+        /**
+         * @brief Stopped event reported by the video view.
+         */
         STOPPED,
+
+        /**
+         * @brief Replayed event reported by the video view.
+         */
         REPLAYED,
+
+        /**
+         * @brief Error event reported by the video view.
+         */
         ERROR,
+
+        /**
+         * @brief The surface was dismissed without selecting an action.
+         */
         CLOSED
     };
 
-    /** @brief The snapshot is valid throughout the callback, even if the view is reopened. */
+    /**
+     * @brief The snapshot is valid throughout the callback, even if the view is reopened.
+     */
     using EventCallback = std::function<void(Event, const VideoPlaybackStatus&)>;
 
     /**
      * @brief Observe playback on the UI thread, including future sources. Pass {} to unsubscribe.
      * @details Callbacks may close or replace the source. Throwing does not stop playback.
+     * @param callback Handler for subsequent notifications.
      */
     void SetOnEvent(EventCallback callback);
 
-    /** @brief Construct an empty video viewport. */
+    /**
+     * @brief Construct an empty video viewport.
+     */
     VideoView();
 
-    /** @brief Cancel pending input work before releasing the viewport. */
+    /**
+     * @brief Cancel pending input work before releasing the viewport.
+     */
     ~VideoView() override;
 
-    /** @brief Open a source with the policy, volume and loop settings configured on the view. */
+    /**
+     * @brief Open a source with the policy, volume and loop settings configured on the view.
+     * @param source Source of the operation.
+     */
     void Open(AV::MediaSource source);
 
     /**
@@ -90,7 +189,10 @@ public:
      */
     void OpenMemory(std::vector<std::byte>&& bytes);
 
-    /** @brief Share immutable encoded data across views without copying it. */
+    /**
+     * @brief Share immutable encoded data across views without copying it.
+     * @param bytes Size in bytes.
+     */
     void OpenMemory(const AV::MediaSource::SharedBytes& bytes);
 
     /**
@@ -105,22 +207,36 @@ public:
      */
     void OpenUrl(std::string_view url);
 
-    /** @brief Load an HTTP(S) video with a deadline for each request. */
+    /**
+     * @brief Load an HTTP(S) video with a deadline for each request.
+     * @param url Resource URL supplied by the caller.
+     * @param requestTimeout Request timeout.
+     */
     void OpenUrl(std::string_view url, std::chrono::milliseconds requestTimeout);
 
-    /** @brief Cancel the source and clear the viewport. */
+    /**
+     * @brief Cancel the source and clear the viewport.
+     */
     void Close();
 
-    /** @brief Play or resume the current source when it is ready. */
+    /**
+     * @brief Play or resume the current source when it is ready.
+     */
     void Play();
 
-    /** @brief Pause the current source. */
+    /**
+     * @brief Pause the current source.
+     */
     void Pause();
 
-    /** @brief Pause and rewind the current source. */
+    /**
+     * @brief Pause and rewind the current source.
+     */
     void Stop();
 
-    /** @brief Restart playback at the start of the current source. */
+    /**
+     * @brief Restart playback at the start of the current source.
+     */
     void Replay();
 
     /**
@@ -130,13 +246,23 @@ public:
      */
     bool Seek(AV::MediaTime time);
 
-    /** @brief Suspend audio and retain the play or pause intent for a drag. */
+    /**
+     * @brief Suspend audio and retain the play or pause intent for a drag.
+     */
     void BeginScrub();
 
-    /** @brief Preview the newest pending drag position without seeking audio. */
+    /**
+     * @brief Preview the newest pending drag position without seeking audio.
+     * @param time Time at which to evaluate the current state.
+     * @return True if the operation succeeds.
+     */
     bool ScrubTo(AV::MediaTime time);
 
-    /** @brief Commit the final position and restore transport. */
+    /**
+     * @brief Commit the final position and restore transport.
+     * @param time Time at which to evaluate the current state.
+     * @return True if the operation succeeds.
+     */
     bool EndScrub(AV::MediaTime time);
 
     /**
@@ -160,11 +286,15 @@ public:
 
     /**
      * @brief Select software, automatic or required hardware decoding for the next open.
-     * @param policy AUTO prefers software on an explicit CPU window with default device and presentation.
+     * @param policy AUTO prefers software on an explicit CPU window with default device and
+     * presentation.
      */
     void SetHardwareAcceleration(AV::Acceleration policy) noexcept;
 
-    /** @brief Read the decoder policy for the next open. */
+    /**
+     * @brief Read the decoder policy for the next open.
+     * @return Active video acceleration setting.
+     */
     [[nodiscard]] AV::Acceleration HardwareAcceleration() const noexcept;
 
     /**
@@ -173,7 +303,10 @@ public:
      */
     void SetPresentationPolicy(VideoPresentationPolicy policy) noexcept;
 
-    /** @brief Return the policy sampled when source preparation starts. */
+    /**
+     * @brief Return the policy sampled when source preparation starts.
+     * @return Active frame presentation policy.
+     */
     [[nodiscard]] VideoPresentationPolicy PresentationPolicy() const noexcept;
 
     /**
@@ -214,16 +347,30 @@ private:
 
     class Impl;
 
-    /** @brief Dispatch one transition and stop a batch when a callback replaces the source. */
+    /**
+     * @brief Dispatch one transition and stop a batch when a callback replaces the source.
+     * @param event Input or control event being dispatched.
+     * @param changed Whether the previous state changed.
+     * @return True if the operation succeeds.
+     */
     bool Notify(Event event, bool changed = false);
 
-    /** @brief Coalesce pending positions and request immediate worker dispatch. */
+    /**
+     * @brief Coalesce pending positions and request immediate worker dispatch.
+     * @param time Time at which to evaluate the current state.
+     * @param completion Completion.
+     * @return True if the operation succeeds.
+     */
     bool RequestPosition(AV::MediaTime time, Event completion);
 
-    /** @brief Apply configured gain, mute and loop settings to the visible snapshot. */
+    /**
+     * @brief Apply configured gain, mute and loop settings to the visible snapshot.
+     */
     void SettingsChanged();
 
-    /** @brief Wake the native frame loop after changing a control. */
+    /**
+     * @brief Wake the native frame loop after changing a control.
+     */
     void Wake();
 
     /**
@@ -246,7 +393,10 @@ private:
      */
     [[nodiscard]] SkSize MeasureContent() const noexcept override;
 
-    std::unique_ptr<Impl> impl_;  ///< UI presentation and the active background session.
+    /**
+     * @brief UI presentation and the active background session.
+     */
+    std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace XOS::UI

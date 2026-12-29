@@ -4,6 +4,7 @@
  */
 
 #include "layout-attributes.h"
+#include "dimension.h"
 
 #include "attributes.h"
 
@@ -17,51 +18,58 @@
 namespace XOS::UI::Detail {
 namespace {
 
-// Retain only the typed Yoga setter and its arguments, never the caller's strings.
-// A single property is dispatched directly, without constructing the batch.
+/**
+ * @brief Retain only the typed Yoga setter and its arguments, never the caller's strings.
+ * A single property is dispatched directly, without constructing the batch.
+ */
 template <class... Args>
 struct Write {
+    /**
+     * @brief Typed Yoga function pointer invoked with the stored arguments during the layout batch.
+     */
     void (*setter_)(YGNodeRef, Args...);
+
+    /**
+     * @brief Owned values captured when parsing the declaration and passed to the Yoga setter in
+     * order.
+     */
     std::tuple<Args...> arguments_;
+
+    /**
+     * @brief Commit the prepared layout property to its destination.
+     * @param node Node being processed in the hierarchy.
+     */
     void Apply(YGNodeRef node) const noexcept {
         std::apply([&](auto... args) { setter_(node, args...); }, arguments_);
     }
 };
-using LayoutWrite = std::variant<
-    Write<>, Write<float>, Write<YGEdge>, Write<YGEdge, float>, Write<YGGutter, float>,
-    Write<YGDirection>, Write<YGBoxSizing>, Write<YGAlign>, Write<YGPositionType>,
-    Write<YGFlexDirection>, Write<YGJustify>, Write<YGWrap>>;
 
-auto DirectWrite(YGNodeRef node) {
-    return [node](auto setter, auto... args) {
-        if (node) setter(node, args...);
-    };
-}
+using LayoutWrite = std::variant<
+    Write<>,
+    Write<float>,
+    Write<YGEdge>,
+    Write<YGEdge, float>,
+    Write<YGGutter, float>,
+    Write<YGDirection>,
+    Write<YGBoxSizing>,
+    Write<YGAlign>,
+    Write<YGPositionType>,
+    Write<YGFlexDirection>,
+    Write<YGJustify>,
+    Write<YGWrap>>;
 
 /**
- * @brief Defines the point, percentage and automatic variants of a Yoga dimension setter.
+ * @brief Check whether the attribute can bypass general property dispatch.
+ * @param node Node being processed in the hierarchy.
+ * @return Result of applying a property directly to the style.
  */
-struct Dimension {
-    /**
-     * @brief Declarative attribute name.
-     */
-    std::string_view name_;
-
-    /**
-     * @brief Setter for a value in logical pixels.
-     */
-    void (*points_)(YGNodeRef, float);
-
-    /**
-     * @brief Setter for a percentage of the containing dimension.
-     */
-    void (*percent_)(YGNodeRef, float);
-
-    /**
-     * @brief Optional setter for automatic sizing.
-     */
-    void (*automatic_)(YGNodeRef);
-};
+auto DirectWrite(YGNodeRef node) {
+    return [node](auto setter, auto... args) {
+        if (node) {
+            setter(node, args...);
+        }
+    };
+}
 
 /**
  * @brief Yoga setters for the component width.
@@ -87,11 +95,13 @@ constexpr Dimension kHeight{
 constexpr Dimension kDimensions[]{
     kWidth,
     kHeight,
-    {"min-width", YGNodeStyleSetMinWidth, YGNodeStyleSetMinWidthPercent, nullptr},
+    { "min-width",YGNodeStyleSetMinWidth,  YGNodeStyleSetMinWidthPercent,nullptr                                                                            },
     {"min-height", YGNodeStyleSetMinHeight, YGNodeStyleSetMinHeightPercent, nullptr},
-    {"max-width", YGNodeStyleSetMaxWidth, YGNodeStyleSetMaxWidthPercent, nullptr},
+    { "max-width",  YGNodeStyleSetMaxWidth,  YGNodeStyleSetMaxWidthPercent, nullptr},
     {"max-height", YGNodeStyleSetMaxHeight, YGNodeStyleSetMaxHeightPercent, nullptr},
-    {"flex-basis", YGNodeStyleSetFlexBasis, YGNodeStyleSetFlexBasisPercent, YGNodeStyleSetFlexBasisAuto},
+    {"flex-basis",
+      YGNodeStyleSetFlexBasis, YGNodeStyleSetFlexBasisPercent,
+      YGNodeStyleSetFlexBasisAuto                                                   },
 };
 
 constexpr std::pair<std::string_view, YGEdge> kEdges[]{
@@ -154,7 +164,7 @@ void ApplyDimension(const auto& write, const Dimension& dimension, YGValue value
  */
 template <class T, std::size_t N>
 bool ApplyEnum(
-    const auto& write,
+    const auto&      write,
     std::string_view value,
     const std::pair<std::string_view, T> (&mapping)[N],
     void (*setter)(YGNodeRef, T)) {
@@ -198,7 +208,10 @@ static bool ParseLayout(const auto& write, std::string_view name, std::string_vi
     for (const auto& dimension : kDimensions) {
         if (dimension.name_ == name) {
             const auto length = ParseDimension(value);
-            // Unset only min/max constraints. Sizing and flex basis use auto.
+
+            /*
+             * Unset only min/max constraints. Sizing and flex basis use auto.
+             */
             if (!length || (length->unit == YGUnitAuto && !dimension.automatic_) ||
                 (length->unit == YGUnitUndefined && dimension.automatic_)) {
                 return false;
@@ -209,19 +222,29 @@ static bool ParseLayout(const auto& write, std::string_view name, std::string_vi
     }
     if (name == "direction") {
         constexpr std::pair<std::string_view, YGDirection> kDirections[]{
-            {"ltr", YGDirectionLTR}, {"rtl", YGDirectionRTL}, {"inherit", YGDirectionInherit}};
+            {    "ltr",     YGDirectionLTR},
+            {    "rtl",     YGDirectionRTL},
+            {"inherit", YGDirectionInherit}
+        };
         return ApplyEnum(write, value, kDirections, YGNodeStyleSetDirection);
     }
     if (name == "box-sizing") {
         constexpr std::pair<std::string_view, YGBoxSizing> kSizing[]{
-            {"border-box", YGBoxSizingBorderBox}, {"content-box", YGBoxSizingContentBox}};
+            { "border-box",  YGBoxSizingBorderBox},
+            {"content-box", YGBoxSizingContentBox}
+        };
         return ApplyEnum(write, value, kSizing, YGNodeStyleSetBoxSizing);
     }
     if (name == "align-content") {
         constexpr std::pair<std::string_view, YGAlign> kAlignment[]{
-            {"start", YGAlignFlexStart}, {"center", YGAlignCenter}, {"end", YGAlignFlexEnd},
-            {"stretch", YGAlignStretch}, {"space-between", YGAlignSpaceBetween},
-            {"space-around", YGAlignSpaceAround}, {"space-evenly", YGAlignSpaceEvenly}};
+            {        "start",    YGAlignFlexStart},
+            {       "center",       YGAlignCenter},
+            {          "end",      YGAlignFlexEnd},
+            {      "stretch",      YGAlignStretch},
+            {"space-between", YGAlignSpaceBetween},
+            { "space-around",  YGAlignSpaceAround},
+            { "space-evenly",  YGAlignSpaceEvenly}
+        };
         return ApplyEnum(write, value, kAlignment, YGNodeStyleSetAlignContent);
     }
     if (name == "position") {
@@ -253,13 +276,17 @@ static bool ParseLayout(const auto& write, std::string_view name, std::string_vi
             if (!number || (property == "padding" && *number < 0)) {
                 return false;
             }
-            const auto setter = property == "padding"
-                ? (percent ? YGNodeStyleSetPaddingPercent : YGNodeStyleSetPadding)
+            const auto setter =
+                property == "padding"
+                    ? (percent ? YGNodeStyleSetPaddingPercent : YGNodeStyleSetPadding)
                 : property == "margin"
                     ? (percent ? YGNodeStyleSetMarginPercent : YGNodeStyleSetMargin)
                     : (percent ? YGNodeStyleSetPositionPercent : YGNodeStyleSetPosition);
-            // Yoga prioritizes axis insets over All, including control defaults.
-            // Reset the axes on a new shorthand; later axis overrides still win.
+
+            /*
+             * Yoga prioritizes axis insets over All, including control defaults.
+             * Reset the axes on a new shorthand; later axis overrides still win.
+             */
             if (property == "padding" && edge == YGEdgeAll) {
                 write(YGNodeStyleSetPadding, YGEdgeHorizontal, YGUndefined);
                 write(YGNodeStyleSetPadding, YGEdgeVertical, YGUndefined);
@@ -319,8 +346,10 @@ static bool ParseLayout(const auto& write, std::string_view name, std::string_vi
         const auto gutter = name == "row-gap"      ? YGGutterRow
                             : name == "column-gap" ? YGGutterColumn
                                                    : YGGutterAll;
-        write(length->unit == YGUnitPercent ? YGNodeStyleSetGapPercent : YGNodeStyleSetGap,
-              gutter, length->value);
+        write(
+            length->unit == YGUnitPercent ? YGNodeStyleSetGapPercent : YGNodeStyleSetGap,
+            gutter,
+            length->value);
         return true;
     }
     if (value.ends_with("px")) {
@@ -331,21 +360,42 @@ static bool ParseLayout(const auto& write, std::string_view name, std::string_vi
         return false;
     }
     const auto setter = name == "aspect-ratio" && *number > 0 ? YGNodeStyleSetAspectRatio
-                      : name == "flex-grow" ? YGNodeStyleSetFlexGrow
-                      : name == "flex-shrink" ? YGNodeStyleSetFlexShrink
-                      : nullptr;
-    if (setter) write(setter, *number);
+                        : name == "flex-grow"                 ? YGNodeStyleSetFlexGrow
+                        : name == "flex-shrink"               ? YGNodeStyleSetFlexShrink
+                                                              : nullptr;
+    if (setter) {
+        write(setter, *number);
+    }
     return setter != nullptr;
 }
 
+/**
+ * @brief Parse and apply one named Yoga layout property.
+ * @param node Existing Yoga node, or null to validate without mutation.
+ * @param name Case-sensitive layout property name.
+ * @param value Entire property token.
+ * @return True if recognized and applied.
+ */
 bool ApplyLayoutAttribute(YGNodeRef node, std::string_view name, std::string_view value) noexcept {
     return ParseLayout(DirectWrite(node), name, value);
 }
 
+/**
+ * @brief Shared diagnostics for direct updates and declarative construction.
+ * @param name Attribute name from the layout declaration.
+ * @return A borrowed view of the attribute hint.
+ */
 std::string_view AttributeHint(std::string_view name) noexcept {
-    if (name == "animate") return "expected animation endpoints and optional timing, e.g. x(80) opacity(1) duration(200) ease(out)";
-    if (name == "window-backdrop") return "expected none, window, sidebar, transient, tabbed or glass on a detached root";
-    if (name == "opacity") return "expected a finite number in [0, 1]";
+    if (name == "animate") {
+        return "expected animation endpoints and optional timing, e.g. x(80) opacity(1) "
+               "duration(200) ease(out)";
+    }
+    if (name == "window-backdrop") {
+        return "expected none, window, sidebar, transient, tabbed or glass on a detached root";
+    }
+    if (name == "opacity") {
+        return "expected a finite number in [0, 1]";
+    }
     if (name == "enabled" || name == "disabled" || name == "visible" || name == "focusable" ||
         name == "checked" || name == "multiline" || name == "wrap" || name == "tile-cache") {
         return "expected true or false";
@@ -354,16 +404,35 @@ std::string_view AttributeHint(std::string_view name) noexcept {
         name == "border-color" || name == "accent-color") {
         return "expected #RRGGBB, #AARRGGBB or transparent";
     }
-    if (name == "font-size") return "expected a positive finite font size";
-    if (name == "object-fit") return "expected contain, cover, fill or tile";
-    if (name == "object-position") return "expected two fractions or percentages in [0%, 100%]";
-    if (name == "input-type") return "expected text, number, integer or password compatible with the value";
-    if (name == "box-shadow") return "expected offsets, blur in [0, 256], spread and color";
-    if (name == "layer-color-matrix") return "expected 20 finite matrix entries or none";
-    if (name == "clip-path") return "expected SVG path data or none";
+    if (name == "font-size") {
+        return "expected a positive finite font size";
+    }
+    if (name == "object-fit") {
+        return "expected contain, cover, fill or tile";
+    }
+    if (name == "object-position") {
+        return "expected two fractions or percentages in [0%, 100%]";
+    }
+    if (name == "input-type") {
+        return "expected text, number, integer or password compatible with the value";
+    }
+    if (name == "box-shadow") {
+        return "expected offsets, blur in [0, 256], spread and color";
+    }
+    if (name == "layer-color-matrix") {
+        return "expected 20 finite matrix entries or none";
+    }
+    if (name == "clip-path") {
+        return "expected SVG path data or none";
+    }
     return LayoutHint(name);
 }
 
+/**
+ * @brief Expected layout syntax for diagnostics. Empty for unknown properties.
+ * @param name Name used for lookup.
+ * @return A borrowed view of the layout hint.
+ */
 std::string_view LayoutHint(std::string_view name) noexcept {
     for (const auto& dimension : kDimensions) {
         if (dimension.name_ == name) {
@@ -373,35 +442,60 @@ std::string_view LayoutHint(std::string_view name) noexcept {
     }
     if (name.starts_with("padding-") || name.starts_with("margin-")) {
         const auto suffix = name.substr(name.find('-') + 1);
-        bool known = false;
+        bool       known  = false;
         for (const auto& [token, edge] : kEdges) {
-            if (edge != YGEdgeAll && suffix == token) known = true;
+            if (edge != YGEdgeAll && suffix == token) {
+                known = true;
+            }
         }
-        if (!known) return {};
+        if (!known) {
+            return {};
+        }
     }
-    if (name == "gap" || name == "row-gap" || name == "column-gap" ||
-        name == "padding" || name.starts_with("padding-")) {
+    if (name == "gap" || name == "row-gap" || name == "column-gap" || name == "padding" ||
+        name.starts_with("padding-")) {
         return "expected a nonnegative length (8, 8px, 2%)";
     }
-    if (name == "margin" || name.starts_with("margin-")) return "expected auto or a length";
-    if (name == "flex-grow" || name == "flex-shrink") return "expected a nonnegative number";
-    if (name == "aspect-ratio") return "expected a positive number";
-    if (name == "flex-direction") return "expected row, column, row-reverse or column-reverse";
+    if (name == "margin" || name.starts_with("margin-")) {
+        return "expected auto or a length";
+    }
+    if (name == "flex-grow" || name == "flex-shrink") {
+        return "expected a nonnegative number";
+    }
+    if (name == "aspect-ratio") {
+        return "expected a positive number";
+    }
+    if (name == "flex-direction") {
+        return "expected row, column, row-reverse or column-reverse";
+    }
     if (name == "align-items" || name == "align-self") {
         return "expected auto, start, center, end, stretch or baseline";
     }
-    if (name == "direction") return "expected ltr, rtl or inherit";
-    if (name == "position") return "expected relative, absolute or static";
+    if (name == "direction") {
+        return "expected ltr, rtl or inherit";
+    }
+    if (name == "position") {
+        return "expected relative, absolute or static";
+    }
     return {};
 }
 
+/**
+ * @brief Parse each property once and install the batch only if all writes are valid.
+ * @param node Node being processed in the hierarchy.
+ * @param attributes Attributes.
+ * @param rejected Rejected.
+ * @return True if the operation succeeds.
+ */
 bool ApplyLayoutBatch(
-    YGNodeRef node,
+    YGNodeRef                                                      node,
     std::span<const std::pair<std::string_view, std::string_view>> attributes,
-    std::size_t* rejected) {
+    std::size_t*                                                   rejected) {
     if (attributes.size() == 1) {
         const bool ok = ApplyLayoutAttribute(node, attributes[0].first, attributes[0].second);
-        if (!ok && rejected) *rejected = 0;
+        if (!ok && rejected) {
+            *rejected = 0;
+        }
         return ok;
     }
     Common::SmallVector<LayoutWrite, 8> writes;
@@ -411,7 +505,9 @@ bool ApplyLayoutBatch(
     };
     for (std::size_t i = 0; i < attributes.size(); ++i) {
         if (!ParseLayout(collect, attributes[i].first, attributes[i].second)) {
-            if (rejected) *rejected = i;
+            if (rejected) {
+                *rejected = i;
+            }
             return false;
         }
     }

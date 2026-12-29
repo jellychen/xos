@@ -35,8 +35,8 @@ extern const wl_interface kViewporter;
  * @param data Borrowed listener state.
  * @return Owned scale proxy or null if the request could not be installed.
  */
-[[nodiscard]] wl_proxy* ObserveScale(
-    wl_proxy* manager, wl_surface* surface, void (**listener)(void), void* data);
+[[nodiscard]] wl_proxy*
+ObserveScale(wl_proxy* manager, wl_surface* surface, void (**listener)(void), void* data);
 
 /**
  * @brief Extend a surface with a viewport for fractionally scaled buffers.

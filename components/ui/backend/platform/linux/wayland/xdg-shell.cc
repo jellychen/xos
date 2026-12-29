@@ -121,12 +121,12 @@ wl_proxy* MakePositioner(wl_proxy* shell, const ToolPopupPlacement& placement) {
     const auto              anchor       = placement.anchor_.roundOut();
     constexpr std::uint32_t kBottomLeft  = 6;
     constexpr std::uint32_t kBottomRight = 8;
-    constexpr std::uint32_t kTopLeft = 5;
-    constexpr std::uint32_t kTopRight = 7;
-    constexpr std::uint32_t kSlide = 1u | 2u;
-    constexpr std::uint32_t kResize = 16u | 32u;
-    constexpr std::uint32_t kFlipX = 4u;
-    constexpr std::uint32_t kFlipY = 8u;
+    constexpr std::uint32_t kTopLeft     = 5;
+    constexpr std::uint32_t kTopRight    = 7;
+    constexpr std::uint32_t kSlide       = 1u | 2u;
+    constexpr std::uint32_t kResize      = 16u | 32u;
+    constexpr std::uint32_t kFlipX       = 4u;
+    constexpr std::uint32_t kFlipY       = 8u;
     wl_proxy_marshal_flags(
         positioner,
         1,
@@ -145,9 +145,8 @@ wl_proxy* MakePositioner(wl_proxy* shell, const ToolPopupPlacement& placement) {
         anchor.top(),
         std::max(1, anchor.width()),
         std::max(1, anchor.height()));
-    const auto edge = placement.beside_
-                          ? (placement.align_right_ ? kTopLeft : kTopRight)
-                          : (placement.align_right_ ? kBottomRight : kBottomLeft);
+    const auto edge = placement.beside_ ? (placement.align_right_ ? kTopLeft : kTopRight)
+                                        : (placement.align_right_ ? kBottomRight : kBottomLeft);
     wl_proxy_marshal_flags(positioner, 3, nullptr, 3, 0, edge);
     wl_proxy_marshal_flags(
         positioner, 4, nullptr, 3, 0, placement.align_right_ ? kBottomLeft : kBottomRight);
@@ -190,29 +189,30 @@ const wl_message    kDecorationManagerRequests[]{
  * @brief Wire metadata for xdg-dialog-v1, including its top-level window argument.
  */
 const wl_message kDialogRequests[]{
-    {"destroy",     "", nullptr},
-    {"set_modal",   "", nullptr},
+    {    "destroy", "", nullptr},
+    {  "set_modal", "", nullptr},
     {"unset_modal", "", nullptr},
 };
 const wl_interface kDialogInterface{"xdg_dialog_v1", 1, 3, kDialogRequests, 0, nullptr};
+
 /*
  * Version 1 attaches a toplevel to a fresh data source before start_drag.
  */
 const wl_interface* kAttachArgs[]{&kToplevelInterface, nullptr, nullptr};
-const wl_message kDragRequests[]{
-    {"destroy", "", nullptr},
-    {"attach", "oii", kAttachArgs},
+const wl_message    kDragRequests[]{
+    {"destroy",    "",     nullptr},
+    { "attach", "oii", kAttachArgs},
 };
-const wl_interface kDragInterface{"xdg_toplevel_drag_v1", 1, 2, kDragRequests, 0, nullptr};
+const wl_interface  kDragInterface{"xdg_toplevel_drag_v1", 1, 2, kDragRequests, 0, nullptr};
 const wl_interface* kDragArgs[]{&kDragInterface, &wl_data_source_interface};
-const wl_message kDragManagerRequests[]{
-    {"destroy", "", nullptr},
+const wl_message    kDragManagerRequests[]{
+    {              "destroy",   "",   nullptr},
     {"get_xdg_toplevel_drag", "no", kDragArgs},
 };
 
 const wl_interface* kDialogArgs[]{&kDialogInterface, &kToplevelInterface};
-const wl_message kDialogManagerRequests[]{
-    {"destroy",        "", nullptr},
+const wl_message    kDialogManagerRequests[]{
+    {       "destroy",   "",     nullptr},
     {"get_xdg_dialog", "no", kDialogArgs},
 };
 
@@ -221,8 +221,8 @@ const wl_message kDialogManagerRequests[]{
 /**
  * @brief Protocol metadata for moving a toplevel with a drag source.
  */
-const wl_interface kDragManagerInterface{
-    "xdg_toplevel_drag_manager_v1", 1, 2, kDragManagerRequests, 0, nullptr};
+const wl_interface
+    kDragManagerInterface{"xdg_toplevel_drag_manager_v1", 1, 2, kDragManagerRequests, 0, nullptr};
 
 /**
  * @brief Create the role before start_drag and attach the existing or newly detached window.
@@ -244,8 +244,8 @@ wl_proxy* AttachDrag(wl_proxy* manager, wl_data_source* source, wl_proxy* toplev
 /**
  * @brief Published xdg-dialog-v1 manager that can be bound through the registry.
  */
-const wl_interface kDialogManagerInterface{
-    "xdg_wm_dialog_v1", 1, 2, kDialogManagerRequests, 0, nullptr};
+const wl_interface
+    kDialogManagerInterface{"xdg_wm_dialog_v1", 1, 2, kDialogManagerRequests, 0, nullptr};
 
 /**
  * @brief Request an optional compositor-side modal hint for an owned toplevel.

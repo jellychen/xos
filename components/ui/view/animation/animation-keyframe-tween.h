@@ -76,7 +76,15 @@ private:
      * @brief Affine segments in increasing end order, empty when this property is omitted.
      */
     std::vector<Segment<AffineInterpolation>> transform_;
+
+    /**
+     * @brief Layout width in logical pixels for this animation sample.
+     */
     std::vector<Segment<std::pair<float, float>>> width_;
+
+    /**
+     * @brief Layout height in logical pixels for this animation sample.
+     */
     std::vector<Segment<std::pair<float, float>>> height_;
 };
 

@@ -12,7 +12,7 @@
 #include "model/command-history.h"
 #include "model/data-model.h"
 #include "model/drag-drop.h"
-#include "system-support.h"
+#include "../system-support.h"
 #if !defined(XOS_UI_DISABLE_VIEW_TOOL_BAR) || !defined(XOS_UI_DISABLE_VIEW_MENU_BAR)
 #include "controller/basic/command-bar.h"
 #endif
@@ -179,7 +179,7 @@
 #include "controller/ext/sublime-editor.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_VIDEO_VIEW)
-#include "view/controller/basic/video-view.h"
+#include "controller/basic/video-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
 #include "controller/ext/web.h"

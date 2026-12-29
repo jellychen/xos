@@ -12,7 +12,7 @@
 #include "chart-node.h"
 #include "chart-series.h"
 #include "chart-slice.h"
-#include "view/base/element.h"
+#include "../../../base/element.h"
 
 #include <functional>
 #include <initializer_list>
@@ -399,21 +399,27 @@ protected:
 
     /**
      * @brief Identifies the chart summary to assistive clients.
+     * @return Role reported to the native accessibility bridge.
      */
     [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override;
 
     /**
      * @brief Publishes the resolved title or computed series names.
+     * @param node Node being processed in the hierarchy.
      */
     void DescribeAccessibility(AccessibilityNode& node) const override;
 
     /**
      * @brief Displays the chart and current interaction overlay.
+     * @param canvas Canvas borrowed for the drawing operation.
+     * @param bounds Rectangle delimiting the operation.
      */
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override;
 
     /**
      * @brief Handles hover, activation, legend clicks and opt-in wheel zoom.
+     * @param event Input or control event being dispatched.
+     * @return True if the control handled the pointer event.
      */
     bool OnPointer(const PointerEvent& event) override;
 
@@ -478,6 +484,7 @@ private:
 
     /**
      * @brief Rebuilds metadata and Skia commands when settings or size change.
+     * @param bounds Rectangle delimiting the operation.
      */
     void EnsurePlot(const SkRect& bounds);
 

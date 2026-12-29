@@ -65,14 +65,17 @@ public:
          * @brief Reload the active page.
          */
         RELOAD,
+
         /**
          * @brief Cancel an active load.
          */
         STOP,
+
         /**
          * @brief Move to the previous history item.
          */
         BACK,
+
         /**
          * @brief Move to the next history item.
          */
@@ -142,7 +145,8 @@ public:
     /**
      * @brief Leave browser focus when the UI scene changes its focused element.
      */
-    virtual void Blur() {}
+    virtual void Blur() {
+    }
 
     /**
      * @brief Forward a localized pointer event to a scene-backed browser.
@@ -159,7 +163,8 @@ public:
     /**
      * @brief Clear native hover after the pointer exits the hosted viewport.
      */
-    virtual void LeavePointer() noexcept {}
+    virtual void LeavePointer() noexcept {
+    }
 
     /**
      * @brief Send a physical key to an in-scene browser.
@@ -184,7 +189,8 @@ public:
     /**
      * @brief Clear unfinished composition while preserving browser focus.
      */
-    virtual void CancelTextComposition() noexcept {}
+    virtual void CancelTextComposition() noexcept {
+    }
 
     /**
      * @brief Read the editable page's context for the window input method.
@@ -213,7 +219,9 @@ public:
      * @brief Report whether the browser participates in Skia scene drawing.
      * @return True for a browser that exports frames to this window.
      */
-    [[nodiscard]] virtual bool ComposesInScene() const noexcept { return false; }
+    [[nodiscard]] virtual bool ComposesInScene() const noexcept {
+        return false;
+    }
 
     /**
      * @brief Notify the element when a new page frame is ready to import.

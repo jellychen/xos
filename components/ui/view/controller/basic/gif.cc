@@ -5,10 +5,11 @@
 
 #include "gif.h"
 
-#include "view/attr/attributes.h"
-#include "renderer/gif-animation.h"
-#include "renderer/fit-rect.h"
-#include "common/files/util.h"
+#include "../../../assets/assets.h"
+
+#include "../../attr/attributes.h"
+#include "../../../renderer/gif-animation.h"
+#include "../../../renderer/fit-rect.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSamplingOptions.h"
@@ -107,7 +108,7 @@ bool GifView::SetAttribute(std::string_view name, std::string_view value) {
  * @return True if the image is loaded.
  */
 bool GifView::LoadFile(const std::filesystem::path& path) {
-    const auto bytes = Common::ReadFile(path, Detail::GifAnimation::kMaxEncodedBytes);
+    const auto bytes = Assets::ReadFile(path, Detail::GifAnimation::max_encoded_bytes_);
     return bytes && LoadMemory(bytes.GetValue());
 }
 
@@ -117,7 +118,7 @@ bool GifView::LoadFile(const std::filesystem::path& path) {
  * @return True if the image is loaded.
  */
 bool GifView::LoadMemory(std::span<const std::uint8_t> bytes) {
-    return !bytes.empty() && bytes.size() <= Detail::GifAnimation::kMaxEncodedBytes &&
+    return !bytes.empty() && bytes.size() <= Detail::GifAnimation::max_encoded_bytes_ &&
            LoadData(SkData::MakeWithCopy(bytes.data(), bytes.size()));
 }
 
@@ -139,7 +140,8 @@ bool GifView::LoadData(sk_sp<const SkData> data) {
     image_     = std::move(first);
     elapsed_   = 0;
     frame_     = 0;
-    SetState(autoplay_ && CanStartAnimation() && GetFrameCount() > 1 ? State::PLAYING : State::STOPPED);
+    SetState(
+        autoplay_ && CanStartAnimation() && GetFrameCount() > 1 ? State::PLAYING : State::STOPPED);
     InvalidateMeasurement();
     Invalidate();
     return true;
@@ -150,7 +152,9 @@ bool GifView::LoadData(sk_sp<const SkData> data) {
  * @return True for an animation with multiple frames.
  */
 bool GifView::Play() {
-    if (!CanStartAnimation()) return false;
+    if (!CanStartAnimation()) {
+        return false;
+    }
     if (GetFrameCount() <= 1) {
         return false;
     }
@@ -369,7 +373,9 @@ bool GifView::OnFrame(Window::Clock::time_point now) {
     const bool finished    = repetitions >= 0 && elapsed_ >= duration * (repetitions + 1.0);
     last_tick_             = now;
     if (repetitions < 0) {
-        // An infinite animation needs only the phase within its current loop.
+        /*
+         * An infinite animation needs only the phase within its current loop.
+         */
         elapsed_ = std::fmod(elapsed_, duration);
     }
     const double position = finished ? duration : Position();

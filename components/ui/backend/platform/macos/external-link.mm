@@ -3,7 +3,7 @@
  * @brief Opens desktop links through the macOS default URI handler.
  */
 
-#include "backend/external-link.h"
+#include "../../external-link.h"
 
 #import <AppKit/AppKit.h>
 

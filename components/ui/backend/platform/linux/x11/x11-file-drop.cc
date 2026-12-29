@@ -5,8 +5,8 @@
 
 #include "x11-file-drop.h"
 
-#include "backend/platform/linux/file-uri-list.h"
-#include "backend/window.h"
+#include "../file-uri-list.h"
+#include "../../../window.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -33,12 +33,23 @@ constexpr std::size_t kFileListLimit = 4 * 1024 * 1024;
 X11FileDrop::X11FileDrop(xcb_connection_t* connection, xcb_window_t target, xcb_window_t root)
     : connection_(connection), target_(target), root_(root) {
     constexpr std::array<const char*, COUNT> kNames{
-        "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus", "XdndLeave", "XdndDrop",
-        "XdndFinished", "XdndTypeList", "XdndActionCopy", "XdndSelection", "text/uri-list",
-        "_NXR_FILE_DROP", "INCR"};
+        "XdndAware",
+        "XdndEnter",
+        "XdndPosition",
+        "XdndStatus",
+        "XdndLeave",
+        "XdndDrop",
+        "XdndFinished",
+        "XdndTypeList",
+        "XdndActionCopy",
+        "XdndSelection",
+        "text/uri-list",
+        "_NXR_FILE_DROP",
+        "INCR"};
     std::array<xcb_intern_atom_cookie_t, COUNT> requests;
     for (std::size_t index = 0; index < requests.size(); ++index) {
-        requests[index] = xcb_intern_atom(connection_, false, std::strlen(kNames[index]), kNames[index]);
+        requests[index] =
+            xcb_intern_atom(connection_, false, std::strlen(kNames[index]), kNames[index]);
     }
     for (std::size_t index = 0; index < requests.size(); ++index) {
         const std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> reply(
@@ -49,8 +60,15 @@ X11FileDrop::X11FileDrop(xcb_connection_t* connection, xcb_window_t target, xcb_
     }
     constexpr std::uint32_t kVersion = 5;
     if (std::ranges::all_of(atoms_, [](auto atom) { return atom != XCB_ATOM_NONE; })) {
-        xcb_change_property(connection_, XCB_PROP_MODE_REPLACE, target_, atoms_[AWARE],
-                            XCB_ATOM_ATOM, 32, 1, &kVersion);
+        xcb_change_property(
+            connection_,
+            XCB_PROP_MODE_REPLACE,
+            target_,
+            atoms_[AWARE],
+            XCB_ATOM_ATOM,
+            32,
+            1,
+            &kVersion);
     }
 }
 
@@ -65,7 +83,8 @@ bool X11FileDrop::Dispatch(Window& window, const XEvent& event) {
         origin_.reset();
     }
     if (event.type == SelectionNotify && drag_.receiving_ &&
-        event.xselection.selection == atoms_[SELECTION] && event.xselection.target == atoms_[URI_LIST] &&
+        event.xselection.selection == atoms_[SELECTION] &&
+        event.xselection.target == atoms_[URI_LIST] &&
         (drag_.timestamp_ == XCB_CURRENT_TIME || event.xselection.time == drag_.timestamp_)) {
         if (event.xselection.property == atoms_[PROPERTY]) {
             ReadSelection(window);
@@ -83,30 +102,31 @@ bool X11FileDrop::Dispatch(Window& window, const XEvent& event) {
         return false;
     }
     const auto& message = event.xclient;
-    const auto type = message.message_type;
-    const auto source = static_cast<xcb_window_t>(message.data.l[0]);
+    const auto  type    = message.message_type;
+    const auto  source  = static_cast<xcb_window_t>(message.data.l[0]);
     if (type == atoms_[ENTER]) {
         if (drag_.receiving_) {
             Finish(false);
         }
-        drag_ = {};
+        drag_              = {};
         const auto version = static_cast<std::uint32_t>(message.data.l[1]) >> 24;
         if (source == XCB_WINDOW_NONE || version < 3) {
             return true;
         }
-        drag_.source_ = source;
+        drag_.source_  = source;
         drag_.version_ = std::min(version, 5u);
         if ((message.data.l[1] & 1) == 0) {
             for (int index = 2; index < 5; ++index) {
                 drag_.files_ |= static_cast<xcb_atom_t>(message.data.l[index]) == atoms_[URI_LIST];
             }
         } else {
-            const auto request = xcb_get_property(connection_, false, source, atoms_[TYPE_LIST],
-                                                  XCB_ATOM_ATOM, 0, 1024);
+            const auto request = xcb_get_property(
+                connection_, false, source, atoms_[TYPE_LIST], XCB_ATOM_ATOM, 0, 1024);
             const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply(
                 xcb_get_property_reply(connection_, request, nullptr), std::free);
             if (reply && reply->format == 32 && reply->type == XCB_ATOM_ATOM) {
-                const auto* types = static_cast<const xcb_atom_t*>(xcb_get_property_value(reply.get()));
+                const auto* types =
+                    static_cast<const xcb_atom_t*>(xcb_get_property_value(reply.get()));
                 drag_.files_ = std::find(types, types + reply->value_len, atoms_[URI_LIST]) !=
                                types + reply->value_len;
             }
@@ -127,8 +147,13 @@ bool X11FileDrop::Dispatch(Window& window, const XEvent& event) {
             drag_.receiving_ = true;
             drag_.timestamp_ = static_cast<xcb_timestamp_t>(message.data.l[2]);
             xcb_delete_property(connection_, target_, atoms_[PROPERTY]);
-            xcb_convert_selection(connection_, target_, atoms_[SELECTION], atoms_[URI_LIST],
-                                  atoms_[PROPERTY], drag_.timestamp_);
+            xcb_convert_selection(
+                connection_,
+                target_,
+                atoms_[SELECTION],
+                atoms_[URI_LIST],
+                atoms_[PROPERTY],
+                drag_.timestamp_);
             xcb_flush(connection_);
         }
     } else {
@@ -154,16 +179,19 @@ void X11FileDrop::Move(Window& window, const XClientMessageEvent& message) {
             }
         }
         const auto coordinates = static_cast<std::uint32_t>(message.data.l[2]);
-        const auto scale = window.GetMetrics().scale_;
+        const auto scale       = window.GetMetrics().scale_;
         if (origin_ && scale > 0) {
-            const int x = static_cast<std::int16_t>(coordinates >> 16) - origin_->x();
-            const int y = static_cast<std::int16_t>(coordinates) - origin_->y();
-            drag_.point_ = SkPoint::Make(x / scale, y / scale);
+            const int x    = static_cast<std::int16_t>(coordinates >> 16) - origin_->x();
+            const int y    = static_cast<std::int16_t>(coordinates) - origin_->y();
+            drag_.point_   = SkPoint::Make(x / scale, y / scale);
             drag_.accepts_ = window.CanDropFiles(drag_.point_);
         }
     }
-    Reply(atoms_[STATUS], drag_.source_, drag_.accepts_ ? 3u : 2u,
-          drag_.accepts_ ? atoms_[ACTION_COPY] : static_cast<xcb_atom_t>(XCB_ATOM_NONE));
+    Reply(
+        atoms_[STATUS],
+        drag_.source_,
+        drag_.accepts_ ? 3u : 2u,
+        drag_.accepts_ ? atoms_[ACTION_COPY] : static_cast<xcb_atom_t>(XCB_ATOM_NONE));
 }
 
 /**
@@ -171,8 +199,14 @@ void X11FileDrop::Move(Window& window, const XClientMessageEvent& message) {
  * @param window Backend that receives complete decoded paths.
  */
 void X11FileDrop::ReadSelection(Window& window) {
-    const auto request = xcb_get_property(connection_, true, target_, atoms_[PROPERTY],
-                                          XCB_GET_PROPERTY_TYPE_ANY, 0, kFileListLimit / 4);
+    const auto request = xcb_get_property(
+        connection_,
+        true,
+        target_,
+        atoms_[PROPERTY],
+        XCB_GET_PROPERTY_TYPE_ANY,
+        0,
+        kFileListLimit / 4);
     const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply(
         xcb_get_property_reply(connection_, request, nullptr), std::free);
     if (!reply || reply->bytes_after || !window.CanDropFiles(drag_.point_)) {
@@ -192,13 +226,14 @@ void X11FileDrop::ReadSelection(Window& window) {
     }
     try {
         if (size) {
-            drag_.bytes_.append(static_cast<const char*>(xcb_get_property_value(reply.get())), size);
+            drag_.bytes_.append(
+                static_cast<const char*>(xcb_get_property_value(reply.get())), size);
             if (drag_.incremental_) {
                 xcb_flush(connection_);
                 return;
             }
         }
-        auto files = ParseFileUriList(drag_.bytes_);
+        auto       files     = ParseFileUriList(drag_.bytes_);
         const auto completed = std::exchange(drag_, {});
         ReplyFinished(completed, window.DispatchFileDrop({completed.point_, std::move(files)}));
     } catch (...) {
@@ -222,8 +257,11 @@ void X11FileDrop::Finish(bool accepted) noexcept {
 void X11FileDrop::ReplyFinished(const Drag& drag, bool accepted) noexcept {
     const bool reportsAction = drag.version_ >= 5 && accepted;
     if (drag.source_) {
-        Reply(atoms_[FINISHED], drag.source_, reportsAction ? 1u : 0u,
-              reportsAction ? atoms_[ACTION_COPY] : static_cast<xcb_atom_t>(XCB_ATOM_NONE));
+        Reply(
+            atoms_[FINISHED],
+            drag.source_,
+            reportsAction ? 1u : 0u,
+            reportsAction ? atoms_[ACTION_COPY] : static_cast<xcb_atom_t>(XCB_ATOM_NONE));
     }
 }
 
@@ -234,18 +272,25 @@ void X11FileDrop::ReplyFinished(const Drag& drag, bool accepted) noexcept {
  * @param flags Status or finish flags.
  * @param action Accepted action or zero.
  */
-void X11FileDrop::Reply(xcb_atom_t message, xcb_window_t destination,
-                        unsigned flags, xcb_atom_t action) noexcept {
+void X11FileDrop::Reply(
+    xcb_atom_t   message,
+    xcb_window_t destination,
+    unsigned     flags,
+    xcb_atom_t   action) noexcept {
     xcb_client_message_event_t reply{};
-    reply.response_type = XCB_CLIENT_MESSAGE;
-    reply.format = 32;
-    reply.window = destination;
-    reply.type = message;
-    reply.data.data32[0] = target_;
-    reply.data.data32[1] = flags;
+    reply.response_type                                  = XCB_CLIENT_MESSAGE;
+    reply.format                                         = 32;
+    reply.window                                         = destination;
+    reply.type                                           = message;
+    reply.data.data32[0]                                 = target_;
+    reply.data.data32[1]                                 = flags;
     reply.data.data32[message == atoms_[STATUS] ? 4 : 2] = action;
-    xcb_send_event(connection_, false, destination, XCB_EVENT_MASK_NO_EVENT,
-                   reinterpret_cast<const char*>(&reply));
+    xcb_send_event(
+        connection_,
+        false,
+        destination,
+        XCB_EVENT_MASK_NO_EVENT,
+        reinterpret_cast<const char*>(&reply));
     xcb_flush(connection_);
 }
 

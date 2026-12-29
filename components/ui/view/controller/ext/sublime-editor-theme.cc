@@ -5,10 +5,11 @@
 
 #include "sublime-editor-theme.h"
 
+#include "../../../assets/assets.h"
+
 #include "sublime-editor.h"
-#include "view/attr/attributes.h"
-#include "backend/unicode.h"
-#include "common/files/util.h"
+#include "../../attr/attributes.h"
+#include "../../../backend/unicode.h"
 #include "common/json/codec.h"
 
 #include <algorithm>
@@ -47,21 +48,21 @@ constexpr char kColors[]  = "colors";
  * @brief Supported color roles and their built-in values.
  */
 constexpr std::pair<std::string_view, std::string_view> kDefaultColors[]{
-    {"background", "#272822"},
-    {"text-color", "#F8F8F2"},
-    {"gutter-background", "#272822"},
-    {"gutter-color", "#90908A"},
-    {"keyword-color", "#F92672"},
-    {"type-color", "#66D9EF"},
-    {"function-color", "#A6E22E"},
-    {"comment-color", "#88846F"},
-    {"string-color", "#E6DB74"},
-    {"number-color", "#AE81FF"},
-    {"literal-color", "#A6E22E"},
-    {"accent-color", "#B8B687"},
-    {"outline-color", "#3B3E35"},
-    {"caret-color", "inherit"},
-    {"selection-color", "inherit"},
+    {           "background", "#272822"},
+    {           "text-color", "#F8F8F2"},
+    {    "gutter-background", "#272822"},
+    {         "gutter-color", "#90908A"},
+    {        "keyword-color", "#F92672"},
+    {           "type-color", "#66D9EF"},
+    {       "function-color", "#A6E22E"},
+    {        "comment-color", "#88846F"},
+    {         "string-color", "#E6DB74"},
+    {         "number-color", "#AE81FF"},
+    {        "literal-color", "#A6E22E"},
+    {         "accent-color", "#B8B687"},
+    {        "outline-color", "#3B3E35"},
+    {          "caret-color", "inherit"},
+    {      "selection-color", "inherit"},
     {"scrollbar-track-color", "#272822"},
     {"scrollbar-thumb-color", "#77786C"},
 };
@@ -75,9 +76,10 @@ constexpr std::pair<std::string_view, std::string_view> kDefaultColors[]{
  * @return A validated theme or no value.
  */
 std::optional<SublimeEditorTheme> SublimeEditorTheme::Load(
-    const std::filesystem::path& file, std::string& error) {
+    const std::filesystem::path& file,
+    std::string&                 error) {
     constexpr std::size_t kThemeBytes = 1024 * 1024;
-    const auto contents = Common::ReadFile(file, kThemeBytes);
+    const auto            contents    = Assets::ReadFile(file, kThemeBytes);
     if (contents) {
         const auto& bytes = contents.GetValue();
         if (auto theme = Parse(std::string(bytes.begin(), bytes.end()), error)) {
@@ -98,7 +100,8 @@ std::optional<SublimeEditorTheme> SublimeEditorTheme::Load(
  * @return A validated theme or no value.
  */
 std::optional<SublimeEditorTheme> SublimeEditorTheme::Parse(
-    std::string_view json, std::string& error) {
+    std::string_view json,
+    std::string&     error) {
     error.clear();
     const auto parsed = Common::ParseJson(json);
     if (!parsed) {
@@ -128,7 +131,7 @@ std::optional<SublimeEditorTheme> SublimeEditorTheme::Parse(
             return {};
         }
         Theme::Attributes palette(kDefaultColors, std::end(kDefaultColors));
-        std::string keywordColors;
+        std::string       keywordColors;
         for (const auto& [section, value] : fields->entries_) {
             const auto* entries = value.GetObject();
             if (!entries || (section != kColors && section != kKeywordColors)) {
@@ -172,7 +175,8 @@ std::optional<SublimeEditorTheme> SublimeEditorTheme::Parse(
  * @return True when the variant exists and was applied.
  */
 bool SublimeEditorTheme::Apply(SublimeEditor& editor, std::string_view variant) const {
-    const auto palette = variants_.find(variant.empty() ? std::string_view(default_variant_) : variant);
+    const auto palette =
+        variants_.find(variant.empty() ? std::string_view(default_variant_) : variant);
     if (palette == variants_.end()) {
         return false;
     }

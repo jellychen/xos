@@ -58,11 +58,11 @@ void ClientCaption(UI::ElementGroup& root, UI::Window& window, std::string_view 
         auto control = controls.GetButton(glyph);
         control->SetFocusable(true);
         control->SetAttribute("id", id);
-        control->SetAttribute("accessibility-label", Text(glyph == Glyph::Close ? "close" : id));
+        control->SetAttribute("accessibility-label", Text(glyph == Glyph::CLOSE ? "close" : id));
     };
-    configure("captionMinimize", Glyph::Minimize);
-    configure("captionMaximize", Glyph::Zoom);
-    configure("captionClose", Glyph::Close);
+    configure("captionMinimize", Glyph::MINIMIZE);
+    configure("captionMaximize", Glyph::ZOOM);
+    configure("captionClose", Glyph::CLOSE);
 }
 
 #ifndef __APPLE__

@@ -5,7 +5,7 @@
 
 #include "appkit-clipboard.h"
 
-#include "backend/clipboard.h"
+#include "../../clipboard.h"
 
 #import <AppKit/AppKit.h>
 

@@ -6,7 +6,7 @@
 #include "animation-tween.h"
 
 #include "animation-keyframe-tween.h"
-#include "view/base/element.h"
+#include "../base/element.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +18,7 @@ namespace XOS::UI::Detail {
  * @param current Current values before this tween starts.
  * @param values Explicit endpoints of each animated property.
  * @param easing Default curve for a keyframe segment.
+ * @param rotation Rotation applied to the content.
  */
 AnimationTween::AnimationTween(
     const AnimationPose&   current,
@@ -29,10 +30,13 @@ AnimationTween::AnimationTween(
         return;
     }
     if (values.HasWidth()) {
-        width_.emplace(values.from_width_.value_or(*current.width_), values.width_.value_or(*current.width_));
+        width_.emplace(
+            values.from_width_.value_or(*current.width_), values.width_.value_or(*current.width_));
     }
     if (values.HasHeight()) {
-        height_.emplace(values.from_height_.value_or(*current.height_), values.height_.value_or(*current.height_));
+        height_.emplace(
+            values.from_height_.value_or(*current.height_),
+            values.height_.value_or(*current.height_));
     }
     if (values.HasOpacity()) {
         opacity_.emplace(
@@ -42,7 +46,8 @@ AnimationTween::AnimationTween(
     if (values.HasTransform()) {
         transform_.emplace(
             values.from_transform_.value_or(*current.transform_),
-            values.transform_.value_or(*current.transform_), rotation);
+            values.transform_.value_or(*current.transform_),
+            rotation);
     }
 }
 
@@ -95,8 +100,12 @@ void AnimationTween::Sample(
     const auto dimension = [progress](auto p) {
         return static_cast<float>(std::max(0.0, std::lerp(p.first, p.second, progress)));
     };
-    if (!sample.width_ && width_) sample.width_ = dimension(*width_);
-    if (!sample.height_ && height_) sample.height_ = dimension(*height_);
+    if (!sample.width_ && width_) {
+        sample.width_ = dimension(*width_);
+    }
+    if (!sample.height_ && height_) {
+        sample.height_ = dimension(*height_);
+    }
     if (!sample.opacity_ && opacity_) {
         const auto [from, to] = *opacity_;
         sample.opacity_ = static_cast<float>(std::lerp(from, to, std::clamp(progress, 0.0, 1.0)));

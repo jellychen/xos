@@ -123,10 +123,15 @@ WindowOptions Options(const Arguments& args) {
             /*
              * Reject conflicting aliases independently of property iteration order.
              */
-            using R = WindowRole;
+            using R              = WindowRole;
             const auto requested = key == "role"
-                ? Token<R>(FromValue<std::string>(value), {{"normal", R::NORMAL}, {"tool", R::TOOL}})
-                : (FromValue<bool>(value) ? R::TOOL : R::NORMAL);
+                                       ? Token<R>(
+                                             FromValue<std::string>(value),
+                                             {
+                                                 {"normal", R::NORMAL},
+                                                 {  "tool",   R::TOOL}
+            })
+                                       : (FromValue<bool>(value) ? R::TOOL : R::NORMAL);
             if (role && *role != requested) {
                 throw std::invalid_argument("Conflicting role and toolWindow options");
             }

@@ -114,7 +114,10 @@ public:
      */
     [[nodiscard]] std::size_t Size() const noexcept;
 
-    /** True when the stable ID is the first ID plus the preorder index. */
+    /**
+     * @brief True when the stable ID is the first ID plus the preorder index.
+     * @return True when the tree model has consecutive ids.
+     */
     [[nodiscard]] bool HasConsecutiveIds() const noexcept {
         return consecutive_ids_;
     }
@@ -157,6 +160,12 @@ public:
      */
     [[nodiscard]] std::uint32_t NextVisible(std::uint32_t index) const noexcept;
 
+    /**
+     * @brief Visit previously visible ranges without rebuilding the old hierarchy.
+     * @param change Description of the committed model change.
+     * @param skip Skip.
+     * @param visit Visitor returning false to stop enumeration.
+     */
     template <class Visitor>
     void PreviousSpans(TreeVisibility::Disclosure change, std::size_t skip, Visitor visit) const {
         visibility_.PreviousSpans(change, skip, visit);
@@ -193,7 +202,11 @@ private:
      * @brief Topology and disclosure states in preorder.
      */
     std::vector<Entry> entries_;
-    bool               consecutive_ids_ = true;
+
+    /**
+     * @brief Whether identity lookup can use offsets from a contiguous range.
+     */
+    bool consecutive_ids_ = true;
 
     /**
      * @brief Lookup by stable ID, independent of current row visibility.

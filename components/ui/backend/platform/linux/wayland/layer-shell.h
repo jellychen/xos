@@ -32,7 +32,18 @@ wl_proxy* Create(wl_proxy* manager, wl_surface* surface, bool above);
  * @param top Top margin relative to the assigned output.
  */
 void Place(wl_proxy* role, int width, int height, int left, int top);
+
+/**
+ * @brief Convert the requested placement to layer-shell anchor flags.
+ * @param role Semantic role exposed to the platform.
+ * @param index Zero-based position in the collection.
+ */
 void Anchor(wl_proxy* role, unsigned index);
+
+/**
+ * @brief Allow the compositor to focus the layer in response to user input.
+ * @param role Semantic role exposed to the platform.
+ */
 void EnableOnDemandFocus(wl_proxy* role);
 
 /**

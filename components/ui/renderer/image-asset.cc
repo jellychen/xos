@@ -5,6 +5,8 @@
 
 #include "image-asset.h"
 
+#include "../assets/skia.h"
+
 #include "include/codec/SkCodec.h"
 #include "include/core/SkData.h"
 #include "include/core/SkImage.h"
@@ -22,7 +24,7 @@ namespace XOS::UI::Detail {
  * @return Image or null when the file is unreadable or unsupported.
  */
 sk_sp<SkImage> LoadRasterImage(std::string_view path) {
-    auto data = SkData::MakeFromFileName(std::string(path).c_str());
+    auto data = Assets::LoadData(path);
     return data ? SkImages::DeferredFromEncodedData(std::move(data)) : nullptr;
 }
 
@@ -46,7 +48,8 @@ DecodeThumbnail(std::string_view bytes, std::int64_t maxPixels, SkISize* dimensi
  * @param dimensions Optional original dimensions after orientation on success.
  * @return An owned raster or null for invalid, incomplete or oversized input.
  */
-sk_sp<SkImage> DecodePreview(std::string_view bytes, std::int64_t maxPixels, int edge, SkISize* dimensions) {
+sk_sp<SkImage>
+DecodePreview(std::string_view bytes, std::int64_t maxPixels, int edge, SkISize* dimensions) {
     if (bytes.empty() || maxPixels <= 0 || edge <= 0) {
         return {};
     }
@@ -59,9 +62,10 @@ sk_sp<SkImage> DecodePreview(std::string_view bytes, std::int64_t maxPixels, int
     if (pixels < 1 || pixels > maxPixels) {
         return {};
     }
-    const auto diameter = std::max(info.width(), info.height());
-    const auto size =
-        diameter > edge ? codec->getScaledDimensions(static_cast<float>(edge) / diameter) : info.dimensions();
+    const auto diameter  = std::max(info.width(), info.height());
+    const auto size      = diameter > edge
+                               ? codec->getScaledDimensions(static_cast<float>(edge) / diameter)
+                               : info.dimensions();
     auto [image, status] = codec->getImage(info.makeDimensions(size));
     if (!image || status != SkCodec::kSuccess) {
         return {};
@@ -71,7 +75,8 @@ sk_sp<SkImage> DecodePreview(std::string_view bytes, std::int64_t maxPixels, int
         const auto scale = [longest, edge](int side) {
             return std::max(1, static_cast<int>(static_cast<std::int64_t>(side) * edge / longest));
         };
-        const auto scaled = image->imageInfo().makeWH(scale(image->width()), scale(image->height()));
+        const auto scaled =
+            image->imageInfo().makeWH(scale(image->width()), scale(image->height()));
         image = image->makeScaled(scaled, SkSamplingOptions(SkFilterMode::kLinear));
         if (!image) {
             return {};

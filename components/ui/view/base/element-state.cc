@@ -6,8 +6,8 @@
 #include "element.h"
 
 #include "element-host.h"
-#include "view/attr/attributes.h"
-#include "view/attr/transform-attributes.h"
+#include "../attr/attributes.h"
+#include "../attr/transform-attributes.h"
 
 #include <cmath>
 
@@ -178,11 +178,17 @@ void Element::SetEnabled(bool enabled) {
  * @return True for an enabled branch.
  */
 bool Element::IsEnabled() const noexcept {
-    if (!effective_enabled_) return false;
+    if (!effective_enabled_) {
+        return false;
+    }
     if (frame_action_) {
         const auto* root = this;
-        while (root->parent_) root = root->parent_;
-        if (root->host_) return root->host_->window_->AllowsFrameAction(*frame_action_);
+        while (root->parent_) {
+            root = root->parent_;
+        }
+        if (root->host_) {
+            return root->host_->window_->AllowsFrameAction(*frame_action_);
+        }
     }
     return true;
 }
@@ -231,14 +237,22 @@ ElementState Element::GetState() const noexcept {
     if (!IsEnabled()) {
         return ElementState::DISABLED;
     }
-    if (state_preview_) return *state_preview_;
-    if (pointer_pressed_ && TracksPress()) return ElementState::PRESSED;
+    if (state_preview_) {
+        return *state_preview_;
+    }
+    if (pointer_pressed_ && TracksPress()) {
+        return ElementState::PRESSED;
+    }
     if (interaction_focused_) {
         return ElementState::FOCUS;
     }
     return hovered_ ? ElementState::HOVER : ElementState::NORMAL;
 }
 
+/**
+ * @brief Read the active interaction and semantic flags.
+ * @return The current states.
+ */
 ElementStates Element::GetStates() const noexcept {
     auto states = visual_states_;
     if (!IsEnabled()) {
@@ -249,26 +263,47 @@ ElementStates Element::GetStates() const noexcept {
         states.Set(ElementState::HOVER, hovered_);
         states.Set(ElementState::FOCUS, interaction_focused_);
         states.Set(ElementState::PRESSED, pointer_pressed_ && TracksPress());
-        states.Set(ElementState::NORMAL, !hovered_ && !interaction_focused_ &&
-                                         !(pointer_pressed_ && TracksPress()));
+        states.Set(
+            ElementState::NORMAL,
+            !hovered_ && !interaction_focused_ && !(pointer_pressed_ && TracksPress()));
     }
     return states;
 }
 
+/**
+ * @brief Update the visual state.
+ * @param state State to apply.
+ * @param enabled Visual state to apply.
+ * @return True if the change to visual state was accepted.
+ */
 bool Element::SetVisualState(ElementState state, bool enabled) noexcept {
-    if (state < ElementState::SELECTED || state > ElementState::ERROR_STATE) return false;
-    if (visual_states_.Has(state) == enabled) return true;
+    if (state < ElementState::SELECTED || state > ElementState::ERROR_STATE) {
+        return false;
+    }
+    if (visual_states_.Has(state) == enabled) {
+        return true;
+    }
     const auto previous = GetStates();
     visual_states_.Set(state, enabled);
-    if (state_styles_) UpdateStateTransition(previous);
-    else InvalidateAppearance();
+    if (state_styles_) {
+        UpdateStateTransition(previous);
+    } else {
+        InvalidateAppearance();
+    }
     return true;
 }
 
+/**
+ * @brief Preview a style without dispatching input, moving focus or changing selection.
+ * @param state State to apply.
+ */
 void Element::SetStatePreview(std::optional<ElementState> state) noexcept {
-    if (state == state_preview_ || (state && (*state < ElementState::NORMAL || *state > ElementState::PRESSED))) return;
+    if (state == state_preview_ ||
+        (state && (*state < ElementState::NORMAL || *state > ElementState::PRESSED))) {
+        return;
+    }
     const auto previous = GetStates();
-    state_preview_ = state;
+    state_preview_      = state;
     if (state_styles_) {
         UpdateStateTransition(previous);
     } else if (previous != GetStates()) {
@@ -276,11 +311,19 @@ void Element::SetStatePreview(std::optional<ElementState> state) noexcept {
     }
 }
 
+/**
+ * @brief Update pressed feedback for the active pointer gesture.
+ * @param pressed Pressed for pointer pressed.
+ */
 void Element::SetPointerPressed(bool pressed) noexcept {
-    if (pointer_pressed_ == pressed) return;
+    if (pointer_pressed_ == pressed) {
+        return;
+    }
     const auto previous = GetStates();
-    pointer_pressed_ = pressed;
-    if (TracksPress()) UpdateStateTransition(previous);
+    pointer_pressed_    = pressed;
+    if (TracksPress()) {
+        UpdateStateTransition(previous);
+    }
 }
 
 /**
@@ -292,15 +335,26 @@ void Element::SetHovered(bool hovered) noexcept {
         const auto previous = GetStates();
         hovered_            = hovered;
         UpdateStateTransition(previous);
-        if (hovered) OnPointerEnter();
-        else OnPointerLeave();
+        if (hovered) {
+            OnPointerEnter();
+        } else {
+            OnPointerLeave();
+        }
     }
 }
 
+/**
+ * @brief Record whether the last focus change came from pointer input.
+ * @param pointer Whether focus was requested by a pointer.
+ */
 void Element::SetPointerFocus(bool pointer) noexcept {
-    if (pointer_focus_ == pointer) return;
+    if (pointer_focus_ == pointer) {
+        return;
+    }
     pointer_focus_ = pointer;
-    if (interaction_focused_) InvalidateAppearance();
+    if (interaction_focused_) {
+        InvalidateAppearance();
+    }
 }
 
 /**
@@ -311,8 +365,11 @@ void Element::SetInteractionFocused(bool focused) noexcept {
     if (interaction_focused_ != focused) {
         const auto previous  = GetStates();
         interaction_focused_ = focused;
-        // Keep the previous input source while the focus artwork fades out.
-        // SetFocus supplies a fresh source before each new focus session.
+
+        /*
+         * Keep the previous input source while the focus artwork fades out.
+         * SetFocus supplies a fresh source before each new focus session.
+         */
         UpdateStateTransition(previous);
     }
 }
@@ -336,8 +393,11 @@ std::optional<SkColor> Element::GetPaintStateColor(
         return {};
     }
     auto state = GetStates();
-    // An inactive window only suppresses actual focus colors. Bypassing the
-    // transition sample for unrelated properties makes a press flash instantly.
+
+    /*
+     * An inactive window only suppresses actual focus colors. Bypassing the
+     * transition sample for unrelated properties makes a press flash instantly.
+     */
     if (state.Has(ElementState::FOCUS) && !HasActiveWindow() &&
         (*state_styles_)[static_cast<std::size_t>(ElementState::FOCUS)].*field) {
         state.Set(ElementState::FOCUS, false);
@@ -390,7 +450,8 @@ bool Element::SetStateStyle(ElementState state, const ElementStateStyle& style) 
     StopStateTransition();
     state_styles_->Set(index, style);
     if (state == ElementState::PRESSED) {
-        has_pressed_style_ = style.opacity_ || style.background_ || style.border_color_ || style.transform_;
+        has_pressed_style_ =
+            style.opacity_ || style.background_ || style.border_color_ || style.transform_;
     }
     InvalidateStateStyle(previous);
     return true;
@@ -417,7 +478,9 @@ std::optional<bool> Element::SetStateAttribute(std::string_view name, std::strin
         if (value == kNone) {
             return SetStateTransition({});
         }
-        if (value == "desktop") return SetDesktopTransition();
+        if (value == "desktop") {
+            return SetDesktopTransition();
+        }
         if (value == kSpringText) {
             return SetStateTransition();
         }
@@ -430,9 +493,12 @@ std::optional<bool> Element::SetStateAttribute(std::string_view name, std::strin
     }
     if (name.starts_with("state-")) {
         constexpr std::pair<std::string_view, ElementState> flags[]{
-            {"state-selected", ElementState::SELECTED}, {"state-checked", ElementState::CHECKED},
-            {"state-readonly", ElementState::READ_ONLY}, {"state-loading", ElementState::LOADING},
-            {"state-error", ElementState::ERROR_STATE}};
+            {"state-selected",    ElementState::SELECTED},
+            { "state-checked",     ElementState::CHECKED},
+            {"state-readonly",   ElementState::READ_ONLY},
+            { "state-loading",     ElementState::LOADING},
+            {   "state-error", ElementState::ERROR_STATE}
+        };
         for (const auto& [key, state] : flags) {
             if (key == name) {
                 const auto enabled = Detail::ParseBoolean(value);
@@ -444,8 +510,17 @@ std::optional<bool> Element::SetStateAttribute(std::string_view name, std::strin
     if (dash == std::string_view::npos) {
         return {};
     }
-    constexpr std::array<std::string_view, 10> names{kNormal, kHover, kFocus, kDisabled, "pressed",
-        "selected", "checked", "readonly", "loading", "error"};
+    constexpr std::array<std::string_view, 10> names{
+        kNormal,
+        kHover,
+        kFocus,
+        kDisabled,
+        "pressed",
+        "selected",
+        "checked",
+        "readonly",
+        "loading",
+        "error"};
     for (std::size_t index = 0; index < names.size(); ++index) {
         if (name.substr(0, dash) != names[index]) {
             continue;

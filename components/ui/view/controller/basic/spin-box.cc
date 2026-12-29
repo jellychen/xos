@@ -7,9 +7,9 @@
 
 #include "decimal-units.h"
 #include "spin-box-editor.h"
-#include "view/attr/attributes.h"
-#include "renderer/control-glyph.h"
-#include "renderer/paint-border-style.h"
+#include "../../attr/attributes.h"
+#include "../../../renderer/control-glyph.h"
+#include "../../../renderer/paint-border-style.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -139,7 +139,9 @@ SpinBox::~SpinBox() {
  * @return True when the property is valid for this stepper.
  */
 bool SpinBox::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "accessibility-label") return editor_->SetAttribute(name, value);
+    if (name == "accessibility-label") {
+        return editor_->SetAttribute(name, value);
+    }
     if (name == kDecimalsAttribute) {
         if (value.empty()) {
             return false;
@@ -288,7 +290,9 @@ bool SpinBox::SetDecimals(unsigned decimals) {
     value_    = std::clamp(value, minimum, maximum);
     decimals_ = decimals;
 
-    // Install the more permissive mode before writing a decimal, and the integer mode afterward.
+    /*
+     * Install the more permissive mode before writing a decimal, and the integer mode afterward.
+     */
     if (decimals_) {
         static_cast<void>(editor_->SetInputType(TextField::InputType::NUMBER));
     }
@@ -463,7 +467,8 @@ void SpinBox::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
  */
 Detail::PaintBorderStyle SpinBox::GetPaintBorder() const noexcept {
     auto border = ElementGroup::GetPaintBorder();
-    if (editor_focused_ && IsEnabled() && SkColorGetA(focus_ring_color_) != 0 && HasActiveWindow()) {
+    if (editor_focused_ && IsEnabled() && SkColorGetA(focus_ring_color_) != 0 &&
+        HasActiveWindow()) {
         border.color_ = focus_ring_color_;
     }
     return border;
@@ -484,8 +489,8 @@ CursorKind SpinBox::GetDefaultCursorKind() const noexcept {
  * @return Preferred native cursor, or AUTO outside the interactive area.
  */
 CursorKind SpinBox::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
-    const bool actionable = captured ? pressed_ != 0
-                                     : rail_->GetBounds().contains(position.x(), position.y());
+    const bool actionable =
+        captured ? pressed_ != 0 : rail_->GetBounds().contains(position.x(), position.y());
     return actionable ? CursorKind::POINTER : CursorKind::AUTO;
 }
 

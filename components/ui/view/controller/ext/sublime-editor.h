@@ -7,7 +7,7 @@
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_SUBLIME_EDITOR_H
 
 #include "cpp-syntax.h"
-#include "view/controller/basic/text-field.h"
+#include "../basic/text-field.h"
 
 #include <map>
 
@@ -146,14 +146,17 @@ private:
          * @brief Draw all text using the standard foreground.
          */
         PLAIN,
+
         /**
          * @brief Color JSON strings, numbers and literals.
          */
         JSON,
+
         /**
          * @brief Color C++ source using the configurable Monokai roles.
          */
         CPP,
+
         /**
          * @brief Color source using externally supplied lexical rules.
          */

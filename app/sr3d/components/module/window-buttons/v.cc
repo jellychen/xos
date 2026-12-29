@@ -40,9 +40,9 @@ void AttachWindowButtons(UI::ElementGroup& root, const UI::Window& window, const
         button->SetAttribute("accessibility-label", Translate(label));
         button->SetOnClick(Bind(send, command));
     };
-    bind(Glyph::Minimize, "@minimize", Command::MINIMIZE);
-    bind(Glyph::Zoom, "@maximize", Command::ZOOM);
-    bind(Glyph::Close, "@close", Command::CLOSE);
+    bind(Glyph::MINIMIZE, "@minimize", Command::MINIMIZE);
+    bind(Glyph::ZOOM, "@maximize", Command::ZOOM);
+    bind(Glyph::CLOSE, "@close", Command::CLOSE);
 }
 
 }

@@ -5,11 +5,14 @@
 
 #include "svg.h"
 
-#include "renderer/fit-rect.h"
-#include "renderer/canvas-layer.h"
-#include "view/attr/attributes.h"
+#include "../../../assets/assets.h"
+#include "../../../assets/skia.h"
 
-#include "backend/system-fonts.h"
+#include "../../../renderer/fit-rect.h"
+#include "../../../renderer/canvas-layer.h"
+#include "../../attr/attributes.h"
+
+#include "../../../backend/system-fonts.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkStream.h"
@@ -48,14 +51,26 @@ SvgView::SvgView() : Element(true, false) {
  */
 SvgView::~SvgView() = default;
 
+/**
+ * @brief Invalidate the cached drawing after an asset or scale change.
+ * @param candidate Candidate.
+ */
 void SvgView::ResetLayer(bool candidate) noexcept {
-    if (layer_) layer_->Reset();
-    painted_ = false;
+    if (layer_) {
+        layer_->Reset();
+    }
+    painted_         = false;
     cache_candidate_ = candidate;
 }
 
+/**
+ * @brief By default the renderer promotes repeatedly painted complex SVGs to device layers.
+ * @param enabled Layer caching enabled to apply.
+ */
 void SvgView::SetLayerCachingEnabled(std::optional<bool> enabled) {
-    if (enabled == cache_override_) return;
+    if (enabled == cache_override_) {
+        return;
+    }
     cache_override_ = enabled;
     ResetLayer(cache_candidate_);
     Invalidate();
@@ -74,7 +89,9 @@ bool SvgView::SetAttribute(std::string_view name, std::string_view value) {
             return true;
         }
         const auto enabled = Detail::ParseBoolean(value);
-        if (enabled) SetLayerCachingEnabled(*enabled);
+        if (enabled) {
+            SetLayerCachingEnabled(*enabled);
+        }
         return enabled.has_value();
     }
     if (name == kSvgAttribute) {
@@ -113,6 +130,14 @@ bool SvgView::SetSvg(std::string_view xml) {
  * @return True when accepted.
  */
 bool SvgView::LoadFile(std::string_view path) {
+    if (Assets::IsUrl(path)) {
+        auto data = Assets::LoadData(path);
+        if (!data) {
+            return false;
+        }
+        SkMemoryStream stream(std::move(data));
+        return Load(stream, Assets::ToUtf8(Assets::Parent(Assets::FromUtf8(path))));
+    }
     const std::string filename(path);
     SkFILEStream      stream(filename.c_str());
     return stream.isValid() && Load(stream, std::filesystem::path(filename).parent_path().string());
@@ -124,20 +149,48 @@ bool SvgView::LoadFile(std::string_view path) {
  * @return True when the icon was loaded or reused.
  */
 bool SvgView::LoadBundledFile(std::string_view path) {
-    return LoadIcon(path, true);
+    return Assets::IsUrl(path) ? LoadFile(path) : LoadIcon(path, true);
 }
 
+/**
+ * @brief Parse an SVG and record its intrinsic viewport.
+ * @param stream Borrowed SVG bytes.
+ * @param directory Root for relative assets or empty for embedded assets.
+ * @param source Source of the operation.
+ * @param bundled Bundled.
+ * @return True when the SVG was accepted.
+ */
 bool SvgView::LoadIcon(std::string_view source, bool bundled) {
     constexpr std::size_t kMaxIcons = 128;
-    struct Asset { sk_sp<SkSVGDOM> document; SkSize size; bool candidate; };
+
+    /**
+     * @brief Parsed SVG document and dimensions used for cache selection.
+     */
+    struct Asset {
+        /**
+         * @brief Parsed document retained for subsequent painting.
+         */
+        sk_sp<SkSVGDOM> document_;
+
+        /**
+         * @brief Intrinsic dimensions of the source image.
+         */
+        SkSize size_;
+
+        /**
+         * @brief Whether this image qualifies for retained drawing.
+         */
+        bool candidate_;
+    };
+
     static thread_local std::unordered_map<std::string, Asset> icons;
     static thread_local std::unordered_map<std::string, Asset> inlineIcons;
-    auto& cache = bundled ? icons : inlineIcons;
+    auto&       cache = bundled ? icons : inlineIcons;
     std::string key(source);
     if (const auto it = cache.find(key); it != cache.end()) {
-        ResetLayer(it->second.candidate);
-        document_ = it->second.document;
-        natural_  = it->second.size;
+        ResetLayer(it->second.candidate_);
+        document_ = it->second.document_;
+        natural_  = it->second.size_;
         InvalidateMeasurement();
         return true;
     }
@@ -146,7 +199,9 @@ bool SvgView::LoadIcon(std::string_view source, bool bundled) {
         return false;
     }
     if (!natural_.isEmpty() && (!bundled || cache.size() < kMaxIcons)) {
-        if (cache.size() >= kMaxIcons) cache.erase(cache.begin());
+        if (cache.size() >= kMaxIcons) {
+            cache.erase(cache.begin());
+        }
         cache.emplace(std::move(key), Asset{document_, natural_, cache_candidate_});
     }
     return true;
@@ -159,15 +214,13 @@ bool SvgView::LoadIcon(std::string_view source, bool bundled) {
  * @return True when the parser produces an SVG DOM.
  */
 bool SvgView::Load(SkStream& stream, std::string_view directory) {
-    const auto fonts = GetSystemFontManager();
-    auto       resources =
-        directory.empty()
-                  ? nullptr
-                  : skresources::FileResourceProvider::Make(SkString(directory.data(), directory.size()));
+    const auto        fonts     = GetSystemFontManager();
+    auto              resources = Assets::Resources(directory);
     SkSVGDOM::Builder builder;
     builder.setFontManager(fonts);
-    builder.setResourceProvider(skresources::DataURIResourceProviderProxy::Make(
-        std::move(resources), skresources::ImageDecodeStrategy::kLazyDecode, fonts));
+    builder.setResourceProvider(
+        skresources::DataURIResourceProviderProxy::Make(
+            std::move(resources), skresources::ImageDecodeStrategy::kLazyDecode, fonts));
     auto document = builder.make(stream);
     if (!document || !document->getRoot()) {
         return false;
@@ -178,7 +231,10 @@ bool SvgView::Load(SkStream& stream, std::string_view directory) {
             natural_ = SkSize::Make(box->width(), box->height());
         }
     }
-    // Source size is a cheap first filter. Avoid a second parse or profiling timer on every icon.
+
+    /*
+     * Source size is a cheap first filter. Avoid a second parse or profiling timer on every icon.
+     */
     constexpr std::size_t kMinVectorBytes = 8 * 1024;
     ResetLayer(!natural_.isEmpty() && stream.getLength() >= kMinVectorBytes);
     document_ = std::move(document);
@@ -212,7 +268,9 @@ void SvgView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         canvas.scale(target.width() / natural_.width(), target.height() / natural_.height());
         document_->setContainerSize(natural_);
         if (IsLayerCachingEnabled()) {
-            // Assets replaced every frame and one-shot exports never acquire an automatic layer.
+            /*
+             * Assets replaced every frame and one-shot exports never acquire an automatic layer.
+             */
             if ((std::exchange(painted_, true) || cache_override_ == true) && PaintLayer(canvas)) {
                 return;
             }
@@ -221,15 +279,24 @@ void SvgView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     document_->render(&canvas);
 }
 
+/**
+ * @brief Draw the requested layer into the current canvas.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @return True if the operation succeeds.
+ */
 bool SvgView::PaintLayer(SkCanvas& canvas) {
     using Status = Detail::CanvasLayer::Status;
-    if (!layer_) layer_ = std::make_unique<Detail::CanvasLayer>();
+    if (!layer_) {
+        layer_ = std::make_unique<Detail::CanvasLayer>();
+    }
     const auto status = layer_->PrepareScaled(canvas, natural_);
-    if (status == Status::UNAVAILABLE) return false;
+    if (status == Status::UNAVAILABLE) {
+        return false;
+    }
     if (status == Status::CREATED) {
-        auto& target = layer_->BeginUpdate();
+        auto&               target = layer_->BeginUpdate();
         SkAutoCanvasRestore guard(&target, true);
-        const auto density = layer_->GetMetrics().pixel_ratio_;
+        const auto          density = layer_->GetMetrics().pixel_ratio_;
         target.clear(SK_ColorTRANSPARENT);
         target.scale(density.width(), density.height());
         document_->render(&target);

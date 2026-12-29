@@ -3,9 +3,9 @@
  * @brief Opens desktop links using the Windows Shell's registered URI handlers.
  */
 
-#include "backend/external-link.h"
+#include "../../external-link.h"
 
-#include "backend/unicode.h"
+#include "../../unicode.h"
 
 #include <windows.h>
 #include <shellapi.h>

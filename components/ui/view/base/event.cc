@@ -16,7 +16,10 @@ namespace XOS::UI {
  * @param value Dispatch data.
  */
 ViewEvent::ViewEvent(std::string_view type, Element& target, Value value)
-    : type_(type.begin(), type.end()), target_(target), current_(&target), value_(std::move(value)) {
+    : type_(type.begin(), type.end()),
+      target_(target),
+      current_(&target),
+      value_(std::move(value)) {
 }
 
 /**

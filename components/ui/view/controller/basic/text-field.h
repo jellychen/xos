@@ -6,9 +6,10 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_TEXT_FIELD_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_TEXT_FIELD_H
 
-#include "renderer/text/text-paragraph.h"
-#include "view/base/element.h"
-#include "view/controller/container/scroll-motion.h"
+#include "text-edit-state.h"
+#include "../../../renderer/text/text-paragraph.h"
+#include "../../base/element.h"
+#include "../container/scroll-motion.h"
 
 #include <array>
 #include <cstdint>
@@ -46,14 +47,17 @@ public:
          * @brief Ordinary Unicode text.
          */
         TEXT,
+
         /**
          * @brief Signed ASCII decimal input.
          */
         NUMBER,
+
         /**
          * @brief Masked Unicode input with private surrounding text.
          */
         PASSWORD,
+
         /**
          * @brief Signed ASCII integer input.
          */
@@ -79,7 +83,8 @@ public:
     bool SetAttribute(std::string_view name, std::string_view value) override;
 
     /**
-     * @brief Replace committed text. An identical value preserves selection, composition and history.
+     * @brief Replace committed text. An identical value preserves selection, composition and
+     * history.
      * @param text Valid UTF-8 compatible with the configured mode.
      * @return True on success, false if mode constraints reject the value.
      */
@@ -118,7 +123,11 @@ public:
      */
     [[nodiscard]] bool SetFontSize(float size) noexcept;
 
-    /** @brief Use a physical face for single-line text. Null restores theme resolution. */
+    /**
+     * @brief Use a physical face for single-line text. Null restores theme resolution.
+     * @param face Face for single line font.
+     * @param centered Centered for single line font.
+     */
     void SetSingleLineFont(sk_sp<SkTypeface> face, bool centered = false);
 
     /**
@@ -141,9 +150,29 @@ public:
      */
     void SetSelection(std::size_t anchor, std::size_t caret);
 
-    [[nodiscard]] InputType GetInputType() const noexcept { return input_type_; }
-    [[nodiscard]] std::size_t GetSelectionAnchor() const noexcept { return edit_.anchor_; }
-    [[nodiscard]] std::size_t GetSelectionCaret() const noexcept { return edit_.caret_; }
+    /**
+     * @brief Read the input type.
+     * @return The current input type.
+     */
+    [[nodiscard]] InputType GetInputType() const noexcept {
+        return input_type_;
+    }
+
+    /**
+     * @brief Read the selection anchor.
+     * @return The current selection anchor.
+     */
+    [[nodiscard]] std::size_t GetSelectionAnchor() const noexcept {
+        return edit_.anchor_;
+    }
+
+    /**
+     * @brief Read the selection caret.
+     * @return The current selection caret.
+     */
+    [[nodiscard]] std::size_t GetSelectionCaret() const noexcept {
+        return edit_.caret_;
+    }
 
     /**
      * @brief Observe committed edits.
@@ -509,22 +538,7 @@ private:
     /**
      * @brief Holds the current committed document and directional selection.
      */
-    struct EditState {
-        /**
-         * @brief Committed document text.
-         */
-        std::u16string text_;
-
-        /**
-         * @brief Selection anchor at this edit.
-         */
-        std::size_t anchor_ = 0;
-
-        /**
-         * @brief Caret endpoint at this edit.
-         */
-        std::size_t caret_ = 0;
-    };
+    using EditState = Detail::TextEditState;
 
     /**
      * @brief Pending committed splice awaiting notification after layout and selection update.
@@ -614,6 +628,7 @@ private:
      * @param eraseCount Number of code units to remove.
      * @param text Replacement code units. Only the resulting document must be scalar-aligned.
      * @param history Destination for the inverse edit, or null for a private field.
+     * @param restorePresentation Restore presentation.
      * @return True when the current block layout was updated to the new committed document.
      */
     [[nodiscard]] bool ReplaceCommittedSpan(
@@ -1042,7 +1057,15 @@ private:
      * @brief Optional preferred family, weight and slant for editor text and preedit.
      */
     std::unique_ptr<Detail::TextAppearance> appearance_;
+
+    /**
+     * @brief Single line face used by the text field.
+     */
     sk_sp<SkTypeface> single_line_face_;
+
+    /**
+     * @brief Whether center line is active for the text field.
+     */
     bool center_line_ = false;
 
     /**

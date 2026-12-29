@@ -5,8 +5,8 @@
 
 #include "scroll-view.h"
 
-#include "view/attr/attributes.h"
-#include "view/controller/basic/scroll-bar.h"
+#include "../../attr/attributes.h"
+#include "../basic/scroll-bar.h"
 
 #include <algorithm>
 #include <cmath>
@@ -171,7 +171,7 @@ void ScrollView::OnLayout() {
             bottom = std::max(bottom, child->GetBounds().bottom());
         }
     }
-    maximum_          = std::max(0.f, bottom - GetBounds().height());
+    maximum_           = std::max(0.f, bottom - GetBounds().height());
     const auto clamped = std::min(requested_, maximum_);
     if (offset_ != clamped) {
         offset_ = clamped;
@@ -227,7 +227,9 @@ bool ScrollView::OnFrame(Window::Clock::time_point timestamp) {
         static_cast<void>(EmitEvent(kScrollChangedEvent, maximum_ > 0 ? offset_ / maximum_ : 0.f));
     }
     if (scroll_notification_pending_) {
-        // A listener can request another scroll while the current frame is being prepared.
+        /*
+         * A listener can request another scroll while the current frame is being prepared.
+         */
         InvalidateAt(timestamp);
     }
     const bool moving = scroll_motion_.IsActive();

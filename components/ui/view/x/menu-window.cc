@@ -4,22 +4,24 @@
  */
 
 #include "menu-window.h"
-#include "view/model/command.h"
+#include "menu-branch.h"
+
+#include "../model/command.h"
 
 #include "popup.h"
-#include "view/base/anchored-popup-state.h"
-#include "view/base/element-host.h"
-#include "view/controller/container/scroll-view.h"
-#include "backend/application.h"
-#include "renderer/control-glyph.h"
-#include "backend/text-input-event.h"
-#include "view/base/element-group.h"
+#include "../base/anchored-popup-state.h"
+#include "../base/element-host.h"
+#include "../controller/container/scroll-view.h"
+#include "../../backend/application.h"
+#include "../../renderer/control-glyph.h"
+#include "../../backend/text-input-event.h"
+#include "../base/element-group.h"
 #if !defined(XOS_UI_DISABLE_VIEW_IMAGE)
-#include "view/controller/basic/image.h"
+#include "../controller/basic/image.h"
 #endif
-#include "view/controller/basic/label.h"
+#include "../controller/basic/label.h"
 #if !defined(XOS_UI_DISABLE_VIEW_SVG)
-#include "view/controller/basic/svg.h"
+#include "../controller/basic/svg.h"
 #endif
 
 #include "include/core/SkCanvas.h"
@@ -31,44 +33,53 @@
 
 namespace XOS::UI {
 
+/**
+ * @brief Build a menu item that forwards activation to its source command.
+ * @param command Command associated with this action.
+ * @return Menu item associated with the command.
+ */
 MenuItem MenuItem::FromCommand(std::shared_ptr<Command> command) {
     MenuItem item;
     item.command_ = std::move(command);
-    if (!item.command_) return item;
-    item.text_ = item.command_->GetTitle();
-    item.enabled_ = item.command_->IsEnabled();
-    item.checked_ = item.command_->IsChecked();
+    if (!item.command_) {
+        return item;
+    }
+    item.text_      = item.command_->GetTitle();
+    item.enabled_   = item.command_->IsEnabled();
+    item.checked_   = item.command_->IsChecked();
     item.on_select_ = [action = item.command_] { action->Invoke(); };
     return item;
 }
 
 namespace {
 
+using Detail::MenuBranch;
+
 /**
  * @brief Declarative property names.
  */
-constexpr char kFlexDirectionAttribute[]       = "flex-direction";
-constexpr char kAlignItemsAttribute[]          = "align-items";
-constexpr char kFlexShrinkAttribute[]          = "flex-shrink";
-constexpr char kHeightAttribute[]              = "height";
-constexpr char kPaddingHorizontalAttribute[]   = "padding-horizontal";
-constexpr char kPaddingEndAttribute[]          = "padding-end";
-constexpr char kGapAttribute[]                 = "gap";
-constexpr char kCornerRadiusAttribute[]        = "corner-radius";
-constexpr char kAccessibilityLabelAttribute[]  = "accessibility-label";
-constexpr char kFlexGrowAttribute[]            = "flex-grow";
-constexpr char kMinWidthAttribute[]            = "min-width";
-constexpr char kPaddingAttribute[]             = "padding";
-constexpr char kMinHeightAttribute[]           = "min-height";
-constexpr char kScrollbarAttribute[] = "scrollbar";
-constexpr char kMarginVerticalAttribute[]      = "margin-vertical";
-constexpr char kMarginHorizontalAttribute[]    = "margin-horizontal";
+constexpr char kFlexDirectionAttribute[]      = "flex-direction";
+constexpr char kAlignItemsAttribute[]         = "align-items";
+constexpr char kFlexShrinkAttribute[]         = "flex-shrink";
+constexpr char kHeightAttribute[]             = "height";
+constexpr char kPaddingHorizontalAttribute[]  = "padding-horizontal";
+constexpr char kPaddingEndAttribute[]         = "padding-end";
+constexpr char kGapAttribute[]                = "gap";
+constexpr char kCornerRadiusAttribute[]       = "corner-radius";
+constexpr char kAccessibilityLabelAttribute[] = "accessibility-label";
+constexpr char kFlexGrowAttribute[]           = "flex-grow";
+constexpr char kMinWidthAttribute[]           = "min-width";
+constexpr char kPaddingAttribute[]            = "padding";
+constexpr char kMinHeightAttribute[]          = "min-height";
+constexpr char kScrollbarAttribute[]          = "scrollbar";
+constexpr char kMarginVerticalAttribute[]     = "margin-vertical";
+constexpr char kMarginHorizontalAttribute[]   = "margin-horizontal";
 
 /**
  * @brief Text, formats and tokens used by this implementation.
  */
-constexpr char kRow[]         = "row";
-constexpr char kCenter[]      = "center";
+constexpr char kRow[]    = "row";
+constexpr char kCenter[] = "center";
 constexpr char kHidden[] = "false";
 
 /**
@@ -89,40 +100,6 @@ constexpr char kDefaultMarginHorizontal[]  = "7";
 constexpr float kSeparatorHeight = 9;
 constexpr float kPanelPadding    = 5;
 constexpr float kIconSize        = 12;
-
-/**
- * @brief Owns the menu model while retaining only weak links to native menu anchors.
- */
-struct MenuBranch {
-    /**
-     * @brief Entries of this level, retaining the original model through shared ownership.
-     */
-    std::shared_ptr<const std::vector<MenuItem>> items_;
-
-    /**
-     * @brief Anchor of the root menu, used to close the whole cascade on activation.
-     */
-    std::weak_ptr<Element> root_anchor_;
-
-    /**
-     * @brief Row whose native child menu is currently shown.
-     */
-    std::weak_ptr<Element> submenu_anchor_;
-
-    /**
-     * @brief Theme applied to each auxiliary window in this menu.
-     */
-    MenuStyle style_;
-
-    std::weak_ptr<Element> keyboard_;
-    bool select_first_ = false;
-    MenuWindow::Navigation navigation_;
-
-    /**
-     * @brief Whether rows reserve a leading slot for checkmarks or icons.
-     */
-    bool has_leading_mark_ = false;
-};
 
 /**
  * @brief Show one branch in an auxiliary window with the correct parent and orientation.
@@ -164,7 +141,10 @@ public:
         SetAttribute(kAccessibilityLabelAttribute, item_.text_);
         SetEnabled(item_.enabled_);
         SetStateStyle(ElementState::NORMAL, {.background_ = SK_ColorTRANSPARENT});
-        // Drive the artwork weights without filling the full hit rectangle.
+
+        /*
+         * Drive the artwork weights without filling the full hit rectangle.
+         */
         SetStateStyle(ElementState::HOVER, {.background_ = SK_ColorTRANSPARENT});
         SetStateStyle(ElementState::PRESSED, {.background_ = SK_ColorTRANSPARENT});
         if (branch_->style_.animate_) {
@@ -213,25 +193,40 @@ public:
         }
     }
 
+    /**
+     * @brief Track enabled, checked and title changes on the associated command.
+     */
     void ObserveCommand() {
         const auto& command = item_.command_;
-        if (!command) return;
+        if (!command) {
+            return;
+        }
         auto refresh = [weak = weak_from_this()] {
             auto view = weak.lock();
-            if (!view) return;
-            auto& row = static_cast<MenuRow&>(*view);
-            const auto& command = row.item_.command_;
-            const auto& style = row.branch_->style_;
-            auto children = row.GetChildren();
-            if (children.empty()) return;
+            if (!view) {
+                return;
+            }
+            auto&       row      = static_cast<MenuRow&>(*view);
+            const auto& command  = row.item_.command_;
+            const auto& style    = row.branch_->style_;
+            auto        children = row.GetChildren();
+            if (children.empty()) {
+                return;
+            }
             auto caption = row.caption_.lock();
-            if (!caption) return;
+            if (!caption) {
+                return;
+            }
             caption->SetText(command->GetTitle());
             caption->SetTextColor(command->IsEnabled() ? style.text_ : style.disabled_text_);
             row.SetAttribute(kAccessibilityLabelAttribute, command->GetTitle());
-            if (row.branch_->has_leading_mark_) children.front()->SetOpacity(command->IsChecked() ? 0.f : 1.f);
+            if (row.branch_->has_leading_mark_) {
+                children.front()->SetOpacity(command->IsChecked() ? 0.f : 1.f);
+            }
             if (!command->IsEnabled()) {
-                if (row.branch_->keyboard_.lock() == view) row.branch_->keyboard_.reset();
+                if (row.branch_->keyboard_.lock() == view) {
+                    row.branch_->keyboard_.reset();
+                }
                 row.pressed_ = false;
                 row.CancelSubmenu();
             }
@@ -253,11 +248,18 @@ protected:
         const bool rtl         = GetWritingDirection() == YGDirectionRTL;
         const bool ownsSubmenu = !item_.children_.empty() && Popup::IsOpen(*this);
         if (IsEnabled()) {
-            Detail::DrawMenuHighlight(canvas, bounds, branch_->style_.hover_,
-                pressed_ || ownsSubmenu || branch_->keyboard_.lock().get() == this
-                    ? 1.f : branch_->keyboard_.expired() ? GetStateWeight(ElementState::HOVER) : 0.f);
-            Detail::DrawMenuHighlight(canvas, bounds, SkColorSetA(branch_->style_.accent_, 44),
-                                      GetStateWeight(ElementState::PRESSED));
+            Detail::DrawMenuHighlight(
+                canvas,
+                bounds,
+                branch_->style_.hover_,
+                pressed_ || ownsSubmenu || branch_->keyboard_.lock().get() == this ? 1.f
+                : branch_->keyboard_.expired() ? GetStateWeight(ElementState::HOVER)
+                                               : 0.f);
+            Detail::DrawMenuHighlight(
+                canvas,
+                bounds,
+                SkColorSetA(branch_->style_.accent_, 44),
+                GetStateWeight(ElementState::PRESSED));
         }
         if (item_.command_ ? item_.command_->IsChecked() : item_.checked_) {
             const auto x = rtl ? bounds.right() - 15 : bounds.left() + 15;
@@ -265,11 +267,14 @@ protected:
                 canvas,
                 {x, bounds.centerY()},
                 IsEnabled() ? branch_->style_.accent_ : branch_->style_.disabled_text_);
-        }
-        else if (!item_.glyph_.empty()) {
+        } else if (!item_.glyph_.empty()) {
             const auto x = rtl ? bounds.right() - 15 : bounds.left() + 15;
             if (const auto glyph = Detail::ParseControlGlyph(item_.glyph_)) {
-                Detail::DrawControlGlyph(canvas, *glyph, {x, bounds.centerY()}, kIconSize,
+                Detail::DrawControlGlyph(
+                    canvas,
+                    *glyph,
+                    {x, bounds.centerY()},
+                    kIconSize,
                     IsEnabled() ? branch_->style_.text_ : branch_->style_.disabled_text_);
             }
         }
@@ -360,7 +365,12 @@ protected:
     }
 
 private:
-    friend class MenuPanel;
+
+    friend struct MenuPanel;
+
+    /**
+     * @brief Weak reference to the caption so the menu window does not extend its lifetime.
+     */
     std::weak_ptr<Label> caption_;
 
     /**
@@ -420,13 +430,13 @@ private:
         if (item_.children_.empty()) {
             return;
         }
-        auto child               = std::make_shared<MenuBranch>();
-        child->items_            = {branch_->items_, &item_.children_};
-        child->root_anchor_      = branch_->root_anchor_;
-        child->style_            = branch_->style_;
+        auto child                  = std::make_shared<MenuBranch>();
+        child->items_               = {branch_->items_, &item_.children_};
+        child->root_anchor_         = branch_->root_anchor_;
+        child->style_               = branch_->style_;
         child->navigation_.invoked_ = branch_->navigation_.invoked_;
-        child->select_first_     = !branch_->keyboard_.expired();
-        child->has_leading_mark_ = std::ranges::any_of(*child->items_, [](const auto& item) {
+        child->select_first_        = !branch_->keyboard_.expired();
+        child->has_leading_mark_    = std::ranges::any_of(*child->items_, [](const auto& item) {
             return item.command_ || item.checked_ || item.icon_ || !item.svg_icon_.empty();
         });
         if (OpenBranch(*this, child, {}, true)) {
@@ -438,16 +448,23 @@ private:
      * @brief Open a submenu or close the cascade before invoking a leaf command.
      */
     void Activate() {
-        if (!IsEnabled()) return;
+        if (!IsEnabled()) {
+            return;
+        }
         CancelSubmenu();
         if (!item_.children_.empty()) {
             OpenSubmenu();
             return;
         }
-        // Closing a native tool window may release the row before command callbacks run.
-        const auto branch = branch_;
-        const auto& item = item_;
-        if (const auto anchor = branch->root_anchor_.lock()) Popup::Close(*anchor);
+
+        /*
+         * Closing a native tool window may release the row before command callbacks run.
+         */
+        const auto  branch = branch_;
+        const auto& item   = item_;
+        if (const auto anchor = branch->root_anchor_.lock()) {
+            Popup::Close(*anchor);
+        }
         if (item.command_) {
             if (item.command_->Invoke() && branch->navigation_.invoked_) {
                 branch->navigation_.invoked_(item.command_name_);
@@ -466,6 +483,10 @@ private:
      * @brief Entry retained by the branch's immutable menu model.
      */
     const MenuItem& item_;
+
+    /**
+     * @brief Keeps the upstream change listener active until teardown.
+     */
     Observation subscription_;
 
     /**
@@ -479,35 +500,60 @@ private:
     Application::TimerId submenu_timer_ = 0;
 };
 
-/** Navigate without stealing focus from the editor that opened this menu. */
-class MenuPanel final : public ElementGroup, public Detail::PopupCommandTarget {
+/**
+ * @brief Navigate without stealing focus from the editor that opened this menu.
+ */
+struct MenuPanel final : public ElementGroup, public Detail::PopupCommandTarget {
 public:
-    MenuPanel(Element& anchor, std::shared_ptr<MenuBranch> branch, std::shared_ptr<ScrollView> rows,
-              bool beside)
-        : anchor_(anchor.weak_from_this()), branch_(std::move(branch)), rows_(std::move(rows)),
-          beside_(beside) {}
 
+    /**
+     * @brief Initialize the menu panel.
+     * @param anchor Reference point or element for positioning.
+     * @param branch Branch.
+     * @param rows Rows.
+     * @param beside Beside.
+     */
+    MenuPanel(
+        Element&                    anchor,
+        std::shared_ptr<MenuBranch> branch,
+        std::shared_ptr<ScrollView> rows,
+        bool                        beside)
+        : anchor_(anchor.weak_from_this()),
+          branch_(std::move(branch)),
+          rows_(std::move(rows)),
+          beside_(beside) {
+    }
+
+    /**
+     * @brief Route a keyboard command while focus remains in the popup owner.
+     * @param command Command associated with this action.
+     * @return True when the popup consumed the command.
+     */
     bool HandlePopupCommand(TextCommand command) override {
-        const bool rtl = GetWritingDirection() == YGDirectionRTL;
-        const auto inward = rtl ? TextCommand::LEFT : TextCommand::RIGHT;
+        const bool rtl     = GetWritingDirection() == YGDirectionRTL;
+        const auto inward  = rtl ? TextCommand::LEFT : TextCommand::RIGHT;
         const auto outward = rtl ? TextCommand::RIGHT : TextCommand::LEFT;
         if (command == TextCommand::ESCAPE || command == outward) {
             if (!beside_ && command == outward && branch_->navigation_.adjacent_) {
                 return branch_->navigation_.adjacent_(false);
             }
             if (beside_ || command == TextCommand::ESCAPE) {
-                if (auto anchor = anchor_.lock()) Popup::Close(*anchor);
+                if (auto anchor = anchor_.lock()) {
+                    Popup::Close(*anchor);
+                }
             }
             return true;
         }
-        const bool activate = command == TextCommand::ENTER || command == TextCommand::ACTIVATE;
+        const bool activate  = command == TextCommand::ENTER || command == TextCommand::ACTIVATE;
         const bool backwards = command == TextCommand::UP || command == TextCommand::END;
-        if (!activate && !backwards && command != inward &&
-            command != TextCommand::DOWN && command != TextCommand::HOME) return false;
+        if (!activate && !backwards && command != inward && command != TextCommand::DOWN &&
+            command != TextCommand::HOME) {
+            return false;
+        }
 
-        const auto rows = rows_->GetChildren();
+        const auto rows    = rows_->GetChildren();
         const auto current = branch_->keyboard_.lock();
-        auto index = rows.size();
+        auto       index   = rows.size();
         if (current && command != TextCommand::HOME && command != TextCommand::END) {
             index = static_cast<std::size_t>(std::ranges::find(rows, current) - rows.begin());
         }
@@ -521,18 +567,29 @@ public:
         if (command == inward && !beside_ && branch_->navigation_.adjacent_) {
             return branch_->navigation_.adjacent_(true);
         }
-        // Wrapping skips separators and disabled commands, even in a clipped menu.
+
+        /*
+         * Wrapping skips separators and disabled commands, even in a clipped menu.
+         */
         for (std::size_t count = 0; count < rows.size(); ++count) {
-            if (backwards) index = index == 0 ? rows.size() - 1 : index - 1;
-            else index = index + 1 >= rows.size() ? 0 : index + 1;
+            if (backwards) {
+                index = index == 0 ? rows.size() - 1 : index - 1;
+            } else {
+                index = index + 1 >= rows.size() ? 0 : index + 1;
+            }
             const auto* row = dynamic_cast<MenuRow*>(rows[index].get());
-            if (!row || !row->IsEnabled()) continue;
+            if (!row || !row->IsEnabled()) {
+                continue;
+            }
             branch_->keyboard_ = rows[index];
-            const auto bounds = row->GetBounds();
+            const auto  bounds = row->GetBounds();
             const float offset = rows_->GetScrollOffset();
             const float height = rows_->GetBounds().height();
-            if (bounds.top() < offset) rows_->ScrollTo(bounds.top());
-            else if (bounds.bottom() > offset + height) rows_->ScrollTo(bounds.bottom() - height);
+            if (bounds.top() < offset) {
+                rows_->ScrollTo(bounds.top());
+            } else if (bounds.bottom() > offset + height) {
+                rows_->ScrollTo(bounds.bottom() - height);
+            }
             rows_->Invalidate();
             break;
         }
@@ -540,9 +597,25 @@ public:
     }
 
 private:
+
+    /**
+     * @brief Reference retained across subsequent position or selection changes.
+     */
     std::weak_ptr<Element> anchor_;
+
+    /**
+     * @brief Shared branch retained while the menu window needs it.
+     */
     std::shared_ptr<MenuBranch> branch_;
+
+    /**
+     * @brief Shared rows retained while the menu window needs it.
+     */
     std::shared_ptr<ScrollView> rows_;
+
+    /**
+     * @brief Whether to position the popup beside its parent.
+     */
     bool beside_;
 };
 
@@ -559,7 +632,7 @@ bool OpenBranch(
     const std::shared_ptr<MenuBranch>& branch,
     std::optional<SkPoint>             position,
     bool                               beside) {
-    auto rows = std::make_shared<ScrollView>();
+    auto rows  = std::make_shared<ScrollView>();
     auto panel = std::make_shared<MenuPanel>(anchor, branch, rows, beside);
     panel->SetAttribute(kPaddingAttribute, kDefaultPadding);
     panel->SetBackground(branch->style_.background_);
@@ -601,8 +674,11 @@ bool OpenBranch(
                                       beside ? 0 : branch->style_.gap_)) {
         return false;
     }
-    if (branch->navigation_.select_last_) panel->HandlePopupCommand(TextCommand::END);
-    else if (branch->select_first_) panel->HandlePopupCommand(TextCommand::HOME);
+    if (branch->navigation_.select_last_) {
+        panel->HandlePopupCommand(TextCommand::END);
+    } else if (branch->select_first_) {
+        panel->HandlePopupCommand(TextCommand::HOME);
+    }
     if (branch->style_.animate_) {
         Popup::AnimateContent(*rows);
     }
@@ -611,11 +687,26 @@ bool OpenBranch(
 
 }
 
-bool MenuWindow::Open(Element& anchor, std::vector<MenuItem> items, std::optional<SkPoint> position) {
+/**
+ * @brief Use the owning window's palette, contrast and motion preferences.
+ * @param anchor Reference point or element for positioning.
+ * @param items Entries in display order.
+ * @param position Location within the target.
+ * @return True if the operation succeeds.
+ */
+bool MenuWindow::Open(
+    Element&               anchor,
+    std::vector<MenuItem>  items,
+    std::optional<SkPoint> position) {
     const auto host = anchor.GetElementHost();
-    if (!host) return false;
-    return Open(anchor, std::move(items), position,
-                MenuStyle::FromAppearance(host->GetWindow()->GetAppearance()));
+    if (!host) {
+        return false;
+    }
+    return Open(
+        anchor,
+        std::move(items),
+        position,
+        MenuStyle::FromAppearance(host->GetWindow()->GetAppearance()));
 }
 
 /**
@@ -634,13 +725,25 @@ bool MenuWindow::Open(
     return Open(anchor, std::move(items), position, style, {});
 }
 
-bool MenuWindow::Open(Element& anchor, std::vector<MenuItem> items,
-                      std::optional<SkPoint> position, const MenuStyle& style,
-                      Navigation navigation) {
+/**
+ * @brief Open the requested menu with the current input mode.
+ * @param anchor Reference point or element for positioning.
+ * @param items Entries in display order.
+ * @param position Location within the target.
+ * @param style Appearance settings for the control.
+ * @param navigation Navigation.
+ * @return True if the operation succeeds.
+ */
+bool MenuWindow::Open(
+    Element&               anchor,
+    std::vector<MenuItem>  items,
+    std::optional<SkPoint> position,
+    const MenuStyle&       style,
+    Navigation             navigation) {
     if (items.empty() || !(style.width_ > 0) || !std::isfinite(style.width_) ||
         !(style.row_height_ > 0) || !std::isfinite(style.row_height_) ||
-        !std::isfinite(style.gap_) || style.gap_ < 0 || style.submenu_delay_.count() < 0 || !(style.font_size_ > 0) ||
-        !std::isfinite(style.font_size_)) {
+        !std::isfinite(style.gap_) || style.gap_ < 0 || style.submenu_delay_.count() < 0 ||
+        !(style.font_size_ > 0) || !std::isfinite(style.font_size_)) {
         return false;
     }
     auto branch               = std::make_shared<MenuBranch>();

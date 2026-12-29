@@ -6,10 +6,10 @@
 #ifndef NXR_UI_VIEW_BASE_EVENT_H
 #define NXR_UI_VIEW_BASE_EVENT_H
 
-#include "backend/pointer-event.h"
-#include "backend/file-drop-event.h"
-#include "backend/text-input-event.h"
-#include "backend/web-navigation-event.h"
+#include "../../backend/pointer-event.h"
+#include "../../backend/file-drop-event.h"
+#include "../../backend/text-input-event.h"
+#include "../../backend/web-navigation-event.h"
 
 #include "include/core/SkPoint.h"
 #include "common/container/inlined-vector.h"
@@ -32,10 +32,12 @@ enum class EventPhase {
      * @brief Traverse from the tree root toward the event target.
      */
     CAPTURE,
+
     /**
      * @brief Deliver directly to the initial target.
      */
     TARGET,
+
     /**
      * @brief Traverse from the target back toward the root.
      */
@@ -51,8 +53,16 @@ public:
     /**
      * @brief Payload of a pointer, keyboard command or semantic component event.
      */
-    using Value = std::variant<std::monostate, PointerEvent, bool, float, std::string, double,
-                               TextCommand, FileDropEvent, WebNavigationEvent>;
+    using Value = std::variant<
+        std::monostate,
+        PointerEvent,
+        bool,
+        float,
+        std::string,
+        double,
+        TextCommand,
+        FileDropEvent,
+        WebNavigationEvent>;
 
     /**
      * @brief Look up the case-sensitive event name.

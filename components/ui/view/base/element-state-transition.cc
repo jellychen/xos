@@ -5,8 +5,8 @@
 
 #include "element.h"
 
-#include "view/animation/state-transition.h"
-#include "renderer/paint-border-style.h"
+#include "../animation/state-transition.h"
+#include "../../renderer/paint-border-style.h"
 
 #include <algorithm>
 #include <cmath>
@@ -78,11 +78,17 @@ std::optional<Value> InterpolationStart(
  * @return True after storing the preset.
  */
 bool Element::SetDesktopTransition() {
-    if (!SetStateTransition(std::chrono::milliseconds(180), Easing::EaseOut())) return false;
+    if (!SetStateTransition(std::chrono::milliseconds(180), Easing::EaseOut())) {
+        return false;
+    }
     state_transition_->desktop_timing_ = true;
     return true;
 }
 
+/**
+ * @brief Enable the default 240 ms interaction spring for this element's state styles.
+ * @return True after storing the preset.
+ */
 bool Element::SetStateTransition() {
     return SetStateTransition(kInteractionDuration, Easing::InteractiveSpring());
 }
@@ -108,8 +114,8 @@ bool Element::SetStateTransition(std::chrono::milliseconds duration, Easing easi
         }
         StopStateTransition();
         state_transition_->desktop_timing_ = false;
-        state_transition_->duration_ = duration;
-        state_transition_->easing_   = easing;
+        state_transition_->duration_       = duration;
+        state_transition_->easing_         = easing;
     }
     if (running) {
         InvalidateStateStyle(previous);
@@ -126,16 +132,30 @@ const ElementStateStyle* Element::GetStateTransitionSample() const noexcept {
                                                             : nullptr;
 }
 
+/**
+ * @brief Read the state weight.
+ * @param state State to apply.
+ * @return The current state weight.
+ */
 float Element::GetStateWeight(ElementState state) const noexcept {
-    if (state < ElementState::NORMAL || state > ElementState::ERROR_STATE) return 0;
+    if (state < ElementState::NORMAL || state > ElementState::ERROR_STATE) {
+        return 0;
+    }
     if (GetStateTransitionSample()) {
         return state_transition_->weights_[static_cast<std::size_t>(state)];
     }
     return GetStates().Has(state) ? 1.f : 0.f;
 }
 
+/**
+ * @brief Sample the active fill transition for the current frame.
+ * @param state State to apply.
+ * @return The matching value, or no value if unavailable.
+ */
 std::optional<SkColor> Element::ResolveTransitionFill(ElementStates state) const noexcept {
-    if (const auto fill = GetStateValue(&ElementStateStyle::background_, state)) return fill;
+    if (const auto fill = GetStateValue(&ElementStateStyle::background_, state)) {
+        return fill;
+    }
     return GetBaseTransitionFill();
 }
 
@@ -145,8 +165,13 @@ std::optional<SkColor> Element::ResolveTransitionFill(ElementStates state) const
  */
 void Element::UpdateStateTransition(ElementStates previous) noexcept {
     const auto target = GetStates();
-    // Custom button artwork interpolates weights even without a style table.
-    if ((!state_styles_ && !TracksPress()) || previous == target) return;
+
+    /*
+     * Custom button artwork interpolates weights even without a style table.
+     */
+    if ((!state_styles_ && !TracksPress()) || previous == target) {
+        return;
+    }
     const auto previousMatrix = GetVisualTransform(previous);
     auto*      transition     = state_transition_.get();
     if (!transition || !CanStartAnimation() || bounds_.isEmpty() || !HasDisplayClock() ||
@@ -156,18 +181,21 @@ void Element::UpdateStateTransition(ElementStates previous) noexcept {
         return;
     }
 
-    // Resolve ordinary borders too, so a single hover/focus override has two endpoints.
+    /*
+     * Resolve ordinary borders too, so a single hover/focus override has two endpoints.
+     */
     const auto baseBorder = Element::GetPaintBorder().color_;
-    const auto endpoints = [&](ElementStates state) {
+    const auto endpoints  = [&](ElementStates state) {
         return ElementStateStyle{
-            .background_   = ResolveTransitionFill(state),
-            .border_color_ = GetStateValue(&ElementStateStyle::border_color_, state).value_or(baseBorder),
-            .opacity_      = GetStateValue(&ElementStateStyle::opacity_, state).value_or(opacity_),
-            .transform_ =
+             .background_ = ResolveTransitionFill(state),
+             .border_color_ =
+                GetStateValue(&ElementStateStyle::border_color_, state).value_or(baseBorder),
+             .opacity_ = GetStateValue(&ElementStateStyle::opacity_, state).value_or(opacity_),
+             .transform_ =
                 GetStateValue(&ElementStateStyle::transform_, state).value_or(GetBaseTransform())};
     };
-    auto current = endpoints(previous);
-    auto to      = endpoints(target);
+    auto current       = endpoints(previous);
+    auto to            = endpoints(target);
     current.transform_ = previousMatrix;
     if (const auto* sample = GetStateTransitionSample()) {
         if (sample->background_) {
@@ -189,7 +217,9 @@ void Element::UpdateStateTransition(ElementStates previous) noexcept {
     std::optional<Detail::AffineInterpolation::Velocity> velocity;
     if (transition->running_ && transition->transform_ && transition->easing_.IsSpring() &&
         (transition->sample_time_ > 0 || transition->velocity_)) {
-        // Measure the derivative around the displayed sample, independently of display cadence.
+        /*
+         * Measure the derivative around the displayed sample, independently of display cadence.
+         */
         constexpr double kStep  = 0.0001;
         const auto       before = std::max(transition->sample_time_ - kStep, 0.0);
         const auto       after  = std::min(transition->sample_time_ + kStep, 1.0);
@@ -208,29 +238,36 @@ void Element::UpdateStateTransition(ElementStates previous) noexcept {
     if (from.transform_ && !transform) {
         transform.emplace(*from.transform_, *to.transform_);
     }
-    // Do not run a frame clock for semantic flags with no painted change.
-    const bool artwork = TracksPress() && (transition->running_ ||
-        previous.Has(ElementState::PRESSED) != target.Has(ElementState::PRESSED) ||
-        previous.Has(ElementState::HOVER) != target.Has(ElementState::HOVER) ||
-        previous.Has(ElementState::FOCUS) != target.Has(ElementState::FOCUS) ||
-        previous.Has(ElementState::CHECKED) != target.Has(ElementState::CHECKED));
+
+    /*
+     * Do not run a frame clock for semantic flags with no painted change.
+     */
+    const bool artwork =
+        TracksPress() &&
+        (transition->running_ ||
+         previous.Has(ElementState::PRESSED) != target.Has(ElementState::PRESSED) ||
+         previous.Has(ElementState::HOVER) != target.Has(ElementState::HOVER) ||
+         previous.Has(ElementState::FOCUS) != target.Has(ElementState::FOCUS) ||
+         previous.Has(ElementState::CHECKED) != target.Has(ElementState::CHECKED));
     if (from.background_ || from.border_color_ || from.opacity_ || from.transform_ || artwork) {
         if (!transition->running_) {
             for (std::size_t i = 0; i < transition->weights_.size(); ++i) {
                 transition->weights_[i] = previous.Has(static_cast<ElementState>(i)) ? 1.f : 0.f;
             }
         }
-        transition->start_weights_ = transition->weights_;
-        transition->target_ = target;
+        transition->start_weights_   = transition->weights_;
+        transition->target_          = target;
         transition->active_duration_ = transition->duration_;
         if (transition->desktop_timing_) {
             using namespace std::chrono_literals;
             transition->active_duration_ =
-                target.Has(ElementState::CHECKED) != previous.Has(ElementState::CHECKED) ? 160ms :
-                target.Has(ElementState::PRESSED) ? 80ms :
-                previous.Has(ElementState::PRESSED) || previous.Has(ElementState::FOCUS) !=
-                    target.Has(ElementState::FOCUS) ? 180ms :
-                target.Has(ElementState::HOVER) ? 150ms : 200ms;
+                target.Has(ElementState::CHECKED) != previous.Has(ElementState::CHECKED) ? 160ms
+                : target.Has(ElementState::PRESSED)                                      ? 80ms
+                : previous.Has(ElementState::PRESSED) ||
+                        previous.Has(ElementState::FOCUS) != target.Has(ElementState::FOCUS)
+                    ? 180ms
+                : target.Has(ElementState::HOVER) ? 150ms
+                                                  : 200ms;
         }
         transition->from_        = from;
         transition->to_          = to;
@@ -283,10 +320,11 @@ bool Element::AdvanceStateTransition(Window::Clock::time_point timestamp, bool p
         double      weight   = 0;
         const auto  eased =
             transition.easing_.Evaluate(transition.sample_time_, velocity ? &weight : nullptr);
-        const auto  amount  = std::clamp(eased, 0.0, 1.0);
+        const auto amount = std::clamp(eased, 0.0, 1.0);
         for (std::size_t i = 0; i < transition.weights_.size(); ++i) {
             const float end = transition.target_.Has(static_cast<ElementState>(i)) ? 1.f : 0.f;
-            transition.weights_[i] = std::lerp(transition.start_weights_[i], end, static_cast<float>(amount));
+            transition.weights_[i] =
+                std::lerp(transition.start_weights_[i], end, static_cast<float>(amount));
         }
         const auto& from    = transition.from_;
         const auto& to      = transition.to_;

@@ -172,23 +172,23 @@ inline constexpr auto kPickerCaptions =
         {                                 "Choose folder",                     "选择文件夹"},
         {                                        "Cancel",                           "取消"},
         {                                         "Close",                           "关闭"},
-        {"Favorites", "常用位置"},
-        {"Clear search", "清除搜索"},
-        {"Show preview", "显示预览"},
-        {"Hide preview", "隐藏预览"},
-        {"No recent folders", "暂无最近使用的文件夹"},
-        {"Pin this folder", "收藏此文件夹"},
-        {"Search", "搜索"},
-        {"Enter a file name", "输入文件名"},
-        {"Image", "图像"},
-        {"Vector image", "矢量图像"},
-        {"Source code", "源代码"},
-        {"Archive", "压缩文件"},
-        {"Document", "文稿"},
-        {"Audio", "音频"},
-        {"Video", "视频"},
+        {                                     "Favorites",                       "常用位置"},
+        {                                  "Clear search",                       "清除搜索"},
+        {                                  "Show preview",                       "显示预览"},
+        {                                  "Hide preview",                       "隐藏预览"},
+        {                             "No recent folders",           "暂无最近使用的文件夹"},
+        {                               "Pin this folder",                   "收藏此文件夹"},
+        {                                        "Search",                           "搜索"},
+        {                             "Enter a file name",                     "输入文件名"},
+        {                                         "Image",                           "图像"},
+        {                                  "Vector image",                       "矢量图像"},
+        {                                   "Source code",                         "源代码"},
+        {                                       "Archive",                       "压缩文件"},
+        {                                      "Document",                           "文稿"},
+        {                                         "Audio",                           "音频"},
+        {                                         "Video",                           "视频"},
         {                                     "Locations",                           "位置"},
-        {                                     "Bookmarks",                           "收藏夹"},
+        {                                     "Bookmarks",                         "收藏夹"},
         {                                        "Recent",                       "最近使用"},
         {                               "Previous folder",                           "后退"},
         {                                   "Next folder",                           "前进"},
@@ -205,7 +205,7 @@ inline constexpr auto kPickerCaptions =
         {                                          "Name",                           "名称"},
         {                                      "Modified",                       "修改日期"},
         {                                          "Size",                           "大小"},
-        {                                  "Hidden files",                       "显示隐藏文件"},
+        {                                  "Hidden files",                   "显示隐藏文件"},
         {                                     "File name",                         "文件名"},
         {                                     "File type",                       "文件类型"},
         {                                     "All files",                       "所有文件"},
@@ -237,49 +237,102 @@ inline constexpr auto kPickerCaptions =
 });
 
 inline constexpr auto kPickerIcons = std::to_array<std::pair<std::string_view, std::string_view>>({
-    {"back",          "M15 4.5 7.5 12l7.5 7.5"},
-    {"forward",       "M9 4.5 16.5 12 9 19.5"},
-    {"parent",        "M5.5 11 12 4.5l6.5 6.5M12 5v15"},
-    {"reload",        "M19.5 9A7.9 7.9 0 1 0 20 14M19.5 3.5V9H14"},
-    {"toggle-preview","M5 4h14a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3ZM14.5 4v16"},
-    {"new-folder",    "M2 9V6a2 2 0 0 1 2-2h5l2.5 3H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9Zm10 2v6m-3-3h6"},
-    {"close",         "m6 6 12 12M18 6 6 18"},
-    {"edit-path",     "m4 16-1 5 5-1 13-13a1 1 0 0 0 0-1.5L18.5 3A1 1 0 0 0 17 3ZM14.5 5.5l4 4"},
-    {"search-icon",   "M17.25 10.25a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15.5 15.5l5 5"},
-    {"clear-query",   "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-12-3 6 6m0-6-6 6"},
-    {"recent-toggle", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 6.8v5.4l3.6 2.1"},
-    {"folder",        "M2 6.5A2.5 2.5 0 0 1 4.5 4H9l2.5 2.7h8A2.5 2.5 0 0 1 22 9.2v8.3a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 17.5ZM2 9.8h20"},
-    {"chevron",       "m9 5 7 7-7 7"},
-    {"disk",          "M2 14.5 5 5.7A2 2 0 0 1 7 4.3h10a2 2 0 0 1 2 1.4l3 8.8M4.5 13h15a2.5 2.5 0 0 1 2.5 2.5v2a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 17.5v-2A2.5 2.5 0 0 1 4.5 13ZM17 16.5h1.4"},
-    {"desktop",       "M4.5 4h15A2.5 2.5 0 0 1 22 6.5V14a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 14V6.5A2.5 2.5 0 0 1 4.5 4ZM12 17v3m-4 0h8"},
-    {"documents",     "M7 2.5h6.5l5.5 5.6v11.4a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM13 3v4a1.5 1.5 0 0 0 1.5 1.5h4M9 13h6m-6 4h4"},
-    {"downloads",     "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7.3v9m-3.6-3.5 3.6 3.6 3.6-3.6"},
-    {"home",          "m2 11 9-8a1.5 1.5 0 0 1 2 0l9 8M5 9v10a1.5 1.5 0 0 0 1.5 1.5H10v-6h4v6h3.5A1.5 1.5 0 0 0 19 19V9"},
-    {"star",          "m12 2.7 3 6 6.5 1-4.8 4.7 1.1 6.6-5.8-3.1-5.8 3.1 1.1-6.6-4.8-4.7 6.5-1Z"},
-    {"plus",          "M12 5v14M5 12h14"},
-    {"minus",         "M5 12h14"}
+    {          "back",                             "M15 4.5 7.5 12l7.5 7.5"                      },
+    {       "forward",                                                    "M9 4.5 16.5 12 9 19.5"},
+    {        "parent",                                           "M5.5 11 12 4.5l6.5 6.5M12 5v15"},
+    {        "reload",                                "M19.5 9A7.9 7.9 0 1 0 20 14M19.5 3.5V9H14"},
+    {"toggle-preview",
+     "M5 4h14a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3ZM14.5 4v16"         },
+    {    "new-folder",
+     "M2 9V6a2 2 0 0 1 2-2h5l2.5 3H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9Zm10 "
+     "2v6m-3-3h6"                                                                                },
+    {         "close",                                                     "m6 6 12 12M18 6 6 18"},
+    {     "edit-path",  "m4 16-1 5 5-1 13-13a1 1 0 0 0 0-1.5L18.5 3A1 1 0 0 0 17 3ZM14.5 5.5l4 4"},
+    {   "search-icon",                "M17.25 10.25a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15.5 15.5l5 5"},
+    {   "clear-query",                  "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-12-3 6 6m0-6-6 6"},
+    { "recent-toggle",                 "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 6.8v5.4l3.6 2.1"},
+    {        "folder",
+     "M2 6.5A2.5 2.5 0 0 1 4.5 4H9l2.5 2.7h8A2.5 2.5 0 0 1 22 9.2v8.3a2.5 2.5 0 0 1-2.5 "
+     "2.5h-15A2.5 2.5 0 0 1 2 17.5ZM2 9.8h20"                                                    },
+    {       "chevron",                                                             "m9 5 7 7-7 7"},
+    {          "disk",
+     "M2 14.5 5 5.7A2 2 0 0 1 7 4.3h10a2 2 0 0 1 2 1.4l3 8.8M4.5 13h15a2.5 2.5 0 0 1 2.5 2.5v2a2.5 "
+     "2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 17.5v-2A2.5 2.5 0 0 1 4.5 13ZM17 16.5h1.4"           },
+    {       "desktop",
+     "M4.5 4h15A2.5 2.5 0 0 1 22 6.5V14a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 14V6.5A2.5 2.5 0 "
+     "0 1 4.5 4ZM12 17v3m-4 0h8"                                                                 },
+    {     "documents",
+     "M7 2.5h6.5l5.5 5.6v11.4a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM13 3v4a1.5 1.5 0 0 "
+     "0 1.5 1.5h4M9 13h6m-6 4h4"                                                                 },
+    {     "downloads",  "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7.3v9m-3.6-3.5 3.6 3.6 3.6-3.6"},
+    {          "home",
+     "m2 11 9-8a1.5 1.5 0 0 1 2 0l9 8M5 9v10a1.5 1.5 0 0 0 1.5 1.5H10v-6h4v6h3.5A1.5 1.5 0 0 0 19 "
+     "19V9"                                                                                      },
+    {          "star", "m12 2.7 3 6 6.5 1-4.8 4.7 1.1 6.6-5.8-3.1-5.8 3.1 1.1-6.6-4.8-4.7 6.5-1Z"},
+    {          "plus",                                                         "M12 5v14M5 12h14"},
+    {         "minus",                                                                 "M5 12h14"}
 });
 
-/** @brief Add navigation and file metadata styles to the shared picker controls. */
+/**
+ * @brief Add navigation and file metadata styles to the shared picker controls.
+ * @param theme Palette and metrics for the current appearance.
+ * @param appearance Active system or application appearance.
+ */
 inline void InstallFilePickerTheme(Theme& theme, WindowAppearance appearance) {
     InstallDialogTheme(theme, appearance);
-    theme.SetStyle("PickerPlace", {
-        {"width", "100%"}, {"height", "30"}, {"icon-size", "17"}, {"icon-gap", "8"},
-        {"text-align", "left"}, {"padding-horizontal", "10"}, {"corner-radius", "8"}
-    }, "DialogQuiet");
-    theme.SetStyle("PickerColumn", {
-        {"icon-size", "12"}, {"icon-gap", "4"}, {"icon-position", "trailing"},
-        {"font-size", "12"}, {"text-color", "@color/muted"}, {"font-weight", "500"},
-        {"corner-radius", "6"}, {"padding-horizontal", "0"}, {"height", "28"}
-    }, "DialogQuiet");
-    theme.SetStyle("PickerSection", {
-        {"font-size", "12"}, {"font-weight", "600"}, {"text-color", "@color/muted"},
-        {"padding-left", "10"}, {"height", "24"}
+    theme.SetStyle(
+        "PickerPlace",
+        {
+            {             "width", "100%"},
+            {            "height",   "30"},
+            {         "icon-size",   "17"},
+            {          "icon-gap",    "8"},
+            {        "text-align", "left"},
+            {"padding-horizontal",   "10"},
+            {     "corner-radius",    "8"}
+    },
+        "DialogQuiet");
+    theme.SetStyle(
+        "PickerColumn",
+        {
+            {         "icon-size",           "12"},
+            {          "icon-gap",            "4"},
+            {     "icon-position",     "trailing"},
+            {         "font-size",           "12"},
+            {        "text-color", "@color/muted"},
+            {       "font-weight",          "500"},
+            {     "corner-radius",            "6"},
+            {"padding-horizontal",            "0"},
+            {            "height",           "28"}
+    },
+        "DialogQuiet");
+    theme.SetStyle(
+        "PickerSection",
+        {
+            {   "font-size",           "12"},
+            { "font-weight",          "600"},
+            {  "text-color", "@color/muted"},
+            {"padding-left",           "10"},
+            {      "height",           "24"}
     });
-    theme.SetStyle("PickerMeta", {{"font-size", "12"}, {"text-color", "@color/muted"}});
-    theme.SetStyle("PickerMetaValue", {{"font-size", "12"}, {"text-color", "@color/ink"}});
-    theme.SetStyle("PickerDetail", {
-        {"height", "22"}, {"flex-direction", "row"}, {"align-items", "center"}
+    theme.SetStyle(
+        "PickerMeta",
+        {
+            { "font-size",           "12"},
+            {"text-color", "@color/muted"}
+    });
+    theme.SetStyle(
+        "PickerMetaValue",
+        {
+            { "font-size",         "12"},
+            {"text-color", "@color/ink"}
+    });
+    theme.SetStyle(
+        "PickerDetail",
+        {
+            {        "height",     "22"},
+            {"flex-direction",    "row"},
+            {   "align-items", "center"}
     });
 }
 

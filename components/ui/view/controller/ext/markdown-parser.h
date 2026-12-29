@@ -30,13 +30,15 @@ namespace XOS::UI::Detail {
  * @param style Theme snapshot for projected runs.
  * @param images Optional application resolver for local or preloaded raster assets.
  * @param stop Worker cancellation, when parsing on behalf of a live preview.
+ * @param directory Mounted document directory for relative images without a custom resolver.
  * @return Owned runs, or no value when parsing or resource validation fails.
  */
 [[nodiscard]] std::optional<std::vector<RichTextRun>> ParseMarkdown(
     std::string_view             markdown,
     const MarkdownStyle&         style,
     const MarkdownImageResolver& images,
-    Common::StopToken            stop = {});
+    Common::StopToken            stop      = {},
+    const std::filesystem::path& directory = {});
 
 }
 

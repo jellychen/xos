@@ -37,6 +37,8 @@ public:
 
     /**
      * @brief Register the Ganesh context and its matching native queue or current EGL provider.
+     * @param context Context for the current operation.
+     * @param options Configuration for this request.
      */
     NerionHost(GrDirectContext& context, Nerion::IsolatedOptions options);
 
@@ -45,11 +47,20 @@ public:
      */
     ~NerionHost();
 
-    NerionHost(const NerionHost&)            = delete;
+    /**
+     * @brief Prevent copying of the nerion host instance.
+     */
+    NerionHost(const NerionHost&) = delete;
+
+    /**
+     * @brief Disallow assignment to preserve instance identity.
+     */
     NerionHost& operator=(const NerionHost&) = delete;
 
     /**
      * @brief Resolve the host for this canvas, including windows nested on the same thread.
+     * @param device Native device for this operation.
+     * @return Matching implementation, or null if unavailable.
      */
     [[nodiscard]] static NerionHost* Find(GrDirectContext::DirectContextID device) noexcept;
 
@@ -69,6 +80,8 @@ public:
 
     /**
      * @brief Allocate a single-sample surface whose format and origin match the producer.
+     * @param size Requested dimensions.
+     * @return Shared render surface, or null on allocation failure.
      */
     [[nodiscard]] sk_sp<SkSurface> MakeSurface(SkISize size) const;
 

@@ -8,7 +8,7 @@
 
 #include "fractional-scale.h"
 
-#include "backend/platform/linux/event-poll.h"
+#include "../event-poll.h"
 
 #include "wayland-clipboard.h"
 
@@ -17,8 +17,8 @@
 #include "shm-buffer.h"
 #include "xdg-activation.h"
 #include "xdg-shell.h"
-#include "backend/platform/linux/backends.h"
-#include "backend/pointer-event.h"
+#include "../backends.h"
+#include "../../../pointer-event.h"
 #include "common/thread/event-looper.h"
 
 #include "include/core/SkBitmap.h"
@@ -64,7 +64,7 @@ const char* LegacyCursorName(CursorKind shape) noexcept {
     case CursorKind::NS_RESIZE:
     case CursorKind::ROW_RESIZE:    return "sb_v_double_arrow";
     case CursorKind::WAIT:          return "watch";
-    default:                       return "left_ptr";
+    default:                        return "left_ptr";
     }
 }
 
@@ -249,7 +249,10 @@ struct PointerState {
             if (!raster->peekPixels(&pixels) || !(cursor_pixels_ = buffer->CopyPixels(pixels))) {
                 return;
             }
-            // The cursor pixels never change and can be reattached without writing to them.
+
+            /*
+             * The cursor pixels never change and can be reattached without writing to them.
+             */
             cursor_buffer_ = std::move(buffer);
         }
         AttachCursor(cursor_pixels_, 1, 1);
@@ -311,7 +314,8 @@ struct PointerState {
                                          : GetCursorKeyword(cursor.shape_).data();
             auto*      themeCursor = wl_cursor_theme_get_cursor(cursor_theme_, name);
             if (!themeCursor) {
-                themeCursor = wl_cursor_theme_get_cursor(cursor_theme_, LegacyCursorName(cursor.shape_));
+                themeCursor =
+                    wl_cursor_theme_get_cursor(cursor_theme_, LegacyCursorName(cursor.shape_));
             }
             if (!themeCursor) {
                 themeCursor = wl_cursor_theme_get_cursor(cursor_theme_, "left_ptr");
@@ -363,7 +367,9 @@ struct PointerState {
         wl_surface*   surface,
         wl_fixed_t    x,
         wl_fixed_t    y) {
-        // The compositor may have queued this enter before the client destroyed the surface.
+        /*
+         * The compositor may have queued this enter before the client destroyed the surface.
+         */
         if (!surface) {
             return;
         }
@@ -436,8 +442,8 @@ struct PointerState {
         std::uint32_t state) {
         static_cast<void>(pointer);
         static_cast<void>(time);
-        constexpr std::uint32_t kButtonLeft = 0x110;
-        constexpr std::uint32_t kButtonRight = 0x111;
+        constexpr std::uint32_t kButtonLeft   = 0x110;
+        constexpr std::uint32_t kButtonRight  = 0x111;
         constexpr std::uint32_t kButtonMiddle = 0x112;
         if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
             static_cast<PointerState*>(data)->backend_->Clipboard().SetSerial(serial);
@@ -452,11 +458,11 @@ struct PointerState {
         } else if (button == kButtonRight || button == kButtonMiddle) {
             auto& self = *static_cast<PointerState*>(data);
             if (self.target_) {
-                auto event = self.position_;
+                auto event    = self.position_;
                 event.button_ = button == kButtonMiddle ? PointerEvent::Button::MIDDLE
                                                         : PointerEvent::Button::SECONDARY;
-                event.type_ = state == WL_POINTER_BUTTON_STATE_PRESSED
-                                  ? PointerEvent::Type::DOWN : PointerEvent::Type::UP;
+                event.type_   = state == WL_POINTER_BUTTON_STATE_PRESSED ? PointerEvent::Type::DOWN
+                                                                         : PointerEvent::Type::UP;
                 self.target_->ForwardPointer(event, serial);
             }
         }
@@ -661,7 +667,9 @@ WaylandConnection::~WaylandConnection() {
     for (auto& [id, output] : outputs_) {
         wl_output_destroy(output.proxy_);
     }
-    if (layer_shell_) wl_proxy_destroy(layer_shell_);
+    if (layer_shell_) {
+        wl_proxy_destroy(layer_shell_);
+    }
     XdgShell::Destroy(decoration_manager_);
     XdgShell::Destroy(activation_manager_);
     XdgShell::Destroy(dialog_manager_);
@@ -696,7 +704,9 @@ bool WaylandConnection::IsValid() const noexcept {
  * @return Initialized display and its driver, or empty without EGL or pixel damage.
  */
 EglDisplay WaylandConnection::GetEglDisplay(bool angle) {
-    // Keep buffer damage in physical coordinates through output scale changes.
+    /*
+     * Keep buffer damage in physical coordinates through output scale changes.
+     */
     if (wl_compositor_get_version(compositor_) < WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION) {
         return {};
     }
@@ -802,7 +812,9 @@ bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
             return false;
         }
 
-        // Read native releases and focus changes before delivering a due repeat.
+        /*
+         * Read native releases and focus changes before delivering a due repeat.
+         */
         input_->DispatchKeyRepeat();
         return true;
     };
@@ -848,7 +860,10 @@ bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
     }
     wait.Dispatch();
     clipboard_->Process(std::span<const pollfd>(descriptors).subspan(2));
-    // Common callbacks may use Wayland, so deliver them only after read or cancel.
+
+    /*
+     * Common callbacks may use Wayland, so deliver them only after read or cancel.
+     */
     if (descriptors[1].revents & POLLIN) {
         if (auto* looper = EventLooper::Current();
             looper && looper->GetHostDescriptor() == descriptors[1].fd) {
@@ -978,21 +993,26 @@ void WaylandConnection::OnGlobal(
     std::uint32_t version) {
     auto&                  self = *static_cast<WaylandConnection*>(data);
     const std::string_view name(interface);
-    if (version >= 1) self.effects_.Bind(registry, id, name);
+    if (version >= 1) {
+        self.effects_.Bind(registry, id, name);
+    }
     if (name == wl_compositor_interface.name && version >= 3 && !self.compositor_) {
         self.compositor_ = static_cast<wl_compositor*>(
             wl_registry_bind(registry, id, &wl_compositor_interface, std::min(version, 4u)));
     } else if (name == wl_shm_interface.name && !self.shm_) {
         self.shm_ = static_cast<wl_shm*>(wl_registry_bind(registry, id, &wl_shm_interface, 1));
         static const wl_shm_listener kShmListener{
-            // XRGB8888 is mandatory for wl_shm. Other advertised formats are unused.
+            /*
+             * XRGB8888 is mandatory for wl_shm. Other advertised formats are unused.
+             */
             [](void*, wl_shm*, std::uint32_t) {},
         };
         if (self.shm_) {
             wl_shm_add_listener(self.shm_, &kShmListener, nullptr);
         }
     } else if (name == LayerShell::kManager.name && version >= 2 && !self.layer_shell_) {
-        self.layer_shell_ = static_cast<wl_proxy*>(wl_registry_bind(registry, id, &LayerShell::kManager, std::min(version, 4u)));
+        self.layer_shell_ = static_cast<wl_proxy*>(
+            wl_registry_bind(registry, id, &LayerShell::kManager, std::min(version, 4u)));
     } else if (name == XdgShell::kShellInterface.name && !self.shell_) {
         self.shell_ = static_cast<wl_proxy*>(
             wl_registry_bind(registry, id, &XdgShell::kShellInterface, std::min(version, 3u)));
@@ -1012,8 +1032,8 @@ void WaylandConnection::OnGlobal(
             wl_registry_bind(registry, id, &WaylandScaling::kScaleManager, 1));
         self.fractional_scale_manager_id_ = id;
     } else if (name == WaylandScaling::kViewporter.name && !self.viewporter_) {
-        self.viewporter_ = static_cast<wl_proxy*>(
-            wl_registry_bind(registry, id, &WaylandScaling::kViewporter, 1));
+        self.viewporter_ =
+            static_cast<wl_proxy*>(wl_registry_bind(registry, id, &WaylandScaling::kViewporter, 1));
         self.viewporter_id_ = id;
     } else if (name == XdgActivation::kInterface.name && !self.activation_manager_) {
         self.activation_manager_ =
@@ -1056,7 +1076,10 @@ void WaylandConnection::OnGlobal(
         }
         static const wl_output_listener kOutputListener = [] {
             wl_output_listener listener{};
-            // Geometry positions use compositor space. The current mode is reported separately.
+
+            /*
+             * Geometry positions use compositor space. The current mode is reported separately.
+             */
             listener.geometry = [](void* ctx,
                                    wl_output*,
                                    int x,
@@ -1120,7 +1143,10 @@ void WaylandConnection::OnRemove(void* data, wl_registry* registry, std::uint32_
         XdgShell::Destroy(std::exchange(self.dialog_manager_, nullptr));
         self.dialog_manager_id_ = 0;
     }
-    // Removing the managers leaves previously created per-surface objects active.
+
+    /*
+     * Removing the managers leaves previously created per-surface objects active.
+     */
     if (self.fractional_scale_manager_id_ == id) {
         WaylandScaling::Destroy(std::exchange(self.fractional_scale_manager_, nullptr));
         self.fractional_scale_manager_id_ = 0;
@@ -1138,9 +1164,14 @@ void WaylandConnection::OnRemove(void* data, wl_registry* registry, std::uint32_
     }
 }
 
+/**
+ * @brief Reapply registered window materials after compositor capabilities change.
+ */
 void WaylandConnection::RefreshBackdrops() {
     for (auto* window : windows_) {
-        if (window->UpdateBackdrop()) window->RequestFrame();
+        if (window->UpdateBackdrop()) {
+            window->RequestFrame();
+        }
     }
 }
 

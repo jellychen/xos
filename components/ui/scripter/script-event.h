@@ -18,12 +18,20 @@ struct ScriptEvent {
      * @brief Native event name and immutable payload snapshot.
      */
     const std::string type_;
-    const Value       value_;
+
+    /**
+     * @brief Event payload exposed to the script callback.
+     */
+    const Value value_;
 
     /**
      * @brief Original and current receivers, shared with normal DOM lookups.
      */
     const NodeRef target_;
+
+    /**
+     * @brief Active entry used for subsequent navigation.
+     */
     const NodeRef current_;
 
     /**
@@ -35,7 +43,15 @@ struct ScriptEvent {
      * @brief Cancellation and propagation decisions applied when the callback returns.
      */
     bool prevented_;
-    bool stopped_   = false;
+
+    /**
+     * @brief Whether propagation to further elements has been cancelled.
+     */
+    bool stopped_ = false;
+
+    /**
+     * @brief Whether the current listener list must stop immediately.
+     */
     bool immediate_ = false;
 
     /**

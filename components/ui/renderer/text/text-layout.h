@@ -44,8 +44,20 @@ struct TextAppearance {
      * @brief Upright, italic or oblique face preference.
      */
     SkFontStyle::Slant slant_ = SkFontStyle::kUpright_Slant;
+
+    /**
+     * @brief Extra horizontal space between adjacent characters.
+     */
     float letter_spacing_ = 0;
-    float line_height_ = 0; // 0 follows font metrics.
+
+    /**
+     * @brief Line advance used when positioning successive baselines.
+     */
+    float line_height_ = 0;  // 0 follows font metrics.
+
+    /**
+     * @brief Whether the line height is expressed relative to the font size.
+     */
     bool relative_height_ = false;
 };
 
@@ -54,13 +66,14 @@ struct TextAppearance {
  * @param appearance Optional per-view preferences, allocated for accepted properties.
  * @param name Declarative attribute name.
  * @param value UTF-8 value.
+ * @param changed Whether the previous state changed.
  * @return True or false for a typography attribute, or no value when unknown.
  */
 [[nodiscard]] std::optional<bool> SetTextAppearance(
     std::unique_ptr<TextAppearance>& appearance,
     std::string_view                 name,
     std::string_view                 value,
-    bool* changed = nullptr);
+    bool*                            changed = nullptr);
 
 /**
  * @brief Apply configured typography while retaining system font fallback.
@@ -99,9 +112,15 @@ void ApplyTextAppearance(skia::textlayout::TextStyle& style, const TextAppearanc
  */
 [[nodiscard]] sk_sp<skia::textlayout::FontCollection> GetTextFonts(bool cacheParagraphs = true);
 
-/** @brief Shape an explicit physical face with normal system fallback for missing glyphs. */
+/**
+ * @brief Shape an explicit physical face with normal system fallback for missing glyphs.
+ * @param style Appearance settings for the control.
+ * @param face Face.
+ * @return Font collection for the selected typefaces.
+ */
 [[nodiscard]] sk_sp<skia::textlayout::FontCollection> MakeFaceFonts(
-    skia::textlayout::TextStyle& style, sk_sp<SkTypeface> face);
+    skia::textlayout::TextStyle& style,
+    sk_sp<SkTypeface>            face);
 
 /**
  * @brief Get the Unicode provider used for shaping and grapheme segmentation.

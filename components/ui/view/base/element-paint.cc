@@ -6,11 +6,11 @@
 #include "element.h"
 
 #include "common/functional/scope-exit.h"
-#include "renderer/canvas-layer.h"
-#include "renderer/paint-device-transform.h"
-#include "renderer/solid-rect.h"
-#include "renderer/paint-border-style.h"
-#include "renderer/view-decoration.h"
+#include "../../renderer/canvas-layer.h"
+#include "../../renderer/paint-device-transform.h"
+#include "../../renderer/solid-rect.h"
+#include "../../renderer/paint-border-style.h"
+#include "../../renderer/view-decoration.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
@@ -61,7 +61,9 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
         return;
     }
     if (IsPlainFill()) {
-        // The fill is the entire rectangular clip and has no custom draw hooks.
+        /*
+         * The fill is the entire rectangular clip and has no custom draw hooks.
+         */
         if (SkColorGetA(background_) != 0) {
             SkPaint paint;
             paint.setColor(background_);
@@ -80,7 +82,9 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
         return;
     }
 
-    // Keep each child in the same coordinate space used by the hit tester.
+    /*
+     * Keep each child in the same coordinate space used by the hit tester.
+     */
     SkAutoCanvasRestore restore(&canvas, true);
     if (transformed) {
         canvas.concat(GetParentTransform(offset));
@@ -90,10 +94,12 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
     const auto local = SkRect::MakeWH(bounds_.width(), bounds_.height());
     if (decoration_ && decoration_->clip_path_) {
         canvas.clipPath(*decoration_->clip_path_, true);
-        if (canvas.isClipEmpty()) return;
+        if (canvas.isClipEmpty()) {
+            return;
+        }
     }
     if (decoration_ && decoration_->mask_paint_) {
-        auto& mask = *decoration_->mask_paint_;
+        auto&      mask = *decoration_->mask_paint_;
         const auto size = SkSize::Make(local.width(), local.height());
         if (mask.size_ != size) {
             decoration_->alpha_mask_ = mask.unit_shader_->makeWithLocalMatrix(
@@ -115,7 +121,9 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
             layer.join(GetOuterPaintBounds(local));
         }
         if (filtered) {
-            // Keep filtered damage within the same spatial bounds as hit testing and tile replay.
+            /*
+             * Keep filtered damage within the same spatial bounds as hit testing and tile replay.
+             */
             canvas.clipRect(layer);
             SkPaint composite;
             composite.setAlphaf(opacity);
@@ -132,7 +140,10 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
     if (!content_only_ && decoration_ && decoration_->has_outer_shadows_) {
         PaintShadow(canvas, local);
     }
-    // Restore the content clip before painting centered and outside strokes.
+
+    /*
+     * Restore the content clip before painting centered and outside strokes.
+     */
     const bool strokes = !content_only_ && decoration_ && !decoration_->strokes_.empty();
     {
         SkAutoCanvasRestore contentClip(&canvas, strokes);
@@ -140,7 +151,9 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
             PaintContents(canvas, local);
         }
     }
-    if (strokes) PaintOutlineStrokes(canvas, local);
+    if (strokes) {
+        PaintOutlineStrokes(canvas, local);
+    }
 }
 
 /**
@@ -152,22 +165,24 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
  */
 void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<const SkRect> tiles) {
     const bool rounded = clip_to_outline_ && HasRoundedOutline();
-    const auto clip = Detail::DevicePixelGrid::HardRect(canvas, local);
+    const auto clip    = Detail::DevicePixelGrid::HardRect(canvas, local);
     canvas.clipRect(clip);
     if (canvas.isClipEmpty()) {
         return;
     }
     if (content_only_ && !children_) {
-        if (rounded) canvas.clipRRect(GetPaintOutline(local), true);
+        if (rounded) {
+            canvas.clipRRect(GetPaintOutline(local), true);
+        }
         OnDraw(canvas, local);
         return;
     }
-    auto border   = GetPaintBorder();
-    const auto& frame = HasRoundedOutline() ? local : clip;
+    auto        border = GetPaintBorder();
+    const auto& frame  = HasRoundedOutline() ? local : clip;
     border.color_ = GetPaintStateColor(&ElementStateStyle::border_color_).value_or(border.color_);
     const bool inset = decoration_ && decoration_->has_inset_shadows_;
-    const bool framed = !inset && border.paint_with_background_ &&
-                        PaintFramedBackground(canvas, frame, border);
+    const bool framed =
+        !inset && border.paint_with_background_ && PaintFramedBackground(canvas, frame, border);
     if (!framed && (SkColorGetA(background_) != 0 || decoration_ || state_styles_)) {
         PaintBackground(canvas, HasBackgroundGradient() ? local : frame);
     }
@@ -176,7 +191,9 @@ void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<con
     }
     const bool paintBorder = !framed && border.width_ > 0;
     if (!children_ && !paintBorder) {
-        // The caller already restores the canvas after this leaf's final draw.
+        /*
+         * The caller already restores the canvas after this leaf's final draw.
+         */
         if (rounded) {
             canvas.clipRRect(GetPaintOutline(local), true);
         }
@@ -230,12 +247,17 @@ void Element::PaintChildren(SkCanvas& canvas, std::span<const std::shared_ptr<El
         return;
     }
 
-    // The conservative logical clip can reject simple siblings without mapping each child
-    // into device space. Their exact clips still belong to Skia.
+    /*
+     * The conservative logical clip can reject simple siblings without mapping each child
+     * into device space. Their exact clips still belong to Skia.
+     */
     const Detail::DevicePixelGrid grid(canvas);
-    const auto  clip       = canvas.getLocalClipBounds();
-    const auto* parentClip = !clip.isEmpty() && clip.isFinite() ? &clip : nullptr;
-    // Borrow storage only for a real fill run. Nested or reentrant paints own separate runs.
+    const auto                    clip       = canvas.getLocalClipBounds();
+    const auto*                   parentClip = !clip.isEmpty() && clip.isFinite() ? &clip : nullptr;
+
+    /*
+     * Borrow storage only for a real fill run. Nested or reentrant paints own separate runs.
+     */
     static thread_local std::vector<Detail::SolidRect> spare;
     std::vector<Detail::SolidRect>                     fills;
     const Common::ScopeExit                            recycle([&]() noexcept {
@@ -260,8 +282,10 @@ void Element::PaintChildren(SkCanvas& canvas, std::span<const std::shared_ptr<El
             if (child->opacity_ > 0 && child->IsPresented() && bounds.isFinite() &&
                 SkRect::Intersects(clip, bounds)) {
                 if (child->opacity_ < 1) {
-                    // The device's quad renderer batches varying float colors and preserves
-                    // the same premultiplied blending precision as individual rectangle draws.
+                    /*
+                     * The device's quad renderer batches varying float colors and preserves
+                     * the same premultiplied blending precision as individual rectangle draws.
+                     */
                     flush();
                     auto color = SkColor4f::FromColor(child->background_);
                     color.fA   = child->opacity_;
@@ -280,7 +304,10 @@ void Element::PaintChildren(SkCanvas& canvas, std::span<const std::shared_ptr<El
             }
             continue;
         }
-        // Custom rendering may modify the tree or read pixels from preceding siblings.
+
+        /*
+         * Custom rendering may modify the tree or read pixels from preceding siblings.
+         */
         flush();
         child->PaintAt(canvas, offset, parentClip);
     }

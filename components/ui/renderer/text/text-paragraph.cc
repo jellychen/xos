@@ -110,7 +110,9 @@ std::optional<AccessibilityTextLine> TextParagraph::GetVisualLine(
             return length;
         }
         if (line + 1 == count && metrics.fStartIndex < length) {
-            // Skia can report the last separator unit as the start of its empty terminal line.
+            /*
+             * Skia can report the last separator unit as the start of its empty terminal line.
+             */
             const auto previous = paragraph_->getLineNumberAtUTF16Offset(length - 1);
             if (previous >= 0 && static_cast<std::size_t>(previous) < line) {
                 return length;
@@ -120,7 +122,9 @@ std::optional<AccessibilityTextLine> TextParagraph::GetVisualLine(
     };
     auto number = position;
     if (query == AccessibilityTextLineQuery::OFFSET) {
-        // Search leading offsets so line separators and empty terminal lines stay addressable.
+        /*
+         * Search leading offsets so line separators and empty terminal lines stay addressable.
+         */
         std::size_t first = 0;
         auto        last  = count;
         while (first + 1 < last) {
@@ -144,7 +148,10 @@ std::optional<AccessibilityTextLine> TextParagraph::GetVisualLine(
  */
 void TextParagraph::Paint(SkCanvas& canvas, float x, float y) {
     constexpr float kRecordingLimit = 0x1p30f;
-    // A width seen only once during interactive resizing does not need a drawing index.
+
+    /*
+     * A width seen only once during interactive resizing does not need a drawing index.
+     */
     if (std::exchange(rewrapped_, false) || paragraph_->lineNumber() < kIndexedLineCount ||
         paragraph_->getHeight() >= kRecordingLimit ||
         paragraph_->getLongestLine() >= kRecordingLimit) {
@@ -152,8 +159,10 @@ void TextParagraph::Paint(SkCanvas& canvas, float x, float y) {
         return;
     }
     if (!drawing_) {
-        // Record outside the wrap bounds to retain glyph overhangs and decoration endings.
-        // The R-tree computes its own tight bound from the recorded operations.
+        /*
+         * Record outside the wrap bounds to retain glyph overhangs and decoration endings.
+         * The R-tree computes its own tight bound from the recorded operations.
+         */
         SkPictureRecorder recorder;
         SkRTreeFactory    index;
         auto*             recording = recorder.beginRecording(

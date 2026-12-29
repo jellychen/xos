@@ -52,21 +52,63 @@ struct ElementDrawTiming {
      */
     std::chrono::steady_clock::time_point ended_{};
 
+    /**
+     * @brief Count of tiles intersecting the visible area.
+     */
     std::size_t visible_tiles_ = 0;
+
+    /**
+     * @brief Count of cached tiles reused without repainting.
+     */
     std::size_t reused_tiles_ = 0;
+
+    /**
+     * @brief Count of tile backings recycled in the sampled frame.
+     */
     std::size_t recycled_tiles_ = 0;
-    /** Sum for caches drawn this frame, including their offscreen backings. */
+
+    /**
+     * @brief Sum for caches drawn this frame, including their offscreen backings.
+     */
     std::size_t tile_backing_bytes_ = 0;
+
+    /**
+     * @brief GPU storage occupied by retained drawing tiles in bytes.
+     */
     std::optional<std::size_t> gpu_cache_bytes_;
 };
 
 namespace Detail {
-// Scoped per host draw. Nested windows restore the outer observer.
+/*
+ * Scoped per host draw. Nested windows restore the outer observer.
+ */
 inline thread_local ElementDrawTiming* draw_observer = nullptr;
-struct DrawObserverScope {
+
+/**
+ * @brief Restores the previous timing observer when the drawing scope exits.
+ */
+class DrawObserverScope {
+public:
+
+    /**
+     * @brief State retained to restore or compare the preceding update.
+     */
     ElementDrawTiming* previous_ = draw_observer;
-    explicit DrawObserverScope(ElementDrawTiming* timing) { draw_observer = timing; }
-    ~DrawObserverScope() { draw_observer = previous_; }
+
+    /**
+     * @brief Initialize the draw observer scope with the supplied timing.
+     * @param timing Timing applied when the target state changes.
+     */
+    explicit DrawObserverScope(ElementDrawTiming* timing) {
+        draw_observer = timing;
+    }
+
+    /**
+     * @brief Release the resources retained by the draw observer scope instance.
+     */
+    ~DrawObserverScope() {
+        draw_observer = previous_;
+    }
 };
 }
 

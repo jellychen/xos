@@ -19,6 +19,7 @@ namespace XOS::UI::Detail {
  */
 class Win32FileDrop final {
 public:
+
     /**
      * @brief Register a copy-only receiver on the window's UI thread.
      * @param handle Window receiving Explorer file drops.
@@ -31,10 +32,18 @@ public:
      */
     ~Win32FileDrop();
 
+    /**
+     * @brief Prevent copying of the win32 file drop instance.
+     */
     Win32FileDrop(const Win32FileDrop&) = delete;
+
+    /**
+     * @brief Disallow assignment to preserve instance identity.
+     */
     Win32FileDrop& operator=(const Win32FileDrop&) = delete;
 
 private:
+
     class Target;
 
     /**

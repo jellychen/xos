@@ -5,13 +5,13 @@
 
 #include "date-picker.h"
 
-#include "view/controller/basic/button.h"
+#include "../basic/button.h"
 #include "date-picker-editor.h"
-#include "view/attr/attributes.h"
-#include "intl/localization-manager.h"
-#include "renderer/paint-border-style.h"
-#include "renderer/control-glyph.h"
-#include "view/x/popup.h"
+#include "../../attr/attributes.h"
+#include "../../../intl/localization-manager.h"
+#include "../../../renderer/paint-border-style.h"
+#include "../../../renderer/control-glyph.h"
+#include "../../x/popup.h"
 
 #include "include/core/SkCanvas.h"
 
@@ -157,8 +157,9 @@ DatePicker::DatePicker(SelectionMode mode)
                        .Format(IsRange() ? kCalendarRangePlaceholderKey : kCalendarPlaceholderKey)
                        .value_or(IsRange() ? kChooseDateRangeText : kChooseDateText);
     trigger_->SetAttribute("accessibility-label", placeholder_);
-    clear_->SetAttribute("accessibility-label",
-                         LocalizationManager::GetInstance().Format("calendar.clear").value_or("Clear date"));
+    clear_->SetAttribute(
+        "accessibility-label",
+        LocalizationManager::GetInstance().Format("calendar.clear").value_or("Clear date"));
     editor_->SetAttribute(kPlaceholderAttribute, placeholder_);
     calendar_->commit_on_activation_ = !IsRange();
     calendar_->EditLayout([](YGNodeRef node) {
@@ -218,7 +219,9 @@ DatePicker::~DatePicker() {
  * @return True for recognized valid input.
  */
 bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "accessibility-label") return editor_->SetAttribute(name, value);
+    if (name == "accessibility-label") {
+        return editor_->SetAttribute(name, value);
+    }
     if (name == kDateAttribute || name == kDateRangeAttribute) {
         return name == (IsRange() ? kDateRangeAttribute : kDateAttribute) && CommitText(value);
     }
@@ -309,7 +312,8 @@ bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
         name == kTextVerticalAlignAttribute) {
         return editor_->SetAttribute(name, value);
     }
-    if (name == "icon" || name == kSvgIconAttribute || name == kIconSrcAttribute || name == kSvgIconSrcAttribute) {
+    if (name == "icon" || name == kSvgIconAttribute || name == kIconSrcAttribute ||
+        name == kSvgIconSrcAttribute) {
         if (!trigger_->SetAttribute(name, value)) {
             return false;
         }
@@ -684,10 +688,14 @@ void DatePicker::CommitDraft(bool revertInvalid) {
 void DatePicker::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const auto trigger = trigger_->GetBounds();
     if (!custom_icon_ && bounds.width() >= 20 && indicator_size_ > 0 && !trigger.isEmpty()) {
-        const auto size = std::min({indicator_size_, trigger.width(), trigger.height()});
+        const auto size  = std::min({indicator_size_, trigger.width(), trigger.height()});
         const auto color = IsEnabled() ? indicator_color_ : SkColorSetA(indicator_color_, 120);
-        Detail::DrawControlGlyph(canvas, Detail::ControlGlyph::Calendar, {trigger.centerX(), trigger.centerY()},
-                                 size, IsOpen() ? focus_ring_color_ : color);
+        Detail::DrawControlGlyph(
+            canvas,
+            Detail::ControlGlyph::CALENDAR,
+            {trigger.centerX(), trigger.centerY()},
+            size,
+            IsOpen() ? focus_ring_color_ : color);
     }
 }
 
@@ -697,9 +705,9 @@ void DatePicker::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
  */
 Detail::PaintBorderStyle DatePicker::GetPaintBorder() const noexcept {
     auto       border = ElementGroup::GetPaintBorder();
-    const auto color = !rejected_draft_.empty() ? error_color_
-                     : focused_ && IsEnabled() && HasActiveWindow() ? focus_ring_color_
-                                                                   : SK_ColorTRANSPARENT;
+    const auto color  = !rejected_draft_.empty()                       ? error_color_
+                        : focused_ && IsEnabled() && HasActiveWindow() ? focus_ring_color_
+                                                                       : SK_ColorTRANSPARENT;
     if (SkColorGetA(color) != 0) {
         border.color_ = color;
         border.width_ = std::max(border.width_, 1.f);

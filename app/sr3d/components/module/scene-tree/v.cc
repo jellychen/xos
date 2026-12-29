@@ -119,7 +119,7 @@ SceneTreeView::SceneTreeView(const std::shared_ptr<WindowEvents>& events)
     // Reserve the same trailing inset as the header without clipping the row's rounded end.
     list_->EditLayout([](YGNodeRef node) {
         YGNodeStyleSetHeightPercent(node, 100);
-        YGNodeStyleSetMargin(node, YGEdgeRight, kSceneInset - UI::ListView::kScrollbarGutterWidth);
+        YGNodeStyleSetMargin(node, YGEdgeRight, kSceneInset - UI::ListView::scrollbar_gutter_width_);
     });
     list_->SetRowHeight(kSceneRowHeight);
     list_->SetSmoothScrolling(true);

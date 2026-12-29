@@ -107,7 +107,10 @@ void* Win32AngleApi::GetDisplay(bool vulkan) {
     if (!available_) {
         return nullptr;
     }
-    // The EGL registry assigns separate platform type tokens to these two hardware targets.
+
+    /*
+     * The EGL registry assigns separate platform type tokens to these two hardware targets.
+     */
     constexpr int         kExtensions         = 0x3055;
     constexpr int         kNone               = 0x3038;
     constexpr int         kPlatformAngle      = 0x3202;

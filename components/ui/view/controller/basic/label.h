@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_LABEL_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_LABEL_H
 
-#include "view/base/element.h"
+#include "../../base/element.h"
 
 #include "include/core/SkFont.h"
 
@@ -46,8 +46,25 @@ public:
         EMAIL,
     };
 
-    /** @brief Single-line overflow. Filename keeps a short extension after the ellipsis. */
-    enum class TextOverflow : unsigned char { CLIP, ELLIPSIS, FILENAME };
+    /**
+     * @brief Single-line overflow. Filename keeps a short extension after the ellipsis.
+     */
+    enum class TextOverflow : unsigned char {
+        /**
+         * @brief Clip text overflow for the label.
+         */
+        CLIP,
+
+        /**
+         * @brief Mark truncated text with an ellipsis.
+         */
+        ELLIPSIS,
+
+        /**
+         * @brief Filename text overflow for the label.
+         */
+        FILENAME
+    };
 
     /**
      * @brief Construct a label with the default desktop font.
@@ -111,7 +128,10 @@ public:
      */
     void SetTextEllipsis(bool enabled) noexcept;
 
-    /** @brief Set the single-line overflow policy without changing the stored or accessible text. */
+    /**
+     * @brief Set the single-line overflow policy without changing the stored or accessible text.
+     * @param overflow Overflow for text overflow.
+     */
     void SetTextOverflow(TextOverflow overflow) noexcept;
 
     /**
@@ -146,19 +166,40 @@ public:
     bool OpenLink();
 
 protected:
+
+    /**
+     * @brief Update the disabled ink.
+     * @param color Color to apply.
+     */
     void SetDisabledInk(SkColor color) {
-        if (disabled_text_color_ == color) return;
+        if (disabled_text_color_ == color) {
+            return;
+        }
         disabled_text_color_ = color;
         InvalidateAppearance();
     }
 
-    /** Keep built-in control marks legible on the same disabled fill as their caption. */
+    /**
+     * @brief Keep built-in control marks legible on the same disabled fill as their caption.
+     * @param fallback Fallback.
+     * @return Foreground color for disabled content.
+     */
     [[nodiscard]] SkColor DisabledInk(SkColor fallback) const noexcept {
         return disabled_text_color_.value_or(fallback);
     }
 
-    /** Initial ink before XML, theme or caller overrides. */
-    void SetDefaultTextColor(SkColor color) noexcept { text_color_ = color; }
+    /**
+     * @brief Initial ink before XML, theme or caller overrides.
+     * @param color Color to apply.
+     */
+    void SetDefaultTextColor(SkColor color) noexcept {
+        text_color_ = color;
+    }
+
+    /**
+     * @brief Read the text color.
+     * @return The current text color.
+     */
     [[nodiscard]] SkColor GetTextColor() const noexcept;
 
     /**
@@ -258,14 +299,20 @@ protected:
         RIGHT,
     };
 
-    /** @brief Return the authored horizontal alignment for derived controls. */
+    /**
+     * @brief Return the authored horizontal alignment for derived controls.
+     * @return The current horizontal alignment.
+     */
     [[nodiscard]] Alignment GetHorizontalAlignment() const noexcept {
         return alignment_;
     }
 
 private:
-    void InvalidateTextLayout() noexcept;
 
+    /**
+     * @brief Discard stale text metrics before the next layout pass.
+     */
+    void InvalidateTextLayout() noexcept;
 
     struct Link;
 
@@ -286,7 +333,8 @@ private:
     mutable std::unique_ptr<skia::textlayout::Paragraph> paragraph_;
 
     /**
-     * @brief Unconstrained dimensions of the current shaped paragraph, shared by layout and icon alignment.
+     * @brief Unconstrained dimensions of the current shaped paragraph, shared by layout and icon
+     * alignment.
      */
     mutable SkSize natural_size_ = SkSize::Make(-1, 0);
 
@@ -329,6 +377,10 @@ private:
      * @brief Configured line alignment, or the drawing component's default.
      */
     Alignment alignment_ = Alignment::AUTOMATIC;
+
+    /**
+     * @brief Whether explicit ink is active for the label.
+     */
     bool explicit_ink_ = false;
 
     /**
@@ -346,11 +398,19 @@ private:
      */
     bool wrap_ = false;
 
-    /** @brief Optional optical alignment for short, single-line control captions. */
+    /**
+     * @brief Optional optical alignment for short, single-line control captions.
+     */
     bool ink_center_ = false;
+
+    /**
+     * @brief Optional ink midpoint used by the label when supplied.
+     */
     mutable std::optional<float> ink_midpoint_;
 
-    /** @brief How the single line fits the available width at paint time. */
+    /**
+     * @brief How the single line fits the available width at paint time.
+     */
     TextOverflow overflow_ = TextOverflow::ELLIPSIS;
 
     /**

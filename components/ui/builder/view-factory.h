@@ -53,7 +53,9 @@ struct ViewDefinition {
      */
     bool src_is_file_ = true;
 
-    /** @brief Preserve HTTP(S) sources for components that also load local files. */
+    /**
+     * @brief Preserve HTTP(S) sources for components that also load local files.
+     */
     bool src_accepts_http_ = false;
 };
 

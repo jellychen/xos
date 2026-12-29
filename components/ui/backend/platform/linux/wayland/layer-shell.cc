@@ -41,8 +41,8 @@ const wl_interface* types[]{
     nullptr,
     nullptr};
 const wl_message create[]{
-    {"get_layer_surface", "no?ous", types},
-    {"destroy", "3", nullptr}
+    {"get_layer_surface", "no?ous",   types},
+    {          "destroy",      "3", nullptr}
 };
 }
 
@@ -60,7 +60,16 @@ const wl_interface kManager{"zwlr_layer_shell_v1", 4, 2, create, 0, nullptr};
  */
 wl_proxy* Create(wl_proxy* manager, wl_surface* surface, bool above) {
     auto* role = wl_proxy_marshal_flags(
-        manager, 0, &roleType, wl_proxy_get_version(manager), 0, nullptr, surface, nullptr, above ? 3u : 1u, "nerion");
+        manager,
+        0,
+        &roleType,
+        wl_proxy_get_version(manager),
+        0,
+        nullptr,
+        surface,
+        nullptr,
+        above ? 3u : 1u,
+        "nerion");
     if (role) {
         /*
          * Position against the complete output and let input focus remain with normal applications.
@@ -80,19 +89,39 @@ wl_proxy* Create(wl_proxy* manager, wl_surface* surface, bool above) {
  * @param top Top margin relative to the assigned output.
  */
 void EnableOnDemandFocus(wl_proxy* role) {
-    if (wl_proxy_get_version(role) >= 4) wl_proxy_marshal_flags(role, 4, nullptr, 4, 0, 2u);
+    if (wl_proxy_get_version(role) >= 4) {
+        wl_proxy_marshal_flags(role, 4, nullptr, 4, 0, 2u);
+    }
 }
 
+/**
+ * @brief Convert the requested placement to layer-shell anchor flags.
+ * @param role Semantic role exposed to the platform.
+ * @param index Zero-based position in the collection.
+ */
 void Anchor(wl_proxy* role, unsigned index) {
-    if (index >= 9) return;
-    // The compositor assigns the output. Unanchored axes are centered.
+    if (index >= 9) {
+        return;
+    }
+
+    /*
+     * The compositor assigns the output. Unanchored axes are centered.
+     */
     const unsigned horizontal[] = {4u, 0u, 8u};
-    const unsigned vertical[] = {1u, 0u, 2u};
+    const unsigned vertical[]   = {1u, 0u, 2u};
     wl_proxy_marshal_flags(role, 1, nullptr, 2, 0, horizontal[index % 3] | vertical[index / 3]);
-    wl_proxy_marshal_flags(role, 2, nullptr, 2, 0, 0); // respect exclusive panels
+    wl_proxy_marshal_flags(role, 2, nullptr, 2, 0, 0);  // respect exclusive panels
     wl_proxy_marshal_flags(role, 3, nullptr, 2, 0, 0, 0, 0, 0);
 }
 
+/**
+ * @brief Set the size and margins to apply with the next surface commit.
+ * @param role Owned layer surface.
+ * @param width Logical width in surface coordinates.
+ * @param height Logical height in surface coordinates.
+ * @param left Left margin relative to the assigned output.
+ * @param top Top margin relative to the assigned output.
+ */
 void Place(wl_proxy* role, int width, int height, int left, int top) {
     wl_proxy_marshal_flags(role, 0, nullptr, 2, 0, unsigned(width), unsigned(height));
     wl_proxy_marshal_flags(role, 3, nullptr, 2, 0, top, 0, 0, left);

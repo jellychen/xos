@@ -112,19 +112,29 @@ bool ScrollMotion::Queue(
     const auto target    = std::clamp(from + delta, 0.0, limit);
     if (target == from) {
         if (direction < 0) {
-            // Reverse input can arrive before the first frame has moved away from the edge.
+            /*
+             * Reverse input can arrive before the first frame has moved away from the edge.
+             */
             Cancel();
             return true;
         }
-        // Keep the wheel in this viewport until it has actually reached the edge.
+
+        /*
+         * Keep the wheel in this viewport until it has actually reached the edge.
+         */
         return extending;
     }
 
-    // Sample at input time. Using the last painted offset here can rewind part of a frame.
+    /*
+     * Sample at input time. Using the last painted offset here can rewind part of a frame.
+     */
     const auto progress   = extending ? GetProgress(now) : 0.0;
     const auto origin     = extending ? std::clamp(SamplePosition(progress), 0.0, limit) : offset;
     const auto slopeLimit = 3.0 * (target - origin);
-    // Keep the incoming velocity on a same-direction step while bounding it to avoid overshoot.
+
+    /*
+     * Keep the incoming velocity on a same-direction step while bounding it to avoid overshoot.
+     */
     initial_slope_ =
         extending ? std::clamp(
                         SampleSlope(progress), std::min(0.0, slopeLimit), std::max(0.0, slopeLimit))
@@ -185,7 +195,9 @@ std::optional<double> ScrollMotion::Handle(
     const bool wheel  = source == Source::WHEEL || source == Source::WHEEL_FRACTION;
     if (source == Source::FINGER && enabled_ && paced) {
         if (distance == 0) {
-            // A separate horizontal packet must not erase the vertical contact velocity.
+            /*
+             * A separate horizontal packet must not erase the vertical contact velocity.
+             */
             return {};
         }
         if (event.scroll_begin_) {
@@ -287,7 +299,10 @@ std::optional<double> ScrollMotion::Advance(
     }
     const auto progress = GetProgress(now);
     const auto position = std::clamp(SamplePosition(progress), 0.0, limit);
-    // Resizing or removing content can put the destination beyond the new edge.
+
+    /*
+     * Resizing or removing content can put the destination beyond the new edge.
+     */
     if (progress == 1.0 || position == std::clamp(target_, 0.0, limit)) {
         Cancel();
     }

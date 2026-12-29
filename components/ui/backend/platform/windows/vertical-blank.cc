@@ -59,10 +59,14 @@ void VerticalBlank::Request(IDXGIOutput* output, WPARAM token) {
 
 /**
  * @brief A delayed message from a former monitor must never time the new window output.
+ * @param token Token.
+ * @return The matching value, or no value if unavailable.
  */
 std::optional<std::chrono::steady_clock::time_point> VerticalBlank::TakeDeliveryTime(WPARAM token) {
     const std::scoped_lock lock(mutex_);
-    if (token != delivered_token_) return {};
+    if (token != delivered_token_) {
+        return {};
+    }
     return std::exchange(delivered_at_, std::nullopt);
 }
 
@@ -76,9 +80,9 @@ void VerticalBlank::Run() noexcept {
      * Wait directly on the monitor source when available. Keep the adapter
      * on this worker and reopen it only on output replacement.
      */
-    IDXGIOutput* current = nullptr;
+    IDXGIOutput*                         current = nullptr;
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME source{};
-    const auto release = [&]() noexcept {
+    const auto                           release = [&]() noexcept {
         if (source.hAdapter) {
             const D3DKMT_CLOSEADAPTER close{source.hAdapter};
             static_cast<void>(D3DKMTCloseAdapter(&close));
@@ -123,14 +127,17 @@ void VerticalBlank::Run() noexcept {
             }
         }
 #endif
-        const auto result = waited ? S_OK : output->WaitForVBlank();
+        const auto result    = waited ? S_OK : output->WaitForVBlank();
         const auto delivered = std::chrono::steady_clock::now();
         {
             const std::scoped_lock lock(mutex_);
             delivered_token_ = token;
-            delivered_at_ = SUCCEEDED(result) ? std::optional(delivered) : std::nullopt;
+            delivered_at_    = SUCCEEDED(result) ? std::optional(delivered) : std::nullopt;
         }
-        // Do not wait for a driver-side reference release before notifying the UI.
+
+        /*
+         * Do not wait for a driver-side reference release before notifying the UI.
+         */
         PostMessageW(window_, kVerticalBlankResult, token, SUCCEEDED(result) ? 1 : 0);
         output->Release();
     }

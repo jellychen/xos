@@ -1,18 +1,30 @@
+/**
+ * @file appkit-notification.mm
+ * @brief Deliver desktop notifications through the macOS user notification service.
+ */
+
 #if !defined(XOS_UI_DISABLE_VIEW_NOTIFICATION)
 
 #import <AppKit/AppKit.h>
 #import <UserNotifications/UserNotifications.h>
 
-#include "view/x/notification.h"
+#include "../../../view/x/notification.h"
 
 namespace XOS::UI::Detail {
 
+/**
+ * @brief Submit a native notification and report whether delivery was accepted.
+ * @param options Configuration for this request.
+ * @param complete Completion callback for the operation.
+ */
 void PostDesktopNotification(
     const ToastOptions& options,
     std::string,
     std::function<void(bool)> complete) {
-    // A foreground app normally gets no visible banner. Leave its delegate and
-    // authorization policy untouched. Command-line tools have no notification identity.
+    /*
+     * A foreground app normally gets no visible banner. Leave its delegate and
+     * authorization policy untouched. Command-line tools have no notification identity.
+     */
     if (NSApp.isActive || !NSBundle.mainBundle.bundleIdentifier.length) {
         return complete(false);
     }

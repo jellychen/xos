@@ -60,7 +60,8 @@ public:
      * @return True when the variant was installed.
      */
     [[nodiscard]] bool SetPackage(
-        std::shared_ptr<const ThemePackage> package, std::string_view variant = {});
+        std::shared_ptr<const ThemePackage> package,
+        std::string_view                    variant = {});
 
     /**
      * @brief Select another variant of the current package.

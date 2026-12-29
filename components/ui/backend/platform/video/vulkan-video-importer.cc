@@ -49,18 +49,49 @@ constexpr VkImageUsageFlags kUsage =
     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 }  // namespace
 
-/** @brief Own each import until Ganesh has released its reference and the queue returns ownership.
+/**
+ * @brief Own each import until Ganesh has released its reference and the queue returns ownership.
  */
 struct VulkanVideoImporter::Picture {
+    /**
+     * @brief Origin of the data retained for the current operation.
+     */
     std::shared_ptr<const AV::VideoSurface> source_;
-    GrBackendTexture                        textures_[SkYUVAInfo::kMaxPlanes];
-    VkImage                                 images_[2]{};
-    VkDeviceMemory                          memory_[2]{};
-    bool                                    retiring_{};
-    bool quarantined_{};  ///< Needs device teardown to retire safely.
+
+    /**
+     * @brief Textures used by the vulkan video importer.
+     */
+    GrBackendTexture textures_[SkYUVAInfo::kMaxPlanes];
+
+    /**
+     * @brief Images used by the vulkan video importer.
+     */
+    VkImage images_[2]{};
+
+    /**
+     * @brief Memory used by the vulkan video importer.
+     */
+    VkDeviceMemory memory_[2]{};
+
+    /**
+     * @brief Whether the imported frame is waiting for its last GPU use.
+     */
+    bool retiring_{};
+
+    /**
+     * @brief Needs device teardown to retire safely.
+     */
+    bool quarantined_{};
 };
 
-/** @brief Never make video interop a prerequisite for a Vulkan window. */
+/**
+ * @brief Never make video interop a prerequisite for a Vulkan window.
+ * @param instance Native instance handle.
+ * @param get Get.
+ * @param physical Physical device selected for rendering.
+ * @param names Registered names in display order.
+ * @return True if the operation succeeds.
+ */
 bool VulkanVideoImporter::Enable(
     VkInstance                instance,
     PFN_vkGetInstanceProcAddr get,
@@ -87,7 +118,15 @@ bool VulkanVideoImporter::Enable(
     return true;
 }
 
-/** @brief Dispatch stays tied to the loader and logical device owning this window. */
+/**
+ * @brief Dispatch stays tied to the loader and logical device owning this window.
+ * @param context Context for the current operation.
+ * @param instance Native instance handle.
+ * @param physical Physical device selected for rendering.
+ * @param device Native device for this operation.
+ * @param get Get.
+ * @param load Load.
+ */
 VulkanVideoImporter::VulkanVideoImporter(
     GrDirectContext&          context,
     VkInstance                instance,
@@ -112,7 +151,9 @@ VulkanVideoImporter::VulkanVideoImporter(
 #endif
 }
 
-/** @brief Only called after the swap chain has drained and abandoned its Ganesh context. */
+/**
+ * @brief Only called after the swap chain has drained and abandoned its Ganesh context.
+ */
 VulkanVideoImporter::~VulkanVideoImporter() {
     for (auto& picture : pictures_) {
         if (picture) {
@@ -121,13 +162,19 @@ VulkanVideoImporter::~VulkanVideoImporter() {
     }
 }
 
-/** @brief Return false for incomplete driver dispatch even when extensions were advertised. */
+/**
+ * @brief Return false for incomplete driver dispatch even when extensions were advertised.
+ * @return True if the operation succeeds.
+ */
 bool VulkanVideoImporter::Available() const noexcept {
     return formats_ && create_ && destroy_ && requirements_ && allocate_ && free_ && bind_ &&
            properties_;
 }
 
-/** @brief Match the actual platform interop protocol. */
+/**
+ * @brief Match the actual platform interop protocol.
+ * @return Frame format negotiated with the video decoder.
+ */
 AV::FrameOutput VulkanVideoImporter::Output() const noexcept {
 #if defined(_WIN32)
     return AV::FrameOutput::SHARED_RGBA;
@@ -136,7 +183,13 @@ AV::FrameOutput VulkanVideoImporter::Output() const noexcept {
 #endif
 }
 
-/** @brief The decoder retains its handles. Vulkan takes ownership of a duplicate fd only. */
+/**
+ * @brief The decoder retains its handles. Vulkan takes ownership of a duplicate fd only.
+ * @param picture Recorded drawing commands.
+ * @param index Zero-based position in the collection.
+ * @param size Requested dimensions.
+ * @return True if the operation succeeds.
+ */
 bool VulkanVideoImporter::ImportPlane(Picture& picture, int index, SkISize size) {
     VkPhysicalDeviceExternalImageFormatInfo external{};
     external.sType      = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO;
@@ -168,8 +221,11 @@ bool VulkanVideoImporter::ImportPlane(Picture& picture, int index, SkISize size)
     const auto format = wide ? (index ? VK_FORMAT_R16G16_UNORM : VK_FORMAT_R16_UNORM)
                              : (index ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R8_UNORM);
     const auto tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
-    // Auxiliary compression planes require additional layout descriptors. Reject them before
-    // creating an image, even when the modifier itself is supported by the driver.
+
+    /*
+     * Auxiliary compression planes require additional layout descriptors. Reject them before
+     * creating an image, even when the modifier itself is supported by the driver.
+     */
     auto& verified = verified_[index + (wide ? 2 : 0)];
     if (verified != plane.modifier_) {
         VkDrmFormatModifierPropertiesListEXT list{};
@@ -248,6 +304,7 @@ bool VulkanVideoImporter::ImportPlane(Picture& picture, int index, SkISize size)
     create.tiling                         = tiling;
     create.usage                          = kUsage;
     create.sharingMode                    = VK_SHARING_MODE_EXCLUSIVE;
+
     /*
      * Driver output parameters on a failed create must never reach the destroy path.
      */
@@ -304,7 +361,10 @@ bool VulkanVideoImporter::ImportPlane(Picture& picture, int index, SkISize size)
     return texture.isValid();
 }
 
-/** @brief Unwind partial imports in the same order as completed ones. */
+/**
+ * @brief Unwind partial imports in the same order as completed ones.
+ * @param picture Recorded drawing commands.
+ */
 void VulkanVideoImporter::Destroy(Picture& picture) noexcept {
     for (int i = 0; i < 2; ++i) {
         if (picture.images_[i]) {
@@ -317,7 +377,10 @@ void VulkanVideoImporter::Destroy(Picture& picture) noexcept {
     picture.source_.reset();
 }
 
-/** @brief Finish the queue-family transfer before allowing the decoder to recycle a surface. */
+/**
+ * @brief Finish the queue-family transfer before allowing the decoder to recycle a surface.
+ * @param shutdown Shutdown.
+ */
 void VulkanVideoImporter::Collect(bool shutdown) {
     if (context_.abandoned()) {
         return;
@@ -361,7 +424,12 @@ void VulkanVideoImporter::Collect(bool shutdown) {
     }
 }
 
-/** @brief Publish the whole picture or none of it. A partial plane import cannot be sampled. */
+/**
+ * @brief Publish the whole picture or none of it. A partial plane import cannot be sampled.
+ * @param source Source of the operation.
+ * @param info Metadata for the current operation.
+ * @return Imported image, or null when this path cannot handle the frame.
+ */
 sk_sp<SkImage> VulkanVideoImporter::Import(
     const std::shared_ptr<const AV::VideoSurface>& source,
     const SkYUVAInfo&                              info) {

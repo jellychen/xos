@@ -1,6 +1,11 @@
+/**
+ * @file win32-notification.cc
+ * @brief Publish Windows toast notifications and report native delivery failures.
+ */
+
 #if !defined(XOS_UI_DISABLE_VIEW_NOTIFICATION)
 
-#include "view/x/notification.h"
+#include "../../../view/x/notification.h"
 
 #if defined(_MSC_VER) && __has_include(<winrt/Windows.UI.Notifications.h>)
 #define XOS_UI_WINDOWS_TOAST 1
@@ -13,6 +18,12 @@
 
 namespace XOS::UI::Detail {
 
+/**
+ * @brief Submit a native notification and report whether delivery was accepted.
+ * @param options Configuration for this request.
+ * @param appId Application identity used by the platform.
+ * @param complete Completion callback for the operation.
+ */
 void PostDesktopNotification(
     const ToastOptions&       options,
     std::string               appId,
@@ -37,7 +48,9 @@ void PostDesktopNotification(
                 posted = true;
             }
         } catch (const winrt::hresult_error&) {
-            // Missing app identity or unavailable shell. Continue in the current window.
+            /*
+             * Missing app identity or unavailable shell. Continue in the current window.
+             */
         }
         RoUninitialize();
     }

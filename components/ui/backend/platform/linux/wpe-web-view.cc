@@ -9,8 +9,8 @@
 #include "wpe-frame.h"
 #include "wpe-input-context.h"
 #include "wpe-platform.h"
-#include "backend/key-event.h"
-#include "backend/pointer-event.h"
+#include "../../key-event.h"
+#include "../../pointer-event.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
@@ -119,10 +119,10 @@ public:
                 static_cast<int>(std::clamp(std::ceil(bounds.height()), 1.f, 32768.f));
             const auto size = SkISize::Make(width, height);
             if (size_ != size || scale_ != scale) {
-                auto* toplevel = wpe_view_get_toplevel(view_);
-                const bool rescale = scale_ != scale;
-                size_  = size;
-                scale_ = scale;
+                auto*      toplevel = wpe_view_get_toplevel(view_);
+                const bool rescale  = scale_ != scale;
+                size_               = size;
+                scale_              = scale;
                 if (rescale) {
                     wpe_toplevel_scale_changed(toplevel, scale);
                 }
@@ -284,7 +284,9 @@ public:
             return false;
         }
 
-        // Ignore releases for keys intercepted by the native input method or another component.
+        /*
+         * Ignore releases for keys intercepted by the native input method or another component.
+         */
         if (!key.pressed_ && !held_keys_.test(key.code_)) {
             return true;
         }
@@ -362,7 +364,9 @@ public:
         WPEEvent* native = nullptr;
         switch (event.type_) {
         case PointerEvent::Type::CONTEXT_MENU: {
-            // The desktop host routes one context gesture. WebKit expects a right-button pair.
+            /*
+             * The desktop host routes one context gesture. WebKit expects a right-button pair.
+             */
             auto* down = wpe_event_pointer_button_new(
                 WPE_EVENT_POINTER_DOWN,
                 view_,
@@ -482,8 +486,11 @@ public:
         if (image_ && image_->isTextureBacked() && context != image_context_) {
             image_.reset();
         }
-        // A queued export may precede Place, or arrive late from the web process. Acknowledge
-        // obsolete buffers before doing a shared-memory copy or importing a DMA-BUF.
+
+        /*
+         * A queued export may precede Place, or arrive late from the web process. Acknowledge
+         * obsolete buffers before doing a shared-memory copy or importing a DMA-BUF.
+         */
         if (pending_ && !MatchesViewport(pending_)) {
             DropPendingFrame();
         }
@@ -517,7 +524,10 @@ private:
         }
         browser_focused_ = focused;
         auto* toplevel   = wpe_view_get_toplevel(view_);
-        // WebCore requires both active toplevel state and view focus for document focus.
+
+        /*
+         * WebCore requires both active toplevel state and view focus for document focus.
+         */
         if (focused) {
             wpe_toplevel_state_changed(toplevel, WPE_TOPLEVEL_STATE_ACTIVE);
             wpe_view_focus_in(view_);
@@ -560,7 +570,9 @@ private:
         try {
             (*callback)(std::move(json), std::move(message));
         } catch (...) {
-            // Application callbacks cannot unwind through the GLib dispatch stack.
+            /*
+             * Application callbacks cannot unwind through the GLib dispatch stack.
+             */
         }
     }
 
@@ -591,7 +603,9 @@ private:
                 return FALSE;
             }
         } catch (...) {
-            // A failing application policy must not permit the navigation.
+            /*
+             * A failing application policy must not permit the navigation.
+             */
         }
         webkit_policy_decision_ignore(decision);
         return TRUE;
@@ -650,11 +664,17 @@ private:
                 callback(phase, uri, error);
             }
         } catch (...) {
-            // The native callback boundary must not propagate application exceptions.
+            /*
+             * The native callback boundary must not propagate application exceptions.
+             */
         }
     }
 
-    /** @brief Accept either pixel rounding at fractional desktop scales. */
+    /**
+     * @brief Accept either pixel rounding at fractional desktop scales.
+     * @param buffer Buffer.
+     * @return True if the operation succeeds.
+     */
     bool MatchesViewport(WPEBuffer* buffer) const noexcept {
         const auto matches = [this](int pixels, int logical) {
             const auto extent = static_cast<double>(logical) * scale_;
@@ -709,9 +729,15 @@ private:
      */
     WPEBuffer* pending_ = nullptr;
 
-    /** @brief Last CSS viewport and backing scale sent to WPE. */
-    SkISize size_  = SkISize::MakeEmpty();
-    float   scale_ = 0;
+    /**
+     * @brief Last CSS viewport and backing scale sent to WPE.
+     */
+    SkISize size_ = SkISize::MakeEmpty();
+
+    /**
+     * @brief Multiplier between logical and backing coordinates.
+     */
+    float scale_ = 0;
 
     /**
      * @brief Scene image retained independently of WPE frame ownership.

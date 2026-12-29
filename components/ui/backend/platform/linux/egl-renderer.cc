@@ -112,7 +112,10 @@ EglRenderer::EglRenderer(
     bool                  allowPacedSwap)
     : driver_(*display.driver_), display_(display.handle_) {
     const auto configs = GetWindowConfigs(display, requireAlpha);
-    // Prefer immediate swaps so the window's native frame clock controls pacing.
+
+    /*
+     * Prefer immediate swaps so the window's native frame clock controls pacing.
+     */
     for (EGLint swapInterval = 0; swapInterval <= static_cast<EGLint>(allowPacedSwap);
          ++swapInterval) {
         for (const auto config : configs) {
@@ -166,10 +169,12 @@ void EglRenderer::Initialize(EGLConfig config) {
         }
 #if defined(XOS_UI_HAS_NERION)
         if (context_) {
-            nerion_ = std::make_unique<NerionHost>(*context_, Nerion::IsolatedOptions{
-                .angle_library_directory_ = driver_.LibraryDirectory(),
-                .gles_binding_ = Nerion::GlesBinding::DYNAMIC,
-                .host_ = Nerion::HostGraphics::CurrentGles()});
+            nerion_ = std::make_unique<NerionHost>(
+                *context_,
+                Nerion::IsolatedOptions{
+                    .angle_library_directory_ = driver_.LibraryDirectory(),
+                    .gles_binding_            = Nerion::GlesBinding::DYNAMIC,
+                    .host_                    = Nerion::HostGraphics::CurrentGles()});
         }
 #endif
         Finish();
@@ -184,7 +189,7 @@ EglRenderer::~EglRenderer() {
     if (context_) {
         if (Bind()) {
 #if defined(XOS_UI_HAS_NERION)
-                nerion_.reset();
+            nerion_.reset();
 #endif
             surface_.reset();
             context_->releaseResourcesAndAbandonContext();
@@ -198,7 +203,7 @@ EglRenderer::~EglRenderer() {
         } else {
             context_->abandonContext();
 #if defined(XOS_UI_HAS_NERION)
-                nerion_.reset();
+            nerion_.reset();
 #endif
         }
     }
@@ -247,6 +252,12 @@ bool EglRenderer::Bind() noexcept {
     return bound_;
 }
 
+/**
+ * @brief Check whether the current surface matches the requested frame size.
+ * @param width Horizontal extent in the target coordinate space.
+ * @param height Vertical extent in the target coordinate space.
+ * @return True if the operation succeeds.
+ */
 bool EglRenderer::MatchesDrawable(int width, int height) noexcept {
     EGLint actualWidth = 0, actualHeight = 0;
     if (!driver_.query_surface_(display_, drawable_, EGL_WIDTH, &actualWidth) ||
@@ -264,7 +275,9 @@ bool EglRenderer::MatchesDrawable(int width, int height) noexcept {
  * @return GPU surface owned by Ganesh, or empty when unavailable.
  */
 sk_sp<SkSurface> EglRenderer::Acquire(WindowMetrics metrics, bool allowPacedSwap) {
-    // An unpaced paint can use a raster temporarily while retaining a healthy EGL context.
+    /*
+     * An unpaced paint can use a raster temporarily while retaining a healthy EGL context.
+     */
     if (!IsValid() || (!allowPacedSwap && window_swap_interval_ != 0)) {
         return nullptr;
     }
@@ -272,8 +285,13 @@ sk_sp<SkSurface> EglRenderer::Acquire(WindowMetrics metrics, bool allowPacedSwap
         failed_ = true;
         return nullptr;
     }
-    // Wrapping the default FBO with the requested extent does not resize it.
-    if (!MatchesDrawable(metrics.pixel_width_, metrics.pixel_height_)) return nullptr;
+
+    /*
+     * Wrapping the default FBO with the requested extent does not resize it.
+     */
+    if (!MatchesDrawable(metrics.pixel_width_, metrics.pixel_height_)) {
+        return nullptr;
+    }
     if (!surface_ || surface_->width() != metrics.pixel_width_ ||
         surface_->height() != metrics.pixel_height_) {
         const auto target = GrBackendRenderTargets::MakeGL(
@@ -308,7 +326,9 @@ bool EglRenderer::Swap(SkSurface& surface) {
         video_->Collect();
     }
 #endif
-    if (!MatchesDrawable(surface.width(), surface.height())) return false;
+    if (!MatchesDrawable(surface.width(), surface.height())) {
+        return false;
+    }
     failed_ = context_->abandoned() || !driver_.swap_buffers_(display_, drawable_);
     return !failed_;
 }

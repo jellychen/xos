@@ -6,8 +6,8 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_LINUX_WAYLAND_WINDOW_H
 #define NXR_UI_BACKEND_PLATFORM_LINUX_WAYLAND_WINDOW_H
 
-#include "backend/tool-popup-placement.h"
-#include "backend/window.h"
+#include "../../../tool-popup-placement.h"
+#include "../../../window.h"
 
 #include "include/core/SkSize.h"
 
@@ -32,7 +32,11 @@ class WaylandConnection;
  */
 class WaylandWindow final : public Window {
 public:
-    /** Refresh the compositor role after a registry or capability change. */
+
+    /**
+     * @brief Refresh the compositor role after a registry or capability change.
+     * @return True if the operation succeeds.
+     */
     bool UpdateBackdrop();
 
     /**
@@ -48,9 +52,8 @@ public:
      * @param handler Local drop receiver on the display thread.
      * @return True if the press was handed to the compositor.
      */
-    [[nodiscard]] bool BeginSurfaceDrag(
-        Window* moving, SkPoint grip, SurfaceDragHandler handler) override;
-
+    [[nodiscard]] bool BeginSurfaceDrag(Window* moving, SkPoint grip, SurfaceDragHandler handler)
+        override;
 
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     /**
@@ -79,7 +82,14 @@ public:
      * @return True for an initialized toplevel.
      */
     [[nodiscard]] bool IsValid() const noexcept;
-    [[nodiscard]] bool IsWindowMaximized() const noexcept override { return maximized_; }
+
+    /**
+     * @brief Query the current zoom state of the native window.
+     * @return True while the window is maximized.
+     */
+    [[nodiscard]] bool IsWindowMaximized() const noexcept override {
+        return maximized_;
+    }
 
     /**
      * @brief Deliver native logical input to the window client.
@@ -134,22 +144,37 @@ public:
 
     /**
      * @brief Return the exclusive drawable and the window's present display assignment.
+     * @return The current external drawable.
      */
     NativeDrawable GetExternalDrawable() const noexcept override;
 
     /**
      * @brief Set the logical size of a renderer-owned window.
+     * @param width Horizontal extent in the target coordinate space.
+     * @param height Vertical extent in the target coordinate space.
+     * @return True if the change to client size was accepted.
      */
     bool SetClientSize(int width, int height) override;
 
     /**
      * @brief Move the window in the desktop coordinates exposed by GetScreens().
+     * @param x Horizontal coordinate.
+     * @param y Vertical coordinate.
+     * @return True if the change to desktop position was accepted.
      */
     bool SetDesktopPosition(int x, int y) override;
+
+    /**
+     * @brief Apply a window anchor using the platform work area.
+     * @param anchor Reference point or element for positioning.
+     * @return True if the operation succeeds.
+     */
     bool PlaceNative(WindowAnchor anchor) override;
 
     /**
      * @brief Request a native stacking layer for a positioned overlay.
+     * @param enabled Native always on top to apply.
+     * @return True if the change to native always on top was accepted.
      */
     bool SetNativeAlwaysOnTop(bool enabled) override;
 
@@ -348,6 +373,10 @@ private:
      * @return True if the mapped surface has requested a frame callback.
      */
     bool ArmVSync() override;
+
+    /**
+     * @brief Prepare the native surface before an external renderer presents a frame.
+     */
     void PrepareExternalFrame() noexcept override;
 
     /**
@@ -431,9 +460,16 @@ private:
      * @brief Owned Wayland surface. Becomes visible after its first buffer commit.
      */
     wl_surface* surface_ = nullptr;
+
+    /**
+     * @brief Background effect used by the wayland window.
+     */
     wl_proxy* background_effect_ = nullptr;
 
-    // Surface formats cannot change in place when the compositor enables blur later.
+    /**
+     * @brief Surface formats cannot change in place when the compositor enables blur later.
+     * @return True if the surface requires an alpha channel.
+     */
     [[nodiscard]] bool NeedsAlphaBuffers() const noexcept {
         return IsPerPixelTransparent() || GetBackdropState().requested_ != WindowBackdrop::NONE;
     }
@@ -473,7 +509,9 @@ private:
      */
     wl_egl_window* egl_window_ = nullptr;
 
-    /** @brief Physical extent last requested from the Wayland EGL bridge. */
+    /**
+     * @brief Physical extent last requested from the Wayland EGL bridge.
+     */
     SkISize egl_size_ = SkISize::MakeEmpty();
 
 #if defined(NXR_UI_VULKAN)
@@ -507,6 +545,10 @@ private:
      * @brief Requested top-left position relative to the selected output.
      */
     std::pair<int, int> overlay_offset_{};
+
+    /**
+     * @brief Whether the compositor determines placement from the anchor.
+     */
     bool compositor_anchored_ = false;
 
     /**
@@ -559,7 +601,9 @@ private:
      */
     bool maximized_ = false;
 
-    /** @brief Suppress client resize handles in maximized and fullscreen windows. */
+    /**
+     * @brief Suppress client resize handles in maximized and fullscreen windows.
+     */
     bool constrained_ = false;
 
     /**
@@ -601,8 +645,14 @@ private:
          */
         bool constrained_ = false;
 
-        /** @brief Maximized and activated states belonging to this configuration. */
+        /**
+         * @brief Maximized and activated states belonging to this configuration.
+         */
         bool maximized_ = false;
+
+        /**
+         * @brief Whether the compositor reports the toplevel as active.
+         */
         bool activated_ = false;
     };
 
@@ -610,7 +660,10 @@ private:
      * @brief Toplevel state waiting for the next xdg_surface.configure event.
      */
     std::optional<ToplevelConfiguration> pending_configure_;
-    /** Newer xdg serials supersede earlier ones until the matching content commit. */
+
+    /**
+     * @brief Newer xdg serials supersede earlier ones until the matching content commit.
+     */
     std::optional<std::uint32_t> pending_ack_;
 
     /**
@@ -658,7 +711,9 @@ private:
      */
     bool server_decorations_ = false;
 
-    /** @brief Decoration mode awaiting the matching xdg_surface.configure. */
+    /**
+     * @brief Decoration mode awaiting the matching xdg_surface.configure.
+     */
     std::optional<bool> pending_server_decorations_;
 
     /**

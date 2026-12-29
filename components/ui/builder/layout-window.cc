@@ -5,8 +5,10 @@
 
 #include "layout-window.h"
 
-#include "view/attr/theme-package.h"
-#include "view/attr/theme-session.h"
+#include "../assets/assets.h"
+
+#include "../view/attr/theme-package.h"
+#include "../view/attr/theme-session.h"
 
 #include <utility>
 
@@ -24,17 +26,18 @@ std::shared_ptr<ElementHost> OpenLayoutWindow(
     Application&                 app,
     const std::filesystem::path& file,
     const LayoutWindowOptions&   options,
-    std::string&                  error) {
+    std::string&                 error) {
     error.clear();
-    auto layout = options.layout_;
-    std::optional<Theme> theme;
+    auto                                layout = options.layout_;
+    std::optional<Theme>                theme;
     std::shared_ptr<const ThemePackage> package;
     if (!options.theme_package_.empty()) {
         if (!options.theme_file_.empty()) {
             error = "choose either a theme file or a theme package";
             return {};
         }
-        package = LoadThemePackage(file.parent_path() / options.theme_package_, error);
+        package =
+            LoadThemePackage(Assets::Resolve(Assets::Parent(file), options.theme_package_), error);
         if (!package) {
             return {};
         }
@@ -47,8 +50,8 @@ std::shared_ptr<ElementHost> OpenLayoutWindow(
         error = "a theme package is required to select a variant";
         return {};
     } else if (!options.theme_file_.empty()) {
-        const auto source = file.parent_path() / options.theme_file_;
-        theme = LoadThemeFile(source, error);
+        const auto source = Assets::Resolve(Assets::Parent(file), options.theme_file_);
+        theme             = LoadThemeFile(source, error);
         if (!theme) {
             return {};
         }
@@ -63,9 +66,12 @@ std::shared_ptr<ElementHost> OpenLayoutWindow(
     } else if (theme && !layout.theme_bindings_) {
         layout.theme_session_ = std::make_shared<ThemeSession>(std::move(*theme));
     } else if (!layout.theme_session_ && !layout.theme_bindings_) {
-        layout.theme_session_ = std::make_shared<ThemeSession>(layout.theme_ ? *layout.theme_ : Theme{});
+        layout.theme_session_ =
+            std::make_shared<ThemeSession>(layout.theme_ ? *layout.theme_ : Theme{});
     } else if (package || theme) {
-        // An explicit file with a legacy collector remains local to this window.
+        /*
+         * An explicit file with a legacy collector remains local to this window.
+         */
         layout.theme_session_.reset();
     }
     auto root = BuildLayoutFile(file, layout, error);

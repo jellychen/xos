@@ -55,7 +55,7 @@ HCURSOR SystemCursor(CursorKind shape) {
     case CursorKind::ALL_SCROLL:    id = 32646; break;
     case CursorKind::NO_DROP:
     case CursorKind::NOT_ALLOWED:   id = 32648; break;
-    default:                         break;
+    default:                        break;
     }
     return LoadCursorW(nullptr, MAKEINTRESOURCEW(id));
 }

@@ -58,7 +58,9 @@ xcb_visualid_t FindArgbVisual(xcb_connection_t* connection, const xcb_screen_t& 
         return XCB_NONE;
     }
 
-    // The Render and core setup screen lists use the same order.
+    /*
+     * The Render and core setup screen lists use the same order.
+     */
     auto coreScreen   = xcb_setup_roots_iterator(setup);
     auto renderScreen = xcb_render_query_pict_formats_screens_iterator(formats.get());
     while (coreScreen.rem && renderScreen.rem && coreScreen.data->root != screen.root) {

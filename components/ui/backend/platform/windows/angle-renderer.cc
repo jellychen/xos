@@ -3,7 +3,7 @@
  * @brief Renders Ganesh frames into hardware ANGLE-backed Win32 buffers.
  */
 
-#include "renderer/nerion-host.h"
+#include "../../../renderer/nerion-host.h"
 
 #include "angle-renderer.h"
 
@@ -32,25 +32,100 @@ namespace {
  * @brief EGL constants used by the Win32 ANGLE ABI.
  */
 enum Egl : int {
-    RED_SIZE                 = 0x3024,
-    GREEN_SIZE               = 0x3023,
-    BLUE_SIZE                = 0x3022,
-    ALPHA_SIZE               = 0x3021,
-    STENCIL_SIZE             = 0x3026,
-    SURFACE_TYPE             = 0x3033,
-    RENDERABLE_TYPE          = 0x3040,
-    WINDOW_BIT               = 0x0004,
-    OPENGL_ES2_BIT           = 0x0004,
-    SAMPLE_BUFFERS           = 0x3032,
-    MIN_SWAP_INTERVAL        = 0x303B,
-    NONE                     = 0x3038,
-    CONTEXT_CLIENT_VERSION   = 0x3098,
-    OPENGL_ES_API            = 0x30A0,
+    /**
+     * @brief Red size egl for the angle renderer.
+     */
+    RED_SIZE = 0x3024,
+
+    /**
+     * @brief Green size egl for the angle renderer.
+     */
+    GREEN_SIZE = 0x3023,
+
+    /**
+     * @brief Blue size egl for the angle renderer.
+     */
+    BLUE_SIZE = 0x3022,
+
+    /**
+     * @brief Alpha size egl for the angle renderer.
+     */
+    ALPHA_SIZE = 0x3021,
+
+    /**
+     * @brief Stencil size egl for the angle renderer.
+     */
+    STENCIL_SIZE = 0x3026,
+
+    /**
+     * @brief Surface type egl for the angle renderer.
+     */
+    SURFACE_TYPE = 0x3033,
+
+    /**
+     * @brief Renderable type egl for the angle renderer.
+     */
+    RENDERABLE_TYPE = 0x3040,
+
+    /**
+     * @brief Window bit egl for the angle renderer.
+     */
+    WINDOW_BIT = 0x0004,
+
+    /**
+     * @brief Opengl es2 bit egl for the angle renderer.
+     */
+    OPENGL_ES2_BIT = 0x0004,
+
+    /**
+     * @brief Sample buffers egl for the angle renderer.
+     */
+    SAMPLE_BUFFERS = 0x3032,
+
+    /**
+     * @brief Min swap interval egl for the angle renderer.
+     */
+    MIN_SWAP_INTERVAL = 0x303B,
+
+    /**
+     * @brief None egl for the angle renderer.
+     */
+    NONE = 0x3038,
+
+    /**
+     * @brief Context client version egl for the angle renderer.
+     */
+    CONTEXT_CLIENT_VERSION = 0x3098,
+
+    /**
+     * @brief Opengl es api egl for the angle renderer.
+     */
+    OPENGL_ES_API = 0x30A0,
+
+    /**
+     * @brief Present an ANGLE surface through DirectComposition.
+     */
     DIRECT_COMPOSITION_ANGLE = 0x33A5,
-    WIDTH                    = 0x3057,
-    HEIGHT                   = 0x3056,
-    DRAW                     = 0x3059,
-    READ                     = 0x305A
+
+    /**
+     * @brief Width egl for the angle renderer.
+     */
+    WIDTH = 0x3057,
+
+    /**
+     * @brief Height egl for the angle renderer.
+     */
+    HEIGHT = 0x3056,
+
+    /**
+     * @brief Draw egl for the angle renderer.
+     */
+    DRAW = 0x3059,
+
+    /**
+     * @brief Read egl for the angle renderer.
+     */
+    READ = 0x305A
 };
 
 /**
@@ -121,7 +196,9 @@ public:
 #endif
         const int contextAttributes[]{CONTEXT_CLIENT_VERSION, clientVersion, NONE};
 #if defined(XOS_UI_VIDEO_EGL)
-        // Prefer GLES3 fences, keeping the existing ES2 window path on older ANGLE drivers.
+        /*
+         * Prefer GLES3 fences, keeping the existing ES2 window path on older ANGLE drivers.
+         */
         if (clientVersion == 2) {
             const int videoContext[]{CONTEXT_CLIENT_VERSION, 3, NONE};
             native_context_ = api_.create_context_(display_, config_, nullptr, videoContext);
@@ -160,9 +237,11 @@ public:
         }
 #if defined(XOS_UI_HAS_NERION)
         if (context_) {
-            nerion_ = std::make_unique<NerionHost>(*context_, Nerion::IsolatedOptions{
-                .gles_binding_ = Nerion::GlesBinding::DYNAMIC,
-                .host_ = Nerion::HostGraphics::CurrentGles()});
+            nerion_ = std::make_unique<NerionHost>(
+                *context_,
+                Nerion::IsolatedOptions{
+                    .gles_binding_ = Nerion::GlesBinding::DYNAMIC,
+                    .host_         = Nerion::HostGraphics::CurrentGles()});
         }
 #endif
         valid_ = static_cast<bool>(context_);
@@ -235,8 +314,8 @@ public:
             frame_->height() == metrics.pixel_height_) {
             return frame_;
         }
-        int width  = 0;
-        int height = 0;
+        int        width     = 0;
+        int        height    = 0;
         const auto querySize = [&] {
             return api_.query_surface_(display_, surface_, WIDTH, &width) &&
                    api_.query_surface_(display_, surface_, HEIGHT, &height);
@@ -247,7 +326,9 @@ public:
         }
         frame_.reset();
         if (width != metrics.pixel_width_ || height != metrics.pixel_height_) {
-            // Update providers whose back-buffer extent still reflects the previous HWND size.
+            /*
+             * Update providers whose back-buffer extent still reflects the previous HWND size.
+             */
             context_->flushAndSubmit();
             Finish();
             api_.destroy_surface_(display_, surface_);
@@ -256,8 +337,11 @@ public:
                 valid_ = false;
                 return {};
             }
-            // A nested WM_SIZE can overtake EGL surface creation. Never describe an
-            // older framebuffer to Skia using the requested dimensions.
+
+            /*
+             * A nested WM_SIZE can overtake EGL surface creation. Never describe an
+             * older framebuffer to Skia using the requested dimensions.
+             */
             if (width != metrics.pixel_width_ || height != metrics.pixel_height_) {
                 return {};
             }
@@ -295,7 +379,9 @@ public:
         int width = 0, height = 0;
         valid_ = !context_->abandoned() && api_.query_surface_(display_, surface_, WIDTH, &width) &&
                  api_.query_surface_(display_, surface_, HEIGHT, &height);
-        if (!valid_ || width != surface.width() || height != surface.height()) return false;
+        if (!valid_ || width != surface.width() || height != surface.height()) {
+            return false;
+        }
         valid_ = api_.swap_buffers_(display_, surface_);
         if (valid_) {
             ValidateRect(drawable_, nullptr);
@@ -399,7 +485,10 @@ private:
      */
     sk_sp<GrDirectContext> context_;
 #if defined(XOS_UI_VIDEO_EGL)
-    std::unique_ptr<AngleVideoImporter> video_;  ///< Video resources tied to this GL context.
+    /**
+     * @brief Video resources tied to this GL context.
+     */
+    std::unique_ptr<AngleVideoImporter> video_;
 #endif
 
 #if defined(XOS_UI_HAS_NERION)

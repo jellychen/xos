@@ -8,8 +8,8 @@
 #if defined(NXR_UI_WEBVIEW2)
 #include "webview2-callback.h"
 #include "win32-composition.h"
-#include "backend/pointer-event.h"
-#include "backend/unicode.h"
+#include "../../pointer-event.h"
+#include "../../unicode.h"
 #include "include/core/SkImage.h"
 
 #include <WebView2.h>
@@ -168,7 +168,10 @@ public:
     bool Start() {
         static thread_local BrowserApartment apartment;
         using CreateEnvironment = decltype(&CreateCoreWebView2EnvironmentWithOptions);
-        // The loader must remain alive while any asynchronous browser callbacks are outstanding.
+
+        /*
+         * The loader must remain alive while any asynchronous browser callbacks are outstanding.
+         */
         static const auto module = LoadLibraryExW(
             L"WebView2Loader.dll",
             nullptr,
@@ -194,7 +197,10 @@ public:
         };
         using Handler = ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler;
         ComPtr<Handler> callback;
-        // Use the interface UUID directly so the loader remains a runtime-only dependency.
+
+        /*
+         * Use the interface UUID directly so the loader remains a runtime-only dependency.
+         */
         callback.Attach(new WebView2Callback<Handler, ICoreWebView2Environment, decltype(complete)>(
             __uuidof(Handler), std::move(complete)));
         return SUCCEEDED(create(nullptr, profile.c_str(), nullptr, callback.Get()));
@@ -207,8 +213,10 @@ public:
      * @param scale Current window pixel scale.
      */
     void Place(const SkRect& bounds, const SkRect& clip, float scale) override {
-        // A stationary parent and unchanged pixel bounds can still have a new DPI.
-        // Keep WebView2's own user zoom and let the controller re-evaluate its monitor.
+        /*
+         * A stationary parent and unchanged pixel bounds can still have a new DPI.
+         * Keep WebView2's own user zoom and let the controller re-evaluate its monitor.
+         */
         if (host_scale_ != scale) {
             host_scale_ = scale;
             screen_.reset();
@@ -218,8 +226,12 @@ public:
         if (visual_) {
             if (overlay_ && overlay_scale_ != scale) {
                 const D2D_MATRIX_3X2_F transform{
-                    overlay_ratio_.width() * scale, 0, 0, overlay_ratio_.height() * scale,
-                    overlay_origin_.x() * scale, overlay_origin_.y() * scale};
+                    overlay_ratio_.width() * scale,
+                    0,
+                    0,
+                    overlay_ratio_.height() * scale,
+                    overlay_origin_.x() * scale,
+                    overlay_origin_.y() * scale};
                 if (SUCCEEDED(overlay_->SetTransform(transform)) && composition_->Commit()) {
                     overlay_scale_ = scale;
                 }
@@ -240,12 +252,18 @@ public:
         auto viewport = ToPixels(bounds, scale);
         OffsetRect(&viewport, -outer.left, -outer.top);
         if (!EqualRect(&outer, &outer_)) {
-            const int width  = outer.right - outer.left;
-            const int height = outer.bottom - outer.top;
-            const bool resize = width != outer_.right - outer_.left ||
-                                height != outer_.bottom - outer_.top;
-            if (!SetWindowPos(clip_, nullptr, outer.left, outer.top, width, height,
-                              SWP_NOACTIVATE | SWP_NOZORDER | (resize ? SWP_NOCOPYBITS : 0))) {
+            const int  width  = outer.right - outer.left;
+            const int  height = outer.bottom - outer.top;
+            const bool resize =
+                width != outer_.right - outer_.left || height != outer_.bottom - outer_.top;
+            if (!SetWindowPos(
+                    clip_,
+                    nullptr,
+                    outer.left,
+                    outer.top,
+                    width,
+                    height,
+                    SWP_NOACTIVATE | SWP_NOZORDER | (resize ? SWP_NOCOPYBITS : 0))) {
                 return;
             }
             outer_ = outer;
@@ -305,7 +323,10 @@ public:
         BOOL enabled = FALSE;
         switch (command) {
         case Command::RELOAD:
-            // Inline HTML has no network request for WebView2 to replay.
+
+            /*
+             * Inline HTML has no network request for WebView2 to replay.
+             */
             return html_ && GetSource() == "about:blank" ? LoadDocument()
                                                          : SUCCEEDED(web_->Reload());
         case Command::STOP: return SUCCEEDED(web_->Stop());
@@ -414,7 +435,9 @@ public:
      * @brief Enter native WebView2 keyboard handling.
      */
     void Focus() override {
-        if (GetWindowLongPtrW(parent_, GWL_EXSTYLE) & WS_EX_NOACTIVATE) return;
+        if (GetWindowLongPtrW(parent_, GWL_EXSTYLE) & WS_EX_NOACTIVATE) {
+            return;
+        }
         if (controller_ && visible_ && enabled_ && (!visual_ || GetCapture() != parent_)) {
             controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
@@ -451,7 +474,8 @@ public:
                 0,
                 {-1, -1});
         }
-        if (!(GetWindowLongPtrW(parent_, GWL_EXSTYLE) & WS_EX_NOACTIVATE) && IsChild(parent_, GetFocus())) {
+        if (!(GetWindowLongPtrW(parent_, GWL_EXSTYLE) & WS_EX_NOACTIVATE) &&
+            IsChild(parent_, GetFocus())) {
             ::SetFocus(parent_);
         }
     }
@@ -467,8 +491,15 @@ public:
         }
     }
 
+    /**
+     * @brief Update the foreground.
+     * @param image Image available to the renderer.
+     * @param bounds Rectangle delimiting the operation.
+     */
     void SetForeground(const SkImage* image, const SkRect& bounds) override {
-        if (!viewport_visual_) return;
+        if (!viewport_visual_) {
+            return;
+        }
         if (overlay_) {
             viewport_visual_->RemoveVisual(overlay_.Get());
             overlay_.Reset();
@@ -476,9 +507,10 @@ public:
         if (image && bounds.isFinite() && !bounds.isEmpty()) {
             auto next = composition_->MakeOverlay(*image);
             if (next && SUCCEEDED(viewport_visual_->AddVisual(next.Get(), TRUE, visual_.Get()))) {
-                overlay_ = std::move(next);
+                overlay_        = std::move(next);
                 overlay_origin_ = {bounds.left(), bounds.top()};
-                overlay_ratio_ = {bounds.width() / image->width(), bounds.height() / image->height()};
+                overlay_ratio_  = {
+                    bounds.width() / image->width(), bounds.height() / image->height()};
                 overlay_scale_ = 0;
                 return;
             }
@@ -511,10 +543,15 @@ public:
         auto   kind  = COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE;
         switch (event.type_) {
         case PointerEvent::Type::CONTEXT_MENU:
-            // The host receives one WM_CONTEXTMENU gesture instead of a right-button pair.
+
+            /*
+             * The host receives one WM_CONTEXTMENU gesture instead of a right-button pair.
+             */
             return SUCCEEDED(composition_controller_->SendMouseInput(
                        COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOWN,
-                       keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON, 0, point)) &&
+                       keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON,
+                       0,
+                       point)) &&
                    SUCCEEDED(composition_controller_->SendMouseInput(
                        COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP, keys, 0, point));
         case PointerEvent::Type::DOWN:
@@ -568,7 +605,11 @@ public:
 
 private:
 
-    /** @brief Cache only the geometry accepted by the asynchronous WebView2 controller. */
+    /**
+     * @brief Cache only the geometry accepted by the asynchronous WebView2 controller.
+     * @param bounds Rectangle delimiting the operation.
+     * @return True if the operation succeeds.
+     */
     bool ApplyBounds(const RECT& bounds) {
         if (controller_ && !EqualRect(&bounds, &controller_bounds_)) {
             if (FAILED(controller_->put_Bounds(bounds))) {
@@ -579,7 +620,11 @@ private:
         return true;
     }
 
-    /** @brief Retry failed show and hide requests on subsequent placements. */
+    /**
+     * @brief Retry failed show and hide requests on subsequent placements.
+     * @param visible Whether the target should be displayed.
+     * @return True if the operation succeeds.
+     */
     bool ApplyVisibility(bool visible) {
         if (controller_ && controller_visible_ != visible) {
             if (FAILED(controller_->put_IsVisible(visible))) {
@@ -590,7 +635,10 @@ private:
         return true;
     }
 
-    /** @brief Native popup coordinates can change even with unchanged layout. */
+    /**
+     * @brief Native popup coordinates can change even with unchanged layout.
+     * @param parent Parent.
+     */
     void UpdateScreenPosition(HWND parent) {
         POINT screen{};
         if (controller_ && ClientToScreen(parent, &screen) &&
@@ -625,7 +673,10 @@ private:
                 LeavePointer();
                 Blur();
             }
-            // Hiding the browser controller alone leaves its sibling overlay visible.
+
+            /*
+             * Hiding the browser controller alone leaves its sibling overlay visible.
+             */
             if (!IsRectEmpty(&outer_) && SUCCEEDED(viewport_visual_->SetClip(D2D_RECT_F{})) &&
                 composition_->Commit()) {
                 outer_ = {};
@@ -893,7 +944,10 @@ private:
         }
         UINT64 id = 0;
         args.get_NavigationId(&id);
-        // Redirects keep the navigation ID. Save the latest destination for failures.
+
+        /*
+         * Redirects keep the navigation ID. Save the latest destination for failures.
+         */
         loading_url_ = uri;
         if (loading_id_ != id) {
             loading_id_ = id;
@@ -938,14 +992,18 @@ private:
             return false;
         }
         const std::wstring document(content_.begin(), content_.end());
-        const auto result =
+        const auto         result =
             html_ ? web_->NavigateToString(document.c_str()) : web_->Navigate(document.c_str());
         if (FAILED(result) && observer_) {
             try {
-                observer_(WebNavigationPhase::FAILED, html_ ? "about:blank" : ToUtf8(content_),
-                          "WebView2 refused to start navigation (" + std::to_string(result) + ")");
+                observer_(
+                    WebNavigationPhase::FAILED,
+                    html_ ? "about:blank" : ToUtf8(content_),
+                    "WebView2 refused to start navigation (" + std::to_string(result) + ")");
             } catch (...) {
-                // Application callbacks must not unwind through startup or scene painting.
+                /*
+                 * Application callbacks must not unwind through startup or scene painting.
+                 */
             }
         }
         return SUCCEEDED(result);
@@ -980,11 +1038,35 @@ private:
      * @brief Browser viewport visual positioned in the host client.
      */
     ComPtr<IDCompositionVisual> visual_;
+
+    /**
+     * @brief Composition visual clipping the embedded browser bounds.
+     */
     ComPtr<IDCompositionVisual> viewport_visual_;
+
+    /**
+     * @brief UI foreground visual positioned above the WebView2 surface.
+     */
     ComPtr<IDCompositionVisual> overlay_;
+
+    /**
+     * @brief Client-space origin of the composited UI overlay.
+     */
     SkPoint overlay_origin_{};
+
+    /**
+     * @brief Ratio between overlay pixels and browser coordinates.
+     */
     SkSize overlay_ratio_{};
+
+    /**
+     * @brief Client device scale used for browser coordinates.
+     */
     float host_scale_ = 0;
+
+    /**
+     * @brief Rasterization scale for the foreground overlay.
+     */
     float overlay_scale_ = 0;
 
     /**
@@ -1107,8 +1189,14 @@ private:
      */
     bool visible_ = false;
 
-    /** @brief Native state can lag layout during startup or a transient COM failure. */
-    RECT                controller_bounds_{};
+    /**
+     * @brief Native state can lag layout during startup or a transient COM failure.
+     */
+    RECT controller_bounds_{};
+
+    /**
+     * @brief Visibility last submitted to the WebView2 controller.
+     */
     std::optional<bool> controller_visible_;
 
     /**

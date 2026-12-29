@@ -101,6 +101,7 @@ private:
      * @param source Owned Markdown source.
      * @param style Owned rendering roles.
      * @param images Resolver valid during preparation and subsequent theme changes.
+     * @param directory Base for resolving images in a mounted Markdown document.
      * @param prepared Native runs already translated on the preview worker, if available.
      * @param layout Matching worker shaping for the current preview width and font.
      * @return True when the document was installed.
@@ -109,13 +110,19 @@ private:
         std::string                             source,
         MarkdownStyle                           style,
         MarkdownImageResolver                   images,
-        std::optional<std::vector<RichTextRun>> prepared = {},
-        std::unique_ptr<Detail::RichTextLayout> layout   = {});
+        std::filesystem::path                   directory = {},
+        std::optional<std::vector<RichTextRun>> prepared  = {},
+        std::unique_ptr<Detail::RichTextLayout> layout    = {});
 
     /**
      * @brief Original source of the currently published document.
      */
     std::string markdown_;
+
+    /**
+     * @brief Owning mount directory of a file-backed preview.
+     */
+    std::filesystem::path asset_directory_;
 
     /**
      * @brief Theme snapshot used to create native runs.

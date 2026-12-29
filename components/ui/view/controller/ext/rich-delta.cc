@@ -6,8 +6,8 @@
 #include "rich-delta.h"
 #include "rich-strings.h"
 
-#include "view/attr/attributes.h"
-#include "backend/unicode.h"
+#include "../../attr/attributes.h"
+#include "../../../backend/unicode.h"
 #include "common/json/codec.h"
 #include "common/strings/base64.h"
 
@@ -90,7 +90,10 @@ sk_sp<SkImage> DecodeImage(std::string_view data) {
     const auto& decoded = bytes.GetValue();
     auto        image =
         SkImages::DeferredFromEncodedData(SkData::MakeWithCopy(decoded.data(), decoded.size()));
-    // Keep pathological raster dimensions from expanding the decode into an oversized allocation.
+
+    /*
+     * Keep pathological raster dimensions from expanding the decode into an oversized allocation.
+     */
     return image && image->width() <= 8192 && image->height() <= 8192 ? std::move(image) : nullptr;
 }
 
@@ -197,7 +200,10 @@ bool ParseRichDelta(
     std::u16string             result;
     std::vector<RichDeltaSpan> styles;
     styles.reserve(ops->size());
-    // Compact repeated formatting to one immutable object and one shape identity.
+
+    /*
+     * Compact repeated formatting to one immutable object and one shape identity.
+     */
     constexpr std::size_t                                                  kSharedStyleLimit = 256;
     std::unordered_map<std::string, std::shared_ptr<const RichDeltaStyle>> sharedStyles;
     const auto                                                             resolveInline =
@@ -218,8 +224,10 @@ bool ParseRichDelta(
         return std::make_shared<RichDeltaStyle>(attributes);
     };
 #if defined(XOS_UI_HAS_ONETBB)
-    // Resolving ordinary typography is cheaper on the import thread. Batch the embeds,
-    // whose image headers, base64 bytes and intrinsic sizes are independent.
+    /*
+     * Resolving ordinary typography is cheaper on the import thread. Batch the embeds,
+     * whose image headers, base64 bytes and intrinsic sizes are independent.
+     */
     const bool batchImages = ops->size() >= 1024;
     std::vector<std::pair<std::size_t, std::pair<const Value*, const Value*>>> pending;
 #endif
@@ -314,7 +322,10 @@ std::string WriteRichDelta(
             append(span.style_->embed_, span.style_->attributes_);
             continue;
         }
-        // Split spans introduced by history are one operation when their style is unchanged.
+
+        /*
+         * Split spans introduced by history are one operation when their style is unchanged.
+         */
         while (index + 1 < spans.size() && spans[index + 1].first_ == cursor &&
                spans[index + 1].style_ == span.style_) {
             cursor = spans[++index].last_;
@@ -400,10 +411,11 @@ skia::textlayout::TextStyle MakeRichSpanStyle(
         run.bold_ ? SkFontStyle::kBold_Weight : font.weight(),
         font.width(),
         run.italic_ ? SkFontStyle::kItalic_Slant : font.slant()));
-    style.setDecoration(static_cast<TextDecoration>(
-        ((run.underline_ || !run.link_.empty()) ? TextDecoration::kUnderline
-                                                : TextDecoration::kNoDecoration) |
-        (run.strikethrough_ ? TextDecoration::kLineThrough : TextDecoration::kNoDecoration)));
+    style.setDecoration(
+        static_cast<TextDecoration>(
+            ((run.underline_ || !run.link_.empty()) ? TextDecoration::kUnderline
+                                                    : TextDecoration::kNoDecoration) |
+            (run.strikethrough_ ? TextDecoration::kLineThrough : TextDecoration::kNoDecoration)));
     return style;
 }
 

@@ -15,11 +15,16 @@
 
 namespace XOS::UI::Detail {
 namespace {
-// Count nominal RGBA backing bytes, not driver overhead or snapshots retained by other owners.
+/*
+ * Count nominal RGBA backing bytes, not driver overhead or snapshots retained by other owners.
+ */
 constexpr std::size_t kScaledLayerBudget = 64u * 1024 * 1024;
-std::atomic_size_t scaledLayerBytes{0};
+std::atomic_size_t    scaledLayerBytes{0};
 }
 
+/**
+ * @brief Release the resources retained by the canvas layer instance.
+ */
 CanvasLayer::~CanvasLayer() {
     Reset();
 }
@@ -31,23 +36,34 @@ CanvasLayer::~CanvasLayer() {
  * @return Whether the layer is retained, newly created or unavailable.
  */
 CanvasLayer::Status CanvasLayer::Prepare(SkCanvas& drawing, const SkRect& bounds) {
-    return PrepareMetrics(drawing, CanvasMetrics::Resolve(
-        SkSize::Make(bounds.width(), bounds.height()), PaintDeviceTransform::Get(drawing)));
+    return PrepareMetrics(
+        drawing,
+        CanvasMetrics::Resolve(
+            SkSize::Make(bounds.width(), bounds.height()), PaintDeviceTransform::Get(drawing)));
 }
 
+/**
+ * @brief Match immutable vector content to a reusable resolution within the shared byte budget.
+ * @param drawing Drawing.
+ * @param logicalSize Logical size.
+ * @return Status of the backing at the requested scale.
+ */
 CanvasLayer::Status CanvasLayer::PrepareScaled(SkCanvas& drawing, SkSize logicalSize) {
-    // Hysteresis keeps a drag across a density boundary from rebuilding the texture every frame.
-    const auto matrix = PaintDeviceTransform::Get(drawing);
+    /*
+     * Hysteresis keeps a drag across a density boundary from rebuilding the texture every frame.
+     */
+    const auto matrix    = PaintDeviceTransform::Get(drawing);
     const auto requested = matrix.getMaxScale();
     if (!(requested > 0) || !std::isfinite(requested) || matrix.hasPerspective()) {
         Reset();
         return Status::UNAVAILABLE;
     }
-    const auto previous = metrics_.pixel_ratio_.width();
-    const float density = surface_ && previous >= requested && previous < requested * 2.f
-                              ? previous : std::ceil(requested * 2.f) * .5f;
-    const auto metrics = CanvasMetrics::Resolve(logicalSize, SkMatrix::Scale(density, density));
-    const auto size = metrics.physical_size_;
+    const auto  previous = metrics_.pixel_ratio_.width();
+    const float density  = surface_ && previous >= requested && previous < requested * 2.f
+                               ? previous
+                               : std::ceil(requested * 2.f) * .5f;
+    const auto  metrics  = CanvasMetrics::Resolve(logicalSize, SkMatrix::Scale(density, density));
+    const auto  size     = metrics.physical_size_;
     if (size.isEmpty() || size.width() > 8192 || size.height() > 8192 ||
         size.width() * size.height() > 8 * 1024 * 1024) {
         Reset();
@@ -56,8 +72,15 @@ CanvasLayer::Status CanvasLayer::PrepareScaled(SkCanvas& drawing, SkSize logical
     return PrepareMetrics(drawing, metrics, 4u * size.width() * size.height());
 }
 
-CanvasLayer::Status CanvasLayer::PrepareMetrics(
-    SkCanvas& drawing, const CanvasMetrics& metrics, std::size_t bytes) {
+/**
+ * @brief Reconcile backing dimensions with the current paint transform.
+ * @param drawing Drawing.
+ * @param metrics Dimensions and pixel scale of the target.
+ * @param bytes Size in bytes.
+ * @return Status of the layer backing after the metrics change.
+ */
+CanvasLayer::Status
+CanvasLayer::PrepareMetrics(SkCanvas& drawing, const CanvasMetrics& metrics, std::size_t bytes) {
     auto&       canvas  = PaintDeviceTransform::GetTarget(drawing);
     const auto* context = GrAsDirectContext(canvas.recordingContext());
     const auto  device  = context ? context->directContextID() : GrDirectContext::DirectContextID{};
@@ -84,8 +107,11 @@ CanvasLayer::Status CanvasLayer::PrepareMetrics(
     if (bytes) {
         auto used = scaledLayerBytes.load(std::memory_order_relaxed);
         do {
-            if (used + bytes > kScaledLayerBudget) return Status::UNAVAILABLE;
-        } while (!scaledLayerBytes.compare_exchange_weak(used, used + bytes, std::memory_order_relaxed));
+            if (used + bytes > kScaledLayerBudget) {
+                return Status::UNAVAILABLE;
+            }
+        } while (
+            !scaledLayerBytes.compare_exchange_weak(used, used + bytes, std::memory_order_relaxed));
         scaled_bytes_ = bytes;
     }
     const auto info = SkImageInfo::Make(

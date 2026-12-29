@@ -28,13 +28,24 @@ public:
      * @brief Prepare translation, scale, shear and shortest-arc angular components.
      * @param from Initial finite affine matrix.
      * @param to Target finite affine matrix.
+     * @param rotation Rotation applied to the content.
      */
-    AffineInterpolation(const SkMatrix& from, const SkMatrix& to,
-                        std::optional<double> rotation = {}) noexcept;
+    AffineInterpolation(
+        const SkMatrix&       from,
+        const SkMatrix&       to,
+        std::optional<double> rotation = {}) noexcept;
 
-    /** Set only the requested linear components, retaining the current offset and shear. */
-    static SkMatrix WithComponents(const SkMatrix& base, std::optional<float> scale,
-                                   std::optional<double> rotation) noexcept;
+    /**
+     * @brief Set only the requested linear components, retaining the current offset and shear.
+     * @param base Base.
+     * @param scale Scale factor applied to local coordinates.
+     * @param rotation Rotation applied to the content.
+     * @return Matrix assembled from the supplied transform components.
+     */
+    static SkMatrix WithComponents(
+        const SkMatrix&       base,
+        std::optional<float>  scale,
+        std::optional<double> rotation) noexcept;
 
     /**
      * @brief Project sampled motion into the new interpolation's coordinate space.

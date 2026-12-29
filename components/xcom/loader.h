@@ -8,7 +8,9 @@
 
 #include "registry.h"
 #include "status.h"
+#include "thread-model.h"
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -178,6 +180,56 @@ public:
         return result;
     }
 
+    /**
+     * @brief Acquire the shared service for a class in the current module.
+     * @tparam Interface Requested interface tag.
+     * @tparam Key Class UUID or contract alias.
+     * @param key Class whose service to acquire.
+     * @param result Owned interface on success, cleared on failure.
+     * @return XCOM_UNSUPPORTED without a loader, XCOM_NOT_FOUND if detached, or the
+     *         registry lookup, construction or interface query result.
+     * @details All aliases of a class share one service until the next successful load
+     *          or unload. Outstanding references keep the previous service and image alive.
+     */
+    template <class Interface, class Key>
+    [[nodiscard]] XComStatus GetService(const Key& key, XComPtr<Interface>& result) const {
+        /*
+         * Retain the registration through construction and QueryInterface, even if a
+         * callback replaces the plugin while the service is being initialized.
+         */
+        const auto state = Snapshot();
+        if (!state) {
+            result.Reset();
+            return IsSupported() ? XCOM_NOT_FOUND : XCOM_UNSUPPORTED;
+        }
+        return state->registry_.GetService(key, result);
+    }
+
+    /**
+     * @brief Acquire a single-class plugin's service without supplying a CID.
+     * @tparam Interface Requested interface deduced from the output pointer.
+     * @param result Owned interface on success, cleared on failure.
+     * @return XCOM_AMBIGUOUS_CLASS for multiple classes, otherwise the service result.
+     */
+    template <class Interface>
+    [[nodiscard]] XComStatus GetService(XComPtr<Interface>& result) const {
+        return GetService(Detail::SingleClass{}, result);
+    }
+
+    /**
+     * @brief Acquire a shared service when detailed errors are unnecessary.
+     * @tparam Interface Requested interface tag.
+     * @tparam Key Class UUID or contract alias.
+     * @param key Class to select. Omit only for a single-class plugin.
+     * @return An owned service interface or an empty pointer.
+     */
+    template <class Interface, class Key = Detail::SingleClass>
+    [[nodiscard]] XComPtr<Interface> GetService(const Key& key = {}) const {
+        XComPtr<Interface> result;
+        static_cast<void>(GetService(key, result));
+        return result;
+    }
+
 private:
 
     /**
@@ -223,7 +275,11 @@ private:
     /**
      * @brief Published module, accessed atomically on threaded targets.
      */
+#if !XCOM_SINGLE_THREADED && defined(__cpp_lib_atomic_shared_ptr)
+    std::atomic<std::shared_ptr<State>> state_;
+#else
     std::shared_ptr<State> state_;
+#endif
 };
 
 /**

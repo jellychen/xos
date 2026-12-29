@@ -13,28 +13,28 @@ namespace {
  */
 const wl_interface* kSerialArgs[]{nullptr, &wl_seat_interface};
 const wl_interface* kSourceArgs[]{&wl_surface_interface};
-const wl_message kTokenRequests[]{
-    {"set_serial", "uo", kSerialArgs},
-    {"set_app_id",  "s", nullptr},
-    {"set_surface", "o", kSourceArgs},
-    {"commit",      "", nullptr},
-    {"destroy",     "", nullptr},
+const wl_message    kTokenRequests[]{
+    { "set_serial", "uo", kSerialArgs},
+    { "set_app_id",  "s",     nullptr},
+    {"set_surface",  "o", kSourceArgs},
+    {     "commit",   "",     nullptr},
+    {    "destroy",   "",     nullptr},
 };
 const wl_message kTokenEvents[]{
     {"done", "s", nullptr},
 };
-const wl_interface kTokenInterface{
-    "xdg_activation_token_v1", 1, 5, kTokenRequests, 1, kTokenEvents};
+const wl_interface
+    kTokenInterface{"xdg_activation_token_v1", 1, 5, kTokenRequests, 1, kTokenEvents};
 
 /**
  * @brief Manager wire signatures in xdg_activation_v1 opcode order.
  */
 const wl_interface* kTokenArgs[]{&kTokenInterface};
 const wl_interface* kActivateArgs[]{nullptr, &wl_surface_interface};
-const wl_message kRequests[]{
-    {"destroy",              "", nullptr},
-    {"get_activation_token", "n", kTokenArgs},
-    {"activate",            "so", kActivateArgs},
+const wl_message    kRequests[]{
+    {             "destroy",   "",       nullptr},
+    {"get_activation_token",  "n",    kTokenArgs},
+    {            "activate", "so", kActivateArgs},
 };
 
 }
@@ -57,7 +57,7 @@ wl_proxy* RequestToken(
     wl_seat*      seat,
     std::uint32_t serial,
     void (**listener)(void),
-    void*         data) {
+    void* data) {
     auto* token = wl_proxy_marshal_flags(manager, 1, &kTokenInterface, 1, 0, nullptr);
     if (!token) {
         return nullptr;

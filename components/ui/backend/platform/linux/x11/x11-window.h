@@ -6,7 +6,7 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_LINUX_X11_WINDOW_H
 #define NXR_UI_BACKEND_PLATFORM_LINUX_X11_WINDOW_H
 
-#include "backend/window.h"
+#include "../../../window.h"
 
 #include "include/core/SkRect.h"
 
@@ -114,20 +114,45 @@ public:
 
     /**
      * @brief Return the exclusive drawable and the window's present display assignment.
+     * @return The current external drawable.
      */
     NativeDrawable GetExternalDrawable() const noexcept override;
-    [[nodiscard]] bool IsWindowMaximized() const noexcept override { return maximized_; }
+
+    /**
+     * @brief Query the current zoom state of the native window.
+     * @return True while the window is maximized.
+     */
+    [[nodiscard]] bool IsWindowMaximized() const noexcept override {
+        return maximized_;
+    }
 
     /**
      * @brief Set the logical size of a renderer-owned window.
+     * @param width Horizontal extent in the target coordinate space.
+     * @param height Vertical extent in the target coordinate space.
+     * @return True if the change to client size was accepted.
      */
     bool SetClientSize(int width, int height) override;
 
     /**
      * @brief Move the window in the desktop coordinates exposed by GetScreens().
+     * @param x Horizontal coordinate.
+     * @param y Vertical coordinate.
+     * @return True if the change to desktop position was accepted.
      */
     bool SetDesktopPosition(int x, int y) override;
+
+    /**
+     * @brief Read the current client area in desktop coordinates.
+     * @return Client rectangle in desktop coordinates.
+     */
     [[nodiscard]] std::optional<SkRect> GetDesktopClientBounds() const override;
+
+    /**
+     * @brief Apply a window anchor using the platform work area.
+     * @param anchor Reference point or element for positioning.
+     * @return True if the operation succeeds.
+     */
     bool PlaceNative(WindowAnchor anchor) override;
 
 private:
@@ -137,7 +162,7 @@ private:
     /**
      * @brief Logical pixel distance of one core or XI2 wheel increment.
      */
-    static constexpr float kWheelStep = 48;
+    static constexpr float wheel_step_ = 48;
 
     /**
      * @brief Retire the previous output's clock so new ticks can be requested.
@@ -379,12 +404,24 @@ private:
      */
     xcb_gcontext_t gc_ = XCB_NONE;
 
-    /** Assemble striped CPU uploads offscreen and publish the complete image in one copy. */
+    /**
+     * @brief Assemble striped CPU uploads offscreen and publish the complete image in one copy.
+     */
     xcb_pixmap_t raster_pixmap_ = XCB_NONE;
+
+    /**
+     * @brief Allocated capacity of the software drawing buffer.
+     */
     SkISize raster_capacity_{};
 
-    /** Pipeline the server geometry query with drawing, only for size changes. */
+    /**
+     * @brief Pipeline the server geometry query with drawing, only for size changes.
+     */
     std::optional<xcb_get_geometry_cookie_t> geometry_query_;
+
+    /**
+     * @brief Whether the next configure event must confirm the requested dimensions.
+     */
     bool verify_extent_ = true;
 
     /**
@@ -472,10 +509,24 @@ private:
      */
     xcb_atom_t protocols_ = XCB_ATOM_NONE;
 
-    // A WM request precedes its ConfigureNotify, possibly in a different dispatch batch.
+    /**
+     * @brief A WM request precedes its ConfigureNotify, possibly in a different dispatch batch.
+     */
     xcb_atom_t sync_request_ = XCB_ATOM_NONE;
+
+    /**
+     * @brief X11 synchronization counter updated after a resize frame is presented.
+     */
     xcb_sync_counter_t sync_counter_ = XCB_NONE;
+
+    /**
+     * @brief Pending synchronization value requested by the window manager.
+     */
     std::optional<xcb_sync_int64_t> next_sync_;
+
+    /**
+     * @brief Counter value associated with the current configure event.
+     */
     std::optional<xcb_sync_int64_t> configured_sync_;
 
     /**
@@ -486,13 +537,21 @@ private:
     /**
      * @brief WM_DELETE_WINDOW atom requested during native close.
      */
-    xcb_atom_t    delete_window_ = XCB_ATOM_NONE;
+    xcb_atom_t delete_window_ = XCB_ATOM_NONE;
+
+    /**
+     * @brief Most recent client geometry and backing scale.
+     */
     WindowMetrics metrics_;
 
     /**
      * @brief Root-space physical x coordinate of the current primary-button press.
      */
     int press_x_ = 0;
+
+    /**
+     * @brief Initial placement request pending window manager configuration.
+     */
     std::optional<WindowAnchor> initial_anchor_;
 
     /**
@@ -529,6 +588,10 @@ private:
      * @brief True while the window is mapped to an X11 drawable.
      */
     bool mapped_ = false;
+
+    /**
+     * @brief Whether native window state reports maximization.
+     */
     bool maximized_ = false;
 
     /**

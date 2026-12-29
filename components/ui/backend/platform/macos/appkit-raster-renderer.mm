@@ -125,7 +125,10 @@ sk_sp<SkData> AppKitRasterRenderer::AcquirePixels(std::size_t bytes) {
             const auto capacity = buffer->size();
             const auto smaller  = std::min(bytes, capacity);
             const auto larger   = std::max(bytes, capacity);
-            // Drop old mapped buffers on a substantial shrink, even if native images retain them.
+
+            /*
+             * Drop old mapped buffers on a substantial shrink, even if native images retain them.
+             */
             const auto tolerance = mapped ? smaller / 4 : smaller;
             if (!cacheable || mapped != (capacity > kRasterPoolBytes) ||
                 larger - smaller > tolerance) {
@@ -134,8 +137,11 @@ sk_sp<SkData> AppKitRasterRenderer::AcquirePixels(std::size_t bytes) {
                 cached += capacity;
             }
         }
-        // A native consumer can release on another thread. Once the pool is the sole
-        // owner, only this UI thread can publish the buffer again.
+
+        /*
+         * A native consumer can release on another thread. Once the pool is the sole
+         * owner, only this UI thread can publish the buffer again.
+         */
         if (buffer && !buffer->unique()) {
             continue;
         }
@@ -151,8 +157,10 @@ sk_sp<SkData> AppKitRasterRenderer::AcquirePixels(std::size_t bytes) {
         return *reusable;
     }
 
-    // Nearby window sizes share an allocation capacity while the actual image and
-    // row stride still match the drawable exactly.
+    /*
+     * Nearby window sizes share an allocation capacity while the actual image and
+     * row stride still match the drawable exactly.
+     */
     constexpr std::size_t kCapacityStep = 1 << 20;
     std::size_t           capacity      = bytes;
     bool                  cache         = false;

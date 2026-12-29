@@ -28,10 +28,18 @@ public:
      * @return True when the device can commit its root visual.
      */
     [[nodiscard]] bool Start(HWND window);
+
+    /**
+     * @brief Restrict the composition surface to the visible window shape.
+     * @param width Horizontal extent in the target coordinate space.
+     * @param height Vertical extent in the target coordinate space.
+     * @param radius Corner radius in local units.
+     */
     void ClipFrame(int width, int height, float radius) noexcept;
 
     /**
      * @brief Create a viewport visual and its whole-document opacity effect.
+     * @param viewport Visible portion of the content.
      * @param visual Owned result slot for the viewport.
      * @param opacity Owned result slot for its effect group.
      * @return True when the visual is attached to the window's tree.
@@ -41,7 +49,11 @@ public:
         Microsoft::WRL::ComPtr<IDCompositionVisual>&      visual,
         Microsoft::WRL::ComPtr<IDCompositionEffectGroup>& opacity);
 
-    /** @brief Upload a passive raster overlay once, independently of browser opacity. */
+    /**
+     * @brief Upload a passive raster overlay once, independently of browser opacity.
+     * @param image Image available to the renderer.
+     * @return COM reference to the overlay visual, or null on failure.
+     */
     [[nodiscard]] Microsoft::WRL::ComPtr<IDCompositionVisual> MakeOverlay(const SkImage& image);
 
     /**
@@ -72,10 +84,30 @@ private:
      * @brief Root retaining the currently attached browser visuals.
      */
     Microsoft::WRL::ComPtr<IDCompositionVisual> root_;
-    int clip_width_ = 0, clip_height_ = 0;
+
+    /**
+     * @brief Width used to construct the retained composition clip.
+     */
+    int clip_width_ = 0;
+
+    /**
+     * @brief Height used to construct the retained composition clip.
+     */
+    int clip_height_ = 0;
+
+    /**
+     * @brief Last corner radius applied to the composition clip.
+     */
     float clip_radius_ = 0;
 
+    /**
+     * @brief Retained surfaces attached to the composition tree.
+     */
     Microsoft::WRL::ComPtr<IDCompositionSurfaceFactory> surfaces_;
+
+    /**
+     * @brief Staging resources used to transfer painted content.
+     */
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> upload_;
 };
 

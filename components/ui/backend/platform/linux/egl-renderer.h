@@ -6,9 +6,9 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_LINUX_EGL_RENDERER_H
 #define NXR_UI_BACKEND_PLATFORM_LINUX_EGL_RENDERER_H
 
-#include "renderer/nerion-host.h"
+#include "../../../renderer/nerion-host.h"
 
-#include "backend/window-metrics.h"
+#include "../../window-metrics.h"
 
 #include "include/core/SkSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
@@ -81,8 +81,14 @@ public:
     void Finish() noexcept;
 
 private:
-    [[nodiscard]] bool MatchesDrawable(int width, int height) noexcept;
 
+    /**
+     * @brief Check whether the current surface matches the requested frame size.
+     * @param width Horizontal extent in the target coordinate space.
+     * @param height Vertical extent in the target coordinate space.
+     * @return True if the operation succeeds.
+     */
+    [[nodiscard]] bool MatchesDrawable(int width, int height) noexcept;
 
     /**
      * @brief Initialize a private GLES device for the chosen EGL surface.
@@ -141,7 +147,10 @@ private:
      */
     sk_sp<GrDirectContext> context_;
 #if defined(XOS_UI_VIDEO_EGL)
-    std::unique_ptr<DmaBufImporter> video_;  ///< Video resources tied to this GL context.
+    /**
+     * @brief Video resources tied to this GL context.
+     */
+    std::unique_ptr<DmaBufImporter> video_;
 #endif
 
 #if defined(XOS_UI_HAS_NERION)

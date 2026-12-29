@@ -2,8 +2,11 @@
  * @file list-grid.h
  * @brief Uniform tile geometry shared by realization, input, drag and accessibility.
  */
-#pragma once
 
+#ifndef XOS_UI_VIEW_CONTROLLER_CONTAINER_LIST_GRID_H
+#define XOS_UI_VIEW_CONTROLLER_CONTAINER_LIST_GRID_H
+
+#include "grid-geometry.h"
 #include "list-view.h"
 
 #include <algorithm>
@@ -12,46 +15,159 @@
 
 namespace XOS::UI::Detail {
 
+/**
+ * @brief Shared geometry for grid painting, hit testing and insertion.
+ */
 struct GridLayout {
-    static constexpr std::size_t kMaxColumns = 1024;
-    float                        minimum_ = 128, gap_ = 8, radius_ = 8;
-    std::size_t                  requested_columns_ = 0;
-    SkColor background_ = 0xfff8f8fa, border_ = 0xffe4e4e8, accent_ = 0xff3478f6;
+    /**
+     * @brief Upper bound on the automatically selected column count.
+     */
+    static constexpr std::size_t max_columns_ = 1024;
 
-    // Active geometry. Keep distances in double precision until after subtracting
-    // the viewport origin, even when millions of items precede the visible row.
-    std::size_t                columns_ = 1;
-    double                     width_ = 0, height_ = 96, gap_x_ = 8, gap_y_ = 8, sx_ = 1, sy_ = 1;
-    bool                       rtl_ = false;
+    /**
+     * @brief Minimum cell width used when fitting columns.
+     */
+    float minimum_ = 128;
+
+    /**
+     * @brief Spacing between adjacent items in logical pixels.
+     */
+    float gap_ = 8;
+
+    /**
+     * @brief Radius applied to rounded corners in local coordinates.
+     */
+    float radius_ = 8;
+
+    /**
+     * @brief Explicit column count before viewport constraints.
+     */
+    std::size_t requested_columns_ = 0;
+
+    /**
+     * @brief Fill behind the grid cells.
+     */
+    SkColor background_ = 0xfff8f8fa;
+
+    /**
+     * @brief Stroke color around each grid cell.
+     */
+    SkColor border_ = 0xffe4e4e8;
+
+    /**
+     * @brief Accent color for active and selected controls.
+     */
+    SkColor accent_ = 0xff3478f6;
+
+    /**
+     * @brief Number of columns after applying width constraints.
+     */
+    std::size_t columns_ = 1;
+
+    /**
+     * @brief Horizontal extent used for layout and drawing.
+     */
+    double width_ = 0;
+
+    /**
+     * @brief Vertical extent used for layout and drawing.
+     */
+    double height_ = 96;
+
+    /**
+     * @brief Horizontal spacing between adjacent cells.
+     */
+    double gap_x_ = 8;
+
+    /**
+     * @brief Vertical spacing between adjacent rows.
+     */
+    double gap_y_ = 8;
+
+    /**
+     * @brief Horizontal device scale for grid rounding.
+     */
+    double sx_ = 1;
+
+    /**
+     * @brief Vertical device scale for grid rounding.
+     */
+    double sy_ = 1;
+
+    /**
+     * @brief True when horizontal positions must be mirrored for right-to-left layout.
+     */
+    bool rtl_ = false;
+
+    /**
+     * @brief Reference retained across subsequent position or selection changes.
+     */
     std::optional<std::size_t> anchor_;
+
+    /**
+     * @brief Item to reveal after the next layout pass.
+     */
     std::optional<std::size_t> pending_index_;
 
+    /**
+     * @brief Measure the vertical spacing between successive grid rows.
+     * @return Distance between successive items.
+     */
     double Stride() const noexcept {
         return height_ + gap_y_;
     }
 
-    // Snap the scroll origin once. Rounding each translated cell separately would
-    // split a shared edge at a half-pixel offset on either side of zero.
+    /**
+     * @brief Snap the scroll origin once. Rounding each translated cell separately would
+     * split a shared edge at a half-pixel offset on either side of zero.
+     * @return Distance between item origins in device pixels.
+     */
     double StridePixels() const noexcept {
         return std::round(Stride() * sy_);
     }
 
+    /**
+     * @brief Align the first visible grid cell to the device pixel grid.
+     * @param offset Displacement from the origin.
+     * @return Item origin in device pixels.
+     */
     double OriginPixels(double offset) const noexcept {
         return std::round(offset * sy_);
     }
 
+    /**
+     * @brief Measure the horizontal spacing between successive grid cells.
+     * @return Distance between successive item origins.
+     */
     double Pitch() const noexcept {
         return (width_ + gap_x_) / columns_;
     }
 
+    /**
+     * @brief Compute the vertical origin of the grid row.
+     * @param index Zero-based position in the collection.
+     * @return Vertical origin in content coordinates.
+     */
     double Top(std::size_t index) const noexcept {
         return (index / columns_) * Stride();
     }
 
+    /**
+     * @brief Compute the content extent for the given item count.
+     * @param count Number of entries in the range.
+     * @return Length of the content along the layout axis.
+     */
     double Extent(std::size_t count) const noexcept {
         return count ? Top(count - 1) + height_ : 0;
     }
 
+    /**
+     * @brief Bound the range of grid items intersecting the viewport.
+     * @param offset Displacement from the origin.
+     * @param viewport Visible portion of the content.
+     * @param count Number of entries in the range.
+     * @return Boundaries of the visible item range.
+     */
     std::pair<std::size_t, std::size_t> Range(double offset, double viewport, std::size_t count)
         const noexcept {
         if (!count || width_ <= 0 || viewport <= 0) {
@@ -66,18 +182,28 @@ struct GridLayout {
         return {index(first), index(end)};
     }
 
-    struct Geometry {
-        SkSize      bounds_, scale_;
-        std::size_t count_, columns_;
-        float       minimum_, height_, gap_, inset_;
-        bool        rtl_, scrollbar_, stable_;
-        bool        operator==(const Geometry&) const = default;
-    };
+    using Geometry = Detail::GridGeometry;
 
+    /**
+     * @brief Grid geometry for the current layout.
+     */
     std::optional<Geometry> resolved_;
 
-    // Test overflow at full width before reserving a gutter. Reserving it first
-    // can trap the grid at a narrower column count after the viewport expands.
+    /**
+     * @brief Test overflow at full width before reserving a gutter. Reserving it first
+     * can trap the grid at a narrower column count after the viewport expands.
+     * @param bounds Rectangle delimiting the operation.
+     * @param scale Scale factor applied to local coordinates.
+     * @param rtl Whether content flows from right to left.
+     * @param count Number of entries in the range.
+     * @param height Vertical extent in the target coordinate space.
+     * @param inset Inset.
+     * @param scrollbar Scrollbar.
+     * @param stable Stable.
+     * @param offset Displacement from the origin.
+     * @param requested Requested.
+     * @return True if the operation succeeds.
+     */
     bool Resolve(
         SkSize      bounds,
         SkSize      scale,
@@ -104,7 +230,10 @@ struct GridLayout {
             rtl,
             scrollbar,
             stable};
-        // Scrolling changes the origin, never the column widths or row pitch.
+
+        /*
+         * Scrolling changes the origin, never the column widths or row pitch.
+         */
         if (!pending_index_ && resolved_ && *resolved_ == next) {
             return false;
         }
@@ -127,9 +256,9 @@ struct GridLayout {
             const auto pixels  = std::max(0., std::round(width * sx_));
             width_             = pixels / sx_;
             const auto desired = requested_columns_
-                                     ? static_cast<double>(requested_columns_)
-                                     : std::floor((width_ + gap_) / (minimum_ + gap_));
-            const auto limit   = std::max(1., std::min(static_cast<double>(kMaxColumns), pixels));
+                                                 ? static_cast<double>(requested_columns_)
+                                                 : std::floor((width_ + gap_) / (minimum_ + gap_));
+            const auto limit   = std::max(1., std::min(static_cast<double>(max_columns_), pixels));
             columns_           = static_cast<std::size_t>(std::clamp(desired, 1., limit));
             const auto maxGap =
                 columns_ > 1 ? std::max(0., std::floor((pixels - columns_) / (columns_ - 1))) : 0.;
@@ -137,7 +266,7 @@ struct GridLayout {
         };
         fit(bounds.width());
         if (scrollbar && (stable || Extent(count) + inset > bounds.height())) {
-            fit(bounds.width() - ListView::kScrollbarGutterWidth);
+            fit(bounds.width() - ListView::scrollbar_gutter_width_);
         }
         if (count && width_ > 0 && pending_index_) {
             anchor_ = std::min(*pending_index_, count - 1);
@@ -147,11 +276,16 @@ struct GridLayout {
             count && previousWidth > 0 &&
             (viewportChanged || columns_ != previousColumns || height_ != previousHeight ||
              gap_y_ != previousGap)) {
-            // Reuse the original item through a series of resizes. Re-anchoring
-            // at every new row boundary causes cumulative drift on a round trip.
+            /*
+             * Reuse the original item through a series of resizes. Re-anchoring
+             * at every new row boundary causes cumulative drift on a round trip.
+             */
             anchor_ = index;
-            // An item revealed near the bottom must stay reachable after a scale
-            // increase reduces the logical height, even without a column change.
+
+            /*
+             * An item revealed near the bottom must stay reachable after a scale
+             * increase reduces the logical height, even without a column change.
+             */
             const auto top = std::clamp(
                 previousTop - offset,
                 std::min(0., 1 / sy_ - height_),
@@ -164,6 +298,12 @@ struct GridLayout {
                gap_y_ != previousGap;
     }
 
+    /**
+     * @brief Compute an item rectangle from its row and column.
+     * @param index Zero-based position in the collection.
+     * @param offset Displacement from the origin.
+     * @return Bounds of the cell in the active coordinate space.
+     */
     SkRect Cell(std::size_t index, double offset) const noexcept {
         const auto column = rtl_ ? columns_ - 1 - index % columns_ : index % columns_;
         const auto edge   = [&](std::size_t i) { return std::round(i * Pitch() * sx_) / sx_; };
@@ -171,6 +311,13 @@ struct GridLayout {
         return SkRect::MakeLTRB(edge(column), top, edge(column + 1) - gap_x_, top + height_);
     }
 
+    /**
+     * @brief Locate the cell under a point while excluding the gaps.
+     * @param p P.
+     * @param offset Displacement from the origin.
+     * @param count Number of entries in the range.
+     * @return The matching position, or no value if unavailable.
+     */
     std::optional<std::size_t> Hit(SkPoint p, double offset, std::size_t count) const noexcept {
         if (!count || !p.isFinite() || p.x() < 0 || p.x() >= width_ || p.y() < 0) {
             return {};
@@ -181,14 +328,20 @@ struct GridLayout {
             return {};
         }
         auto line = static_cast<std::size_t>(row);
-        // Compare with the same float boundaries published by Cell at a fractional scale.
+
+        /*
+         * Compare with the same float boundaries published by Cell at a fractional scale.
+         */
         if (line && p.y() < Cell(line * columns_, offset).top()) {
             --line;
         } else if (p.y() >= Cell((line + 1) * columns_, offset).top()) {
             ++line;
         }
         const auto col = static_cast<std::size_t>(p.x() / Pitch());
-        // Snapped edges can differ from the analytical pitch by half a pixel.
+
+        /*
+         * Snapped edges can differ from the analytical pitch by half a pixel.
+         */
         for (auto i = col ? col - 1 : 0; i < columns_ && i <= col + 1; ++i) {
             const auto index = line * columns_ + (rtl_ ? columns_ - 1 - i : i);
             if (index < count && Cell(index, offset).contains(p.x(), p.y())) {
@@ -198,6 +351,13 @@ struct GridLayout {
         return {};
     }
 
+    /**
+     * @brief Map a drop location to the adjacent grid boundary.
+     * @param p P.
+     * @param offset Displacement from the origin.
+     * @param count Number of entries in the range.
+     * @return Insertion boundary for the requested location.
+     */
     std::size_t Insertion(SkPoint p, double offset, std::size_t count) const noexcept {
         if (!count || !p.isFinite() || width_ <= 0) {
             return 0;
@@ -213,3 +373,5 @@ struct GridLayout {
 };
 
 }
+
+#endif  // XOS_UI_VIEW_CONTROLLER_CONTAINER_LIST_GRID_H

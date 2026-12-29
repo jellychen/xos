@@ -5,7 +5,9 @@
 
 #include "web.h"
 
-#include "view/base/element-host.h"
+#include "../../../assets/assets.h"
+
+#include "../../base/element-host.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSamplingOptions.h"
@@ -63,6 +65,14 @@ bool WebView::SetAttribute(std::string_view name, std::string_view value) {
  * @return True for a supported source URL.
  */
 bool WebView::SetUrl(std::string_view url) {
+    if (Assets::IsUrl(url)) {
+        const auto html = Assets::ReadText(Assets::FromUtf8(url));
+        if (!html) {
+            return false;
+        }
+        SetHtml(html.GetValue());
+        return true;
+    }
     if (url != kBlankPage) {
         const auto schemeLength = url.starts_with(kHttpsPrefix)  ? 8u
                                   : url.starts_with(kHttpPrefix) ? 7u
@@ -216,16 +226,24 @@ std::optional<double> WebView::GetLoadProgress() const noexcept {
  */
 void WebView::SetForegroundImage(sk_sp<SkImage> image, const SkRect& bounds) {
     foreground_element_.reset();
-    foreground_scale_ = 0;
+    foreground_scale_   = 0;
     foreground_         = std::move(image);
     foreground_bounds_  = bounds;
     foreground_pending_ = true;
     Invalidate();
 }
 
+/**
+ * @brief Mirror a later, untransformed sibling above the native browser.
+ * The sibling stays in the host tree for layout, hit testing and keyboard focus.
+ * Use a layered window for WebView2. Pass null to remove the overlay.
+ * @param element Element receiving the operation.
+ */
 void WebView::SetForegroundElement(const std::shared_ptr<Element>& element) {
     SetForegroundImage({}, SkRect::MakeEmpty());
-    if (element.get() != this) foreground_element_ = element;
+    if (element.get() != this) {
+        foreground_element_ = element;
+    }
 }
 
 /**
@@ -317,9 +335,15 @@ void WebView::Synchronize(
     if (native_) {
         const auto browser = native_;
         const bool scene   = browser->ComposesInScene();
-        // Scene-composited browser textures already pass through Skia's enclosing groups.
+
+        /*
+         * Scene-composited browser textures already pass through Skia's enclosing groups.
+         */
         browser->SetOpacity(scene ? 1.f : GetEffectiveOpacity());
-        // A modal child suspends input on its owner without hiding the page.
+
+        /*
+         * A modal child suspends input on its owner without hiding the page.
+         */
         const bool blocked = window.IsInputBlocked();
         browser->SetInputEnabled(!blocked && IsEnabled());
         if (native_ != browser || window.IsClosed()) {
@@ -329,38 +353,41 @@ void WebView::Synchronize(
             browser->SetWindowKeyboardFocused(!blocked && window.HasNativeKeyboardFocus());
         }
         const auto overlay = foreground_element_.lock();
-        if (!scene && overlay && overlay->GetParent() == GetParent() &&
-            overlay->IsVisible() && !overlay->GetBounds().isEmpty()) {
-            const auto rect = overlay->GetBounds();
-            const auto local = rect.makeOffset(-bounds_.left(), -bounds_.top());
+        if (!scene && overlay && overlay->GetParent() == GetParent() && overlay->IsVisible() &&
+            !overlay->GetBounds().isEmpty()) {
+            const auto rect     = overlay->GetBounds();
+            const auto local    = rect.makeOffset(-bounds_.left(), -bounds_.top());
             const auto revision = overlay->GetPaintRevision();
             if (foreground_scale_ != scale || foreground_revision_ != revision ||
                 foreground_bounds_ != local) {
                 foreground_.reset();
-                foreground_scale_ = 0;
+                foreground_scale_   = 0;
                 foreground_pending_ = true;
-                const auto width = std::ceil(rect.width() * scale);
-                const auto height = std::ceil(rect.height() * scale);
+                const auto width    = std::ceil(rect.width() * scale);
+                const auto height   = std::ceil(rect.height() * scale);
                 if (width > 0 && height > 0 && width * height <= 16777216) {
-                    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(
-                        static_cast<int>(width), static_cast<int>(height)));
+                    auto surface = SkSurfaces::Raster(
+                        SkImageInfo::MakeN32Premul(
+                            static_cast<int>(width), static_cast<int>(height)));
                     if (surface) {
                         auto& layer = *surface->getCanvas();
                         layer.clear(SK_ColorTRANSPARENT);
                         layer.scale(width / rect.width(), height / rect.height());
                         layer.translate(-rect.left(), -rect.top());
                         overlay->Paint(layer);
-                        if (native_ != browser || window.IsClosed()) return;
-                        foreground_ = surface->makeImageSnapshot();
-                        foreground_bounds_ = local;
+                        if (native_ != browser || window.IsClosed()) {
+                            return;
+                        }
+                        foreground_          = surface->makeImageSnapshot();
+                        foreground_bounds_   = local;
                         foreground_revision_ = revision;
-                        foreground_scale_ = scale;
+                        foreground_scale_    = scale;
                     }
                 }
             }
         } else if (foreground_scale_ != 0) {
             foreground_.reset();
-            foreground_scale_ = 0;
+            foreground_scale_   = 0;
             foreground_pending_ = true;
         }
         if (foreground_pending_) {
@@ -372,7 +399,10 @@ void WebView::Synchronize(
         } else {
             browser->Place(bounds, bounds.isEmpty() ? SkRect::MakeEmpty() : clip, scale);
         }
-        // Placement can synchronously move focus and detach this browser.
+
+        /*
+         * Placement can synchronously move focus and detach this browser.
+         */
         if (native_ != browser || window.IsClosed()) {
             return;
         }
@@ -398,8 +428,10 @@ void WebView::Synchronize(
  */
 void WebView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     if (scene_image_) {
-        // PaintContents clips to the current viewport. Keep old pixels anchored while the
-        // browser asynchronously lays out its replacement, even if the device scale changed.
+        /*
+         * PaintContents clips to the current viewport. Keep old pixels anchored while the
+         * browser asynchronously lays out its replacement, even if the device scale changed.
+         */
         const auto page = SkRect::MakeXYWH(
             bounds.left(), bounds.top(), scene_size_.width(), scene_size_.height());
         canvas.drawImageRect(scene_image_, page, SkSamplingOptions(SkFilterMode::kLinear));
@@ -441,9 +473,9 @@ void WebView::BindNavigationCallbacks() {
         },
         [current](WebNavigationPhase phase, std::string_view url, std::string_view error) {
             if (const auto element = current()) {
-                const auto name = phase == WebNavigationPhase::STARTED ? kNavigationStarted
-                                : phase == WebNavigationPhase::FINISHED ? kNavigationFinished
-                                                                       : kNavigationFailed;
+                const auto name     = phase == WebNavigationPhase::STARTED    ? kNavigationStarted
+                                      : phase == WebNavigationPhase::FINISHED ? kNavigationFinished
+                                                                              : kNavigationFailed;
                 const auto delegate = element->navigation_delegate_.lock();
                 if (element->HasEventSubscriber(name)) {
                     WebNavigationEvent detail{std::string(url), std::string(error)};
@@ -547,7 +579,10 @@ bool WebView::OnKeyInput(const KeyEvent& event) {
     if (!browser || !registered_host_ || !browser->ComposesInScene()) {
         return false;
     }
-    // Focus and the first key can arrive in one native event batch before the next scene paint.
+
+    /*
+     * Focus and the first key can arrive in one native event batch before the next scene paint.
+     */
     browser->SetWindowKeyboardFocused(registered_host_->window_->HasNativeKeyboardFocus());
     return browser->HandleKey(event);
 }

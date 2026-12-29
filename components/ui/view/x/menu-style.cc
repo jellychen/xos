@@ -5,7 +5,7 @@
 
 #include "menu-style.h"
 
-#include "view/attr/desktop-theme.h"
+#include "../attr/desktop-theme.h"
 
 namespace XOS::UI {
 
@@ -26,7 +26,9 @@ MenuStyle MenuStyle::FromAppearance(WindowAppearance appearance) noexcept {
         style.text_          = 0xFFF4F4F4;
         style.disabled_text_ = 0xFF989898;
     } else {
-        if (appearance.increased_contrast_) style.hover_ = 0xFF9CC9FF;
+        if (appearance.increased_contrast_) {
+            style.hover_ = 0xFF9CC9FF;
+        }
         style.border_ = appearance.increased_contrast_ ? 0xFF777B87 : 0xFFD4D7DF;
     }
     return style;

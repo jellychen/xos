@@ -18,14 +18,17 @@ enum class TreeScrollAlignment {
      * @brief Make the smallest movement that reveals the full row.
      */
     NEAREST,
+
     /**
      * @brief Align the top of the row to the viewport start.
      */
     START,
+
     /**
      * @brief Center the row in the viewport.
      */
     CENTER,
+
     /**
      * @brief Align the bottom of the row to the viewport end.
      */

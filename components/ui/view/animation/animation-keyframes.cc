@@ -32,8 +32,8 @@ AnimationKeyframes::AnimationKeyframes(std::span<const AnimationKeyframe> frames
             valid_ = false;
             return;
         }
-        width_ = width_ || frame.width_.has_value();
-        height_ = height_ || frame.height_.has_value();
+        width_     = width_ || frame.width_.has_value();
+        height_    = height_ || frame.height_.has_value();
         previous   = frame.offset_;
         opacity_   = opacity_ || frame.opacity_.has_value();
         transform_ = transform_ || frame.transform_.has_value();

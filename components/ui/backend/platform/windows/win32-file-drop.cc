@@ -6,7 +6,7 @@
 #include "win32-file-drop.h"
 
 #include "common/functional/scope-exit.h"
-#include "backend/window.h"
+#include "../../window.h"
 
 #include <ole2.h>
 #include <shellapi.h>
@@ -32,17 +32,21 @@ FORMATETC FileFormat() noexcept {
  */
 class Win32FileDrop::Target final : public IDropTarget {
 public:
+
     /**
      * @brief Store the lifetime of a window that can be detached during a drop callback.
      * @param handle HWND for client coordinate conversion.
      * @param window Borrowed UI facade.
      */
-    Target(HWND handle, Window& window) noexcept : handle_(handle), window_(&window) {}
+    Target(HWND handle, Window& window) noexcept : handle_(handle), window_(&window) {
+    }
 
     /**
      * @brief Prevent a pending COM callback from reaching a destroyed window.
      */
-    void Detach() noexcept { window_ = nullptr; }
+    void Detach() noexcept {
+        window_ = nullptr;
+    }
 
     /**
      * @brief Expose the native drop-target interface to OLE.
@@ -67,7 +71,9 @@ public:
      * @brief Retain the object for another COM owner.
      * @return Current reference count.
      */
-    ULONG STDMETHODCALLTYPE AddRef() noexcept override { return InterlockedIncrement(&references_); }
+    ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+        return InterlockedIncrement(&references_);
+    }
 
     /**
      * @brief Release one COM owner and destroy the target at zero references.
@@ -89,10 +95,10 @@ public:
      * @param effect Available effects on entry and the selected effect on return.
      * @return Native status code.
      */
-    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD keys, POINTL point,
-                                        DWORD* effect) noexcept override {
+    HRESULT STDMETHODCALLTYPE
+    DragEnter(IDataObject* data, DWORD keys, POINTL point, DWORD* effect) noexcept override {
         auto format = FileFormat();
-        has_files_ = data && data->QueryGetData(&format) == S_OK;
+        has_files_  = data && data->QueryGetData(&format) == S_OK;
         return DragOver(keys, point, effect);
     }
 
@@ -107,9 +113,10 @@ public:
             return E_POINTER;
         }
         auto window = window_ ? window_->weak_from_this().lock() : nullptr;
-        *effect = has_files_ && window && (*effect & DROPEFFECT_COPY) &&
+        *effect     = has_files_ && window && (*effect & DROPEFFECT_COPY) &&
                           window->CanDropFiles(ClientPoint(*window, point))
-                      ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+                          ? DROPEFFECT_COPY
+                          : DROPEFFECT_NONE;
         return S_OK;
     }
 
@@ -129,15 +136,15 @@ public:
      * @param effect Offered operations replaced by the actual drop decision.
      * @return Native status code.
      */
-    HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL point,
-                                   DWORD* effect) noexcept override {
+    HRESULT STDMETHODCALLTYPE
+    Drop(IDataObject* data, DWORD, POINTL point, DWORD* effect) noexcept override {
         if (!effect) {
             return E_POINTER;
         }
         const bool canCopy = (*effect & DROPEFFECT_COPY) != 0;
-        *effect = DROPEFFECT_NONE;
-        has_files_ = false;
-        auto window = window_ ? window_->weak_from_this().lock() : nullptr;
+        *effect            = DROPEFFECT_NONE;
+        has_files_         = false;
+        auto window        = window_ ? window_->weak_from_this().lock() : nullptr;
         if (!canCopy || !window || !data) {
             return S_OK;
         }
@@ -145,7 +152,7 @@ public:
         if (!window->CanDropFiles(event.position_)) {
             return S_OK;
         }
-        auto format = FileFormat();
+        auto      format = FileFormat();
         STGMEDIUM medium{};
         if (FAILED(data->GetData(&format, &medium))) {
             return S_OK;
@@ -154,7 +161,7 @@ public:
         if (medium.tymed != TYMED_HGLOBAL || !medium.hGlobal) {
             return S_OK;
         }
-        const auto drop = reinterpret_cast<HDROP>(medium.hGlobal);
+        const auto drop  = reinterpret_cast<HDROP>(medium.hGlobal);
         const auto count = DragQueryFileW(drop, UINT_MAX, nullptr, 0);
         try {
             for (UINT index = 0; index < count; ++index) {
@@ -181,6 +188,7 @@ public:
     }
 
 private:
+
     /**
      * @brief Convert OLE's screen pixels using the window's current monitor scale.
      * @param window Retained target window.
@@ -193,7 +201,8 @@ private:
             return SkPoint::Make(-1, -1);
         }
         const auto scale = window.GetMetrics().scale_;
-        return scale > 0 ? SkPoint::Make(client.x / scale, client.y / scale) : SkPoint::Make(-1, -1);
+        return scale > 0 ? SkPoint::Make(client.x / scale, client.y / scale)
+                         : SkPoint::Make(-1, -1);
     }
 
     /**

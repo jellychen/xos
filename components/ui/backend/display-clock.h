@@ -53,11 +53,16 @@ public:
             const auto limit   = duration_cast<microseconds>(sampled - time_ + seconds(1)).count();
             if (elapsed <= static_cast<std::uint64_t>(limit)) {
                 const auto candidate = time_ + microseconds(static_cast<std::int64_t>(elapsed));
-                // Never carry a queue stall into the following animation. Ordinary
-                // jitter keeps the hardware interval, long stalls rebase on delivery.
+
+                /*
+                 * Never carry a queue stall into the following animation. Ordinary
+                 * jitter keeps the hardware interval, long stalls rebase on delivery.
+                 */
                 if (candidate >= received - milliseconds(50)) {
-                    // A faster delivery after a delayed tick can put the extrapolated
-                    // timestamp in the future. A deadline for this tick must be due now.
+                    /*
+                     * A faster delivery after a delayed tick can put the extrapolated
+                     * timestamp in the future. A deadline for this tick must be due now.
+                     */
                     sampled = std::min(candidate, sampled);
                 }
             }

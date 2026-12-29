@@ -106,7 +106,10 @@ std::optional<double> AnimationTimeline::Seek(
     if (const auto duration = GetDuration()) {
         position = std::min(position, decltype(position)(*duration));
     }
-    // Leave room for monotonic timestamps and future pause/resume adjustments.
+
+    /*
+     * Leave room for monotonic timestamps and future pause/resume adjustments.
+     */
     if (!(position <= Clock::duration::max() / 2)) {
         return {};
     }
@@ -165,7 +168,10 @@ std::optional<AnimationSample> AnimationTimeline::Sample(
 AnimationSample AnimationTimeline::Evaluate(
     std::chrono::steady_clock::duration elapsed) const noexcept {
     const auto duration = std::chrono::steady_clock::duration(options_.duration_);
-    // Divide first so a long finite timeline never overflows by multiplying its duration.
+
+    /*
+     * Divide first so a long finite timeline never overflows by multiplying its duration.
+     */
     const auto iteration = static_cast<std::uint64_t>(elapsed / duration);
     if (options_.iterations_ != 0 && iteration >= options_.iterations_) {
         return {IsReverse(options_.iterations_ - 1) ? 0.0 : 1.0, true};

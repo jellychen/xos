@@ -4,10 +4,12 @@
  */
 
 #include "markdown-parser.h"
+
+#include "../../../assets/assets.h"
 #include "markdown-syntax.h"
 #include "markdown-table-cell.h"
 
-#include "common/files/util.h"
+#include "../../../renderer/image-asset.h"
 #include "common/strings/utf8.h"
 
 #include <algorithm>
@@ -275,7 +277,9 @@ private:
                 if (run.image_ || std::ranges::any_of(run.text_, [](unsigned char unit) {
                         return unit < ' ' || unit > '~';
                     })) {
-                    // Mixed-width text and attachments retain their natural rich-text layout.
+                    /*
+                     * Mixed-width text and attachments retain their natural rich-text layout.
+                     */
                     return;
                 }
                 cell.width_ += run.text_.size();
@@ -376,8 +380,12 @@ private:
             if (type != MarkdownSpanKind::IMAGE || --image_depth_ != 0) {
                 return;
             }
-            auto asset =
-                images_ && !image_destination_.empty() ? images_(image_destination_) : nullptr;
+            sk_sp<SkImage> asset;
+            if (Assets::IsUrl(image_destination_)) {
+                asset = LoadRasterImage(image_destination_);
+            } else if (images_ && !image_destination_.empty()) {
+                asset = images_(image_destination_);
+            }
             if (asset) {
                 StartLine();
                 auto image               = inline_;
@@ -433,7 +441,10 @@ private:
                 span.strikethrough_,
                 span.line_);
         };
-        // Entity callbacks and source wrapping can split a single shaped style into many spans.
+
+        /*
+         * Entity callbacks and source wrapping can split a single shaped style into many spans.
+         */
         const bool firstInCell =
             !table_cells_.empty() && table_cells_.back().first_ == runs_.size();
         if (coalesce && !firstInCell && !runs_.empty() && !runs_.back().image_ &&
@@ -574,7 +585,7 @@ private:
  * @return Owned source text or no value on file errors.
  */
 std::optional<std::string> ReadMarkdownFile(const std::filesystem::path& path) {
-    const auto bytes = Common::ReadFile(path, kMaxMarkdownBytes);
+    const auto bytes = Assets::ReadFile(path, kMaxMarkdownBytes);
     if (!bytes) {
         return {};
     }
@@ -592,16 +603,28 @@ std::optional<std::string> ReadMarkdownFile(const std::filesystem::path& path) {
  * @param style Markdown presentation roles.
  * @param images Optional resolver for embedded images.
  * @param stop Worker cancellation, when specified.
+ * @param directory Mounted directory for document-relative image references.
  * @return Owned render runs, or no value when parsing failed.
  */
 std::optional<std::vector<RichTextRun>> ParseMarkdown(
     std::string_view             markdown,
     const MarkdownStyle&         style,
     const MarkdownImageResolver& images,
-    Common::StopToken            stop) {
+    Common::StopToken            stop,
+    const std::filesystem::path& directory) {
     if (stop.stop_requested() || markdown.size() > kMaxMarkdownBytes ||
         !Common::IsValidUtf8(markdown)) {
         return {};
+    }
+    if (!images && Assets::IsAsset(directory)) {
+        const MarkdownImageResolver resolve = [&](std::string_view destination) -> sk_sp<SkImage> {
+            if (destination.find(':') != destination.npos) {
+                return {};
+            }
+            const auto path = Assets::Resolve(directory, Assets::FromUtf8(destination));
+            return Assets::IsAsset(path) ? LoadRasterImage(Assets::ToUtf8(path)) : nullptr;
+        };
+        return MarkdownParser(style, resolve).Parse(SkipUtf8Bom(markdown), std::move(stop));
     }
     return MarkdownParser(style, images).Parse(SkipUtf8Bom(markdown), std::move(stop));
 }

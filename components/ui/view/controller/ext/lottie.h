@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_ADVANCED_LOTTIE_H
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_LOTTIE_H
 
-#include "view/base/element.h"
+#include "../../base/element.h"
 
 class SkStream;
 
@@ -40,6 +40,10 @@ public:
      */
     bool SetAttribute(std::string_view name, std::string_view value) override;
 
+    /**
+     * @brief Identify the native accessibility role exposed by this control.
+     * @return Role reported to the native accessibility bridge.
+     */
     [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override {
         return AccessibleImageRole();
     }
@@ -87,8 +91,13 @@ public:
     void SetOnFinished(std::function<void()> callback);
 
 private:
-    void OnAnimationsStopped() noexcept override { Pause(); }
 
+    /**
+     * @brief Release pending animation state when the host stops advancing frames.
+     */
+    void OnAnimationsStopped() noexcept override {
+        Pause();
+    }
 
     /**
      * @brief Parse Skottie data and initialize the first frame.

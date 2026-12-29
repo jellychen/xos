@@ -16,17 +16,64 @@ namespace XOS::UI::Detail {
  * @brief Block types emitted by the Markdown reader.
  */
 enum class MarkdownBlockKind {
+    /**
+     * @brief Quote markdown block kind for the markdown syntax.
+     */
     QUOTE,
+
+    /**
+     * @brief Bullet list markdown block kind for the markdown syntax.
+     */
     BULLET_LIST,
+
+    /**
+     * @brief Ordered list markdown block kind for the markdown syntax.
+     */
     ORDERED_LIST,
+
+    /**
+     * @brief Item markdown block kind for the markdown syntax.
+     */
     ITEM,
+
+    /**
+     * @brief Heading markdown block kind for the markdown syntax.
+     */
     HEADING,
+
+    /**
+     * @brief Code markdown block kind for the markdown syntax.
+     */
     CODE,
+
+    /**
+     * @brief Paragraph markdown block kind for the markdown syntax.
+     */
     PARAGRAPH,
+
+    /**
+     * @brief Rule markdown block kind for the markdown syntax.
+     */
     RULE,
+
+    /**
+     * @brief Table markdown block kind for the markdown syntax.
+     */
     TABLE,
+
+    /**
+     * @brief Row markdown block kind for the markdown syntax.
+     */
     ROW,
+
+    /**
+     * @brief Header cell markdown block kind for the markdown syntax.
+     */
     HEADER_CELL,
+
+    /**
+     * @brief Cell markdown block kind for the markdown syntax.
+     */
     CELL,
 };
 
@@ -34,11 +81,34 @@ enum class MarkdownBlockKind {
  * @brief Inline marks and attachments emitted in visual order.
  */
 enum class MarkdownSpanKind {
+    /**
+     * @brief Emphasis markdown span kind for the markdown syntax.
+     */
     EMPHASIS,
+
+    /**
+     * @brief Strong markdown span kind for the markdown syntax.
+     */
     STRONG,
+
+    /**
+     * @brief Strike markdown span kind for the markdown syntax.
+     */
     STRIKE,
+
+    /**
+     * @brief Code markdown span kind for the markdown syntax.
+     */
     CODE,
+
+    /**
+     * @brief Link markdown span kind for the markdown syntax.
+     */
     LINK,
+
+    /**
+     * @brief Image markdown span kind for the markdown syntax.
+     */
     IMAGE
 };
 
@@ -46,9 +116,24 @@ enum class MarkdownSpanKind {
  * @brief Separates styled text from explicit and implicit line breaks.
  */
 enum class MarkdownTextKind {
+    /**
+     * @brief Text markdown text kind for the markdown syntax.
+     */
     TEXT,
+
+    /**
+     * @brief Code markdown text kind for the markdown syntax.
+     */
     CODE,
+
+    /**
+     * @brief Soft break markdown text kind for the markdown syntax.
+     */
     SOFT_BREAK,
+
+    /**
+     * @brief Hard break markdown text kind for the markdown syntax.
+     */
     HARD_BREAK
 };
 
@@ -56,8 +141,19 @@ enum class MarkdownTextKind {
  * @brief Paragraph alignment from a GFM table delimiter cell.
  */
 enum class MarkdownColumnAlignment {
+    /**
+     * @brief Left markdown column alignment for the markdown syntax.
+     */
     LEFT,
+
+    /**
+     * @brief Center markdown column alignment for the markdown syntax.
+     */
     CENTER,
+
+    /**
+     * @brief Right markdown column alignment for the markdown syntax.
+     */
     RIGHT
 };
 

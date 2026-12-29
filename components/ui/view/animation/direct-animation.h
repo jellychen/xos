@@ -23,15 +23,17 @@ public:
      * @param values Validated endpoints or keyframes containing a transform.
      * @param options Original timing with a valid duration.
      * @param previous Active tween to continue, or null. A predecessor requires a spring with
-     *                 an implicit start and an explicit endpoint without keyframes.
+     * an implicit start and an explicit endpoint without keyframes.
+     * @param rotation Rotation applied to the content.
+     * @param update Update.
      */
     DirectAnimation(
-        const AnimationPose&    current,
-        const AnimationValues&  values,
-        const AnimationOptions& options,
-        const DirectAnimation*  previous,
-        std::optional<double>   rotation = {},
-        std::function<void(Element&, double)> update = {});
+        const AnimationPose&                  current,
+        const AnimationValues&                values,
+        const AnimationOptions&               options,
+        const DirectAnimation*                previous,
+        std::optional<double>                 rotation = {},
+        std::function<void(Element&, double)> update   = {});
 
     /**
      * @brief Apply the current pose and save its playhead position.
@@ -45,6 +47,7 @@ private:
     /**
      * @brief Evaluate a pose without applying it or altering playback state.
      * @param position Linear fraction of the traversal.
+     * @param eased Eased.
      * @return Resolved animated properties.
      */
     [[nodiscard]] AnimationPose Sample(double position, double* eased = nullptr) const noexcept;
@@ -73,6 +76,10 @@ private:
      * @brief Last applied linear playhead, or the starting pose with inherited motion.
      */
     std::optional<double> position_;
+
+    /**
+     * @brief Callback used by the direct animation to handle update.
+     */
     std::function<void(Element&, double)> update_;
 };
 

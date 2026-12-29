@@ -27,6 +27,7 @@ using MarkdownImageResolver = std::function<sk_sp<SkImage>(std::string_view dest
 struct MarkdownStyle {
     /**
      * @brief Compare the style snapshot against the current Markdown appearance.
+     * @return True when both values compare equal.
      */
     bool operator==(const MarkdownStyle&) const = default;
 
@@ -58,11 +59,21 @@ struct MarkdownStyle {
     /**
      * @brief Installed font family used to display code.
      */
+
 #if defined(__APPLE__)
+    /**
+     * @brief Typeface used for monospaced code spans.
+     */
     std::string code_font_ = "Menlo";
 #elif defined(_WIN32)
+    /**
+     * @brief Typeface used for monospaced code spans.
+     */
     std::string code_font_ = "Consolas";
 #else
+    /**
+     * @brief Typeface used for monospaced code spans.
+     */
     std::string code_font_ = "DejaVu Sans Mono";
 #endif
 

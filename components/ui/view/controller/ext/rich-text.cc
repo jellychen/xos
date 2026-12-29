@@ -9,11 +9,11 @@
 #include "rich-delta.h"
 #include "rich-strings.h"
 
-#include "view/attr/attributes.h"
-#include "backend/unicode.h"
-#include "renderer/text/text-layout.h"
+#include "../../attr/attributes.h"
+#include "../../../backend/unicode.h"
+#include "../../../renderer/text/text-layout.h"
 #if !defined(XOS_UI_DISABLE_VIEW_MENU_WINDOW)
-#include "view/x/menu-window.h"
+#include "../../x/menu-window.h"
 #endif
 
 #include "include/core/SkCanvas.h"
@@ -76,8 +76,7 @@ bool ValidateRun(RichTextRun& run, std::size_t& bytes) {
     if (length > INT_MAX - bytes || run.text_.size() > INT_MAX ||
         (run.font_size_ && (!std::isfinite(*run.font_size_) || *run.font_size_ <= 0)) ||
         !std::isfinite(run.line_.spacing_after_) || run.line_.spacing_after_ < 0 ||
-        run.line_.heading_ > 6 ||
-        (run.image_ && !ResolveImageSize(run))) {
+        run.line_.heading_ > 6 || (run.image_ && !ResolveImageSize(run))) {
         return false;
     }
     bytes += length;
@@ -162,7 +161,7 @@ bool RichText::SetAttribute(std::string_view name, std::string_view value) {
         }
         text_color_ = *color;
     } else {
-        bool changed = false;
+        bool       changed = false;
         const auto handled = Detail::SetTextAppearance(appearance_, name, value, &changed);
         if (!handled) {
             return Element::SetAttribute(name, value);
@@ -227,9 +226,9 @@ bool RichText::SetRuns(std::vector<RichTextRun> runs) {
  * @return True when installed.
  */
 bool RichText::InstallRuns(
-    std::vector<RichTextRun> runs,
+    std::vector<RichTextRun>                runs,
     std::unique_ptr<Detail::RichTextLayout> prepared,
-    bool preserveSelection) {
+    bool                                    preserveSelection) {
     std::size_t byteCount = 0;
     for (auto& run : runs) {
         if (!ValidateRun(run, byteCount)) {
@@ -240,7 +239,7 @@ bool RichText::InstallRuns(
         static_cast<std::size_t>(std::ranges::mismatch(runs_, runs).in1 - runs_.begin());
     if (prefix == runs_.size() && prefix == runs.size()) {
         if (prepared && !prepared->NeedsBuild()) {
-            layout_ = std::move(*prepared);
+            layout_           = std::move(*prepared);
             layout_direction_ = GetWritingDirection();
             InvalidateMeasurement();
         }
@@ -292,7 +291,10 @@ bool RichText::InstallRuns(
     for (auto index = oldSuffixRun; index < run_ends_.size(); ++index) {
         runEnds.push_back(newSuffix + (run_ends_[index] - oldSuffix));
     }
-    // Rebase both image indices so paint and clipboard export agree after the edit.
+
+    /*
+     * Rebase both image indices so paint and clipboard export agree after the edit.
+     */
     for (auto image = std::lower_bound(
              changedImage,
              images_.end(),
@@ -305,7 +307,7 @@ bool RichText::InstallRuns(
              newSuffixRun + (image->run_ - oldSuffixRun)});
     }
     if (prepared && !prepared->NeedsBuild()) {
-        layout_ = std::move(*prepared);
+        layout_           = std::move(*prepared);
         layout_direction_ = GetWritingDirection();
     } else {
         layout_.RetainOutsideChange(prefixEnd, oldSuffix, newSuffix, oldSuffixRun, newSuffixRun);
@@ -313,11 +315,11 @@ bool RichText::InstallRuns(
     document_bytes_ = byteCount;
 
     const bool sameSelectionSpace = preserveSelection && text_ == text;
-    runs_     = std::move(runs);
-    text_     = std::move(text);
-    images_   = std::move(images);
-    run_ends_ = std::move(runEnds);
-    const bool selectionCleared = !sameSelectionSpace && anchor_ != caret_;
+    runs_                         = std::move(runs);
+    text_                         = std::move(text);
+    images_                       = std::move(images);
+    run_ends_                     = std::move(runEnds);
+    const bool selectionCleared   = !sameSelectionSpace && anchor_ != caret_;
     if (!sameSelectionSpace) {
         grapheme_breaks_.clear();
         dragging_ = false;
@@ -541,7 +543,10 @@ SkSize RichText::MeasureContentForWidth(std::optional<float> width) const {
     if (text_.empty()) {
         return SkSize::Make(0, 0);
     }
-    // Finite intrinsic probe keeps right and center alignment well-defined in Skia.
+
+    /*
+     * Finite intrinsic probe keeps right and center alignment well-defined in Skia.
+     */
     const auto natural = EnsureLayout(std::max(1.f, width.value_or(static_cast<float>(INT_MAX))));
     return SkSize::Make(std::ceil(natural.width()), natural.height());
 }
@@ -613,8 +618,8 @@ bool RichText::OnContextMenu(SkPoint position) {
         };
     };
     const auto& locale = LocalizationManager::GetInstance();
-    auto style = MenuStyle::FromAppearance(GetWindowAppearance());
-    style.width_ = 184;
+    auto        style  = MenuStyle::FromAppearance(GetWindowAppearance());
+    style.width_       = 184;
     return MenuWindow::Open(
         *this,
         {
@@ -787,7 +792,8 @@ std::string_view RichText::HitLink(SkPoint position) const noexcept {
     if (!content.contains(position.x(), position.y())) {
         return {};
     }
-    const auto glyph = layout_.HitGlyph({position.x() - content.left(), position.y() - content.top()});
+    const auto glyph =
+        layout_.HitGlyph({position.x() - content.left(), position.y() - content.top()});
     if (!glyph) {
         return {};
     }
@@ -809,7 +815,10 @@ std::size_t RichText::AlignOffset(std::size_t offset, bool forward) const {
     const auto simple = [](char16_t unit) {
         return (unit >= u' ' && unit <= u'~') || (unit >= u'\u4e00' && unit <= u'\u9fff');
     };
-    // Ordinary Latin and Han neighbors cannot join across this boundary.
+
+    /*
+     * Ordinary Latin and Han neighbors cannot join across this boundary.
+     */
     if (simple(text_[offset - 1]) && simple(text_[offset])) {
         return offset;
     }

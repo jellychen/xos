@@ -14,7 +14,14 @@ constexpr int kTexturePlane  = 0x3492;
 constexpr int kNone          = 0x3038;
 }  // namespace
 
-/** @brief Reject missing extensions, alternative ANGLE backends and incompatible adapters. */
+/**
+ * @brief Reject missing extensions, alternative ANGLE backends and incompatible adapters.
+ * @param context Context for the current operation.
+ * @param gl OpenGL entry points for the active context.
+ * @param api Api.
+ * @param display Native display connection.
+ * @param vulkan Vulkan.
+ */
 AngleVideoImporter::AngleVideoImporter(
     GrDirectContext&           context,
     sk_sp<const GrGLInterface> gl,
@@ -53,7 +60,10 @@ AngleVideoImporter::AngleVideoImporter(
     bind_    = reinterpret_cast<BindImage>(api.GetGlProc("glEGLImageTargetTexture2DOES"));
 }
 
-/** @brief Require the full import and lifetime contract before requesting shared handles. */
+/**
+ * @brief Require the full import and lifetime contract before requesting shared handles.
+ * @return True if the operation succeeds.
+ */
 bool AngleVideoImporter::Available() const noexcept {
     if (!vulkan_) {
         return create_ && GlVideoImporter::Available();
@@ -62,12 +72,20 @@ bool AngleVideoImporter::Available() const noexcept {
            CanSynchronize();
 }
 
-/** @brief D3D11 accepts YUV planes, Vulkan needs a shareable RGB image. */
+/**
+ * @brief D3D11 accepts YUV planes, Vulkan needs a shareable RGB image.
+ * @return Frame format negotiated with the video decoder.
+ */
 AV::FrameOutput AngleVideoImporter::Output() const noexcept {
     return vulkan_ ? AV::FrameOutput::SHARED_RGBA : AV::FrameOutput::PRESENTATION;
 }
 
-/** @brief Import only with GL_EXT_memory_object_win32 and restore the current GL binding. */
+/**
+ * @brief Import only with GL_EXT_memory_object_win32 and restore the current GL binding.
+ * @param source Source of the operation.
+ * @param info Metadata for the current operation.
+ * @return Imported image, or null when this path cannot handle the frame.
+ */
 sk_sp<SkImage> AngleVideoImporter::Import(
     const std::shared_ptr<const AV::VideoSurface>& source,
     const SkYUVAInfo&                              info) {
@@ -108,7 +126,13 @@ sk_sp<SkImage> AngleVideoImporter::Import(
     return WrapRgba(name, size);
 }
 
-/** @brief Hold the keyed mutex until Ganesh and the GPU release both textures. */
+/**
+ * @brief Hold the keyed mutex until Ganesh and the GPU release both textures.
+ * @param source Source of the operation.
+ * @param size Requested dimensions.
+ * @param images Source images for rendering.
+ * @return Shared owner for the imported resource, or null if import failed.
+ */
 std::shared_ptr<const void> AngleVideoImporter::Create(
     const std::shared_ptr<const AV::VideoSurface>& source,
     SkISize                                        size,

@@ -6,7 +6,7 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_WINDOWS_WIN32_WHEEL_SETTINGS_H
 #define NXR_UI_BACKEND_PLATFORM_WINDOWS_WIN32_WHEEL_SETTINGS_H
 
-#include "backend/pointer-event.h"
+#include "../../pointer-event.h"
 
 #include <optional>
 #include <windows.h>

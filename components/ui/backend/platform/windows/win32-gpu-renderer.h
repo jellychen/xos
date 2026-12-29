@@ -6,8 +6,8 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_WINDOWS_GPU_RENDERER_H
 #define NXR_UI_BACKEND_PLATFORM_WINDOWS_GPU_RENDERER_H
 
-#include "backend/window-metrics.h"
-#include "backend/win32-gpu-backend.h"
+#include "../../window-metrics.h"
+#include "../../win32-gpu-backend.h"
 
 #include "include/core/SkSurface.h"
 

@@ -7,10 +7,10 @@
 #define NXR_UI_VIEW_X_FILE_PICKER_ROW_H
 
 #include "file-picker-art.h"
-#include "view/attr/attributes.h"
-#include "view/attr/theme.h"
-#include "view/base/element-group.h"
-#include "view/controller/basic/label.h"
+#include "../attr/attributes.h"
+#include "../attr/theme.h"
+#include "../base/element-group.h"
+#include "../controller/basic/label.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -23,7 +23,11 @@ namespace XOS::UI::Detail {
 
 namespace FS = std::filesystem;
 
-/** @brief Format the most significant size units without allocating a locale facet. */
+/**
+ * @brief Format the most significant size units without allocating a locale facet.
+ * @param size Requested dimensions.
+ * @return Human-readable file size.
+ */
 inline std::string SizeText(std::optional<std::uintmax_t> size) {
     if (!size) {
         return {};
@@ -42,13 +46,20 @@ inline std::string SizeText(std::optional<std::uintmax_t> size) {
     return std::to_string(static_cast<std::uintmax_t>(value + .5)) + units[unit];
 }
 
-/** @brief Format the timestamp in the system time zone. */
+/**
+ * @brief Format the timestamp in the system time zone.
+ * @param time Time at which to evaluate the current state.
+ * @param chinese Whether to use Chinese interface labels.
+ * @return Display text for the modification time.
+ */
 inline std::string ModifiedText(std::optional<FS::file_time_type> time, bool chinese) {
     if (!time) {
         return {};
     }
 #if defined(_MSVC_STL_VERSION)
-    // MSVC's file clock converts through UTC instead of exposing to_sys.
+    /*
+     * MSVC's file clock converts through UTC instead of exposing to_sys.
+     */
     const auto systemTime = std::chrono::clock_cast<std::chrono::system_clock>(*time);
 #else
     const auto systemTime = FS::file_time_type::clock::to_sys(*time);
@@ -71,11 +82,16 @@ inline std::string ModifiedText(std::optional<FS::file_time_type> time, bool chi
     return {text.data(), count};
 }
 
-/** @brief A reusable details row with separate name, modification and size columns. */
+/**
+ * @brief A reusable details row with separate name, modification and size columns.
+ */
 class FilePickerRow final : public ElementGroup {
 public:
 
-    /** @brief Create a row whose visible cells share the same layout as the details header. */
+    /**
+     * @brief Create a row whose visible cells share the same layout as the details header.
+     * @param activate Activate.
+     */
     explicit FilePickerRow(std::function<void(std::size_t, bool, bool)> activate)
         : activate_(std::move(activate)) {
         EditLayout([](auto node) {
@@ -103,7 +119,16 @@ public:
         size_->SetFontSize(12);
     }
 
-    /** @brief Bind one projected entry to this physical row. */
+    /**
+     * @brief Bind one projected entry to this physical row.
+     * @param index Zero-based position in the collection.
+     * @param entry Directory item being examined.
+     * @param selected Selected.
+     * @param cursor Cursor.
+     * @param theme Palette and metrics for the current appearance.
+     * @param chinese Whether to use Chinese interface labels.
+     * @param dark Whether the dark appearance is active.
+     */
     void Bind(
         std::size_t        index,
         const PickerEntry& entry,
@@ -115,12 +140,12 @@ public:
         if (index_ != index || name_->GetText() != entry.name_) {
             pressed_ = false;
         }
-        index_           = index;
+        index_            = index;
         const auto symbol = PickerEntrySymbol(entry);
-        picture_         = PickerPicture(symbol, dark);
+        picture_          = PickerPicture(symbol, dark);
         thumbnail_.reset();
-        awaiting_thumbnail_ = symbol == PickerSymbol::PHOTO && entry.bytes_ &&
-                              *entry.bytes_ > 0 && *entry.bytes_ <= kThumbnailByteLimit;
+        awaiting_thumbnail_ = symbol == PickerSymbol::PHOTO && entry.bytes_ && *entry.bytes_ > 0 &&
+                              *entry.bytes_ <= thumbnail_byte_limit_;
         cursor_          = cursor;
         selected_        = selected;
         const auto color = [&](std::string_view key, SkColor fallback) {
@@ -137,22 +162,33 @@ public:
         focus_ = color("@color/focus", muted);
         SetPhysicalBorder(selected ? 1 : 0, color("@color/picked-line", muted));
         SetBackground(selected ? color("@color/highlight", SK_ColorLTGRAY) : SK_ColorTRANSPARENT);
-        SetStateStyle(ElementState::HOVER, {
-            .background_ = color(selected ? "@color/highlight" : "@color/hover", SK_ColorLTGRAY)});
-        SetStateStyle(ElementState::PRESSED, {
-            .background_ = color(selected ? "@color/highlight" : "@color/pressed", SK_ColorLTGRAY)});
+        SetStateStyle(
+            ElementState::HOVER,
+            {.background_ = color(selected ? "@color/highlight" : "@color/hover", SK_ColorLTGRAY)});
+        SetStateStyle(
+            ElementState::PRESSED,
+            {.background_ =
+                 color(selected ? "@color/highlight" : "@color/pressed", SK_ColorLTGRAY)});
         Invalidate();
     }
 
-    /** @brief Larger files are read only after explicit selection for the inspector. */
-    static constexpr std::size_t kThumbnailByteLimit = 2 * 1024 * 1024;
+    /**
+     * @brief Larger files are read only after explicit selection for the inspector.
+     */
+    static constexpr std::size_t thumbnail_byte_limit_ = 2 * 1024 * 1024;
 
-    /** @brief The current projection index, only while a small image is needed. */
+    /**
+     * @brief The current projection index, only while a small image is needed.
+     * @return The matching position, or no value if unavailable.
+     */
     [[nodiscard]] std::optional<std::size_t> PendingThumbnail() const noexcept {
         return awaiting_thumbnail_ ? std::optional(index_) : std::nullopt;
     }
 
-    /** @brief Replace only the artwork. An unavailable preview keeps the file type symbol. */
+    /**
+     * @brief Replace only the artwork. An unavailable preview keeps the file type symbol.
+     * @param image Image available to the renderer.
+     */
     void SetThumbnail(sk_sp<SkImage> image) {
         awaiting_thumbnail_ = false;
         if (image) {
@@ -163,11 +199,15 @@ public:
 
 protected:
 
-    /** @brief Paint a cropped miniature or a vector symbol without changing the row geometry. */
+    /**
+     * @brief Paint a cropped miniature or a vector symbol without changing the row geometry.
+     * @param canvas Canvas borrowed for the drawing operation.
+     * @param bounds Rectangle delimiting the operation.
+     */
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
         if (thumbnail_) {
-            const auto tile = SkRect::MakeXYWH(10, bounds.centerY() - 10, 20, 20);
-            const auto outline = SkRRect::MakeRectXY(tile, 4, 4);
+            const auto          tile    = SkRect::MakeXYWH(10, bounds.centerY() - 10, 20, 20);
+            const auto          outline = SkRRect::MakeRectXY(tile, 4, 4);
             SkAutoCanvasRestore restore(&canvas, true);
             canvas.clipRRect(outline, true);
             const auto fit = FitRect(SkSize::Make(thumbnail_->dimensions()), tile, true);
@@ -191,7 +231,11 @@ protected:
         }
     }
 
-    /** @brief Activate only when a primary click is released on the same recycled row. */
+    /**
+     * @brief Activate only when a primary click is released on the same recycled row.
+     * @param event Input or control event being dispatched.
+     * @return True if the control handled the pointer event.
+     */
     bool OnPointer(const PointerEvent& event) override {
         if (event.type_ == PointerEvent::Type::DOWN) {
             pressed_ = true;
@@ -213,32 +257,74 @@ protected:
 
 private:
 
-    /** @brief Flexible filename cell. */
+    /**
+     * @brief Flexible filename cell.
+     */
     std::shared_ptr<Label> name_ = std::make_shared<Label>();
-    /** @brief Fixed-width modification cell. */
+
+    /**
+     * @brief Fixed-width modification cell.
+     */
     std::shared_ptr<Label> modified_ = std::make_shared<Label>();
-    /** @brief Fixed-width size cell. */
+
+    /**
+     * @brief Fixed-width size cell.
+     */
     std::shared_ptr<Label> size_ = std::make_shared<Label>();
-    /** @brief Receiver of a completed primary click. */
+
+    /**
+     * @brief Receiver of a completed primary click.
+     */
     std::function<void(std::size_t, bool, bool)> activate_;
-    /** @brief Projection index of the current binding. */
+
+    /**
+     * @brief Projection index of the current binding.
+     */
     std::size_t index_ = 0;
-    /** @brief Immutable file mark shared with the inspector. */
+
+    /**
+     * @brief Immutable file mark shared with the inspector.
+     */
     const SkPicture* picture_ = nullptr;
-    /** @brief A recycled row never retains the previous file's photograph. */
+
+    /**
+     * @brief A recycled row never retains the previous file's photograph.
+     */
     sk_sp<SkImage> thumbnail_;
+
+    /**
+     * @brief Whether the current row is waiting for its asynchronous preview.
+     */
     bool awaiting_thumbnail_ = false;
-    /** @brief Outline color for the keyboard row. */
+
+    /**
+     * @brief Outline color for the keyboard row.
+     */
     SkColor focus_ = SK_ColorGRAY;
-    /** @brief True for the keyboard cursor. */
+
+    /**
+     * @brief True for the keyboard cursor.
+     */
     bool cursor_ = false;
-    /** @brief True when included in the selection. */
+
+    /**
+     * @brief True when included in the selection.
+     */
     bool selected_ = false;
-    /** @brief Tracks the current primary pointer press. */
+
+    /**
+     * @brief Tracks the current primary pointer press.
+     */
     bool pressed_ = false;
-    /** @brief True when Shift was held at press time. */
+
+    /**
+     * @brief True when Shift was held at press time.
+     */
     bool extend_ = false;
-    /** @brief True when Command or Control was held at press time. */
+
+    /**
+     * @brief True when Command or Control was held at press time.
+     */
     bool toggle_ = false;
 };
 

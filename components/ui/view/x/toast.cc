@@ -1,14 +1,19 @@
+/**
+ * @file toast.cc
+ * @brief Display and dismiss temporary in-window messages without taking focus.
+ */
+
 #include "toast.h"
 
 #include "dialog-theme.h"
 #include "toast-art.h"
-#include "builder/layout-builder.h"
-#include "view/attr/attributes.h"
-#include "view/attr/theme-session.h"
-#include "view/base/element-host.h"
-#include "view/controller/basic/button.h"
-#include "view/controller/basic/progress-bar.h"
-#include "view/controller/basic/svg.h"
+#include "../../builder/layout-builder.h"
+#include "../attr/attributes.h"
+#include "../attr/theme-session.h"
+#include "../base/element-host.h"
+#include "../controller/basic/button.h"
+#include "../controller/basic/progress-bar.h"
+#include "../controller/basic/svg.h"
 
 #include <charconv>
 #include <utility>
@@ -18,13 +23,23 @@ namespace {
 
 using namespace std::chrono_literals;
 
+/**
+ * @brief Overlay arranging active notifications without intercepting unrelated input.
+ */
 class ToastStack final : public ElementGroup {
 public:
 
+    /**
+     * @brief Decide whether the element itself participates in pointer hit testing.
+     * @return True if the operation succeeds.
+     */
     bool HitTestSelf() const noexcept override {
         return false;
     }
 
+    /**
+     * @brief Initialize the toast stack.
+     */
     ToastStack() {
         SetAttribute("position", "absolute");
         SetAttribute("top", "0");
@@ -63,6 +78,11 @@ constexpr auto kCard = R"xml(
   </Flex>
 </Flex>)xml";
 
+/**
+ * @brief Choose the foreground and surface colors of the toast card.
+ * @param appearance Active system or application appearance.
+ * @return Theme used to render the notification card.
+ */
 Theme CardTheme(WindowAppearance appearance) {
     Theme theme;
     Detail::InstallDialogTheme(theme, appearance);
@@ -80,6 +100,11 @@ Theme CardTheme(WindowAppearance appearance) {
     return theme;
 }
 
+/**
+ * @brief Resolve the default notification palette for the active appearance.
+ * @param dark Whether the dark appearance is active.
+ * @return Default notification colors for the current appearance.
+ */
 const Theme& NormalPalette(bool dark) {
     if (dark) {
         static const Theme night = CardTheme({.dark_ = true});
@@ -89,6 +114,11 @@ const Theme& NormalPalette(bool dark) {
     return day;
 }
 
+/**
+ * @brief Check whether the progress indicator accepts the requested value.
+ * @param value New property value.
+ * @return True if the operation succeeds.
+ */
 bool ValidProgress(float value) {
     return value >= 0 && value <= 1;
 }
@@ -97,24 +127,92 @@ constexpr auto kMaxDuration = 24h;
 
 }
 
+/**
+ * @brief Visual children retained by a visible notification card.
+ */
 struct Toast::Content {
-    ThemeBindings                     colors_;
-    std::shared_ptr<ElementGroup>     card_;
-    std::shared_ptr<SvgView>          tile_;
-    std::shared_ptr<Label>            title_, message_, meta_;
-    std::shared_ptr<Button>           close_, primary_, secondary_;
-    std::shared_ptr<Element>          actions_;
-    std::shared_ptr<ProgressBar>      progress_;
-    WindowAppearance                  appearance_;
-    std::weak_ptr<Element>            restore_focus_;
+    /**
+     * @brief Palette selected for the notification kind.
+     */
+    ThemeBindings colors_;
+
+    /**
+     * @brief Shared card retained while the toast needs it.
+     */
+    std::shared_ptr<ElementGroup> card_;
+
+    /**
+     * @brief Shared tile retained while the toast needs it.
+     */
+    std::shared_ptr<SvgView> tile_;
+
+    /**
+     * @brief Main notification heading.
+     */
+    std::shared_ptr<Label> title_;
+
+    /**
+     * @brief Optional detail displayed below the heading.
+     */
+    std::shared_ptr<Label> message_;
+
+    /**
+     * @brief Auxiliary text displayed alongside the message.
+     */
+    std::shared_ptr<Label> meta_;
+
+    /**
+     * @brief Dismiss button for the active notification.
+     */
+    std::shared_ptr<Button> close_;
+
+    /**
+     * @brief Button confirming the main action.
+     */
+    std::shared_ptr<Button> primary_;
+
+    /**
+     * @brief Button triggering the alternate notification action.
+     */
+    std::shared_ptr<Button> secondary_;
+
+    /**
+     * @brief Available actions in their presentation order.
+     */
+    std::shared_ptr<Element> actions_;
+
+    /**
+     * @brief Progress indicator shown while a completion fraction is available.
+     */
+    std::shared_ptr<ProgressBar> progress_;
+
+    /**
+     * @brief System appearance used when resolving the card theme.
+     */
+    WindowAppearance appearance_;
+
+    /**
+     * @brief Previous focus target to restore when the card closes.
+     */
+    std::weak_ptr<Element> restore_focus_;
+
+    /**
+     * @brief Optional graphic displayed beside the notification text.
+     */
     std::optional<ToastOptions::Kind> artwork_;
 };
 
+/**
+ * @brief Initialize the toast.
+ */
 Toast::Toast() : content_(std::make_shared<Content>()) {
     SetWidth(374);
     SetAttribute("max-width", "100%");
     auto& c = *content_;
-    // Share only the immutable declaration and defaults. Each card owns its bindings.
+
+    /*
+     * Share only the immutable declaration and defaults. Each card owns its bindings.
+     */
     const auto&       defaults = NormalPalette(false);
     static const auto layout   = [] {
         std::string error;
@@ -177,6 +275,10 @@ Toast::Toast() : content_(std::make_shared<Content>()) {
     Refresh();
 }
 
+/**
+ * @brief Update the notification surface for the active appearance.
+ * @param appearance Active system or application appearance.
+ */
 void Toast::ApplySurface(WindowAppearance appearance) {
     auto& c = *content_;
     if (!c.card_ || (c.appearance_.dark_ == appearance.dark_ &&
@@ -199,6 +301,9 @@ void Toast::ApplySurface(WindowAppearance appearance) {
     Refresh();
 }
 
+/**
+ * @brief Refresh the visible card using its current appearance.
+ */
 void Toast::Refresh() {
     auto& c = *content_;
     if (!c.card_) {
@@ -212,11 +317,11 @@ void Toast::Refresh() {
           <rect x="1" y="1" width="40" height="40" rx="10" fill="url(#b)"/>
           <path fill="white" d="M11 13q0-2 2-2h16q2 0 2 2v12q0 2-2 2h-9l-6 5v-5h-1q-2 0-2-2Z"/>
           <path stroke="#3478F7" stroke-width="2" stroke-linecap="round" d="M16 17h10M16 21h6"/></svg>)svg";
-        std::string svg = options_.kind_ == Kind::INFO ? info
-                                                       : Detail::kToastArtwork
-                                                             [options_.kind_ == Kind::SUCCESS  ? 0
-                                                              : options_.kind_ == Kind::BACKUP ? 1
-                                                                                               : 2];
+        std::string    svg  = options_.kind_ == Kind::INFO ? info
+                                                           : Detail::kToastArtwork
+                                                             [options_.kind_ == Kind::SUCCESS ? 0
+                                                                  : options_.kind_ == Kind::BACKUP ? 1
+                                                                                                   : 2];
         if (options_.kind_ == Kind::SUCCESS) {
             svg.replace(svg.find("SURFACE"), 7, c.appearance_.dark_ ? "#171717" : "#FEFEFF");
         }
@@ -241,6 +346,11 @@ void Toast::Refresh() {
     c.actions_->SetVisible(!options_.action_.empty() || !options_.secondary_.empty());
 }
 
+/**
+ * @brief Update the progress.
+ * @param value Progress to apply.
+ * @return True if the change to progress was accepted.
+ */
 bool Toast::SetProgress(std::optional<float> value) {
     if (value && !ValidProgress(*value)) {
         return false;
@@ -258,6 +368,12 @@ bool Toast::SetProgress(std::optional<float> value) {
     return true;
 }
 
+/**
+ * @brief Apply a declarative property or delegate an inherited attribute to the base view.
+ * @param name Attribute name from the layout declaration.
+ * @param value New property value.
+ * @return True if the property was recognized and accepted.
+ */
 bool Toast::SetAttribute(std::string_view name, std::string_view value) {
     if (name == "surface-color") {
         const auto color = Detail::ParseColor(value);
@@ -329,10 +445,23 @@ bool Toast::SetAttribute(std::string_view name, std::string_view value) {
     return true;
 }
 
+/**
+ * @brief Attach a transient notification to the owner window.
+ * @param owner Owner associated with the operation.
+ * @param title User-visible title.
+ * @return Shared toast attached to the owner, or null if it cannot be shown.
+ */
 std::shared_ptr<Toast> Toast::Show(Element& owner, std::string_view title) {
     return Show(owner, ToastOptions{.title_ = std::string(title)});
 }
 
+/**
+ * @brief Attach a transient notification to the owner window.
+ * @param owner Owner associated with the operation.
+ * @param options Configuration for this request.
+ * @param callback Handler for subsequent notifications.
+ * @return Shared toast attached to the owner, or null if it cannot be shown.
+ */
 std::shared_ptr<Toast> Toast::Show(Element& owner, ToastOptions options, Callback callback) {
     const auto host = owner.GetElementHost();
     if (!host || host->GetWindow()->IsClosed() || options.title_.empty() ||
@@ -398,6 +527,10 @@ std::shared_ptr<Toast> Toast::Show(Element& owner, ToastOptions options, Callbac
     return toast;
 }
 
+/**
+ * @brief Update the duration.
+ * @param duration Duration for duration.
+ */
 void Toast::SetDuration(std::chrono::milliseconds duration) {
     options_.duration_ = duration;
     paused_            = {};
@@ -408,19 +541,31 @@ void Toast::SetDuration(std::chrono::milliseconds duration) {
     }
 }
 
+/**
+ * @brief Apply the interaction state for a pointer entering the view.
+ */
 void Toast::OnPointerEnter() noexcept {
     if (expiry_ != Window::Clock::time_point{} && paused_ == Window::Clock::time_point{}) {
         paused_ = Window::Clock::now();
     }
 }
 
+/**
+ * @brief Clear transient hover feedback when the pointer leaves.
+ */
 void Toast::OnPointerLeave() noexcept {
-    // Hover on a plain label need not repaint. Ensure the deferred deadline is re-armed.
+    /*
+     * Hover on a plain label need not repaint. Ensure the deferred deadline is re-armed.
+     */
     if (paused_ != Window::Clock::time_point{}) {
         InvalidateAppearance();
     }
 }
 
+/**
+ * @brief Advance pending work at the host frame timestamp.
+ * @return True when another animation frame is needed.
+ */
 bool Toast::OnFrame(Window::Clock::time_point) {
     if (finished_ || !options_.duration_ || *options_.duration_ <= 0ms) {
         return false;
@@ -454,10 +599,17 @@ bool Toast::OnFrame(Window::Clock::time_point) {
     return false;
 }
 
+/**
+ * @brief Request dismissal of the active transient message.
+ */
 void Toast::Dismiss() {
     Finish(Result::CLOSED);
 }
 
+/**
+ * @brief Remove the toast and complete its dismissal callback.
+ * @param result Receives the result of the operation.
+ */
 void Toast::Finish(Result result) {
     if (!IsVisible() || std::exchange(finished_, true)) {
         return;

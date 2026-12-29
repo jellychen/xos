@@ -12,7 +12,13 @@
 namespace XOS::UI::Detail {
 using AV::Detail::DmaBufPlane;
 
-/** @brief Refuse import rather than mix object handles across EGL providers. */
+/**
+ * @brief Refuse import rather than mix object handles across EGL providers.
+ * @param context Context for the current operation.
+ * @param gl OpenGL entry points for the active context.
+ * @param driver Driver.
+ * @param display Native display connection.
+ */
 DmaBufImporter::DmaBufImporter(
     GrDirectContext&           context,
     sk_sp<const GrGLInterface> gl,
@@ -32,7 +38,13 @@ DmaBufImporter::DmaBufImporter(
     bind_ = reinterpret_cast<BindImage>(driver.get_proc_address_("glEGLImageTargetTexture2DOES"));
 }
 
-/** @brief Import composed or split NV12 and P010 without reinterpreting their component sizes. */
+/**
+ * @brief Import composed or split NV12 and P010 without reinterpreting their component sizes.
+ * @param source Source of the operation.
+ * @param size Requested dimensions.
+ * @param images Source images for rendering.
+ * @return Shared owner for the imported resource, or null if import failed.
+ */
 std::shared_ptr<const void> DmaBufImporter::Create(
     const std::shared_ptr<const AV::VideoSurface>& source,
     SkISize                                        size,

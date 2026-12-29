@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_BASE_ANCHORED_POPUP_STATE_H
 #define NXR_UI_VIEW_BASE_ANCHORED_POPUP_STATE_H
 
-#include "backend/text-input-event.h"
+#include "../../backend/text-input-event.h"
 #include "include/core/SkRect.h"
 #include "include/core/SkSize.h"
 
@@ -20,9 +20,22 @@ class ElementHost;
 
 namespace Detail {
 
-/** Nonactivating command surfaces keep native focus in the owner. */
-struct PopupCommandTarget {
+/**
+ * @brief Nonactivating command surfaces keep native focus in the owner.
+ */
+class PopupCommandTarget {
+public:
+
+    /**
+     * @brief Release the resources retained by the popup command target instance.
+     */
     virtual ~PopupCommandTarget() = default;
+
+    /**
+     * @brief Route a keyboard command while focus remains in the popup owner.
+     * @param command Command associated with this action.
+     * @return True when the popup consumed the command.
+     */
     virtual bool HandlePopupCommand(TextCommand command) = 0;
 };
 

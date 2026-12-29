@@ -6,9 +6,9 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_WINDOWS_WIN32_WINDOW_H
 #define NXR_UI_BACKEND_PLATFORM_WINDOWS_WIN32_WINDOW_H
 
-#include "backend/window.h"
-#include "backend/resize-frame.h"
-#include "backend/win32-gpu-backend.h"
+#include "../../window.h"
+#include "../../resize-frame.h"
+#include "../../win32-gpu-backend.h"
 #include "win32-character-input.h"
 #include "win32-ime-session.h"
 #include "win32-wheel-settings.h"
@@ -39,9 +39,13 @@ public:
     /**
      * @brief Create and show a Win32 window.
      * @param options Window properties and logical client size.
+     * @param auxiliary Auxiliary.
+     * @param frameAlpha Frame alpha.
      */
-    explicit Win32Window(const WindowOptions& options, bool auxiliary = false,
-                         bool frameAlpha = false);
+    explicit Win32Window(
+        const WindowOptions& options,
+        bool                 auxiliary  = false,
+        bool                 frameAlpha = false);
 
     /**
      * @brief Release any surviving native window.
@@ -53,6 +57,11 @@ public:
      * @return True if creation succeeded.
      */
     [[nodiscard]] bool IsValid() const noexcept;
+
+    /**
+     * @brief Query the current zoom state of the native window.
+     * @return True while the window is maximized.
+     */
     [[nodiscard]] bool IsWindowMaximized() const noexcept override;
 
     /**
@@ -75,19 +84,37 @@ public:
 
     /**
      * @brief Return the exclusive drawable and the window's present display assignment.
+     * @return The current external drawable.
      */
     NativeDrawable GetExternalDrawable() const noexcept override;
 
     /**
      * @brief Set the logical size of a renderer-owned window.
+     * @param width Horizontal extent in the target coordinate space.
+     * @param height Vertical extent in the target coordinate space.
+     * @return True if the change to client size was accepted.
      */
     bool SetClientSize(int width, int height) override;
 
     /**
      * @brief Move the window in the desktop coordinates exposed by GetScreens().
+     * @param x Horizontal coordinate.
+     * @param y Vertical coordinate.
+     * @return True if the change to desktop position was accepted.
      */
     bool SetDesktopPosition(int x, int y) override;
+
+    /**
+     * @brief Read the current client area in desktop coordinates.
+     * @return Client rectangle in desktop coordinates.
+     */
     [[nodiscard]] std::optional<SkRect> GetDesktopClientBounds() const override;
+
+    /**
+     * @brief Apply a window anchor using the platform work area.
+     * @param anchor Reference point or element for positioning.
+     * @return True if the operation succeeds.
+     */
     bool PlaceNative(WindowAnchor anchor) override;
 
 private:
@@ -193,7 +220,10 @@ private:
      */
     void UpdateMetrics(bool displayChanged = false) noexcept;
 
-    /** DPI for native hit tests and logical sizes, including a proposed WM_DPICHANGED extent. */
+    /**
+     * @brief DPI for native hit tests and logical sizes, including a proposed WM_DPICHANGED extent.
+     * @return Dots per inch used to convert window metrics.
+     */
     [[nodiscard]] UINT LayoutDpi() const noexcept;
 
     /**
@@ -335,7 +365,9 @@ private:
      */
     bool borderless_ = false;
 
-    /** @brief Retain the caller's frame palette across desktop preference changes. */
+    /**
+     * @brief Retain the caller's frame palette across desktop preference changes.
+     */
     std::optional<bool> frame_dark_;
 
     /**
@@ -398,10 +430,14 @@ private:
      */
     bool resizable_ = false;
 
-    // True during interactive edge sizing, excluding moves and system zoom.
+    /**
+     * @brief Whether a native move or resize loop is active.
+     */
     bool sizing_ = false;
 
-    // Retain the last resize across a busy drawable or a reentrant WM_SIZE.
+    /**
+     * @brief Whether the client surface is waiting for a size update.
+     */
     bool resize_pending_ = false;
 
     /**
@@ -409,7 +445,9 @@ private:
      */
     bool preparing_resize_ = false;
 
-    // WM_DPICHANGED can reenter size calculation and painting before it returns.
+    /**
+     * @brief Display density to apply with the next geometry update.
+     */
     UINT pending_dpi_ = 0;
 
     /**
@@ -471,6 +509,7 @@ private:
      * @brief True while Win32 is tracking departure from the client area.
      */
     bool pointer_tracking_ = false;
+
     /**
      * @brief Current raster size, scale and output refresh rate.
      */
@@ -525,10 +564,15 @@ private:
      * @brief True during a primary-button capture.
      */
     bool pressed_ = false;
-    /** @brief Last primary pen sample for the corresponding promoted mouse event. */
+
+    /**
+     * @brief Last primary pen sample for the corresponding promoted mouse event.
+     */
     float pen_pressure_ = 1.f;
 
-    // Only interpret a double-click as a caption action after view hit testing.
+    /**
+     * @brief Whether the press belongs to a double-click gesture.
+     */
     bool double_click_press_ = false;
 
     /**

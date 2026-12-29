@@ -6,7 +6,7 @@
 #ifndef XOS_UI_VIEW_ANIMATION_ELEMENT_ANIMATION_LOOP_H
 #define XOS_UI_VIEW_ANIMATION_ELEMENT_ANIMATION_LOOP_H
 
-#include "backend/window.h"
+#include "../../backend/window.h"
 
 namespace XOS::UI::Detail {
 

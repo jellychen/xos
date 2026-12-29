@@ -3,7 +3,7 @@
  * @brief Opens desktop links using the Linux session's default applications.
  */
 
-#include "backend/external-link.h"
+#include "../../external-link.h"
 
 #if defined(NXR_UI_LINUX_GIO)
 #include <gio/gio.h>

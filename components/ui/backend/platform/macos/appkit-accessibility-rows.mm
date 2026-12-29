@@ -10,6 +10,7 @@
  */
 @interface NXRAccessibilityRows : NSArray {
 @public
+
     /**
      * @brief Count of slots in the captured logical model.
      */

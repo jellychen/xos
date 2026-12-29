@@ -47,9 +47,13 @@ public:
     void Request(IDXGIOutput* output, WPARAM token);
 
     /**
-     * @brief Consume a successful wait once, from either a synchronous resize or the posted message.
+     * @brief Consume a successful wait once, from either a synchronous resize or the posted
+     * message.
+     * @param token Token.
+     * @return The matching value, or no value if unavailable.
      */
-    [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> TakeDeliveryTime(WPARAM token);
+    [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> TakeDeliveryTime(
+        WPARAM token);
 
 private:
 
@@ -87,6 +91,10 @@ private:
      * @brief Last delivered monitor generation and worker-side monotonic sample.
      */
     WPARAM delivered_token_ = 0;
+
+    /**
+     * @brief Timestamp of the most recently delivered refresh event.
+     */
     std::optional<std::chrono::steady_clock::time_point> delivered_at_;
 
     /**

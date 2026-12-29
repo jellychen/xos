@@ -85,10 +85,14 @@ struct WindowOptions {
      */
     bool closable_ = true;
 
-    /** Allow minimizing independently of closing and resizing. */
+    /**
+     * @brief Allow minimizing independently of closing and resizing.
+     */
     bool minimizable_ = true;
 
-    /** Maximizing also requires a resizable window. */
+    /**
+     * @brief Maximizing also requires a resizable window.
+     */
     bool maximizable_ = true;
 
     /**
@@ -158,7 +162,9 @@ struct WindowOptions {
      */
     bool show_in_background_ = false;
 
-    /** @brief Show above the current window without interrupting an active pointer grab. */
+    /**
+     * @brief Show above the current window without interrupting an active pointer grab.
+     */
     bool show_without_activation_ = false;
 
     /**
@@ -167,7 +173,9 @@ struct WindowOptions {
      */
     float titlebar_button_center_ = 0;
 
-    /** @brief Extend the native Mac title bar or supply a client frame on Windows and Linux. */
+    /**
+     * @brief Extend the native Mac title bar or supply a client frame on Windows and Linux.
+     */
     bool custom_title_bar_ = false;
 
     /**
@@ -177,9 +185,14 @@ struct WindowOptions {
      */
     bool client_drag_regions_only_ = false;
 
-    /** Initial position of the outer frame, excluding taskbars and docks. */
+    /**
+     * @brief Initial position of the outer frame, excluding taskbars and docks.
+     */
     std::optional<WindowAnchor> anchor_;
-    /** False for mouse-operated palettes that must leave keyboard focus with the editor. */
+
+    /**
+     * @brief False for mouse-operated palettes that must leave keyboard focus with the editor.
+     */
     bool focusable_ = true;
 
     /**
@@ -212,28 +225,31 @@ struct WindowOptions {
         return tool_window_ || modal_ || popup_placement_ ? WindowRole::TOOL : WindowRole::NORMAL;
     }
 
-    /** @brief Resolve on a copy after backend selection. Unsupported combinations fail atomically. */
+    /**
+     * @brief Resolve on a copy after backend selection. Unsupported combinations fail atomically.
+     * @param backend Backend.
+     * @return True if the operation succeeds.
+     */
     [[nodiscard]] bool ResolveTitleBar(BackendKind backend) noexcept {
         if (!custom_title_bar_) {
             return true;
         }
-        if (popup_placement_ || (layered_ && backend != BackendKind::WINDOWS) ||
-            tool_window_ || hide_titlebar_buttons_) {
+        if (popup_placement_ || (layered_ && backend != BackendKind::WINDOWS) || tool_window_ ||
+            hide_titlebar_buttons_) {
             return false;
         }
         switch (backend) {
         case BackendKind::APPKIT:
-            borderless_ = false;
+            borderless_                   = false;
             extend_content_into_titlebar_ = true;
             return true;
         case BackendKind::WINDOWS:
         case BackendKind::X11:
         case BackendKind::WAYLAND:
-            borderless_ = true;
+            borderless_                   = true;
             extend_content_into_titlebar_ = false;
             return true;
-        default:
-            return false;
+        default: return false;
         }
     }
 };

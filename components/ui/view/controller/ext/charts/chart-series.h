@@ -26,39 +26,65 @@ enum class ChartType {
      * @brief Connected samples.
      */
     LINE,
+
     /**
      * @brief Connected samples filled to the zero baseline.
      */
     AREA,
+
     /**
      * @brief Vertical bars, optionally stacked with other bar series.
      */
     BAR,
+
     /**
      * @brief Independent marks in Cartesian coordinates.
      */
     SCATTER,
+
     /**
      * @brief Positive values as sectors of a circle.
      */
     PIE,
+
     /**
      * @brief Positive values as sectors of a ring.
      */
     DONUT,
-    /** @brief Indexed dimensions on a shared radial scale. */
+
+    /**
+     * @brief Indexed dimensions on a shared radial scale.
+     */
     RADAR,
-    /** @brief Single reading within a configurable interval. */
+
+    /**
+     * @brief Single reading within a configurable interval.
+     */
     GAUGE,
-    /** @brief Layered hierarchy. */
+
+    /**
+     * @brief Layered hierarchy.
+     */
     TREE,
-    /** @brief Nested rectangles sized by leaf weight. */
+
+    /**
+     * @brief Nested rectangles sized by leaf weight.
+     */
     TREEMAP,
-    /** @brief Circular layout of connected nodes. */
+
+    /**
+     * @brief Circular layout of connected nodes.
+     */
     GRAPH,
-    /** @brief Circular ribbons showing relationship weights. */
+
+    /**
+     * @brief Circular ribbons showing relationship weights.
+     */
     CHORD,
-    /** @brief Weighted directed flow across layers. */
+
+    /**
+     * @brief Weighted directed flow across layers.
+     */
     SANKEY,
 };
 

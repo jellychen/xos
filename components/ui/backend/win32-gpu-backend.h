@@ -8,13 +8,34 @@
 
 namespace XOS::UI {
 
-/** @brief Hardware candidates in automatic fallback order. */
+/**
+ * @brief Hardware candidates in automatic fallback order.
+ */
 enum class Win32GpuBackend {
-    ANGLE_VULKAN,  ///< GLES through ANGLE on Vulkan.
-    ANGLE_D3D,     ///< GLES through ANGLE on Direct3D 11.
-    VULKAN,        ///< Native Vulkan swap chain.
-    D3D,           ///< Native Direct3D 12 swap chain.
-    NONE           ///< Raster presentation or an exhausted candidate list.
+    /**
+     * @brief GLES through ANGLE on Vulkan.
+     */
+    ANGLE_VULKAN,
+
+    /**
+     * @brief GLES through ANGLE on Direct3D 11.
+     */
+    ANGLE_D3D,
+
+    /**
+     * @brief Native Vulkan swap chain.
+     */
+    VULKAN,
+
+    /**
+     * @brief Native Direct3D 12 swap chain.
+     */
+    D3D,
+
+    /**
+     * @brief Raster presentation or an exhausted candidate list.
+     */
+    NONE
 };
 
 }

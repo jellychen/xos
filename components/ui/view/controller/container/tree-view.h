@@ -9,7 +9,7 @@
 #include "tree-edit.h"
 #include "tree-scroll-options.h"
 #include "tree-search-options.h"
-#include "view/base/element-group.h"
+#include "../../base/element-group.h"
 
 #include "include/core/SkImage.h"
 
@@ -219,7 +219,11 @@ public:
      */
     void SetMultiSelect(bool enabled);
 
-    /** Share visible selection by stable ID without replacing this tree's hierarchy. */
+    /**
+     * @brief Share visible selection by stable ID without replacing this tree's hierarchy.
+     * @param data Data supplied by the caller.
+     * @return True if the operation succeeds.
+     */
     bool BindSelection(std::shared_ptr<DataModel> data);
 
     /**
@@ -408,9 +412,27 @@ private:
 
     friend class Detail::TreeRow;
     struct SelectionBinding;
+
+    /**
+     * @brief Shared binding retained while the tree view needs it.
+     */
     std::shared_ptr<SelectionBinding> binding_;
+
+    /**
+     * @brief Project the model selection onto visible tree rows.
+     */
     void PullSelection();
+
+    /**
+     * @brief Reconcile visible rows after hierarchy changes.
+     * @param previous State before the update.
+     * @param changed Whether the previous state changed.
+     */
     void SyncProjection(std::optional<std::uint64_t> previous, bool changed);
+
+    /**
+     * @brief Publish the tree selection back to the model.
+     */
     void PushSelection();
 
     /**

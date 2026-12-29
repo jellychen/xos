@@ -6,6 +6,7 @@
 #ifndef NXR_UI_RENDERER_CANVAS_LAYER_H
 #define NXR_UI_RENDERER_CANVAS_LAYER_H
 
+#include "canvas-layer-batch.h"
 #include "canvas-metrics.h"
 
 #include "include/core/SkSurface.h"
@@ -14,48 +15,29 @@
 namespace XOS::UI::Detail {
 
 /**
- * @brief Limit pending GPU layer writes within a single scene paint.
- * @details A nested window paint owns its own counter, even on the same thread.
- */
-class CanvasLayerBatch final {
-public:
-    explicit CanvasLayerBatch(GrRecordingContext* context) noexcept
-        : context_(GrAsDirectContext(context)), previous_(current_) {
-        current_ = this;
-    }
-
-    ~CanvasLayerBatch() { current_ = previous_; }
-
-    CanvasLayerBatch(const CanvasLayerBatch&) = delete;
-    CanvasLayerBatch& operator=(const CanvasLayerBatch&) = delete;
-
-    /** @brief Finish a bounded set of dependent draws without waiting for the GPU. */
-    static void DidUpdate(GrRecordingContext* context) {
-        // Ganesh sorts live resource intervals when it flushes. Recording tens of
-        // thousands of independently retained layers at once makes that sort quadratic.
-        constexpr unsigned kMaxUpdates = 1024;
-        auto* batch = current_;
-        if (context && batch && batch->context_ == context && ++batch->updates_ == kMaxUpdates) {
-            batch->updates_ = 0;
-            batch->context_->flush();
-        }
-    }
-
-private:
-    GrDirectContext*  context_;
-    CanvasLayerBatch* previous_;
-    unsigned          updates_ = 0;
-    inline static thread_local CanvasLayerBatch* current_ = nullptr;
-};
-
-/**
  * @brief Owns an offscreen surface and its immutable compositing snapshot.
  */
 class CanvasLayer final {
 public:
+
+    /**
+     * @brief Use the default initial state of the canvas layer.
+     */
     CanvasLayer() = default;
+
+    /**
+     * @brief Release the resources retained by the canvas layer instance.
+     */
     ~CanvasLayer();
+
+    /**
+     * @brief Prevent copying of the canvas layer instance.
+     */
     CanvasLayer(const CanvasLayer&) = delete;
+
+    /**
+     * @brief Disallow assignment to preserve instance identity.
+     */
     CanvasLayer& operator=(const CanvasLayer&) = delete;
 
     /**
@@ -86,7 +68,12 @@ public:
      */
     [[nodiscard]] Status Prepare(SkCanvas& drawing, const SkRect& bounds);
 
-    /** Match immutable vector content to a reusable resolution within the shared byte budget. */
+    /**
+     * @brief Match immutable vector content to a reusable resolution within the shared byte budget.
+     * @param drawing Drawing.
+     * @param logicalSize Logical size.
+     * @return Status of the backing at the requested scale.
+     */
     [[nodiscard]] Status PrepareScaled(SkCanvas& drawing, SkSize logicalSize);
 
     /**
@@ -116,12 +103,23 @@ public:
 
 private:
 
+    /**
+     * @brief Reconcile backing dimensions with the current paint transform.
+     * @param drawing Drawing.
+     * @param metrics Dimensions and pixel scale of the target.
+     * @param bytes Size in bytes.
+     * @return Status of the layer backing after the metrics change.
+     */
     Status PrepareMetrics(SkCanvas& drawing, const CanvasMetrics& metrics, std::size_t bytes = 0);
 
-    /** Only scalable, opportunistic layers participate in the shared budget. */
+    /**
+     * @brief Only scalable, opportunistic layers participate in the shared budget.
+     */
     std::size_t scaled_bytes_ = 0;
 
-    /** Surface allocated by the window's rendering backend. */
+    /**
+     * @brief Surface allocated by the window's rendering backend.
+     */
     sk_sp<SkSurface> surface_;
 
     /**

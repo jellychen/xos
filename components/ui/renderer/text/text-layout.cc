@@ -5,7 +5,7 @@
 
 #include "text-layout.h"
 
-#include "backend/system-fonts.h"
+#include "../../backend/system-fonts.h"
 
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMetrics.h"
@@ -16,7 +16,7 @@
 #include "modules/skparagraph/include/TypefaceFontProvider.h"
 #include "modules/skunicode/include/SkUnicode_icu.h"
 
-#include "view/attr/attributes.h"
+#include "../../view/attr/attributes.h"
 
 #include <algorithm>
 #include <charconv>
@@ -29,31 +29,44 @@ namespace XOS::UI::Detail {
  * @param appearance Writable optional control typography.
  * @param name Case-sensitive property name.
  * @param value Resolved theme or XML value.
+ * @param changed Whether the previous state changed.
  * @return True or false for a recognized typography property, or no value otherwise.
  */
 std::optional<bool> SetTextAppearance(
     std::unique_ptr<TextAppearance>& appearance,
     std::string_view                 name,
     std::string_view                 value,
-    bool* changed) {
-    if (changed) *changed = false;
+    bool*                            changed) {
+    if (changed) {
+        *changed = false;
+    }
     const auto assign = [&](auto member, const auto& next) {
-        if (appearance && (*appearance).*member == next) return;
-        if (!appearance) appearance = std::make_unique<TextAppearance>();
+        if (appearance && (*appearance).*member == next) {
+            return;
+        }
+        if (!appearance) {
+            appearance = std::make_unique<TextAppearance>();
+        }
         (*appearance).*member = next;
-        if (changed) *changed = true;
+        if (changed) {
+            *changed = true;
+        }
     };
     if (name == "font-family") {
         assign(&TextAppearance::family_, value);
         return true;
     }
     if (name == "letter-spacing" || name == "line-height") {
-        const bool line = name == "line-height";
+        const bool line    = name == "line-height";
         const bool percent = line && value.ends_with('%');
-        const bool normal = value == "normal";
-        if (percent || value.ends_with("px")) value.remove_suffix(percent ? 1 : 2);
+        const bool normal  = value == "normal";
+        if (percent || value.ends_with("px")) {
+            value.remove_suffix(percent ? 1 : 2);
+        }
         const auto amount = normal ? std::optional(0.f) : ParseNumber(value);
-        if (!amount || (line && !normal && *amount <= 0)) return false;
+        if (!amount || (line && !normal && *amount <= 0)) {
+            return false;
+        }
         if (line) {
             assign(&TextAppearance::line_height_, percent ? *amount / 100 : *amount);
             assign(&TextAppearance::relative_height_, percent);
@@ -182,8 +195,11 @@ std::pair<std::size_t, std::size_t> GetVisibleSelectionRange(
     const auto                    tail = findLine(bottom + 1);
     skia::textlayout::LineMetrics headMetrics;
     skia::textlayout::LineMetrics tailMetrics;
-    // A line can meet the clip above or below its baseline. Include both edge lines and
-    // give pixel rounding space on either side of the viewport.
+
+    /*
+     * A line can meet the clip above or below its baseline. Include both edge lines and
+     * give pixel rounding space on either side of the viewport.
+     */
     if (head < 0 || tail < head ||
         !paragraph.getLineMetricsAt(std::max(0, head - 1), &headMetrics) ||
         !paragraph.getLineMetricsAt(std::min(lines - 1, tail), &tailMetrics)) {
@@ -214,12 +230,21 @@ sk_sp<skia::textlayout::FontCollection> GetTextFonts(bool cacheParagraphs) {
     return kLargeParagraphFonts;
 }
 
+/**
+ * @brief Shape an explicit physical face with normal system fallback for missing glyphs.
+ * @param style Appearance settings for the control.
+ * @param face Face.
+ * @return Font collection for the selected typefaces.
+ */
 sk_sp<skia::textlayout::FontCollection> MakeFaceFonts(
-    skia::textlayout::TextStyle& style, sk_sp<SkTypeface> face) {
-    // SkParagraph resolves runs by family and style, even when setTypeface is set.
-    // Keep the private alias out of the shared paragraph cache.
+    skia::textlayout::TextStyle& style,
+    sk_sp<SkTypeface>            face) {
+    /*
+     * SkParagraph resolves runs by family and style, even when setTypeface is set.
+     * Keep the private alias out of the shared paragraph cache.
+     */
     const SkString alias("ExplicitFace");
-    auto provider = sk_make_sp<skia::textlayout::TypefaceFontProvider>();
+    auto           provider = sk_make_sp<skia::textlayout::TypefaceFontProvider>();
     provider->registerTypeface(face, alias);
     auto fonts = sk_make_sp<skia::textlayout::FontCollection>();
     fonts->setAssetFontManager(std::move(provider));

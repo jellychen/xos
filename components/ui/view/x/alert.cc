@@ -6,10 +6,10 @@
 #include "alert.h"
 #include "dialog.h"
 #include "dialog-panel.h"
-#include "backend/application.h"
-#include "builder/layout-builder.h"
-#include "intl/localization-manager.h"
-#include "view/controller/basic/svg.h"
+#include "../../backend/application.h"
+#include "../../builder/layout-builder.h"
+#include "../../intl/localization-manager.h"
+#include "../controller/basic/svg.h"
 
 #include "common/functional/scope-exit.h"
 
@@ -18,7 +18,9 @@
 namespace XOS::UI {
 namespace {
 
-// Fixed gutters keep the symbol and decisions in place while the user scrolls long copy.
+/*
+ * Fixed gutters keep the symbol and decisions in place while the user scrolls long copy.
+ */
 constexpr auto kAlertLayout = R"xml(
 <Flex background="@color/stage" window-drag="true">
   <Flex flex-direction="row" flex-grow="1" flex-basis="0" min-height="0"
@@ -47,7 +49,11 @@ constexpr auto kAlertLayout = R"xml(
   </Flex>
 </Flex>)xml";
 
-/** The status also has a distinct silhouette when colors are hard to distinguish. */
+/**
+ * @brief The status also has a distinct silhouette when colors are hard to distinguish.
+ * @param kind Kind.
+ * @return A borrowed view of the symbol.
+ */
 std::string_view Symbol(AlertKind kind) {
     switch (kind) {
     case AlertKind::INFO:
@@ -62,41 +68,58 @@ std::string_view Symbol(AlertKind kind) {
     return {};
 }
 
+/**
+ * @brief Construct the contents and actions of a modal alert.
+ * @param options Configuration for this request.
+ * @param look Look.
+ * @return Dialog panel containing the alert controls.
+ */
 Detail::DialogPanel BuildAlert(const AlertOptions& options, WindowAppearance look) {
     Detail::DialogPanel panel;
-    if (options.dark_ && !look.increased_contrast_) look.dark_ = *options.dark_;
+    if (options.dark_ && !look.increased_contrast_) {
+        look.dark_ = *options.dark_;
+    }
     const bool danger = options.kind_ == AlertKind::DANGER;
     panel.InitializeTheme(look, danger);
     std::string error;
-    auto root = std::dynamic_pointer_cast<ElementGroup>(
+    auto        root = std::dynamic_pointer_cast<ElementGroup>(
         BuildLayoutXml(kAlertLayout, {.theme_session_ = panel.session_}, error));
-    if (!root) return {};
-    const auto symbol = std::dynamic_pointer_cast<SvgView>(root->FindViewById("symbol"));
-    const auto title = std::dynamic_pointer_cast<Label>(root->FindViewById("title"));
+    if (!root) {
+        return {};
+    }
+    const auto symbol  = std::dynamic_pointer_cast<SvgView>(root->FindViewById("symbol"));
+    const auto title   = std::dynamic_pointer_cast<Label>(root->FindViewById("title"));
     const auto message = std::dynamic_pointer_cast<Label>(root->FindViewById("message"));
     const auto primary = std::dynamic_pointer_cast<Button>(root->FindViewById("primary"));
-    const auto cancel = std::dynamic_pointer_cast<Button>(root->FindViewById("cancel"));
-    const auto other = std::dynamic_pointer_cast<Button>(root->FindViewById("alternative"));
+    const auto cancel  = std::dynamic_pointer_cast<Button>(root->FindViewById("cancel"));
+    const auto other   = std::dynamic_pointer_cast<Button>(root->FindViewById("alternative"));
     if (!symbol || !title || !message || !primary || !cancel || !other ||
-        !symbol->SetSvg(Symbol(options.kind_))) return {};
+        !symbol->SetSvg(Symbol(options.kind_))) {
+        return {};
+    }
     const auto& strings = LocalizationManager::GetInstance();
-    const auto locale = strings.GetLocale();
-    const bool chinese = locale.empty() || locale.starts_with("zh");
+    const auto  locale  = strings.GetLocale();
+    const bool  chinese = locale.empty() || locale.starts_with("zh");
     title->SetText(options.title_);
     message->SetVisible(!options.message_.empty());
     message->SetText(options.message_);
-    primary->SetText(options.primary_.empty()
-        ? strings.Format("ui.alert.ok").value_or(chinese ? "确定" : "OK") : options.primary_);
-    cancel->SetText(options.cancel_.empty()
-        ? strings.Format("ui.alert.cancel").value_or(chinese ? "取消" : "Cancel") : options.cancel_);
+    primary->SetText(
+        options.primary_.empty() ? strings.Format("ui.alert.ok").value_or(chinese ? "确定" : "OK")
+                                 : options.primary_);
+    cancel->SetText(
+        options.cancel_.empty()
+            ? strings.Format("ui.alert.cancel").value_or(chinese ? "取消" : "Cancel")
+            : options.cancel_);
     cancel->SetVisible(danger || !options.cancel_.empty());
     other->SetText(options.alternative_);
     other->SetVisible(!options.alternative_.empty());
     if (danger) {
-        // An irreversible operation is never marked with an affirmative check or focused first.
+        /*
+         * An irreversible operation is never marked with an affirmative check or focused first.
+         */
         primary->SetAttribute("icon", "none");
     }
-    panel.root_ = root;
+    panel.root_    = root;
     panel.initial_ = danger ? cancel : primary;
     panel.Measure(392, 138, 396, 57);
     return panel;
@@ -104,48 +127,80 @@ Detail::DialogPanel BuildAlert(const AlertOptions& options, WindowAppearance loo
 
 }
 
+/**
+ * @brief Show a compact one-button notification.
+ * @param app Desktop application on its UI thread.
+ * @param owner Live parent in this application.
+ * @param title Nonempty UTF-8 notification.
+ * @param completed Optional decision receiver.
+ * @return Modal window or null on failure.
+ */
 std::shared_ptr<Window> Alert::Show(
-    Application& app, const std::shared_ptr<Window>& owner, std::string title, Completion completed) {
+    Application&                   app,
+    const std::shared_ptr<Window>& owner,
+    std::string                    title,
+    Completion                     completed) {
     return Show(app, owner, AlertOptions{.title_ = std::move(title)}, std::move(completed));
 }
 
+/**
+ * @brief Show a themed alert and block input to its owner until dismissal.
+ * @param app Desktop application on its UI thread.
+ * @param owner Live, unblocked parent in this application.
+ * @param options Content and action captions borrowed during construction.
+ * @param completed Optional decision receiver.
+ * @return Modal window or null on failure.
+ */
 std::shared_ptr<Window> Alert::Show(
-    Application& app, const std::shared_ptr<Window>& owner,
-    const AlertOptions& options, Completion completed) {
-    if (!owner || owner->IsClosed() || owner->IsInputBlocked() || options.title_.empty()) return {};
+    Application&                   app,
+    const std::shared_ptr<Window>& owner,
+    const AlertOptions&            options,
+    Completion                     completed) {
+    if (!owner || owner->IsClosed() || owner->IsInputBlocked() || options.title_.empty()) {
+        return {};
+    }
     auto panel = BuildAlert(options, owner->GetAppearance());
-    if (!panel.root_) return {};
+    if (!panel.root_) {
+        return {};
+    }
 
-    // Keep AppKit's native shadow and corners. The client heading doubles as the drag region.
-    const bool mac = app.GetBackend() == BackendKind::APPKIT;
+    /*
+     * Keep AppKit's native shadow and corners. The client heading doubles as the drag region.
+     */
+    const bool    mac = app.GetBackend() == BackendKind::APPKIT;
     WindowOptions frame{
-        .title_ = options.title_,
-        .width_ = panel.width_,
-        .height_ = panel.height_,
-        .resizable_ = false,
-        .borderless_ = !mac,
+        .title_       = options.title_,
+        .width_       = panel.width_,
+        .height_      = panel.height_,
+        .resizable_   = false,
+        .borderless_  = !mac,
         .minimizable_ = false,
         .maximizable_ = false,
-        .owner_ = owner,
-        .render_mode_ = owner->GetRequestedRenderMode() == RenderMode::CPU ? RenderMode::CPU : RenderMode::GPU,
+        .owner_       = owner,
+        .render_mode_ =
+            owner->GetRequestedRenderMode() == RenderMode::CPU ? RenderMode::CPU : RenderMode::GPU,
         .extend_content_into_titlebar_ = mac,
-        .hide_titlebar_buttons_ = mac,
-        .frame_dark_ = options.dark_};
+        .hide_titlebar_buttons_        = mac,
+        .frame_dark_                   = options.dark_};
     auto result = std::make_shared<Result>(Result::CANCEL);
     auto window = Dialog::Open(app, frame, panel.root_, [result, callback = std::move(completed)] {
-        if (callback) callback(*result);
+        if (callback) {
+            callback(*result);
+        }
     });
-    if (!window) return {};
+    if (!window) {
+        return {};
+    }
     XOS::Common::ScopeExit cleanup([&]() noexcept { window->Close(); });
-    const auto finish = [weak = std::weak_ptr(window), result](Result value) {
+    const auto             finish = [weak = std::weak_ptr(window), result](Result value) {
         if (auto live = weak.lock(); live && !live->IsClosed()) {
             *result = value;
             live->Close();
         }
     };
     const auto bind = [&](const char* id, Result value) {
-        std::static_pointer_cast<Button>(panel.root_->FindViewById(id))->SetOnClick(
-            [finish, value] { finish(value); });
+        std::static_pointer_cast<Button>(panel.root_->FindViewById(id))
+            ->SetOnClick([finish, value] { finish(value); });
     };
     bind("primary", Result::PRIMARY);
     bind("cancel", Result::CANCEL);

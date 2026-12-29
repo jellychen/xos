@@ -32,10 +32,8 @@ public:
      * @param completed Optional callback run after the dialog closes and restores owner input.
      * @return Native dialog window, or null for invalid options or an unavailable owner.
      */
-    [[nodiscard]] static std::shared_ptr<Window> Show(
-        Application& app,
-        const MessageBoxOptions& options,
-        Completion completed = {});
+    [[nodiscard]] static std::shared_ptr<Window>
+    Show(Application& app, const MessageBoxOptions& options, Completion completed = {});
 };
 
 }

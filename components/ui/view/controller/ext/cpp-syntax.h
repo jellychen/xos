@@ -22,22 +22,27 @@ enum class CppToken {
      * @brief Preprocessor directives and C++ keywords.
      */
     KEYWORD,
+
     /**
      * @brief Built-in type names.
      */
     TYPE,
+
     /**
      * @brief Identifiers immediately followed by a call or parameter list.
      */
     FUNCTION,
+
     /**
      * @brief Quoted literals and included header paths.
      */
     STRING,
+
     /**
      * @brief Numeric and built-in constant literals.
      */
     NUMBER,
+
     /**
      * @brief Line or block comments.
      */

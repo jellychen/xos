@@ -5,8 +5,11 @@
 
 #include "lottie.h"
 
-#include "backend/system-fonts.h"
-#include "renderer/fit-rect.h"
+#include "../../../assets/assets.h"
+#include "../../../assets/skia.h"
+
+#include "../../../backend/system-fonts.h"
+#include "../../../renderer/fit-rect.h"
 
 #include "include/core/SkStream.h"
 #include "modules/skottie/include/Skottie.h"
@@ -53,6 +56,14 @@ bool LottieView::SetAnimation(std::string_view json) {
  * @return True for a valid animation.
  */
 bool LottieView::LoadFile(std::string_view path) {
+    if (Assets::IsUrl(path)) {
+        auto data = Assets::LoadData(path);
+        if (!data) {
+            return false;
+        }
+        SkMemoryStream stream(std::move(data));
+        return Load(stream, Assets::ToUtf8(Assets::Parent(Assets::FromUtf8(path))));
+    }
     const std::string filename(path);
     SkFILEStream      stream(filename.c_str());
     return stream.isValid() && Load(stream, std::filesystem::path(filename).parent_path().string());
@@ -118,15 +129,13 @@ void LottieView::SetOnFinished(std::function<void()> callback) {
  * @return True when Skottie builds a valid timed scene.
  */
 bool LottieView::Load(SkStream& stream, std::string_view directory) {
-    const auto fonts = GetSystemFontManager();
-    auto       resources =
-        directory.empty()
-                  ? nullptr
-                  : skresources::FileResourceProvider::Make(SkString(directory.data(), directory.size()));
+    const auto                  fonts     = GetSystemFontManager();
+    auto                        resources = Assets::Resources(directory);
     skottie::Animation::Builder builder;
     builder.setFontManager(fonts);
-    builder.setResourceProvider(skresources::DataURIResourceProviderProxy::Make(
-        std::move(resources), skresources::ImageDecodeStrategy::kLazyDecode, fonts));
+    builder.setResourceProvider(
+        skresources::DataURIResourceProviderProxy::Make(
+            std::move(resources), skresources::ImageDecodeStrategy::kLazyDecode, fonts));
     auto animation = builder.make(&stream);
     if (!animation || !std::isfinite(animation->duration()) || animation->duration() <= 0) {
         return false;

@@ -24,7 +24,9 @@ namespace XOS::UI::Detail {
  * @param screen Screen whose root will parent the new drawable.
  * @return Matching visual, or XCB_NONE if the screen does not support ARGB32 windows.
  */
-[[nodiscard]] xcb_visualid_t FindArgbVisual(xcb_connection_t* connection, const xcb_screen_t& screen);
+[[nodiscard]] xcb_visualid_t FindArgbVisual(
+    xcb_connection_t*   connection,
+    const xcb_screen_t& screen);
 
 }
 

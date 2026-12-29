@@ -1,6 +1,11 @@
+/**
+ * @file linux-notification.cc
+ * @brief Deliver a desktop notification over the Linux session bus.
+ */
+
 #if !defined(XOS_UI_DISABLE_VIEW_NOTIFICATION)
 
-#include "view/x/notification.h"
+#include "../../../view/x/notification.h"
 
 #if defined(NXR_UI_LINUX_GIO)
 #include <gio/gio.h>
@@ -11,11 +16,37 @@ namespace XOS::UI::Detail {
 #if defined(NXR_UI_LINUX_GIO)
 namespace {
 
+/**
+ * @brief State retained while a desktop notification awaits its asynchronous reply.
+ */
 struct Pending {
-    std::string               app_, title_, body_;
+    /**
+     * @brief Application name reported to the notification service.
+     */
+    std::string app_;
+
+    /**
+     * @brief Display title presented to the user.
+     */
+    std::string title_;
+
+    /**
+     * @brief UTF-8 content shown below the notification summary.
+     */
+    std::string body_;
+
+    /**
+     * @brief Completion routine retained until the D-Bus response arrives.
+     */
     std::function<void(bool)> done_;
 };
 
+/**
+ * @brief Complete the pending desktop notification request.
+ * @param source Source of the operation.
+ * @param result Receives the result of the operation.
+ * @param data Data supplied by the caller.
+ */
 void OnReply(GObject* source, GAsyncResult* result, gpointer data) {
     const std::unique_ptr<Pending> pending(static_cast<Pending*>(data));
     GVariant*  reply  = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, nullptr);
@@ -26,6 +57,11 @@ void OnReply(GObject* source, GAsyncResult* result, gpointer data) {
     pending->done_(posted);
 }
 
+/**
+ * @brief Handle the notification service response on the session bus.
+ * @param result Receives the result of the operation.
+ * @param data Data supplied by the caller.
+ */
 void OnBus(GObject*, GAsyncResult* result, gpointer data) {
     std::unique_ptr<Pending> pending(static_cast<Pending*>(data));
     auto*                    bus = g_bus_get_finish(result, nullptr);
@@ -63,6 +99,12 @@ void OnBus(GObject*, GAsyncResult* result, gpointer data) {
 }
 #endif
 
+/**
+ * @brief Submit a native notification and report whether delivery was accepted.
+ * @param options Configuration for this request.
+ * @param appId Application identity used by the platform.
+ * @param complete Completion callback for the operation.
+ */
 void PostDesktopNotification(
     const ToastOptions&       options,
     std::string               appId,

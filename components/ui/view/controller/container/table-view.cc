@@ -1,3 +1,8 @@
+/**
+ * @file table-view.cc
+ * @brief Present a virtualized grid of cells backed by stable row identifiers.
+ */
+
 #include "table-impl.h"
 #include "common/strings/utf8.h"
 
@@ -5,6 +10,12 @@
 
 namespace XOS::UI {
 namespace {
+/**
+ * @brief Visit the visible regions of the table with their respective clips.
+ * @param text Text supplied by the caller.
+ * @param apply Apply.
+ * @return True if the operation succeeds.
+ */
 template <typename F>
 bool ForParts(std::string_view text, F apply) {
     std::size_t i = 0;
@@ -20,29 +31,46 @@ bool ForParts(std::string_view text, F apply) {
     }
 }
 
+/**
+ * @brief Validate a table column width against the supported layout range.
+ * @param width Horizontal extent in the target coordinate space.
+ * @return True if the column width is within its permitted range.
+ */
 bool ValidWidth(float width) {
     return width >= 44 && width <= 32767;
 }
 }
 
+/**
+ * @brief Initialize the table view.
+ */
 TableView::TableView() : ElementGroup(true), state_(std::make_unique<State>()) {
     SetClipToOutline(true);
 }
 
+/**
+ * @brief Release the resources retained by the table view instance.
+ */
 TableView::~TableView() = default;
 
+/**
+ * @brief Apply a declarative property or delegate an inherited attribute to the base view.
+ * @param name Attribute name from the layout declaration.
+ * @param value New property value.
+ * @return True if the property was recognized and accepted.
+ */
 bool TableView::SetAttribute(std::string_view name, std::string_view value) {
     auto& s = *state_;
     if (name == "columns") {
         bool        same  = true;
         std::size_t count = 0;
         if (!ForParts(value, [&](std::size_t index, std::string_view title) {
-                same &= index < s.columns.size() && s.columns[index].title_ == title;
-                return ++count <= DataModel::MaxRows;
+                same &= index < s.columns_.size() && s.columns_[index].title_ == title;
+                return ++count <= DataModel::max_rows_;
             })) {
             return false;
         }
-        if (same && count == s.columns.size()) {
+        if (same && count == s.columns_.size()) {
             return true;
         }
         std::vector<Column> columns;
@@ -50,8 +78,8 @@ bool TableView::SetAttribute(std::string_view name, std::string_view value) {
         ForParts(value, [&](std::size_t index, std::string_view title) {
             columns.push_back(
                 {std::string(title),
-                 index < s.columns.size() ? s.columns[index].width_ : 144.f,
-                 index >= s.columns.size() || s.columns[index].editable_});
+                 index < s.columns_.size() ? s.columns_[index].width_ : 144.f,
+                 index >= s.columns_.size() || s.columns_[index].editable_});
             return true;
         });
         return SetColumns(columns);
@@ -63,20 +91,20 @@ bool TableView::SetAttribute(std::string_view name, std::string_view value) {
                 value,
                 [&](std::size_t i, std::string_view part) {
                     const auto editable = Detail::ParseBoolean(part);
-                    if (i >= s.columns.size() || !editable) {
+                    if (i >= s.columns_.size() || !editable) {
                         return false;
                     }
                     ++count;
-                    same &= s.columns[i].editable_ == *editable;
+                    same &= s.columns_[i].editable_ == *editable;
                     return true;
                 }) ||
-            count != s.columns.size()) {
+            count != s.columns_.size()) {
             return false;
         }
         if (same) {
             return true;
         }
-        auto columns = s.columns;
+        auto columns = s.columns_;
         ForParts(value, [&](std::size_t i, std::string_view part) {
             columns[i].editable_ = *Detail::ParseBoolean(part);
             return true;
@@ -90,20 +118,20 @@ bool TableView::SetAttribute(std::string_view name, std::string_view value) {
                 value,
                 [&](std::size_t i, std::string_view part) {
                     const auto width = Detail::ParseNumber(part);
-                    if (!width || !ValidWidth(*width) || i >= s.columns.size()) {
+                    if (!width || !ValidWidth(*width) || i >= s.columns_.size()) {
                         return false;
                     }
-                    same &= s.columns[i].width_ == *width;
+                    same &= s.columns_[i].width_ == *width;
                     ++count;
                     return true;
                 }) ||
-            count != s.columns.size()) {
+            count != s.columns_.size()) {
             return false;
         }
         if (same) {
             return true;
         }
-        auto columns = s.columns;
+        auto columns = s.columns_;
         ForParts(value, [&](std::size_t i, std::string_view part) {
             columns[i].width_ = *Detail::ParseNumber(part);
             return true;
@@ -130,7 +158,7 @@ bool TableView::SetAttribute(std::string_view name, std::string_view value) {
         if (!(*number >= 8 && *number <= 96)) {
             return false;
         }
-        if (std::exchange(s.font_size, *number) != *number) {
+        if (std::exchange(s.font_size_, *number) != *number) {
             PositionEditor();
             Invalidate();
         }
@@ -147,31 +175,31 @@ bool TableView::SetAttribute(std::string_view name, std::string_view value) {
         } else if (name == "sortable") {
             SetSortable(*flag);
         } else if (name == "resizable") {
-            s.resizable = *flag;
+            s.resizable_ = *flag;
         } else if (name == "smooth-scrolling") {
-            s.motion_x.SetEnabled(*flag);
-            s.motion_y.SetEnabled(*flag);
-        } else if (std::exchange(s.grid, *flag) != *flag) {
+            s.motion_x_.SetEnabled(*flag);
+            s.motion_y_.SetEnabled(*flag);
+        } else if (std::exchange(s.grid_, *flag) != *flag) {
             Invalidate();
         }
         return true;
     }
     if (name == "empty-text") {
-        if (s.empty != value) {
-            s.empty = value;
+        if (s.empty_ != value) {
+            s.empty_ = value;
             Invalidate();
         }
         return true;
     }
-    auto&    colors = s.colors;
-    SkColor* slot   = name == "text-color"              ? &colors.ink
-                      : name == "header-text-color"     ? &colors.secondary
-                      : name == "header-background"     ? &colors.header
-                      : name == "row-hover-color"       ? &colors.hover
-                      : name == "row-selection-color"   ? &colors.highlight
-                      : name == "grid-color"            ? &colors.line
-                      : name == "accent-color"          ? &colors.accent
-                      : name == "scrollbar-thumb-color" ? &colors.thumb
+    auto&    colors = s.colors_;
+    SkColor* slot   = name == "text-color"              ? &colors.ink_
+                      : name == "header-text-color"     ? &colors.secondary_
+                      : name == "header-background"     ? &colors.header_
+                      : name == "row-hover-color"       ? &colors.hover_
+                      : name == "row-selection-color"   ? &colors.highlight_
+                      : name == "grid-color"            ? &colors.line_
+                      : name == "accent-color"          ? &colors.accent_
+                      : name == "scrollbar-thumb-color" ? &colors.thumb_
                                                         : nullptr;
     if (slot) {
         const auto color = Detail::ParseColor(value);
@@ -179,7 +207,7 @@ bool TableView::SetAttribute(std::string_view name, std::string_view value) {
             return false;
         }
         if (std::exchange(*slot, *color) != *color) {
-            if (s.editor) {
+            if (s.editor_) {
                 PositionEditor();
             }
             Invalidate();
@@ -189,57 +217,71 @@ bool TableView::SetAttribute(std::string_view name, std::string_view value) {
     return ElementGroup::SetAttribute(name, value);
 }
 
+/**
+ * @brief Update the data model.
+ * @param model Model supplying the row data.
+ * @return True if the change to data model was accepted.
+ */
 bool TableView::SetDataModel(std::shared_ptr<DataModel> model) {
     auto& s = *state_;
-    if (s.data == model) {
+    if (s.data_ == model) {
         return true;
     }
-    if (s.reading || s.submitting || (model && weak_from_this().expired())) {
+    if (s.reading_ || s.submitting_ || (model && weak_from_this().expired())) {
         return false;
     }
 #if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
-    if (s.tree && model && !model->IsHierarchical()) {
+    if (s.tree_ && model && !model->IsHierarchical()) {
         return false;
     }
 #endif
     EndEdit(false);
-    s.observer.Reset();
-    s.data     = std::move(model);
-    s.previous = {};
-    if (s.data) {
-        s.previous = s.data->Selection().Current();
-        s.observer = s.data->Observe([weak = weak_from_this()](const auto& change) {
+    s.observer_.Reset();
+    s.data_     = std::move(model);
+    s.previous_ = {};
+    if (s.data_) {
+        s.previous_ = s.data_->Selection().Current();
+        s.observer_ = s.data_->Observe([weak = weak_from_this()](const auto& change) {
             if (auto view = weak.lock()) {
                 static_cast<TableView&>(*view).Changed(change);
             }
         });
     }
-    s.x = s.y = 0;
-    s.anchor = s.current = 0;
-    s.hover.reset();
-    s.last_click.reset();
-    s.sort.reset();
-    s.drag = State::Drag::NONE;
-    s.Forget(0, DataModel::MaxRows);
+    s.x_ = s.y_ = 0;
+    s.anchor_ = s.current_ = 0;
+    s.hover_.reset();
+    s.last_click_.reset();
+    s.sort_.reset();
+    s.drag_ = State::Drag::NONE;
+    s.Forget(0, DataModel::max_rows_);
     OnScrollCancelled();
-    ++s.generation;
-    ++s.paste;
+    ++s.generation_;
+    ++s.paste_;
     Geometry();
     InvalidateAccessibilityTree();
     Invalidate();
     return true;
 }
 
+/**
+ * @brief Read the data model.
+ * @return Shared data model, or null if unavailable.
+ */
 std::shared_ptr<DataModel> TableView::GetDataModel() const noexcept {
-    return state_->data;
+    return state_->data_;
 }
 
+/**
+ * @brief Update the columns.
+ * @param columns Column definitions in display order.
+ * @return True if the change to columns was accepted.
+ */
 bool TableView::SetColumns(std::span<const Column> columns) {
     auto& s = *state_;
-    if (s.reading || s.submitting || columns.size() > DataModel::MaxRows) {
+    if (s.reading_ || s.submitting_ || columns.size() > DataModel::max_rows_) {
         return false;
     }
-    if (std::ranges::equal(columns, s.columns)) {
+    if (std::ranges::equal(columns, s.columns_)) {
         return true;
     }
     std::vector<float> widths;
@@ -256,66 +298,83 @@ bool TableView::SetColumns(std::span<const Column> columns) {
         return false;
     }
     std::vector<Column> next(columns.begin(), columns.end());
-    const bool retitle = next.size() != s.columns.size() ||
-                         !std::ranges::equal(next, s.columns, {}, &Column::title_, &Column::title_);
-    if (retitle || (s.editing && !next[s.editing->column_].editable_)) {
+    const bool          retitle =
+        next.size() != s.columns_.size() ||
+        !std::ranges::equal(next, s.columns_, {}, &Column::title_, &Column::title_);
+    if (retitle || (s.editing_ && !next[s.editing_->column_].editable_)) {
         EndEdit(false);
     }
-    s.columns = std::move(next);
-    s.widths  = std::move(index);
+    s.columns_ = std::move(next);
+    s.widths_  = std::move(index);
     if (retitle) {
-        s.cache.clear();
-        s.cache.resize(s.columns.size());
-        s.cached = {};
-        s.sort.reset();
-        s.frozen  = std::min(s.frozen, s.columns.size());
-        s.current = s.anchor = std::min(s.current, s.columns.empty() ? 0 : s.columns.size() - 1);
-        s.last_click.reset();
-        ++s.generation;
-        ++s.paste;
+        s.cache_.clear();
+        s.cache_.resize(s.columns_.size());
+        s.cached_ = {};
+        s.sort_.reset();
+        s.frozen_  = std::min(s.frozen_, s.columns_.size());
+        s.current_ = s.anchor_ =
+            std::min(s.current_, s.columns_.empty() ? 0 : s.columns_.size() - 1);
+        s.last_click_.reset();
+        ++s.generation_;
+        ++s.paste_;
     }
-    s.drag = State::Drag::NONE;
-    s.motion_x.Cancel();
+    s.drag_ = State::Drag::NONE;
+    s.motion_x_.Cancel();
     Geometry();
     InvalidateAccessibilityTree();
     Invalidate();
     return true;
 }
 
+/**
+ * @brief Read the columns.
+ * @return The current columns.
+ */
 std::span<const TableView::Column> TableView::GetColumns() const noexcept {
-    return state_->columns;
+    return state_->columns_;
 }
 
+/**
+ * @brief Resize one column and refresh the cumulative width index.
+ * @param column Zero-based column position.
+ * @param width Horizontal extent in the target coordinate space.
+ * @return True if the change to column width was accepted.
+ */
 bool TableView::SetColumnWidth(std::size_t column, float width) {
     auto& s = *state_;
-    if (s.reading || column >= s.columns.size() || !ValidWidth(width)) {
+    if (s.reading_ || column >= s.columns_.size() || !ValidWidth(width)) {
         return false;
     }
-    if (s.columns[column].width_ == width) {
+    if (s.columns_[column].width_ == width) {
         return true;
     }
-    const auto anchor = s.visible.first_column_;
+    const auto anchor = s.visible_.first_column_;
     const auto start  = s.Left(anchor);
-    if (!s.widths.SetRange(column, std::span(&width, 1))) {
+    if (!s.widths_.SetRange(column, std::span(&width, 1))) {
         return false;
     }
-    s.columns[column].width_ = width;
-    if (column >= s.visible.frozen_ && column < anchor) {
-        s.x += s.Left(anchor) - start;
+    s.columns_[column].width_ = width;
+    if (column >= s.visible_.frozen_ && column < anchor) {
+        s.x_ += s.Left(anchor) - start;
     }
-    s.motion_x.Cancel();
+    s.motion_x_.Cancel();
     Geometry();
     InvalidateAccessibilityTree();
     Invalidate();
     return true;
 }
 
+/**
+ * @brief Keep the requested leading columns fixed during horizontal scrolling.
+ * @param count Number of entries in the range.
+ * @return True if the change to frozen columns was accepted.
+ */
 bool TableView::SetFrozenColumns(std::size_t count) {
     auto& s = *state_;
-    if (count > s.columns.size() || s.reading) {
+    if (count > s.columns_.size() || s.reading_) {
         return false;
     }
-    if (std::exchange(s.frozen, count) != count) {
+    if (std::exchange(s.frozen_, count) != count) {
         Geometry();
         Invalidate();
         InvalidateAccessibilityTree();
@@ -323,15 +382,20 @@ bool TableView::SetFrozenColumns(std::size_t count) {
     return true;
 }
 
+/**
+ * @brief Update the row height.
+ * @param height Vertical extent in the target coordinate space.
+ * @return True if the change to row height was accepted.
+ */
 bool TableView::SetRowHeight(float height) {
     auto& s = *state_;
-    if (!(height >= 18 && height <= 4096) || s.reading) {
+    if (!(height >= 18 && height <= 4096) || s.reading_) {
         return false;
     }
-    if (s.row_height != height) {
-        s.y          = s.y / s.row_height * height;
-        s.row_height = height;
-        s.motion_y.Cancel();
+    if (s.row_height_ != height) {
+        s.y_          = s.y_ / s.row_height_ * height;
+        s.row_height_ = height;
+        s.motion_y_.Cancel();
         Geometry();
         Invalidate();
         InvalidateAccessibilityTree();
@@ -339,12 +403,17 @@ bool TableView::SetRowHeight(float height) {
     return true;
 }
 
+/**
+ * @brief Update the header height.
+ * @param height Vertical extent in the target coordinate space.
+ * @return True if the change to header height was accepted.
+ */
 bool TableView::SetHeaderHeight(float height) {
     auto& s = *state_;
-    if (!(height == 0 || (height >= 18 && height <= 4096)) || s.reading) {
+    if (!(height == 0 || (height >= 18 && height <= 4096)) || s.reading_) {
         return false;
     }
-    if (std::exchange(s.header_height, height) != height) {
+    if (std::exchange(s.header_height_, height) != height) {
         Geometry();
         Invalidate();
         InvalidateAccessibilityTree();
@@ -352,218 +421,291 @@ bool TableView::SetHeaderHeight(float height) {
     return true;
 }
 
+/**
+ * @brief Update the editable.
+ * @param enabled Editable to apply.
+ */
 void TableView::SetEditable(bool enabled) {
     auto& s = *state_;
-    if (std::exchange(s.editable, enabled) != enabled) {
-        ++s.paste;
+    if (std::exchange(s.editable_, enabled) != enabled) {
+        ++s.paste_;
         if (!enabled) {
             EndEdit(false);
         }
     }
 }
 
+/**
+ * @brief Update the sortable.
+ * @param enabled Sortable to apply.
+ */
 void TableView::SetSortable(bool enabled) {
     auto& s = *state_;
-    if (std::exchange(s.sortable, enabled) != enabled) {
+    if (std::exchange(s.sortable_, enabled) != enabled) {
         if (!enabled) {
-            s.sort.reset();
+            s.sort_.reset();
         }
         Invalidate();
     }
 }
 
+/**
+ * @brief A sort request never reads the entire dataset. The provider supplies the new order.
+ * @param column Zero-based column position.
+ * @return True if the operation succeeds.
+ */
 bool TableView::RequestSort(std::size_t column) {
     auto& s = *state_;
-    if (!s.sortable || column >= s.columns.size() || s.reading ||
+    if (!s.sortable_ || column >= s.columns_.size() || s.reading_ ||
         !HasEventSubscriber("sort-requested")) {
         return false;
     }
-    if (s.editing && !CommitEdit()) {
+    if (s.editing_ && !CommitEdit()) {
         return false;
     }
-    if (!s.sortable || column >= s.columns.size() || s.submitting) {
+    if (!s.sortable_ || column >= s.columns_.size() || s.submitting_) {
         return false;
     }
-    const auto previous = s.sort;
-    s.sort              = Sort{column, s.sort && s.sort->column_ == column && !s.sort->descending_};
+    const auto previous = s.sort_;
+    s.sort_ = Sort{column, s.sort_ && s.sort_->column_ == column && !s.sort_->descending_};
     Invalidate();
     if (!EmitEvent("sort-requested", static_cast<double>(column))) {
-        if (s.sortable && (!previous || previous->column_ < s.columns.size())) {
-            s.sort = previous;
+        if (s.sortable_ && (!previous || previous->column_ < s.columns_.size())) {
+            s.sort_ = previous;
         }
         return false;
     }
     return true;
 }
 
+/**
+ * @brief Read the sort.
+ * @return The matching value, or no value if unavailable.
+ */
 std::optional<TableView::Sort> TableView::GetSort() const noexcept {
-    return state_->sort;
+    return state_->sort_;
 }
 
+/**
+ * @brief Derive table geometry from column widths and viewport dimensions.
+ */
 void TableView::State::Compute() {
-    const auto   total = Left(columns.size());
+    const auto   total = Left(columns_.size());
     const double all   = Top(Count());
-    const auto   full  = std::max(0.f, height - header_height);
-    vertical           = all > full;
-    horizontal         = total > width - (vertical ? gutter : 0.f);
-    vertical           = all > std::max(0.f, full - (horizontal ? gutter : 0.f));
-    horizontal         = total > std::max(0.f, width - (vertical ? gutter : 0.f));
-    body               = std::max(0.f, full - (horizontal ? gutter : 0.f));
-    const float avail  = std::max(0.f, width - (vertical ? gutter : 0.f));
-    limit_x            = std::max(0., total - avail);
-    limit_y            = std::max(0., all - body);
-    x                  = std::clamp(x, 0., limit_x);
-    y                  = std::clamp(y, 0., limit_y);
-    visible            = {};
-    pin                = 0;
-    if (avail <= 0 || columns.empty()) {
+    const auto   full  = std::max(0.f, height_ - header_height_);
+    vertical_          = all > full;
+    horizontal_        = total > width_ - (vertical_ ? gutter_ : 0.f);
+    vertical_          = all > std::max(0.f, full - (horizontal_ ? gutter_ : 0.f));
+    horizontal_        = total > std::max(0.f, width_ - (vertical_ ? gutter_ : 0.f));
+    body_              = std::max(0.f, full - (horizontal_ ? gutter_ : 0.f));
+    const float avail  = std::max(0.f, width_ - (vertical_ ? gutter_ : 0.f));
+    limit_x_           = std::max(0., total - avail);
+    limit_y_           = std::max(0., all - body_);
+    x_                 = std::clamp(x_, 0., limit_x_);
+    y_                 = std::clamp(y_, 0., limit_y_);
+    visible_           = {};
+    pin_               = 0;
+    if (avail <= 0 || columns_.empty()) {
         return;
     }
-    // At narrow widths temporarily release trailing pins. Always leave a
-    // usable lane to bring an unpinned column or the editor into view.
-    visible.frozen_ = horizontal
-                          ? std::min(frozen, widths.Find(std::max(0.f, avail - min_width), false))
-                          : frozen;
-    pin             = static_cast<float>(Left(visible.frozen_));
-    visible.first_column_ = std::max(visible.frozen_, widths.Find(x + pin, false));
-    visible.end_column_   = std::min(columns.size(), widths.Find(x + avail, true));
-    if (body > 0) {
-        visible.first_row_ =
-            std::min(Count(), static_cast<std::size_t>(std::floor(y / row_height)));
-        visible.end_row_ =
-            static_cast<std::size_t>(std::min<double>(Count(), std::ceil((y + body) / row_height)));
+
+    /*
+     * At narrow widths temporarily release trailing pins. Always leave a
+     * usable lane to bring an unpinned column or the editor into view.
+     */
+    visible_.frozen_ =
+        horizontal_ ? std::min(frozen_, widths_.Find(std::max(0.f, avail - min_width_), false))
+                    : frozen_;
+    pin_                   = static_cast<float>(Left(visible_.frozen_));
+    visible_.first_column_ = std::max(visible_.frozen_, widths_.Find(x_ + pin_, false));
+    visible_.end_column_   = std::min(columns_.size(), widths_.Find(x_ + avail, true));
+    if (body_ > 0) {
+        visible_.first_row_ =
+            std::min(Count(), static_cast<std::size_t>(std::floor(y_ / row_height_)));
+        visible_.end_row_ = static_cast<std::size_t>(
+            std::min<double>(Count(), std::ceil((y_ + body_) / row_height_)));
     }
 }
 
+/**
+ * @brief Resolve the table geometry for the current viewport.
+ */
 void TableView::Geometry() {
-    auto& s  = *state_;
-    s.width  = std::max(0.f, GetBounds().width());
-    s.height = std::max(0.f, GetBounds().height());
-    s.rtl    = GetWritingDirection() == YGDirectionRTL;
+    auto& s   = *state_;
+    s.width_  = std::max(0.f, GetBounds().width());
+    s.height_ = std::max(0.f, GetBounds().height());
+    s.rtl_    = GetWritingDirection() == YGDirectionRTL;
     s.Compute();
     PositionEditor();
 }
 
+/**
+ * @brief Reconcile dependent geometry with the latest layout bounds.
+ */
 void TableView::OnLayout() {
-    const auto before = state_->visible;
+    const auto before = state_->visible_;
     Geometry();
-    if (before != state_->visible) {
+    if (before != state_->visible_) {
         InvalidateAccessibilityTree();
     }
 }
 
+/**
+ * @brief Read the half-open visible row and column ranges.
+ * @return Current visible rows and columns.
+ */
 TableView::Viewport TableView::GetViewport() const noexcept {
-    return state_->visible;
+    return state_->visible_;
 }
 
+/**
+ * @brief Read the scroll x.
+ * @return The current scroll x.
+ */
 double TableView::GetScrollX() const noexcept {
-    return state_->x;
+    return state_->x_;
 }
 
+/**
+ * @brief Read the scroll y.
+ * @return The current scroll y.
+ */
 double TableView::GetScrollY() const noexcept {
-    return state_->y;
+    return state_->y_;
 }
 
+/**
+ * @brief Apply scroll offsets within the current content limits.
+ * @param x Horizontal coordinate.
+ * @param y Vertical coordinate.
+ */
 void TableView::ScrollTo(double x, double y) {
-    if (!std::isfinite(x) || !std::isfinite(y) || state_->reading) {
+    if (!std::isfinite(x) || !std::isfinite(y) || state_->reading_) {
         return;
     }
     OnScrollCancelled();
     Offset(x, y);
 }
 
+/**
+ * @brief Determine the scroll displacement of the table content.
+ * @param x Horizontal coordinate.
+ * @param y Vertical coordinate.
+ */
 void TableView::Offset(double x, double y) {
     auto& s = *state_;
-    x       = std::clamp(x, 0., s.limit_x);
-    y       = std::clamp(y, 0., s.limit_y);
-    if (s.x == x && s.y == y) {
+    x       = std::clamp(x, 0., s.limit_x_);
+    y       = std::clamp(y, 0., s.limit_y_);
+    if (s.x_ == x && s.y_ == y) {
         return;
     }
-    s.x = x;
-    s.y = y;
-    s.hover.reset();
+    s.x_ = x;
+    s.y_ = y;
+    s.hover_.reset();
     s.Compute();
     PositionEditor();
     Invalidate();
     InvalidateAccessibilityTree();
     if (HasEventSubscriber("scroll-changed")) {
-        EmitEvent("scroll-changed", s.y);
+        EmitEvent("scroll-changed", s.y_);
     }
 }
 
+/**
+ * @brief Locate the table column under a local horizontal coordinate.
+ * @param px Horizontal position in local coordinates.
+ * @return The matching position, or no value if unavailable.
+ */
 std::optional<std::size_t> TableView::State::ColumnAt(float px) const noexcept {
     auto u = Axis(px);
-    if (!(u >= 0 && u < width - (vertical ? gutter : 0.f))) {
+    if (!(u >= 0 && u < width_ - (vertical_ ? gutter_ : 0.f))) {
         return {};
     }
-    const auto column = widths.Find(u + (u < pin ? 0. : x), false);
-    if (column >= columns.size()) {
+    const auto column = widths_.Find(u + (u < pin_ ? 0. : x_), false);
+    if (column >= columns_.size()) {
         return {};
     }
     return column;
 }
 
+/**
+ * @brief Resolve a viewport point to a stable row and column.
+ * @param point Position to test in the target coordinate space.
+ * @return The matching value, or no value if unavailable.
+ */
 std::optional<TableView::Cell> TableView::CellAt(SkPoint point) const noexcept {
     const auto& s = *state_;
-    if (!point.isFinite() || !s.data || point.y() < s.header_height ||
-        point.y() >= s.header_height + s.body) {
+    if (!point.isFinite() || !s.data_ || point.y() < s.header_height_ ||
+        point.y() >= s.header_height_ + s.body_) {
         return {};
     }
     auto col = s.ColumnAt(point.x());
     if (!col) {
         return {};
     }
-    const auto row = static_cast<std::size_t>((s.y + (point.y() - s.header_height)) / s.row_height);
-    if (auto id = s.data->IdAt(row)) {
+    const auto row =
+        static_cast<std::size_t>((s.y_ + (point.y() - s.header_height_)) / s.row_height_);
+    if (auto id = s.data_->IdAt(row)) {
         return Cell{*id, *col};
     }
     return {};
 }
 
+/**
+ * @brief Clipped local cell rectangle. Offscreen or missing cells return null.
+ * @param cell Row identity and column position.
+ * @return The matching value, or no value if unavailable.
+ */
 std::optional<SkRect> TableView::GetCellBounds(Cell cell) const noexcept {
     const auto& s = *state_;
-    if (!s.data || !State::Contains(s.visible, cell.column_)) {
+    if (!s.data_ || !State::Contains(s.visible_, cell.column_)) {
         return {};
     }
-    const auto row = s.data->IndexOf(cell.id_);
-    if (!row || *row < s.visible.first_row_ || *row >= s.visible.end_row_) {
+    const auto row = s.data_->IndexOf(cell.id_);
+    if (!row || *row < s.visible_.first_row_ || *row >= s.visible_.end_row_) {
         return {};
     }
     auto       left  = s.Edge(cell.column_);
-    auto       top   = static_cast<float>(s.Top(*row) - s.y) + s.header_height;
-    const auto start = cell.column_ < s.visible.frozen_ ? 0.f : s.pin;
+    auto       top   = static_cast<float>(s.Top(*row) - s.y_) + s.header_height_;
+    const auto start = cell.column_ < s.visible_.frozen_ ? 0.f : s.pin_;
     auto       rect  = s.Rect(
         std::max(start, left),
-        std::max(s.header_height, top),
+        std::max(s.header_height_, top),
         std::min(
-            s.width - (s.vertical ? State::gutter : 0.f), left + s.columns[cell.column_].width_),
-        std::min(s.header_height + s.body, top + s.row_height));
+            s.width_ - (s.vertical_ ? State::gutter_ : 0.f),
+            left + s.columns_[cell.column_].width_),
+        std::min(s.header_height_ + s.body_, top + s.row_height_));
     if (rect.isEmpty()) {
         return {};
     }
     return rect;
 }
 
+/**
+ * @brief Adjust scroll offsets to expose a target cell.
+ * @param cell Row identity and column position.
+ * @return True if the operation succeeds.
+ */
 bool TableView::RevealCell(Cell cell) {
     auto& s = *state_;
 #if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
-    if (s.tree && !s.reading && s.data && cell.column_ < s.columns.size() &&
-        !s.data->IndexOf(cell.id_)) {
-        const auto data = s.data;
-        if (!data->RevealNode(cell.id_) || data != s.data) {
+    if (s.tree_ && !s.reading_ && s.data_ && cell.column_ < s.columns_.size() &&
+        !s.data_->IndexOf(cell.id_)) {
+        const auto data = s.data_;
+        if (!data->RevealNode(cell.id_) || data != s.data_) {
             return false;
         }
     }
 #endif
-    if (!s.Valid(cell) || s.reading) {
+    if (!s.Valid(cell) || s.reading_) {
         return false;
     }
-    const auto row = *s.data->IndexOf(cell.id_);
-    auto       x = s.x, y = s.y;
-    if (cell.column_ >= s.visible.frozen_) {
-        const auto w     = std::max(0.f, s.width - (s.vertical ? State::gutter : 0.f) - s.pin);
-        const auto left  = s.Left(cell.column_) - s.pin;
-        const auto right = left + s.columns[cell.column_].width_;
+    const auto row = *s.data_->IndexOf(cell.id_);
+    auto       x = s.x_, y = s.y_;
+    if (cell.column_ >= s.visible_.frozen_) {
+        const auto w     = std::max(0.f, s.width_ - (s.vertical_ ? State::gutter_ : 0.f) - s.pin_);
+        const auto left  = s.Left(cell.column_) - s.pin_;
+        const auto right = left + s.columns_[cell.column_].width_;
         if (left < x || right - left > w) {
             x = left;
         } else if (right > x + w) {
@@ -571,114 +713,134 @@ bool TableView::RevealCell(Cell cell) {
         }
     }
     const auto top = s.Top(row);
-    if (top < y || s.row_height > s.body) {
+    if (top < y || s.row_height_ > s.body_) {
         y = top;
-    } else if (top + s.row_height > y + s.body) {
-        y = top + s.row_height - s.body;
+    } else if (top + s.row_height_ > y + s.body_) {
+        y = top + s.row_height_ - s.body_;
     }
     ScrollTo(x, y);
     return true;
 }
 
+/**
+ * @brief Read the current cell.
+ * @return The matching value, or no value if unavailable.
+ */
 std::optional<TableView::Cell> TableView::GetCurrentCell() const noexcept {
     const auto& s = *state_;
-    if (!s.data || s.current >= s.columns.size()) {
+    if (!s.data_ || s.current_ >= s.columns_.size()) {
         return {};
     }
-    if (auto id = s.data->Selection().Current()) {
-        return Cell{*id, s.current};
+    if (auto id = s.data_->Selection().Current()) {
+        return Cell{*id, s.current_};
     }
     return {};
 }
 
+/**
+ * @brief Check whether the table view is cell selected.
+ * @param cell Row identity and column position.
+ * @return True if the requested cell is in the selection.
+ */
 bool TableView::IsCellSelected(Cell cell) const noexcept {
     const auto& s = *state_;
-    return s.data && cell.column_ < s.columns.size() &&
-           cell.column_ >= std::min(s.anchor, s.current) &&
-           cell.column_ <= std::max(s.anchor, s.current) && s.data->Selection().Contains(cell.id_);
+    return s.data_ && cell.column_ < s.columns_.size() &&
+           cell.column_ >= std::min(s.anchor_, s.current_) &&
+           cell.column_ <= std::max(s.anchor_, s.current_) &&
+           s.data_->Selection().Contains(cell.id_);
 }
 
+/**
+ * @brief Move the active cell and optionally extend the selection.
+ * @param cell Row identity and column position.
+ * @param extend Whether to retain the current selection anchor.
+ * @return True if the operation succeeds.
+ */
 bool TableView::SelectCell(Cell cell, bool extend) {
     auto& s = *state_;
-    if (s.reading || s.selecting || s.submitting || !s.Valid(cell) ||
-        (s.data->IsHierarchical() && !s.data->IsRowEnabled(cell.id_))) {
+    if (s.reading_ || s.selecting_ || s.submitting_ || !s.Valid(cell) ||
+        (s.data_->IsHierarchical() && !s.data_->IsRowEnabled(cell.id_))) {
         return false;
     }
-    if (s.editing && *s.editing != cell && !CommitEdit()) {
+    if (s.editing_ && *s.editing_ != cell && !CommitEdit()) {
         return false;
     }
-    const auto data = s.data;
+    const auto data = s.data_;
     if (!s.Valid(cell)) {
         return false;
     }
     const auto old      = GetCurrentCell();
-    const auto previous = s.anchor;
-    const auto column   = s.current;
+    const auto previous = s.anchor_;
+    const auto column   = s.current_;
     if (!extend || !old) {
-        s.anchor = cell.column_;
+        s.anchor_ = cell.column_;
     }
-    s.current   = cell.column_;
-    s.selecting = true;
+    s.current_   = cell.column_;
+    s.selecting_ = true;
     const auto selected =
         extend ? data->Selection().Extend(cell.id_) : data->Selection().Select(cell.id_);
-    s.selecting = false;
-    if (s.data != data || !s.Valid(cell)) {
+    s.selecting_ = false;
+    if (s.data_ != data || !s.Valid(cell)) {
         return false;
     }
     if (!selected) {
-        s.anchor  = previous;
-        s.current = column;
+        s.anchor_  = previous;
+        s.current_ = column;
         return false;
     }
-    if (old != cell || previous != s.anchor) {
-        ++s.paste;
+    if (old != cell || previous != s.anchor_) {
+        ++s.paste_;
         Invalidate();
         InvalidateAccessibilityTree();
         if (HasEventSubscriber("current-cell-changed")) {
             EmitEvent("current-cell-changed", static_cast<double>(cell.column_));
         }
     }
-    return s.data == data && GetCurrentCell() == cell;
+    return s.data_ == data && GetCurrentCell() == cell;
 }
 
+/**
+ * @brief Update the table after a model change.
+ * @param change Description of the committed model change.
+ */
 void TableView::Changed(const DataModel::Change& change) {
     using Kind = DataModel::Change::Kind;
     auto& s    = *state_;
-    auto  data = s.data;
-    ++s.paste;
-    if (s.editing && !s.submitting) {
-        const auto row = data->IndexOf(s.editing->id_);
-        if (!row || change.kind_ == Kind::RESET || data->Selection().Current() != s.editing->id_ ||
+    auto  data = s.data_;
+    ++s.paste_;
+    if (s.editing_ && !s.submitting_) {
+        const auto row = data->IndexOf(s.editing_->id_);
+        if (!row || change.kind_ == Kind::RESET || data->Selection().Current() != s.editing_->id_ ||
             (change.kind_ == Kind::UPDATE && *row >= change.first_ &&
              *row - change.first_ < change.count_)) {
             EndEdit(false);
         }
     }
-    if (s.data != data) {
+    if (s.data_ != data) {
         return;
     }
     if (change.kind_ == Kind::UPDATE) {
         s.Forget(change.first_, change.count_);
         InvalidateAccessibilityTree();
-        if (change.first_ + change.count_ > s.visible.first_row_ &&
-            change.first_ < s.visible.end_row_) {
+        if (change.first_ + change.count_ > s.visible_.first_row_ &&
+            change.first_ < s.visible_.end_row_) {
             Invalidate();
         }
         return;
     }
     if (change.kind_ != Kind::SELECTION) {
-        ++s.generation;
-        s.drag = State::Drag::NONE;
-        s.hover.reset();
-        s.last_click.reset();
+        ++s.generation_;
+        s.drag_ = State::Drag::NONE;
+        s.hover_.reset();
+        s.last_click_.reset();
         if (change.kind_ == Kind::RESET) {
-            s.Forget(0, DataModel::MaxRows);
+            s.Forget(0, DataModel::max_rows_);
         }
         if (change.kind_ == Kind::ERASE) {
             s.Forget(0, 0);  // Discard IDs no longer in the model.
         }
         if (change.kind_ != Kind::MOVE) {
-            const auto first = static_cast<std::size_t>(s.y / s.row_height);
+            const auto first = static_cast<std::size_t>(s.y_ / s.row_height_);
             if (auto id = change.PreviousId(first)) {
                 auto row = data->IndexOf(*id);
                 if (!row && data->IsHierarchical() && change.kind_ == Kind::ERASE &&
@@ -687,8 +849,8 @@ void TableView::Changed(const DataModel::Change& change) {
                 }
                 if (row) {
                     const auto delta = s.Top(*row) - s.Top(first);
-                    s.y += delta;
-                    s.motion_y.Translate(delta);
+                    s.y_ += delta;
+                    s.motion_y_.Translate(delta);
                 }
             }
         }
@@ -696,67 +858,81 @@ void TableView::Changed(const DataModel::Change& change) {
     }
     Invalidate();
     InvalidateAccessibilityTree();
-    if (!change.selection_changed_ || s.data != data) {
+    if (!change.selection_changed_ || s.data_ != data) {
         return;
     }
-    if (!s.selecting) {
-        s.anchor = s.current;
+    if (!s.selecting_) {
+        s.anchor_ = s.current_;
     }
     const auto current = data->Selection().Current();
-    const auto old     = std::exchange(s.previous, current);
+    const auto old     = std::exchange(s.previous_, current);
     if (HasEventSubscriber("selection-set-changed")) {
         EmitEvent("selection-set-changed", static_cast<double>(data->Selection().Count()));
     }
-    if (s.data == data && current != old && HasEventSubscriber("selection-changed")) {
+    if (s.data_ == data && current != old && HasEventSubscriber("selection-changed")) {
         EmitEvent("selection-changed", current ? std::to_string(*current) : std::string{});
     }
-    if (!s.selecting && s.data == data && current != old &&
+    if (!s.selecting_ && s.data_ == data && current != old &&
         HasEventSubscriber("current-cell-changed")) {
-        EmitEvent("current-cell-changed", static_cast<double>(s.current));
+        EmitEvent("current-cell-changed", static_cast<double>(s.current_));
     }
 }
 
+/**
+ * @brief Identify the native accessibility role exposed by this control.
+ * @return Role reported to the native accessibility bridge.
+ */
 AccessibilityRole TableView::GetAccessibilityRole() const noexcept {
     return AccessibilityRole::LIST;
 }
 
+/**
+ * @brief Populate the semantic description consumed by the platform accessibility bridge.
+ * @param node Node being processed in the hierarchy.
+ */
 void TableView::DescribeAccessibility(AccessibilityNode& node) const {
     const auto&       s = *state_;
-    AccessibilityList list{.generation_ = s.generation};
+    AccessibilityList list{.generation_ = s.generation_};
     list.count_         = s.Count();
-    list.visible_begin_ = s.visible.first_row_;
-    list.visible_end_   = s.visible.end_row_;
+    list.visible_begin_ = s.visible_.first_row_;
+    list.visible_end_   = s.visible_.end_row_;
 #if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
-    list.outline_ = s.tree != nullptr;
+    list.outline_ = s.tree_ != nullptr;
 #endif
     node.list_ = list;
 }
 
+/**
+ * @brief Describe a virtual row without requiring a persistent view for it.
+ * @param row Zero-based row position.
+ * @return The matching value, or no value if unavailable.
+ */
 std::optional<AccessibilityNode> TableView::DescribeAccessibilityRow(AccessibilityRowId row) const {
     const auto& s    = *state_;
-    auto        data = s.data;
-    if (row.generation_ != s.generation || row.index_ >= s.Count() || s.columns.empty() ||
-        s.reading) {
+    auto        data = s.data_;
+    if (row.generation_ != s.generation_ || row.index_ >= s.Count() || s.columns_.empty() ||
+        s.reading_) {
         return {};
     }
     const auto id   = *data->IdAt(row.index_);
-    const auto col  = std::min(s.current, s.columns.size() - 1);
-    auto       name = s.columns[col].title_ + " · ";
+    const auto col  = std::min(s.current_, s.columns_.size() - 1);
+    auto       name = s.columns_[col].title_ + " · ";
     name += data->TextAt(row.index_, col);
-    if (data != s.data || row.generation_ != s.generation) {
+    if (data != s.data_ || row.generation_ != s.generation_) {
         return {};
     }
-    const auto        top     = static_cast<float>(s.Top(row.index_) - s.y) + s.header_height;
+    const auto        top     = static_cast<float>(s.Top(row.index_) - s.y_) + s.header_height_;
     const bool        enabled = IsEnabled() && data->IsRowEnabled(id);
     AccessibilityNode result{
-        .role_   = AccessibilityRole::ROW,
-        .bounds_ = s.Rect(0, top, s.width - (s.vertical ? State::gutter : 0.f), top + s.row_height),
-        .name_   = std::move(name),
-        .value_  = data->Selection().Contains(id),
+        .role_ = AccessibilityRole::ROW,
+        .bounds_ =
+            s.Rect(0, top, s.width_ - (s.vertical_ ? State::gutter_ : 0.f), top + s.row_height_),
+        .name_          = std::move(name),
+        .value_         = data->Selection().Contains(id),
         .enabled_       = enabled,
         .row_pressable_ = enabled};
 #if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
-    if (s.tree) {
+    if (s.tree_) {
         const auto node = data->GetNode(id);
         if (!node) {
             return {};
@@ -769,27 +945,38 @@ std::optional<AccessibilityNode> TableView::DescribeAccessibilityRow(Accessibili
     return result;
 }
 
+/**
+ * @brief Locate the accessible row under a point in the current viewport.
+ * @param point Position to test in the target coordinate space.
+ * @return The matching row identity, or no value if unavailable.
+ */
 std::optional<AccessibilityRowId> TableView::HitTestAccessibilityRow(SkPoint point) const noexcept {
     if (auto cell = CellAt(point)) {
-        return AccessibilityRowId{state_->generation, *state_->data->IndexOf(cell->id_)};
+        return AccessibilityRowId{state_->generation_, *state_->data_->IndexOf(cell->id_)};
     }
     return {};
 }
 
+/**
+ * @brief Forward an accessibility request to the corresponding row.
+ * @param row Zero-based row position.
+ * @param action Action to perform.
+ * @return True if the operation succeeds.
+ */
 bool TableView::PerformAccessibilityRowAction(AccessibilityRowId row, AccessibilityAction action) {
     const auto& s = *state_;
-    if (!IsEnabled() || row.generation_ != s.generation || row.index_ >= s.Count() ||
-        s.columns.empty()) {
+    if (!IsEnabled() || row.generation_ != s.generation_ || row.index_ >= s.Count() ||
+        s.columns_.empty()) {
         return false;
     }
-    Cell cell{*s.data->IdAt(row.index_), s.current};
+    Cell cell{*s.data_->IdAt(row.index_), s.current_};
     if (action == AccessibilityAction::SCROLL_TO_VISIBLE) {
         return RevealCell(cell);
     }
 #if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
-    if (s.tree &&
+    if (s.tree_ &&
         (action == AccessibilityAction::EXPAND || action == AccessibilityAction::COLLAPSE)) {
-        return s.tree->SetExpanded(cell.id_, action == AccessibilityAction::EXPAND);
+        return s.tree_->SetExpanded(cell.id_, action == AccessibilityAction::EXPAND);
     }
 #endif
     if (action != AccessibilityAction::PRESS || !SelectCell(cell)) {

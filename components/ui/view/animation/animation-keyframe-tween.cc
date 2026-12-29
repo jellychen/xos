@@ -52,8 +52,11 @@ void BuildSegments(
         value = *destination;
         keyed = true;
     }
-    // A property with its final keyframe before the end holds its value unless assigned a
-    // destination. A plain from-only endpoint still returns to the captured value.
+
+    /*
+     * A property with its final keyframe before the end holds its value unless assigned a
+     * destination. A plain from-only endpoint still returns to the captured value.
+     */
     if (start < 1) {
         segments.push_back(
             {start, 1, easing, interpolate(value, to.value_or(keyed ? value : current))});
@@ -89,15 +92,29 @@ AnimationKeyframeTween::AnimationKeyframeTween(
     const AnimationPose&   current,
     const AnimationValues& values,
     const Easing&          easing) {
-    const auto frames = values.keyframes_.GetFrames();
+    const auto frames    = values.keyframes_.GetFrames();
     const auto endpoints = [](float a, float b) { return std::pair{a, b}; };
     if (values.HasWidth()) {
-        BuildSegments(width_, frames, &AnimationKeyframe::width_, *current.width_,
-                      values.from_width_, values.width_, easing, endpoints);
+        BuildSegments(
+            width_,
+            frames,
+            &AnimationKeyframe::width_,
+            *current.width_,
+            values.from_width_,
+            values.width_,
+            easing,
+            endpoints);
     }
     if (values.HasHeight()) {
-        BuildSegments(height_, frames, &AnimationKeyframe::height_, *current.height_,
-                      values.from_height_, values.height_, easing, endpoints);
+        BuildSegments(
+            height_,
+            frames,
+            &AnimationKeyframe::height_,
+            *current.height_,
+            values.from_height_,
+            values.height_,
+            easing,
+            endpoints);
     }
     if (values.HasOpacity()) {
         BuildSegments(
@@ -130,7 +147,8 @@ AnimationKeyframeTween::AnimationKeyframeTween(
  */
 void AnimationKeyframeTween::Sample(AnimationPose& sample, double progress) const noexcept {
     const auto dimension = [](auto endpoints, double eased) {
-        return static_cast<float>(std::max(0.0, std::lerp(endpoints.first, endpoints.second, eased)));
+        return static_cast<float>(
+            std::max(0.0, std::lerp(endpoints.first, endpoints.second, eased)));
     };
     if (!sample.width_ && !width_.empty()) {
         sample.width_ = SampleSegments(width_, progress, dimension);

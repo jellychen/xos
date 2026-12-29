@@ -4,6 +4,9 @@
  */
 
 #include "wpe-platform.h"
+#include "wpe-scene-toplevel.h"
+
+#include "wpe-scene-display.h"
 
 #if defined(NXR_UI_WPE)
 
@@ -22,17 +25,17 @@ struct SceneWpeView {
     /**
      * @brief Native base instance managed by GObject.
      */
-    WPEView parent;
+    WPEView parent_;
 
     /**
      * @brief Browser-side frame receiver.
      */
-    WpeFrameCallback receive;
+    WpeFrameCallback receive_;
 
     /**
      * @brief Context valid while the WebView is attached.
      */
-    void* data;
+    void* data_;
 };
 
 using SceneWpeViewClass = WPEViewClass;
@@ -56,12 +59,12 @@ gboolean RenderBuffer(
     static_cast<void>(damage);
     static_cast<void>(count);
     auto& instance = *reinterpret_cast<SceneWpeView*>(view);
-    if (!instance.receive) {
+    if (!instance.receive_) {
         g_set_error_literal(
             error, WPE_VIEW_ERROR, WPE_VIEW_ERROR_RENDER_FAILED, "WPE view has no attached scene");
         return FALSE;
     }
-    instance.receive(instance.data, buffer);
+    instance.receive_(instance.data_, buffer);
     return TRUE;
 }
 
@@ -81,16 +84,6 @@ void scene_wpe_view_init(SceneWpeView* instance) {
     static_cast<void>(instance);
 }
 
-/**
- * @brief Logical toplevel holding one WPE viewport.
- */
-struct SceneWpeToplevel {
-    /**
-     * @brief Native base instance managed by GObject.
-     */
-    WPEToplevel parent;
-};
-
 using SceneWpeToplevelClass = WPEToplevelClass;
 G_DEFINE_TYPE(SceneWpeToplevel, scene_wpe_toplevel, WPE_TYPE_TOPLEVEL)
 
@@ -109,26 +102,6 @@ void scene_wpe_toplevel_class_init(SceneWpeToplevelClass* klass) {
 void scene_wpe_toplevel_init(SceneWpeToplevel* instance) {
     static_cast<void>(instance);
 }
-
-/**
- * @brief Browser display with format negotiation for the Skia GPU.
- */
-struct SceneWpeDisplay {
-    /**
-     * @brief Native base instance managed by GObject.
-     */
-    WPEDisplay parent;
-
-    /**
-     * @brief Borrowed EGL display used only to query import capabilities.
-     */
-    EGLDisplay graphics;
-
-    /**
-     * @brief Owned WPE description of the EGL renderer's DRM device.
-     */
-    WPEDRMDevice* device;
-};
 
 using SceneWpeDisplayClass = WPEDisplayClass;
 G_DEFINE_TYPE(SceneWpeDisplay, scene_wpe_display, WPE_TYPE_DISPLAY)
@@ -171,7 +144,7 @@ WPEToplevel* CreateToplevel(WPEDisplay* display, guint capacity) {
  * @return Borrowed device, or null when GPU sharing is unavailable.
  */
 WPEDRMDevice* GetDevice(WPEDisplay* display) {
-    return reinterpret_cast<SceneWpeDisplay*>(display)->device;
+    return reinterpret_cast<SceneWpeDisplay*>(display)->device_;
 }
 
 /**
@@ -181,7 +154,7 @@ WPEDRMDevice* GetDevice(WPEDisplay* display) {
  */
 WPEBufferFormats* GetFormats(WPEDisplay* display) {
     const auto& instance = *reinterpret_cast<SceneWpeDisplay*>(display);
-    if (!instance.device) {
+    if (!instance.device_) {
         return nullptr;
     }
     const auto query = reinterpret_cast<PFNEGLQUERYDMABUFMODIFIERSEXTPROC>(
@@ -190,21 +163,23 @@ WPEBufferFormats* GetFormats(WPEDisplay* display) {
         return nullptr;
     }
 
-    // DRM fourcc values for little-endian ARGB8888 and XRGB8888.
+    /*
+     * DRM fourcc values for little-endian ARGB8888 and XRGB8888.
+     */
     constexpr std::array formats{0x34325241u, 0x34325258u};
-    auto*                builder = wpe_buffer_formats_builder_new(instance.device);
+    auto*                builder = wpe_buffer_formats_builder_new(instance.device_);
     wpe_buffer_formats_builder_append_group(
-        builder, instance.device, WPE_BUFFER_FORMAT_USAGE_RENDERING);
+        builder, instance.device_, WPE_BUFFER_FORMAT_USAGE_RENDERING);
     bool usable = false;
     for (const auto format : formats) {
         EGLint count = 0;
-        if (!query(instance.graphics, format, 0, nullptr, nullptr, &count) || count <= 0) {
+        if (!query(instance.graphics_, format, 0, nullptr, nullptr, &count) || count <= 0) {
             continue;
         }
         std::vector<EGLuint64KHR> modifiers(count);
         std::vector<EGLBoolean>   externalOnly(count);
         if (query(
-                instance.graphics, format, count, modifiers.data(), externalOnly.data(), &count)) {
+                instance.graphics_, format, count, modifiers.data(), externalOnly.data(), &count)) {
             for (int i = 0; i < count; ++i) {
                 if (!externalOnly[i]) {
                     wpe_buffer_formats_builder_append_format(builder, format, modifiers[i]);
@@ -226,7 +201,7 @@ WPEBufferFormats* GetFormats(WPEDisplay* display) {
  */
 void Dispose(GObject* object) {
     auto& instance = *reinterpret_cast<SceneWpeDisplay*>(object);
-    g_clear_pointer(&instance.device, wpe_drm_device_unref);
+    g_clear_pointer(&instance.device_, wpe_drm_device_unref);
     G_OBJECT_CLASS(scene_wpe_display_parent_class)->dispose(object);
 }
 
@@ -248,7 +223,7 @@ void scene_wpe_display_class_init(SceneWpeDisplayClass* klass) {
  * @param instance New display instance.
  */
 void scene_wpe_display_init(SceneWpeDisplay* instance) {
-    instance->graphics = EGL_NO_DISPLAY;
+    instance->graphics_ = EGL_NO_DISPLAY;
 }
 
 }
@@ -270,8 +245,8 @@ WPEDisplay* CreateWpeDisplay(EGLDisplay graphics) {
         getDevice(graphics, EGL_DEVICE_EXT, &device) && device) {
         const auto native = reinterpret_cast<EGLDeviceEXT>(device);
         if (const auto* render = getDeviceString(native, EGL_DRM_RENDER_NODE_FILE_EXT)) {
-            instance.graphics = graphics;
-            instance.device =
+            instance.graphics_ = graphics;
+            instance.device_ =
                 wpe_drm_device_new(getDeviceString(native, EGL_DRM_DEVICE_FILE_EXT), render);
         }
     }
@@ -289,9 +264,9 @@ WPEDisplay* CreateWpeDisplay(EGLDisplay graphics) {
  * @param data Receiver context.
  */
 void BindWpeFrames(WPEView* view, WpeFrameCallback callback, void* data) {
-    auto& instance   = *reinterpret_cast<SceneWpeView*>(view);
-    instance.receive = callback;
-    instance.data    = data;
+    auto& instance    = *reinterpret_cast<SceneWpeView*>(view);
+    instance.receive_ = callback;
+    instance.data_    = data;
 }
 
 }

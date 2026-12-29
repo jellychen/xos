@@ -13,6 +13,7 @@ using XOS::UI::Detail::NativeWebView;
  */
 @interface NXRWebNavigation : NSObject <WKNavigationDelegate> {
 @public
+
     /**
      * @brief Synchronous decision for top-level navigation requests.
      */
@@ -117,7 +118,9 @@ using XOS::UI::Detail::NativeWebView;
         try {
             observer_(phase, url.UTF8String ?: "", error.localizedDescription.UTF8String ?: "");
         } catch (...) {
-            // Native callbacks cannot propagate a C++ exception.
+            /*
+             * Native callbacks cannot propagate a C++ exception.
+             */
         }
     }
 }

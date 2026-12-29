@@ -11,11 +11,13 @@
 namespace XOS::UI {
 namespace {
 
-// Logical pixels. Keep workbench geometry identical across renderers and DPI scales.
+/*
+ * Logical pixels. Keep workbench geometry identical across renderers and DPI scales.
+ */
 constexpr char kControlRadius[] = "8";
 constexpr char kControlHeight[] = "24";
-constexpr char kIconGap[] = "6";
-constexpr char kControlInset[] = "8";
+constexpr char kIconGap[]       = "6";
+constexpr char kControlInset[]  = "8";
 constexpr char kDesktopMotion[] = "desktop";
 
 /**
@@ -68,6 +70,11 @@ SkColor GetDesktopMarkColor(WindowAppearance appearance) noexcept {
         adapt(SkColorGetB(appearance.accent_)));
 }
 
+/**
+ * @brief Retain the system accent hue and darken it only as needed for white captions.
+ * @param accent Accent.
+ * @return The current desktop white caption fill.
+ */
 SkColor GetDesktopWhiteCaptionFill(SkColor accent) {
     const auto darken = [](unsigned channel) { return (7 * channel + 4) / 8; };
     while (AccentInk(accent) != SK_ColorWHITE) {
@@ -114,8 +121,9 @@ void UpdateDesktopColors(Theme& theme, WindowAppearance appearance, DesktopTheme
     set("color/code-symbol", "#154F92", "#A8CCFF");
     set("color/link", "#2059B4", "#91BCFF");
     set("color/markdown-link", "#245E86", "#92C9F2");
-    set("color/chart-series", "#326AB5|#11796C|#B45A22|#BC4459|#7255B5|#406778|#876424",
-                              "#77B4FF|#57D1BD|#FFAC68|#FF8095|#B49AF7|#8FC0CD|#E8C568");
+    set("color/chart-series",
+        "#326AB5|#11796C|#B45A22|#BC4459|#7255B5|#406778|#876424",
+        "#77B4FF|#57D1BD|#FFAC68|#FF8095|#B49AF7|#8FC0CD|#E8C568");
     set("color/markdown-code-ink", "#6B471B", "#EAC388");
     set("color/markdown-code-fill", "#F2EFEB", "#37322C");
     theme.SetResource("color/field", "@color/panel");
@@ -155,7 +163,10 @@ void UpdateDesktopColors(Theme& theme, WindowAppearance appearance, DesktopTheme
         set("color/code-keyword", "#A93840", "#F18E94");
         appearance.accent_ = dark ? 0xFF8BC0FF : 0xFF0869D9;
         theme.SetResource("color/accent", HexColor(appearance.accent_));
-        // Keep the editing accent independent of the quieter perimeter colours.
+
+        /*
+         * Keep the editing accent independent of the quieter perimeter colours.
+         */
         set("color/focus", "#0869D9", "#64ACFF");
         set("color/hover-edge", "#A9ABB5", "#767676");
         set("color/panel-hover-edge", "#CDD0D8", "#505050");
@@ -180,7 +191,10 @@ void UpdateDesktopColors(Theme& theme, WindowAppearance appearance, DesktopTheme
         }
     }
     theme.SetResource("color/mark", HexColor(GetDesktopMarkColor(appearance)));
-    theme.SetResource("color/action-text", preset == DesktopThemePreset::WORKBENCH ? "#FFFFFF" : HexColor(AccentInk(appearance.accent_)));
+    theme.SetResource(
+        "color/action-text",
+        preset == DesktopThemePreset::WORKBENCH ? "#FFFFFF"
+                                                : HexColor(AccentInk(appearance.accent_)));
 }
 
 /**
@@ -235,18 +249,45 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
             { "font-size",     textSize}
     },
         {"RichText"});
-    style("DesktopSegments",
-          {{"background", "@color/hover"}, {"text-color", "@color/muted"},
-           {"selected-color", "@color/action"}, {"selected-text-color", "@color/action-text"}},
-          {"SegmentedControl"});
-    style("DesktopCommandBar",
-          {{"text-color","@color/ink"},{"button-color","@color/panel"},
-           {"line-color","@color/field-line"},{"selected-color","@color/highlight"},
-           {"accent-color","@color/focus"}}, {"ToolBar","MenuBar"});
-    style("DesktopBreadcrumb", {{"text-color", "@color/muted"}, {"current-color", "@color/ink"}},
-          {"Breadcrumb"});
-    style("DesktopToast", {{"surface-color", "@color/panel"}}, {"Toast"});
-    style("DesktopLabel", {{"link-color", "@color/link"}}, {"Label", "TextView"}, "DesktopText");
+    style(
+        "DesktopSegments",
+        {
+            {         "background",       "@color/hover"},
+            {         "text-color",       "@color/muted"},
+            {     "selected-color",      "@color/action"},
+            {"selected-text-color", "@color/action-text"}
+    },
+        {"SegmentedControl"});
+    style(
+        "DesktopCommandBar",
+        {
+            {    "text-color",        "@color/ink"},
+            {  "button-color",      "@color/panel"},
+            {    "line-color", "@color/field-line"},
+            {"selected-color",  "@color/highlight"},
+            {  "accent-color",      "@color/focus"}
+    },
+        {"ToolBar", "MenuBar"});
+    style(
+        "DesktopBreadcrumb",
+        {
+            {   "text-color", "@color/muted"},
+            {"current-color",   "@color/ink"}
+    },
+        {"Breadcrumb"});
+    style(
+        "DesktopToast",
+        {
+            {"surface-color", "@color/panel"}
+    },
+        {"Toast"});
+    style(
+        "DesktopLabel",
+        {
+            {"link-color", "@color/link"}
+    },
+        {"Label", "TextView"},
+        "DesktopText");
     style(
         "DesktopButton",
         {
@@ -291,7 +332,9 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
     },
         {},
         "DesktopButton",
-        {{"focus-ring-width", "1"}, {"focus-ring-color", "@color/focus-edge"}, {"raised", "false"}});
+        {{"focus-ring-width", "1"},
+         {"focus-ring-color", "@color/focus-edge"},
+         {"raised", "false"}});
     style(
         "DesktopPrimary",
         {
@@ -342,20 +385,23 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
     style(
         "DesktopCombo",
         {
-            {      "button-color",     "@color/field"},
+            {      "button-color",      "@color/field"},
             { "popup-hover-color", "@color/menu-hover"},
-            { "popup-check-color",      "@color/mark"},
-            {   "indicator-color",       "@color/ink"},
-            {  "popup-background",     "@color/popup"},
-            {  "popup-text-color",       "@color/ink"},
-            {   "popup-highlight", "@color/highlight"},
-            {"popup-border-color",      "@color/line"},
+            { "popup-check-color",       "@color/mark"},
+            {   "indicator-color",        "@color/ink"},
+            {  "popup-background",      "@color/popup"},
+            {  "popup-text-color",        "@color/ink"},
+            {   "popup-highlight",  "@color/highlight"},
+            {"popup-border-color",       "@color/line"},
     },
         {"ComboBox"},
         "DesktopButton",
         {
             {"popup-gap", "3"},
-            // A selector reads as a field, including in compact toolbars.
+
+            /*
+             * A selector reads as a field, including in compact toolbars.
+             */
             {"raised", "false"},
             {"shadow", "none"},
             {"indicator-color", "@color/muted"},
@@ -365,16 +411,19 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
     style(
         "DesktopInput",
         {
-            {           "background",           "@color/field"},
-            {         "border-color",      "@color/field-line"},
-            {         "border-width",                      "1"},
-            {        "corner-radius",                      "7"},
-            {         "accent-color",           "@color/focus"},
-            // The workbench uses the physical border for focus, leaving the caret vivid.
+            {           "background",        "@color/field"},
+            {         "border-color",   "@color/field-line"},
+            {         "border-width",                   "1"},
+            {        "corner-radius",                   "7"},
+            {         "accent-color",        "@color/focus"},
+
+            /*
+             * The workbench uses the physical border for focus, leaving the caret vivid.
+             */
             {        "outline-width", workbench ? "0" : "1"},
-            {    "placeholder-color",           "@color/muted"},
-            {"scrollbar-thumb-color",    "@color/scroll-thumb"},
-            {"scrollbar-track-color",            "transparent"},
+            {    "placeholder-color",        "@color/muted"},
+            {"scrollbar-thumb-color", "@color/scroll-thumb"},
+            {"scrollbar-track-color",         "transparent"},
     },
         {"TextField", "EditText", "RichEditor"},
         "DesktopText",
@@ -393,23 +442,23 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
     style(
         "DesktopMarkdownView",
         {
-            {"markdown-link-color", "@color/markdown-link"},
-            {"markdown-code-color", "@color/markdown-code-ink"},
+            {     "markdown-link-color",      "@color/markdown-link"},
+            {     "markdown-code-color",  "@color/markdown-code-ink"},
             {"markdown-code-background", "@color/markdown-code-fill"},
-            {"markdown-marker-color", "@color/muted"},
-            {"markdown-rule-color", "@color/line"},
-        },
+            {   "markdown-marker-color",              "@color/muted"},
+            {     "markdown-rule-color",               "@color/line"},
+    },
         {"MarkdownView"},
         "DesktopText");
     style(
         "DesktopMarkdownEditor",
         {
-            {"background", "@color/code"},
-            {"gutter-background", "@color/shell"},
-            {"gutter-color", "@color/muted"},
-            {"markdown-syntax-color", "@color/markdown-link"},
-            {"markdown-code-color", "@color/markdown-code-ink"},
-        },
+            {           "background",              "@color/code"},
+            {    "gutter-background",             "@color/shell"},
+            {         "gutter-color",             "@color/muted"},
+            {"markdown-syntax-color",     "@color/markdown-link"},
+            {  "markdown-code-color", "@color/markdown-code-ink"},
+    },
         {"MarkdownEditor"},
         "DesktopInput");
     style(
@@ -486,9 +535,14 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
             {"progress-color", "@color/accent"},
             {   "track-color",  "@color/track"},
     },
-        {"ProgressBar"}, {},
-        {{"raised", "true"}, {"progress-color", "@color/switch-on"}, {"track-height", "4"},
-         {"hover-opacity", "1"}, {"pressed-opacity", "1"}, {"disabled-opacity", "0.45"}});
+        {"ProgressBar"},
+        {},
+        {{"raised", "true"},
+         {"progress-color", "@color/switch-on"},
+         {"track-height", "4"},
+         {"hover-opacity", "1"},
+         {"pressed-opacity", "1"},
+         {"disabled-opacity", "0.45"}});
     style(
         "DesktopSlider",
         {
@@ -523,32 +577,56 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
             {"scrollbar-thumb-hover-color", "@color/scroll-hover"},
             {"scrollbar-thumb-drag-color", "@color/scroll-drag"},
         });
-    style("DesktopTable",
-          {{"background", "@color/panel"}, {"text-color", "@color/ink"},
-           {"header-background", "@color/field"}, {"header-text-color", "@color/muted"},
-           {"row-hover-color", "@color/hover"}, {"row-selection-color", "@color/highlight"},
-           {"grid-color", "@color/line"}, {"accent-color", "@color/focus"},
-           {"scrollbar-thumb-color", "@color/scroll-thumb"}},
-          {"TableView", "TreeTableView"});
-    style("DesktopList", {{"row-text-color", "@color/ink"}, {"row-hover-color", "@color/hover"},
-                          {"row-selection-color", "@color/highlight"}},
-          {"ListView", "RecyclerView"}, "DesktopScroller");
-    style("DesktopGrid", {{"item-background", "@color/field"}, {"item-border-color", "@color/field-line"},
-                          {"accent-color", "@color/focus"}}, {"GridView"}, "DesktopList");
+    style(
+        "DesktopTable",
+        {
+            {           "background",        "@color/panel"},
+            {           "text-color",          "@color/ink"},
+            {    "header-background",        "@color/field"},
+            {    "header-text-color",        "@color/muted"},
+            {      "row-hover-color",        "@color/hover"},
+            {  "row-selection-color",    "@color/highlight"},
+            {           "grid-color",         "@color/line"},
+            {         "accent-color",        "@color/focus"},
+            {"scrollbar-thumb-color", "@color/scroll-thumb"}
+    },
+        {"TableView", "TreeTableView"});
+    style(
+        "DesktopList",
+        {
+            {     "row-text-color",       "@color/ink"},
+            {    "row-hover-color",     "@color/hover"},
+            {"row-selection-color", "@color/highlight"}
+    },
+        {"ListView", "RecyclerView"},
+        "DesktopScroller");
+    style(
+        "DesktopGrid",
+        {
+            {  "item-background",      "@color/field"},
+            {"item-border-color", "@color/field-line"},
+            {     "accent-color",      "@color/focus"}
+    },
+        {"GridView"},
+        "DesktopList");
     style(
         "DesktopDivider",
         {
             {"background", "@color/line"}
     },
-        {"Divider"}, {}, {{"hover-background", "@color/thumb"}, {"pressed-background", "@color/focus"},
-                          {"disabled-opacity", "0.45"}});
+        {"Divider"},
+        {},
+        {{"hover-background", "@color/thumb"},
+         {"pressed-background", "@color/focus"},
+         {"disabled-opacity", "0.45"}});
     style(
         "DesktopActivity",
         {
             {"color", "@color/accent"}
     },
-        {"ActivityIndicator"}, {}, {{"hover-opacity", "0.86"}, {"pressed-opacity", "0.7"},
-                                    {"disabled-opacity", "0.4"}});
+        {"ActivityIndicator"},
+        {},
+        {{"hover-opacity", "0.86"}, {"pressed-opacity", "0.7"}, {"disabled-opacity", "0.4"}});
     style(
         "DesktopSplit",
         {
@@ -572,10 +650,10 @@ void InstallDesktopTheme(Theme& theme, WindowAppearance appearance, DesktopTheme
     style(
         "DesktopCharts",
         {
-            {   "chart-text-color",   "@color/ink"},
-            {   "chart-grid-color",  "@color/line"},
-            {"chart-tooltip-color", "@color/popup"},
-            {"chart-palette", "@color/chart-series"},
+            {   "chart-text-color",          "@color/ink"},
+            {   "chart-grid-color",         "@color/line"},
+            {"chart-tooltip-color",        "@color/popup"},
+            {      "chart-palette", "@color/chart-series"},
     },
         {"Charts", "charts"});
     style(

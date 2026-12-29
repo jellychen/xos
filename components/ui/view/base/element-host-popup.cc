@@ -7,10 +7,10 @@
 
 #include "anchored-popup-state.h"
 #include "common/container/inlined-vector.h"
-#include "backend/application.h"
-#include "backend/window-options.h"
+#include "../../backend/application.h"
+#include "../../backend/window-options.h"
 #if defined(_WIN32)
-#include "backend/platform/windows/win32-frame-paint.h"
+#include "../../backend/platform/windows/win32-frame-paint.h"
 #endif
 
 #include "include/core/SkCanvas.h"
@@ -150,7 +150,10 @@ bool ElementHost::ResizePopup(const Element& anchor, SkSize preferredSize) {
     }
     if (popup_->preferred_size_ != preferredSize) {
         popup_->preferred_size_ = preferredSize;
-        // Placement and input coordinates change together when the popup is painted.
+
+        /*
+         * Placement and input coordinates change together when the popup is painted.
+         */
         Invalidate();
     }
     return true;
@@ -164,14 +167,18 @@ void ElementHost::ClosePopup(bool restoreFocus) {
     if (!popup_) {
         return;
     }
-    auto previous = std::exchange(popup_, {});
-    const auto anchor = previous->anchor_.lock();
+    auto       previous = std::exchange(popup_, {});
+    const auto anchor   = previous->anchor_.lock();
     if (anchor) {
-        // Mark cached indicators stale before the next paint, including host-driven dismissal.
+        /*
+         * Mark cached indicators stale before the next paint, including host-driven dismissal.
+         */
         anchor->MarkPaintDirty();
     }
     if (previous->native_host_) {
-        // xdg-shell popup roles must be dismissed in reverse stack order.
+        /*
+         * xdg-shell popup roles must be dismissed in reverse stack order.
+         */
         previous->native_host_->ClosePopup(false);
         previous->native_host_->window_->Close();
         Invalidate();
@@ -193,7 +200,7 @@ void ElementHost::ClosePopup(bool restoreFocus) {
     Invalidate();
     RetireSubtreeInput(*previous->content_);
     if (focusedInside && focus_session_ == session) {
-        auto*      target =
+        auto* target =
             restoreFocus && !popup_ && anchor ? anchor->GetProgrammaticFocusTarget() : nullptr;
         if (!target || !SetFocus(target->weak_from_this().lock())) {
             SetFocus({});
@@ -214,11 +221,12 @@ bool ElementHost::OwnsPopup(const Element& anchor) const noexcept {
 /**
  * @brief Compute the anchor's clipped rectangle without remeasuring the main tree.
  * @param anchor Main-tree element requesting popup placement.
- * @param nativeBounds Optional unclipped bounds for native children that support scale and translation.
+ * @param nativeBounds Optional unclipped bounds for native children that support scale and
+ * translation.
  * @return Visible window-local bounds, or no value when hidden, detached or offscreen.
  */
-std::optional<SkRect> ElementHost::GetVisibleAnchor(
-    const Element& anchor, SkRect* nativeBounds) const noexcept {
+std::optional<SkRect> ElementHost::GetVisibleAnchor(const Element& anchor, SkRect* nativeBounds)
+    const noexcept {
     Common::SmallVector<const Element*, 16> path;
     for (auto* view = &anchor; view; view = view->parent_) {
         if (!view->IsPresented()) {
@@ -229,19 +237,23 @@ std::optional<SkRect> ElementHost::GetVisibleAnchor(
     if (path.back() != root_.get()) {
         return {};
     }
-    // Accumulate the same transforms as Paint. Recomputing each ancestor's full matrix
-    // independently made placement quadratic in the depth of a scrolling document.
+
+    /*
+     * Accumulate the same transforms as Paint. Recomputing each ancestor's full matrix
+     * independently made placement quadratic in the depth of a scrolling document.
+     */
     auto visible = SkRect::MakeSize(viewport_);
     auto matrix  = SkMatrix::I();
     for (auto it = path.rbegin(); it != path.rend(); ++it) {
-        const auto& view = **it;
-        const auto offset = view.parent_ ? view.parent_->GetChildOffset(view) : SkPoint{0, 0};
+        const auto& view   = **it;
+        const auto  offset = view.parent_ ? view.parent_->GetChildOffset(view) : SkPoint{0, 0};
         if (view.HasTransform()) {
             matrix.preConcat(view.GetParentTransform(offset));
         } else {
             matrix.preTranslate(view.bounds_.left() + offset.x(), view.bounds_.top() + offset.y());
         }
-        const auto rect = matrix.mapRect(SkRect::MakeWH(view.bounds_.width(), view.bounds_.height()));
+        const auto rect =
+            matrix.mapRect(SkRect::MakeWH(view.bounds_.width(), view.bounds_.height()));
         if (!rect.isFinite() || !visible.intersect(rect)) {
             return {};
         }
@@ -279,7 +291,10 @@ std::optional<ToolPopupPlacement> ElementHost::GetToolPopupPlacement(
     }
     const auto width = popup.preferred_size_.width() == 0 ? anchor->bounds_.width()
                                                           : popup.preferred_size_.width();
-    // Expanding both anchor edges keeps the same clearance if the backend flips placement.
+
+    /*
+     * Expanding both anchor edges keeps the same clearance if the backend flips placement.
+     */
     bounds->outset(popup.beside_ ? popup.gap_ : 0, popup.beside_ ? 0 : popup.gap_);
     return ToolPopupPlacement{
         *bounds,
@@ -363,9 +378,11 @@ bool ElementHost::DrawPopup(SkCanvas& canvas, Window::Clock::time_point timestam
     SkAutoCanvasRestore restore(&canvas, true);
 #if defined(_WIN32)
     if (window_->application_ && window_->application_->GetBackend() == BackendKind::WINDOWS) {
-        const float scale = window_->GetMetrics().scale_;
-        auto outline = content.GetPaintOutline(popup->frame_);
-        if (outline.isRect()) outline.setRectXY(popup->frame_, 10.f, 10.f);
+        const float scale   = window_->GetMetrics().scale_;
+        auto        outline = content.GetPaintOutline(popup->frame_);
+        if (outline.isRect()) {
+            outline.setRectXY(popup->frame_, 10.f, 10.f);
+        }
         Detail::PaintFrameShadow(canvas, outline, scale, 1.f / scale);
         canvas.clipRRect(outline, true);
         content.PaintAt(canvas, popup->offset_);
@@ -407,10 +424,7 @@ bool ElementHost::ContainsClientPoint(SkPoint point) const noexcept {
  * @param mode Selection rule for candidate elements.
  * @return Deepest target of the topmost intersected tree.
  */
-Element* ElementHost::HitWindow(
-    SkPoint                                point,
-    InputPath* path,
-    HitTestMode                            mode) const {
+Element* ElementHost::HitWindow(SkPoint point, InputPath* path, HitTestMode mode) const {
     if (popup_ && !popup_->native_host_ && popup_->frame_.contains(point.x(), point.y())) {
         if (auto* hit = Hit(popup_->content_, point - popup_->offset_, path, mode)) {
             return hit;

@@ -36,10 +36,14 @@ struct WindowAppearance {
      */
     bool reduced_motion_ = false;
 
-    /** @brief System window background in sRGB, when the backend can resolve it. */
+    /**
+     * @brief System window background in sRGB, when the backend can resolve it.
+     */
     std::optional<SkColor> window_background_;
 
-    /** @brief System text and content surface background in sRGB, when available. */
+    /**
+     * @brief System text and content surface background in sRGB, when available.
+     */
     std::optional<SkColor> content_background_;
 
     /**
@@ -47,6 +51,9 @@ struct WindowAppearance {
      */
     bool client_title_bar_required_ = false;
 
+    /**
+     * @brief Whether system preferences request an opaque appearance.
+     */
     bool reduced_transparency_ = false;
 
     /**

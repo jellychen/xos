@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_GIF_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_GIF_H
 
-#include "view/base/element.h"
+#include "../../base/element.h"
 
 #include <chrono>
 #include <cstdint>
@@ -36,22 +36,27 @@ public:
          * @brief No GIF is loaded.
          */
         EMPTY,
+
         /**
          * @brief The first frame is ready for playback.
          */
         STOPPED,
+
         /**
          * @brief Frame deadlines are active.
          */
         PLAYING,
+
         /**
          * @brief The current position is held.
          */
         PAUSED,
+
         /**
          * @brief Playback reached the end of its last scheduled loop.
          */
         FINISHED,
+
         /**
          * @brief Decoding failed after playback began. The last good frame is still visible.
          */
@@ -76,6 +81,10 @@ public:
      */
     bool SetAttribute(std::string_view name, std::string_view value) override;
 
+    /**
+     * @brief Identify the native accessibility role exposed by this control.
+     * @return Role reported to the native accessibility bridge.
+     */
     [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override {
         return AccessibleImageRole();
     }
@@ -181,8 +190,13 @@ public:
     [[nodiscard]] std::chrono::milliseconds GetPosition() const noexcept;
 
 private:
-    void OnAnimationsStopped() noexcept override { Pause(); }
 
+    /**
+     * @brief Release pending animation state when the host stops advancing frames.
+     */
+    void OnAnimationsStopped() noexcept override {
+        Pause();
+    }
 
     /**
      * @brief Change state and register or unregister native frame preparation.

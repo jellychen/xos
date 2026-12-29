@@ -6,8 +6,8 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_CANVAS_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_CANVAS_H
 
-#include "renderer/canvas-layer.h"
-#include "view/base/element.h"
+#include "../../../renderer/canvas-layer.h"
+#include "../../base/element.h"
 
 namespace XOS::UI {
 
@@ -76,12 +76,18 @@ public:
     void RequestDraw(const SkRect& damage) noexcept;
 
 private:
+
+    /**
+     * @brief Identify the native accessibility role exposed by this control.
+     * @return Role reported to the native accessibility bridge.
+     */
     AccessibilityRole GetAccessibilityRole() const noexcept override {
         return AccessibleImageRole();
     }
 
-
-    /** @brief Refresh all caller-drawn pixels on the next system paint. */
+    /**
+     * @brief Refresh all caller-drawn pixels on the next system paint.
+     */
     void OnContentInvalidated() noexcept override {
         full_damage_ = true;
     }

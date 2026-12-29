@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_ADVANCED_SUBLIME_EDITOR_THEME_H
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_SUBLIME_EDITOR_THEME_H
 
-#include "view/attr/theme.h"
+#include "../../attr/theme.h"
 
 #include <filesystem>
 #include <optional>
@@ -28,7 +28,8 @@ public:
      * @return A complete theme or no value on failure.
      */
     [[nodiscard]] static std::optional<SublimeEditorTheme> Load(
-        const std::filesystem::path& file, std::string& error);
+        const std::filesystem::path& file,
+        std::string&                 error);
 
     /**
      * @brief Parse a JSON theme already in memory.
@@ -37,7 +38,8 @@ public:
      * @return A complete theme or no value on failure.
      */
     [[nodiscard]] static std::optional<SublimeEditorTheme> Parse(
-        std::string_view json, std::string& error);
+        std::string_view json,
+        std::string&     error);
 
     /**
      * @brief Apply a color variant to an existing editor on the UI thread.

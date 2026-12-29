@@ -1,14 +1,14 @@
 /**
  * @file theme-package.cc
- * @brief Loads complete, bounded theme packages from the local filesystem.
+ * @brief Loads bounded theme packages from native paths or mounted assets.
  */
 
 #include "layout-builder.h"
 
-#include "view/attr/theme-package.h"
-#include "xml/xml-element.h"
+#include "../assets/assets.h"
 
-#include "common/files/util.h"
+#include "../view/attr/theme-package.h"
+#include "xml/xml-element.h"
 
 #include <algorithm>
 
@@ -69,6 +69,12 @@ std::filesystem::path ResolveVariantFile(
         std::ranges::find(relative, std::filesystem::path("..")) != relative.end()) {
         return {};
     }
+    if (Assets::IsAsset(root)) {
+        if (value.find(':') != value.npos || value.find('\\') != value.npos) {
+            return {};
+        }
+        return Assets::Resolve(root, relative);
+    }
     std::error_code error;
     auto            path = std::filesystem::canonical(root / relative, error);
     if (error || path == root || std::ranges::mismatch(root, path).in1 != root.end()) {
@@ -93,14 +99,14 @@ std::shared_ptr<const ThemePackage> LoadThemePackage(
     constexpr std::size_t kVariantLimit  = 32;
     error.clear();
     std::error_code fileError;
-    const auto      file =
-        std::filesystem::is_directory(path, fileError) ? path / "theme-package.xml" : path;
-    const auto manifest = std::filesystem::canonical(file, fileError);
+    const auto file = Assets::IsDirectory(path) ? Assets::Resolve(path, "theme-package.xml") : path;
+    const auto manifest =
+        Assets::IsAsset(file) ? file : std::filesystem::canonical(file, fileError);
     if (fileError) {
         error = FileError(file, "could not locate the theme package manifest");
         return {};
     }
-    const auto bytes = Common::ReadFile(manifest, kManifestBytes);
+    const auto bytes = Assets::ReadFile(manifest, kManifestBytes);
     if (!bytes) {
         error = FileError(manifest, "could not read the theme package manifest");
         return {};
@@ -127,7 +133,7 @@ std::shared_ptr<const ThemePackage> LoadThemePackage(
     package->id_         = id;
     package->name_       = name;
     package->default_    = defaultVariant;
-    const auto directory = manifest.parent_path();
+    const auto directory = Assets::Parent(manifest);
     for (const auto& entry : document.children_) {
         const auto variant = ReadAttribute(entry, "name");
         const auto source  = ReadAttribute(entry, "file");
@@ -144,7 +150,7 @@ std::shared_ptr<const ThemePackage> LoadThemePackage(
                 "variant file must exist inside the theme package: " + std::string(source));
             return {};
         }
-        const auto contents = Common::ReadFile(resolved, kThemeBytes);
+        const auto contents = Assets::ReadFile(resolved, kThemeBytes);
         if (!contents) {
             error = FileError(resolved, "could not read the variant theme");
             return {};

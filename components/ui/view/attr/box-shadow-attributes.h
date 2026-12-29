@@ -7,7 +7,7 @@
 #define NXR_UI_VIEW_ATTR_BOX_SHADOW_ATTRIBUTES_H
 
 #include "common/container/inlined-vector.h"
-#include "renderer/box-shadow.h"
+#include "../../renderer/box-shadow.h"
 
 #include <optional>
 #include <string_view>
@@ -22,8 +22,13 @@ namespace XOS::UI::Detail {
  */
 [[nodiscard]] std::optional<std::vector<BoxShadow>> ParseBoxShadows(std::string_view value);
 
-/** Retain the common shadow stack inline while assigning a live property. */
-[[nodiscard]] std::optional<Common::SmallVector<BoxShadow, 4>> ParseInlineShadows(std::string_view value);
+/**
+ * @brief Retain the common shadow stack inline while assigning a live property.
+ * @param value Input text to decode.
+ * @return The matching value, or no value if unavailable.
+ */
+[[nodiscard]] std::optional<Common::SmallVector<BoxShadow, 4>> ParseInlineShadows(
+    std::string_view value);
 
 }
 

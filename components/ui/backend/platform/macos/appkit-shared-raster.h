@@ -6,7 +6,7 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_MACOS_APPKIT_SHARED_RASTER_H
 #define NXR_UI_BACKEND_PLATFORM_MACOS_APPKIT_SHARED_RASTER_H
 
-#include "backend/window-metrics.h"
+#include "../../window-metrics.h"
 
 #include "include/core/SkSize.h"
 #include "include/core/SkSurface.h"
@@ -36,8 +36,19 @@ namespace XOS::UI::Detail {
 class AppKitSharedRaster final {
 public:
 
-    AppKitSharedRaster()                                     = default;
-    AppKitSharedRaster(const AppKitSharedRaster&)            = delete;
+    /**
+     * @brief Use the default initial state of the app kit shared raster.
+     */
+    AppKitSharedRaster() = default;
+
+    /**
+     * @brief Prevent copying of the app kit shared raster instance.
+     */
+    AppKitSharedRaster(const AppKitSharedRaster&) = delete;
+
+    /**
+     * @brief Disallow assignment to preserve instance identity.
+     */
     AppKitSharedRaster& operator=(const AppKitSharedRaster&) = delete;
 
     /**

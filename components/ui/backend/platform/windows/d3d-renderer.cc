@@ -457,6 +457,7 @@ void D3dRenderer::OnResizeTimer() noexcept {
 sk_sp<SkSurface> D3dRenderer::Acquire(WindowMetrics metrics) {
     auto&      state = *state_;
     const auto size  = SkISize::Make(metrics.pixel_width_, metrics.pixel_height_);
+
     /*
      * A minimized host has no drawable. Reallocate only when real dimensions return.
      */
@@ -467,6 +468,7 @@ sk_sp<SkSurface> D3dRenderer::Acquire(WindowMetrics metrics) {
         state.valid_ = false;
         return {};
     }
+
     /*
      * DXGI owns the flip index. Each wrapper preserves Ganesh's tracked state for
      * that buffer and can be reused until Resize replaces the native resources.

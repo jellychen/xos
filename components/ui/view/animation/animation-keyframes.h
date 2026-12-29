@@ -61,8 +61,22 @@ public:
      * @return True when the sequence owns this property.
      */
     [[nodiscard]] bool HasTransform() const noexcept;
-    [[nodiscard]] bool HasWidth() const noexcept { return width_; }
-    [[nodiscard]] bool HasHeight() const noexcept { return height_; }
+
+    /**
+     * @brief Determine whether the animation keyframes has width.
+     * @return True when the animation keyframes has width.
+     */
+    [[nodiscard]] bool HasWidth() const noexcept {
+        return width_;
+    }
+
+    /**
+     * @brief Determine whether the animation keyframes has height.
+     * @return True when the animation keyframes has height.
+     */
+    [[nodiscard]] bool HasHeight() const noexcept {
+        return height_;
+    }
 
 private:
 
@@ -85,7 +99,15 @@ private:
      * @brief Whether the sequence supplies at least one transform value.
      */
     bool transform_ = false;
+
+    /**
+     * @brief Layout width in logical pixels for this animation sample.
+     */
     bool width_ = false;
+
+    /**
+     * @brief Layout height in logical pixels for this animation sample.
+     */
     bool height_ = false;
 };
 

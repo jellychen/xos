@@ -1,9 +1,14 @@
+/**
+ * @file list-model.cc
+ * @brief Connect a virtual list to a row model and preserve its scroll anchor across edits.
+ */
+
 #include "list-view.h"
 #include "list-grid.h"
-#include "renderer/paint-border-style.h"
-#include "view/model/drag-drop.h"
+#include "../../../renderer/paint-border-style.h"
+#include "../../model/drag-drop.h"
 #if !defined(XOS_UI_DISABLE_VIEW_LABEL)
-#include "view/controller/basic/label.h"
+#include "../basic/label.h"
 #endif
 
 #include <algorithm>
@@ -13,32 +18,103 @@
 namespace XOS::UI {
 
 namespace {
+/**
+ * @brief Non-interactive overlay showing the current row insertion boundary.
+ */
 class DropIndicator final : public Element {
+    /**
+     * @brief Decide whether the element itself participates in pointer hit testing.
+     * @return True if the operation succeeds.
+     */
     bool HitTestSelf() const noexcept override {
         return false;
     }
 };
 }
 
+/**
+ * @brief Model subscriptions and transient interaction state for recycled rows.
+ */
 struct ListView::DataBinding {
-    std::shared_ptr<DataModel>               data_;
-    Observation                              changes_;
-    std::shared_ptr<DragDrop>                group_;
-    Observation                              receiver_;
-    std::shared_ptr<Element>                 marker_;
-    std::optional<RowId>                     pressed_, current_;
-    SkPoint                                  start_{};
-    bool                                     pending_           = false;
-    bool                                     pending_selection_ = false;
-    std::optional<SkPoint>                   preview_;
+    /**
+     * @brief Shared data retained while the list model needs it.
+     */
+    std::shared_ptr<DataModel> data_;
+
+    /**
+     * @brief Subscription to model updates while this list is bound.
+     */
+    Observation changes_;
+
+    /**
+     * @brief Shared group retained while the list model needs it.
+     */
+    std::shared_ptr<DragDrop> group_;
+
+    /**
+     * @brief Destination accepting drops on model rows.
+     */
+    Observation receiver_;
+
+    /**
+     * @brief Shared marker retained while the list model needs it.
+     */
+    std::shared_ptr<Element> marker_;
+
+    /**
+     * @brief Identity captured when the pointer was pressed.
+     */
+    std::optional<RowId> pressed_;
+
+    /**
+     * @brief Active row identity used for keyboard navigation.
+     */
+    std::optional<RowId> current_;
+
+    /**
+     * @brief Local position where the drag candidate was pressed.
+     */
+    SkPoint start_{};
+
+    /**
+     * @brief Whether the current pointer press can begin a row drag.
+     */
+    bool pending_ = false;
+
+    /**
+     * @brief Whether selection is deferred until pointer release.
+     */
+    bool pending_selection_ = false;
+
+    /**
+     * @brief Temporary feedback shown before committing a change.
+     */
+    std::optional<SkPoint> preview_;
+
+    /**
+     * @brief Timestamp of the most recent frame update.
+     */
     std::optional<Window::Clock::time_point> last_tick_;
-    bool                                     defaults_ = false;
+
+    /**
+     * @brief Whether the built-in row presentation is active.
+     */
+    bool defaults_ = false;
 };
 
+/**
+ * @brief Read the data model.
+ * @return Shared data model, or null if unavailable.
+ */
 std::shared_ptr<DataModel> ListView::GetDataModel() const noexcept {
     return binding_ ? binding_->data_ : nullptr;
 }
 
+/**
+ * @brief Locate a row using the current scroll offset and row heights.
+ * @param point Position to test in the target coordinate space.
+ * @return The matching position, or no value if unavailable.
+ */
 std::optional<std::size_t> ListView::RowAt(SkPoint point) const noexcept {
     if (const auto row = HitTestAccessibilityRow(point)) {
         return row->index_;
@@ -46,11 +122,19 @@ std::optional<std::size_t> ListView::RowAt(SkPoint point) const noexcept {
     return {};
 }
 
+/**
+ * @brief Return the view currently bound to the requested logical row.
+ * @param index Zero-based position in the collection.
+ * @return Realized row view, or null for a row outside the retained range.
+ */
 std::shared_ptr<Element> ListView::GetRealizedRow(std::size_t index) const noexcept {
     const auto found = rows_.find(index);
     return found == rows_.end() ? nullptr : found->second;
 }
 
+/**
+ * @brief Detach observers and retire the active row source.
+ */
 void ListView::UnbindData() {
     binding_->changes_.Reset();
     SetDragDrop({});
@@ -58,6 +142,14 @@ void ListView::UnbindData() {
     binding_.reset();
 }
 
+/**
+ * @brief Bind a stable-ID model. Default rows are labels. Custom rows may use the existing
+ * factory pair.
+ * @param data Data supplied by the caller.
+ * @param create Create for data model.
+ * @param bind Bind for data model.
+ * @return True if the change to data model was accepted.
+ */
 bool ListView::SetDataModel(std::shared_ptr<DataModel> data, CreateRow create, BindRow bind) {
     if (!data) {
         return !create && !bind && SetItems(0, {}, {});
@@ -136,6 +228,10 @@ bool ListView::SetDataModel(std::shared_ptr<DataModel> data, CreateRow create, B
     return true;
 }
 
+/**
+ * @brief Synchronize a recycled row with its selection state.
+ * @param row Zero-based row position.
+ */
 void ListView::StyleBoundRow(Element& row) const {
 #if !defined(XOS_UI_DISABLE_VIEW_LABEL)
     static_cast<Label&>(row).SetTextColor(row_ink_);
@@ -145,7 +241,9 @@ void ListView::StyleBoundRow(Element& row) const {
         row.SetPhysicalBorder(1, grid_->border_);
         row.SetCornerRadius(grid_->radius_);
         row.SetStateStyle(ElementState::HOVER, {.background_ = row_hover_});
-        row.SetStateStyle(ElementState::SELECTED, {.background_ = row_selection_, .border_color_ = grid_->accent_});
+        row.SetStateStyle(
+            ElementState::SELECTED,
+            {.background_ = row_selection_, .border_color_ = grid_->accent_});
         return;
     }
 #endif
@@ -153,6 +251,9 @@ void ListView::StyleBoundRow(Element& row) const {
     row.SetStateStyle(ElementState::SELECTED, {.background_ = row_selection_});
 }
 
+/**
+ * @brief Rebind visible rows after their underlying data changes.
+ */
 void ListView::RefreshBoundRows() {
     if (!binding_->defaults_ || model_ != realized_model_) {
         return;
@@ -162,6 +263,9 @@ void ListView::RefreshBoundRows() {
     }
 }
 
+/**
+ * @brief Refresh selection feedback on realized rows.
+ */
 void ListView::UpdateRowSelection() {
     const auto  link      = binding_;
     const auto& selection = link->data_->Selection();
@@ -180,6 +284,10 @@ void ListView::UpdateRowSelection() {
     }
 }
 
+/**
+ * @brief Reconcile the realized range and selection with a model notification.
+ * @param change Description of the committed model change.
+ */
 void ListView::ApplyDataChange(const DataModel::Change& change) {
     using Kind      = DataModel::Change::Kind;
     const auto link = binding_;
@@ -206,8 +314,10 @@ void ListView::ApplyDataChange(const DataModel::Change& change) {
     } else if (change.kind_ != Kind::SELECTION) {
         const auto count    = link->data_->Count();
         auto       restored = offset_;
-        const auto top = grid_ ? grid_->anchor_.value_or(grid_->Range(offset_, GetBounds().height(),
-            model_->count_).first) : static_cast<std::size_t>(offset_ / row_height_);
+        const auto top =
+            grid_ ? grid_->anchor_.value_or(
+                        grid_->Range(offset_, GetBounds().height(), model_->count_).first)
+                  : static_cast<std::size_t>(offset_ / row_height_);
         const auto restore = [&](std::size_t index) {
             if (grid_) {
                 restored += grid_->Top(index) - grid_->Top(top);
@@ -216,7 +326,9 @@ void ListView::ApplyDataChange(const DataModel::Change& change) {
                 restored += (static_cast<double>(index) - top) * row_height_;
             }
         };
-        if (grid_) grid_->anchor_.reset();
+        if (grid_) {
+            grid_->anchor_.reset();
+        }
         if (const auto id = change.PreviousId(top)) {
             if (const auto anchor = link->data_->IndexOf(*id)) {
                 restore(*anchor);
@@ -236,6 +348,11 @@ void ListView::ApplyDataChange(const DataModel::Change& change) {
     }
 }
 
+/**
+ * @brief Resume model notifications after a deferred reconciliation.
+ * @param timestamp Frame timestamp supplied by the host.
+ * @return True if the operation succeeds.
+ */
 bool ListView::ResumeBinding(Window::Clock::time_point timestamp) {
     const auto link = binding_;
     if (!reconciling_ && std::exchange(link->pending_, false)) {
@@ -248,7 +365,10 @@ bool ListView::ResumeBinding(Window::Clock::time_point timestamp) {
     if (binding_ != link || !link->preview_ || !link->group_ || !link->group_->IsActive()) {
         return false;
     }
-    // Only ask for more display ticks while a pointer can scroll toward an edge.
+
+    /*
+     * Only ask for more display ticks while a pointer can scroll toward an edge.
+     */
     const auto height   = GetBounds().height();
     const auto edge     = std::min(24.f, height * .2f);
     const auto y        = link->preview_->y();
@@ -268,6 +388,9 @@ bool ListView::ResumeBinding(Window::Clock::time_point timestamp) {
     return binding_ == link && link->preview_.has_value();
 }
 
+/**
+ * @brief Retire pending drag feedback and the active row transfer.
+ */
 void ListView::CancelRowDrag() {
     const auto group = binding_->group_;
     if (group && group->IsSource(*this)) {
@@ -275,6 +398,10 @@ void ListView::CancelRowDrag() {
     }
 }
 
+/**
+ * @brief Forward activation to the row identified by its model position.
+ * @param index Zero-based position in the collection.
+ */
 void ListView::ActivateItem(std::size_t index) {
     const auto data = GetDataModel();
     const auto id   = data ? data->IdAt(index) : std::nullopt;
@@ -289,6 +416,11 @@ void ListView::ActivateItem(std::size_t index) {
     }
 }
 
+/**
+ * @brief Route text editing commands from the native input system.
+ * @param event Input or control event being dispatched.
+ * @return True if the input was consumed.
+ */
 bool ListView::OnTextInput(const TextInputEvent& event) {
     const auto link = binding_;
     if (!link || !IsEnabled() || event.type_ != TextInputEvent::Type::COMMAND) {
@@ -310,17 +442,21 @@ bool ListView::OnTextInput(const TextInputEvent& event) {
     const auto  current = selection.Current();
     const auto  row     = current ? data.IndexOf(*current) : std::nullopt;
     std::size_t next    = 0;
-    const auto step = grid_ ? grid_->columns_ : 1;
+    const auto  step    = grid_ ? grid_->columns_ : 1;
     bool forward = event.command_ == TextCommand::HOME || event.command_ == TextCommand::DOWN;
     switch (event.command_) {
     case TextCommand::LEFT:
     case TextCommand::RIGHT:
-        if (!grid_) return false;
+        if (!grid_) {
+            return false;
+        }
         forward = (event.command_ == TextCommand::RIGHT) != grid_->rtl_;
-        if (row) next = forward ? std::min(*row + 1, count - 1) : (*row ? *row - 1 : 0);
+        if (row) {
+            next = forward ? std::min(*row + 1, count - 1) : (*row ? *row - 1 : 0);
+        }
         break;
-    case TextCommand::UP: next = row && *row >= step ? *row - step : row.value_or(0); break;
-    case TextCommand::DOWN: next = row ? std::min(*row + step, count - 1) : 0; break;
+    case TextCommand::UP:         next = row && *row >= step ? *row - step : row.value_or(0); break;
+    case TextCommand::DOWN:       next = row ? std::min(*row + step, count - 1) : 0; break;
     case TextCommand::HOME:       break;
     case TextCommand::END:        next = count - 1; break;
     case TextCommand::SELECT_ALL: return multi_select_ && selection.SelectAll();
@@ -336,10 +472,17 @@ bool ListView::OnTextInput(const TextInputEvent& event) {
     return MoveSelectionTo(next, forward, event.extend_);
 }
 
+/**
+ * @brief Move the current row and optionally extend the selected range.
+ * @param next Replacement state.
+ * @param forward True to search toward increasing indices.
+ * @param extend Whether to retain the current selection anchor.
+ * @return True if the operation succeeds.
+ */
 bool ListView::MoveSelectionTo(std::size_t next, bool forward, bool extend) {
-    const auto link = binding_;
-    auto& data = *link->data_;
-    auto& selection = data.Selection();
+    const auto link      = binding_;
+    auto&      data      = *link->data_;
+    auto&      selection = data.Selection();
     if (data.IsHierarchical()) {
         auto enabled = data.EnabledRow(next, forward);
         if (!enabled && !selection.Current()) {
@@ -359,34 +502,55 @@ bool ListView::MoveSelectionTo(std::size_t next, bool forward, bool extend) {
     if (binding_ != link) {
         return true;
     }
-    if (const auto current = data.IndexOf(id)) RevealIndex(*current);
+    if (const auto current = data.IndexOf(id)) {
+        RevealIndex(*current);
+    }
     return true;
 }
 
+/**
+ * @brief Scroll the requested row into the visible range.
+ * @param index Zero-based position in the collection.
+ */
 void ListView::RevealIndex(std::size_t index) {
-    if (!model_ || index >= model_->count_) return;
+    if (!model_ || index >= model_->count_) {
+        return;
+    }
     if (grid_ && (GetBounds().width() <= 0 || GetBounds().height() <= 0)) {
         ScrollToIndex(index);
         return;
     }
-    const auto top = GetRowTop(*model_, index);
-    const auto bottom = grid_ ? top + grid_->height_ : GetRowTop(*model_, index + 1);
+    const auto top      = GetRowTop(*model_, index);
+    const auto bottom   = grid_ ? top + grid_->height_ : GetRowTop(*model_, index + 1);
     const auto viewport = static_cast<double>(GetBounds().height());
     if (top < offset_ || bottom - top >= viewport) {
         ScrollTo(top);
     } else if (bottom > offset_ + viewport) {
         ScrollTo(bottom - viewport);
     }
-    if (grid_) grid_->anchor_ = index;
+    if (grid_) {
+        grid_->anchor_ = index;
+    }
 }
 
+/**
+ * @brief Find the insertion boundary for a row drop.
+ * @param point Position to test in the target coordinate space.
+ * @return Insertion boundary in display order.
+ */
 std::size_t ListView::InsertionIndex(SkPoint point) const noexcept {
-    if (grid_) return grid_->Insertion(point, offset_, model_->count_);
-    const auto y = point.y();
+    if (grid_) {
+        return grid_->Insertion(point, offset_, model_->count_);
+    }
+    const auto y   = point.y();
     const auto gap = std::floor((offset_ + y) / row_height_ + .5);
     return static_cast<std::size_t>(std::clamp(gap, 0., static_cast<double>(model_->count_)));
 }
 
+/**
+ * @brief Position the insertion marker without modifying the model.
+ * @param point Position to test in the target coordinate space.
+ */
 void ListView::PreviewDrop(std::optional<SkPoint> point) {
     const auto link = binding_;
     if (!link) {
@@ -423,11 +587,14 @@ void ListView::PreviewDrop(std::optional<SkPoint> point) {
         AddChild(marker);
     }
     if (grid_) {
-        const bool after = index && (index == model_->count_ ||
-            (index % grid_->columns_ == 0 && point->y() < grid_->Top(index) - offset_));
+        const bool after =
+            index && (index == model_->count_ ||
+                      (index % grid_->columns_ == 0 && point->y() < grid_->Top(index) - offset_));
         const auto cell = grid_->Cell(after ? index - 1 : index, offset_);
-        const auto x = after != grid_->rtl_ ? cell.right() + grid_->gap_x_/2 : cell.left() - grid_->gap_x_/2;
-        const auto left = std::clamp(static_cast<float>(x) - 1, 0.f, std::max(0.f, GetBounds().width() - 2));
+        const auto x    = after != grid_->rtl_ ? cell.right() + grid_->gap_x_ / 2
+                                               : cell.left() - grid_->gap_x_ / 2;
+        const auto left =
+            std::clamp(static_cast<float>(x) - 1, 0.f, std::max(0.f, GetBounds().width() - 2));
         link->marker_->EditLayout([&](YGNodeRef node) {
             YGNodeStyleSetPosition(node, YGEdgeLeft, left);
             YGNodeStyleSetPosition(node, YGEdgeRight, YGUndefined);
@@ -441,6 +608,11 @@ void ListView::PreviewDrop(std::optional<SkPoint> point) {
         [top](YGNodeRef node) { YGNodeStyleSetPosition(node, YGEdgeTop, top); });
 }
 
+/**
+ * @brief Update the drag drop.
+ * @param group Group for drag drop.
+ * @return True if the change to drag drop was accepted.
+ */
 bool ListView::SetDragDrop(std::shared_ptr<DragDrop> group) {
     const auto link = binding_;
     if (!link) {
@@ -489,6 +661,11 @@ bool ListView::SetDragDrop(std::shared_ptr<DragDrop> group) {
     return static_cast<bool>(link->receiver_);
 }
 
+/**
+ * @brief Translate pointer input into row selection and activation.
+ * @param event Input or control event being dispatched.
+ * @return True if the event was handled.
+ */
 bool ListView::HandleRowPointer(const PointerEvent& event) {
     using Type          = PointerEvent::Type;
     const auto    link  = binding_;
@@ -554,13 +731,21 @@ bool ListView::HandleRowPointer(const PointerEvent& event) {
     return false;
 }
 
+/**
+ * @brief Read the paint border.
+ * @return The current paint border.
+ */
 Detail::PaintBorderStyle ListView::GetPaintBorder() const noexcept {
     auto border = ElementGroup::GetPaintBorder();
-    // Keep the keyboard cue on the viewport, independent of row recycling
-    // and of selections shared with a second list.
-    if (binding_ && GetStates().Has(ElementState::FOCUS) && !HasPointerFocus() && HasActiveWindow()) {
+
+    /*
+     * Keep the keyboard cue on the viewport, independent of row recycling
+     * and of selections shared with a second list.
+     */
+    if (binding_ && GetStates().Has(ElementState::FOCUS) && !HasPointerFocus() &&
+        HasActiveWindow()) {
         if (border.width_ <= 0) {
-            border.width_ = 1;
+            border.width_    = 1;
             border.physical_ = true;
         }
         border.color_ = grid_ ? grid_->accent_ : GetWindowAppearance().accent_;
@@ -568,6 +753,10 @@ Detail::PaintBorderStyle ListView::GetPaintBorder() const noexcept {
     return border;
 }
 
+/**
+ * @brief Update keyboard interaction and appearance after a focus change.
+ * @param focused Whether the element has keyboard focus.
+ */
 void ListView::OnFocusChanged(bool focused) {
     InvalidateAppearance();
     if (focused || !binding_) {

@@ -17,8 +17,30 @@ namespace XOS::UI {
 class Element;
 class Timeline;
 
-/** RUNNING includes the initial delay. Completion and cancellation are terminal. */
-enum class AnimationState : std::uint8_t { RUNNING, PAUSED, COMPLETED, CANCELLED };
+/**
+ * @brief RUNNING includes the initial delay. Completion and cancellation are terminal.
+ */
+enum class AnimationState : std::uint8_t {
+    /**
+     * @brief Running animation state for the animation handle.
+     */
+    RUNNING,
+
+    /**
+     * @brief Preserve the current position while playback is suspended.
+     */
+    PAUSED,
+
+    /**
+     * @brief Completed animation state for the animation handle.
+     */
+    COMPLETED,
+
+    /**
+     * @brief Cancelled animation state for the animation handle.
+     */
+    CANCELLED
+};
 using AnimationStateCallback = std::function<void(AnimationState)>;
 struct AnimationOptions;
 struct AnimationValues;
@@ -58,9 +80,22 @@ public:
      * @return True when a paused track became eligible to play.
      */
     bool Play() const noexcept;
-    bool Resume() const noexcept { return Play(); }
-    /** @brief Pause and return to the start without delivering completion. */
-    bool Reset() const { return (IsPaused() || Pause()) && Seek(std::chrono::milliseconds{0}); }
+
+    /**
+     * @brief Continue playback from the paused position.
+     * @return True if the operation succeeds.
+     */
+    bool Resume() const noexcept {
+        return Play();
+    }
+
+    /**
+     * @brief Pause and return to the start without delivering completion.
+     * @return True if the operation succeeds.
+     */
+    bool Reset() const {
+        return (IsPaused() || Pause()) && Seek(std::chrono::milliseconds{0});
+    }
 
     /**
      * @brief Preview a position immediately while preserving the playback state.
@@ -103,10 +138,21 @@ public:
      * @return True when a track was removed.
      */
     bool Cancel() const noexcept;
-    /** Stop immediately at the current pose, without invoking completion. */
-    bool Stop() const noexcept { return Cancel(); }
 
-    /** Replace the state observer and immediately report the current state. Pass {} to unsubscribe. */
+    /**
+     * @brief Stop immediately at the current pose, without invoking completion.
+     * @return True if the operation succeeds.
+     */
+    bool Stop() const noexcept {
+        return Cancel();
+    }
+
+    /**
+     * @brief Replace the state observer and immediately report the current state. Pass {} to
+     * unsubscribe.
+     * @param observer Listener for subsequent state changes.
+     * @return True if the event was handled.
+     */
     bool OnState(AnimationStateCallback observer) const;
 
 private:
@@ -114,11 +160,19 @@ private:
     friend class Element;
     friend class AnimationBuilder;
     friend class Timeline;
+    /**
+     * @brief Allow the animation factory to connect the track to its target and handle.
+     * @param target Element that owns the active track.
+     * @param values Property endpoints for this animation.
+     * @param options Timing, easing and repetition settings.
+     * @param complete Optional callback invoked on successful completion.
+     * @return Handle for observing or controlling the track.
+     */
     friend AnimationHandle Animate(
-        Element&,
-        const AnimationValues&,
-        const AnimationOptions&,
-        std::function<void(Element&)>);
+        Element&                      target,
+        const AnimationValues&        values,
+        const AnimationOptions&       options,
+        std::function<void(Element&)> complete);
 
     /**
      * @brief Create a handle for an ID on the given element's registry.

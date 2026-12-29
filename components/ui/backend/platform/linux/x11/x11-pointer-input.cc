@@ -105,7 +105,9 @@ void X11PointerInput::RefreshScrollSources() {
         if (device.type == mouse) {
             scroll_sources_.emplace(id, Source::WHEEL_FRACTION);
         } else if (touchpad != None && device.type == touchpad && methods != None) {
-            // Only libinput touchpads use an unchanged scroll valuator to report the stop.
+            /*
+             * Only libinput touchpads use an unchanged scroll valuator to report the stop.
+             */
             int                                           propertyCount = 0;
             const std::unique_ptr<Atom, decltype(&XFree)> properties(
                 XIListProperties(display_, id, &propertyCount), XFree);
@@ -135,7 +137,9 @@ void X11PointerInput::UpdateAxes(
     if (known != axes_.end() && std::ranges::any_of(known->second, [serial](const Axis& axis) {
             return axis.serial_ > serial;
         })) {
-        // The server answered a newer baseline query while this notification was queued.
+        /*
+         * The server answered a newer baseline query while this notification was queued.
+         */
         return;
     }
     std::array<Axis, 2> axes{};
@@ -204,19 +208,24 @@ X11PointerInput::ReadMotion(const XIDeviceEvent& event, unsigned long serial, bo
                 if (axis.number_ != index || serial < axis.serial_ || !std::isfinite(value)) {
                     continue;
                 }
-                // A native button may already have delivered this movement. Refresh its baseline.
+
+                /*
+                 * A native button may already have delivered this movement. Refresh its baseline.
+                 */
                 const auto previous = std::exchange(axis.value_, value);
                 if (emulated) {
                     continue;
                 }
                 const bool verticalFinger = direction == 1 && kind == Source::FINGER;
                 if (verticalFinger && value == previous) {
-                    // libinput sends a zero-relative delta. Xorg preserves the axis bit
-                    // and sends its unchanged absolute position in the cooked XI_Motion.
+                    /*
+                     * libinput sends a zero-relative delta. Xorg preserves the axis bit
+                     * and sends its unchanged absolute position in the cooked XI_Motion.
+                     */
                     released = std::exchange(axis.finger_active_, false);
                     continue;
                 }
-                const auto distance = (value - previous) / axis.increment_ * X11Window::kWheelStep;
+                const auto distance = (value - previous) / axis.increment_ * X11Window::wheel_step_;
                 if (std::abs(distance) <= std::numeric_limits<float>::max()) {
                     const auto pixels = static_cast<float>(distance);
                     (direction == 0 ? result.scroll_x_ : result.scroll_y_) = pixels;
@@ -303,10 +312,10 @@ void X11PointerInput::Dispatch(XGenericEventCookie& cookie, X11Connection& conne
                     }
                 }
                 window->ForwardButton(
-                    {.type_ = cookie.evtype == XI_ButtonPress ? PointerEvent::Type::DOWN
-                                                             : PointerEvent::Type::UP,
-                     .x_ = static_cast<float>(input.event_x),
-                     .y_ = static_cast<float>(input.event_y),
+                    {.type_             = cookie.evtype == XI_ButtonPress ? PointerEvent::Type::DOWN
+                                                                          : PointerEvent::Type::UP,
+                     .x_                = static_cast<float>(input.event_x),
+                     .y_                = static_cast<float>(input.event_y),
                      .extend_selection_ = (input.mods.effective & ShiftMask) != 0,
                      .toggle_selection_ = (input.mods.effective & ControlMask) != 0},
                     input.detail,

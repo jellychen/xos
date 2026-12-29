@@ -37,7 +37,7 @@ std::string DecodeFileUri(std::string_view uri) {
             if (uri.size() < 2) {
                 return {};
             }
-            unsigned byte = 0;
+            unsigned   byte   = 0;
             const auto parsed = std::from_chars(uri.data(), uri.data() + 2, byte, 16);
             if (parsed.ec != std::errc{} || parsed.ptr != uri.data() + 2 || byte == 0) {
                 return {};
@@ -63,8 +63,8 @@ std::string DecodeFileUri(std::string_view uri) {
 std::vector<std::filesystem::path> ParseFileUriList(std::string_view list) {
     std::vector<std::filesystem::path> paths;
     while (!list.empty()) {
-        const auto end = list.find('\n');
-        auto line = list.substr(0, end);
+        const auto end  = list.find('\n');
+        auto       line = list.substr(0, end);
         if (line.ends_with('\r')) {
             line.remove_suffix(1);
         }

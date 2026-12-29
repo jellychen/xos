@@ -5,7 +5,7 @@
 
 #include "dialog.h"
 
-#include "view/base/element-host.h"
+#include "../base/element-host.h"
 
 #include <utility>
 
@@ -20,15 +20,16 @@ namespace XOS::UI {
  * @return Native window on success or null for invalid content or an unavailable owner.
  */
 std::shared_ptr<Window> Dialog::Open(
-    Application& app,
-    WindowOptions options,
+    Application&             app,
+    WindowOptions            options,
     std::shared_ptr<Element> content,
-    std::function<void()> onClosed) {
+    std::function<void()>    onClosed) {
     if (!options.owner_) {
         return {};
     }
     options.modal_ = true;
-    const auto host = ElementHost::OpenWindow(app, options, std::move(content), std::move(onClosed));
+    const auto host =
+        ElementHost::OpenWindow(app, options, std::move(content), std::move(onClosed));
     return host ? host->GetWindow() : nullptr;
 }
 

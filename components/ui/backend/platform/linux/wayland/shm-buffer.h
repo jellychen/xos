@@ -66,6 +66,7 @@ public:
 
     /**
      * @brief Map an exclusive window with a transparent buffer before the first frame callback.
+     * @return Buffer containing the transparent surface, or null on failure.
      */
     [[nodiscard]] wl_buffer* ClearTransparent() noexcept;
 

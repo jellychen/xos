@@ -8,20 +8,16 @@
 
 #import <AppKit/AppKit.h>
 
-/** @brief Let the drawing view defer live frame changes until the target pixels are ready. */
-@protocol NXRResizeDelegate <NSWindowDelegate>
-- (void)nxrBeginLiveResizeWithEvent:(NSEvent*)event;
-- (BOOL)nxrQueueLiveFrame:(NSRect)frame;
-@end
+#import "resize-delegate.h"
 
-@interface NXRDesktopWindow : NSWindow
-@end
+#import "desktop-window.h"
 
 /**
  * @brief Borderless NSWindow that remains eligible for key and main status.
  */
 @interface NXRBorderlessWindow : NXRDesktopWindow {
 @private
+
     /**
      * @brief The renderer-owned shell fits its client against the full output rectangle.
      */

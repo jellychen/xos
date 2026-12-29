@@ -5,15 +5,15 @@
 
 #include "element.h"
 
-#include "view/animation/animation-tracks.h"
-#include "view/animation/element-animation-loop.h"
-#include "view/animation/state-transition.h"
+#include "../animation/animation-tracks.h"
+#include "../animation/element-animation-loop.h"
+#include "../animation/state-transition.h"
 #include "element-children.h"
 #include "element-spatial-index.h"
 #include "element-transform.h"
 
 #include "element-host.h"
-#include "renderer/view-decoration.h"
+#include "../../renderer/view-decoration.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +27,10 @@ namespace {
  */
 constexpr char kClick[] = "click";
 
-/** @brief Keep Yoga coordinates unrounded until we know the destination pixel grid. */
+/**
+ * @brief Keep Yoga coordinates unrounded until we know the destination pixel grid.
+ * @return Layout configuration used by the element.
+ */
 YGConfigConstRef LayoutConfig() {
     static const auto config = [] {
         std::unique_ptr<YGConfig, decltype(&YGConfigFree)> result(YGConfigNew(), YGConfigFree);
@@ -37,7 +40,12 @@ YGConfigConstRef LayoutConfig() {
     return config.get();
 }
 
-/** @brief Apply the same resolved padding and borders to layout and paint rectangles. */
+/**
+ * @brief Apply the same resolved padding and borders to layout and paint rectangles.
+ * @param node Node being processed in the hierarchy.
+ * @param size Requested dimensions.
+ * @return Bounds of the content bounds in the active coordinate space.
+ */
 SkRect ContentBounds(YGNodeConstRef node, SkSize size) {
     const auto inset = [node](YGEdge edge) {
         return YGNodeLayoutGetPadding(node, edge) + YGNodeLayoutGetBorder(node, edge);
@@ -89,7 +97,9 @@ Element::Element(bool measure, bool automaticFrame)
     : node_(YGNodeNewWithConfig(LayoutConfig())),
       automatic_frame_(automaticFrame),
       frame_sources_(automaticFrame ? 1 : 0) {
-    // The node stores a borrowed pointer for its static measurement callback.
+    /*
+     * The node stores a borrowed pointer for its static measurement callback.
+     */
     if (measure) {
         YGNodeSetContext(node_, this);
         YGNodeSetMeasureFunc(node_, Measure);
@@ -101,15 +111,21 @@ Element::Element(bool measure, bool automaticFrame)
  */
 Element::~Element() {
     stopping_animations_ = true;
-    if (animations_ || timeline_entry_ || animation_loop_) RetireAnimations();
+    if (animations_ || timeline_entry_ || animation_loop_) {
+        RetireAnimations();
+    }
     YGNodeRemoveAllChildren(node_);
     const auto snapshot = children_;
-    if (snapshot) for (const auto& child : snapshot->order_) {
-        child->parent_ = nullptr;
-        child->RefreshEnabled(true);
-        child->available_.reset();
-        child->SetPresented(true);
-        if (child.use_count() > 1) child->StopAnimationTree();
+    if (snapshot) {
+        for (const auto& child : snapshot->order_) {
+            child->parent_ = nullptr;
+            child->RefreshEnabled(true);
+            child->available_.reset();
+            child->SetPresented(true);
+            if (child.use_count() > 1) {
+                child->StopAnimationTree();
+            }
+        }
     }
     YGNodeFree(node_);
 }
@@ -125,6 +141,9 @@ void Element::EditLayout(const std::function<void(YGNodeRef)>& edit) {
     }
 }
 
+/**
+ * @brief Propagate each pending layout edit to the host only once.
+ */
 void Element::RequestLayoutIfDirty() noexcept {
     if (!layout_pending_ && YGNodeIsDirty(node_)) {
         layout_pending_ = true;
@@ -132,6 +151,11 @@ void Element::RequestLayoutIfDirty() noexcept {
     }
 }
 
+/**
+ * @brief Assign a finite nonnegative point extent without parsing a string.
+ * @param width Horizontal extent in the target coordinate space.
+ * @return True if the change to width was accepted.
+ */
 bool Element::SetWidth(float width) noexcept {
     if (!std::isfinite(width) || width < 0) {
         return false;
@@ -141,6 +165,11 @@ bool Element::SetWidth(float width) noexcept {
     return true;
 }
 
+/**
+ * @brief Update the height.
+ * @param height Vertical extent in the target coordinate space.
+ * @return True if the change to height was accepted.
+ */
 bool Element::SetHeight(float height) noexcept {
     if (!std::isfinite(height) || height < 0) {
         return false;
@@ -186,9 +215,12 @@ void Element::Layout(SkSize available, YGDirection direction) {
         return;
     }
     const bool resnap = !available_ || direction_ != direction;
-    available_ = available;
-    direction_ = direction;
-    // A virtualized container may reconcile newly visible children in its layout callback.
+    available_        = available;
+    direction_        = direction;
+
+    /*
+     * A virtualized container may reconcile newly visible children in its layout callback.
+     */
     constexpr int kMaxPasses = 2;
     for (int pass = 0; pass < kMaxPasses; ++pass) {
 #if defined(YG_HAS_HOST_PIXEL_ALIGNMENT)
@@ -219,7 +251,10 @@ SkRect Element::GetContentBounds() const noexcept {
     return ContentBounds(node_, {bounds_.width(), bounds_.height()});
 }
 
-/** @brief A translated box can gain or lose a raster pixel without changing its line breaks. */
+/**
+ * @brief A translated box can gain or lose a raster pixel without changing its line breaks.
+ * @return The current layout content bounds.
+ */
 SkRect Element::GetLayoutContentBounds() const noexcept {
     if (bounds_.isEmpty()) {
         return SkRect::MakeEmpty();
@@ -405,23 +440,30 @@ Element::AddEventListener(std::string type, EventPhase phase, EventHandler handl
     if (!listeners_) {
         listeners_ = std::make_unique<ListenerMap>();
     }
-    const auto id = next_listener_++;
-    auto callback = std::make_shared<EventHandler>(std::move(handler));
+    const auto id       = next_listener_++;
+    auto       callback = std::make_shared<EventHandler>(std::move(handler));
     (*listeners_)[std::move(type)].push_back({id, phase, std::move(callback)});
     return id;
 }
 
+/**
+ * @brief Remove an event listener, including during dispatch.
+ * @param id Identity returned by AddEventListener.
+ */
 void Element::RemoveEventListener(ListenerId id) noexcept {
     if (!listeners_ || !id) {
         return;
     }
     for (auto it = listeners_->begin(); it != listeners_->end(); ++it) {
         auto& entries = it->second;
-        auto found = std::ranges::lower_bound(entries, id, {}, &Listener::id_);
+        auto  found   = std::ranges::lower_bound(entries, id, {}, &Listener::id_);
         if (found == entries.end() || found->id_ != id) {
             continue;
         }
-        // Destruct captures only after the index is consistent. A capture may own another token.
+
+        /*
+         * Destruct captures only after the index is consistent. A capture may own another token.
+         */
         auto retired = std::move(found->handler_);
         entries.erase(found);
         if (entries.empty()) {
@@ -434,18 +476,31 @@ void Element::RemoveEventListener(ListenerId id) noexcept {
     }
 }
 
+/**
+ * @brief Transfer the subscription state from the source instance.
+ * @param other Instance used for comparison or transfer.
+ */
 Element::Subscription::Subscription(Subscription&& other) noexcept
-    : owner_(std::move(other.owner_)), id_(std::exchange(other.id_, 0)) {}
+    : owner_(std::move(other.owner_)), id_(std::exchange(other.id_, 0)) {
+}
 
+/**
+ * @brief Replace the state of this instance with the supplied state.
+ * @param other Instance used for comparison or transfer.
+ * @return A reference to this instance.
+ */
 Element::Subscription& Element::Subscription::operator=(Subscription&& other) noexcept {
     if (this != &other) {
         Reset();
         owner_ = std::move(other.owner_);
-        id_ = std::exchange(other.id_, 0);
+        id_    = std::exchange(other.id_, 0);
     }
     return *this;
 }
 
+/**
+ * @brief Release the active registration and detach the listener.
+ */
 void Element::Subscription::Reset() noexcept {
     const auto id = std::exchange(id_, 0);
     if (auto owner = owner_.lock()) {
@@ -454,6 +509,13 @@ void Element::Subscription::Reset() noexcept {
     }
 }
 
+/**
+ * @brief Subscribe on a shared view without having to track a listener ID manually.
+ * @param type Kind of event or operation.
+ * @param handler Callback to register for the requested operation.
+ * @param phase Phase.
+ * @return Subscription token controlling the callback lifetime.
+ */
 Element::Subscription Element::Subscribe(std::string type, EventHandler handler, EventPhase phase) {
     auto owner = weak_from_this();
     if (owner.expired()) {
@@ -462,21 +524,42 @@ Element::Subscription Element::Subscribe(std::string type, EventHandler handler,
     return {std::move(owner), AddEventListener(std::move(type), phase, std::move(handler))};
 }
 
+/**
+ * @brief Dispatch an application or control event through the current tree.
+ * @param type Case-sensitive event name.
+ * @param value Owned optional payload.
+ * @return True if no receiver prevented the default action.
+ */
 bool Element::EmitEvent(std::string_view type, ViewEvent::Value value) {
     return EmitSemanticEvent(type, &value, {});
 }
 
+/**
+ * @brief Dispatch a control action with the associated value and text.
+ * @param type Kind of event or operation.
+ * @param value New property value.
+ * @param text Text supplied by the caller.
+ * @return True if the operation succeeds.
+ */
 bool Element::EmitSemanticEvent(
-    std::string_view type, ViewEvent::Value* value, std::string_view text) {
-    const bool click = type == kClick;
+    std::string_view  type,
+    ViewEvent::Value* value,
+    std::string_view  text) {
+    const bool               click = type == kClick;
     std::shared_ptr<Element> retained;
-    const bool routed = HasAncestorSubscriber(type);
+    const bool               routed = HasAncestorSubscriber(type);
     if (routed || (listeners_ && listeners_->contains(type))) {
-        // Keep the target alive through default actions even if a callback detaches it.
+        /*
+         * Keep the target alive through default actions even if a callback detaches it.
+         */
         retained = weak_from_this().lock();
-        ViewEvent event(type, *this, value ? std::move(*value) : ViewEvent::Value(std::string(text)));
-        // Freeze the route before the first callback. A local notification needs
-        // no path storage, coordinate snapshots, or per-ancestor reference counts.
+        ViewEvent event(
+            type, *this, value ? std::move(*value) : ViewEvent::Value(std::string(text)));
+
+        /*
+         * Freeze the route before the first callback. A local notification needs
+         * no path storage, coordinate snapshots, or per-ancestor reference counts.
+         */
         if (routed) {
             ElementHost::DispatchEvent(event, nullptr, {}, true);
         } else {
@@ -494,10 +577,20 @@ bool Element::EmitSemanticEvent(
     return true;
 }
 
+/**
+ * @brief Check whether an event would reach a listener on its current propagation path.
+ * @param type Case-sensitive event name.
+ * @return True when the target or an ancestor subscribes to the event.
+ */
 bool Element::HasEventSubscriber(std::string_view type) const noexcept {
     return (listeners_ && listeners_->contains(type)) || HasAncestorSubscriber(type);
 }
 
+/**
+ * @brief Determine whether the element has ancestor subscriber.
+ * @param type Kind of event or operation.
+ * @return True when the element has ancestor subscriber.
+ */
 bool Element::HasAncestorSubscriber(std::string_view type) const noexcept {
     for (const auto* view = parent_; view; view = view->parent_) {
         if (!view->listeners_) {
@@ -514,6 +607,10 @@ bool Element::HasAncestorSubscriber(std::string_view type) const noexcept {
     return false;
 }
 
+/**
+ * @brief Invoke the listeners registered on the event target.
+ * @param event Input or control event being dispatched.
+ */
 void Element::NotifyTarget(ViewEvent& event) {
     event.phase_ = EventPhase::TARGET;
     Notify(event, EventPhase::CAPTURE);
@@ -521,9 +618,16 @@ void Element::NotifyTarget(ViewEvent& event) {
     Notify(event, EventPhase::BUBBLE);
 }
 
+/**
+ * @brief Invoke listeners on this view in registration order.
+ * @param event Borrowed event being dispatched.
+ * @param phase Matching listener registration phase.
+ */
 void Element::Notify(ViewEvent& event, EventPhase phase) {
-    // Do not keep map/vector iterators across user code. New registrations start next phase.
-    const auto end = next_listener_;
+    /*
+     * Do not keep map/vector iterators across user code. New registrations start next phase.
+     */
+    const auto end  = next_listener_;
     ListenerId last = 0;
     while (listeners_ && !event.immediate_stopped_) {
         const auto found = listeners_->find(event.GetType());
@@ -531,17 +635,17 @@ void Element::Notify(ViewEvent& event, EventPhase phase) {
             return;
         }
         const auto& entries = found->second;
-        auto it = last ? std::ranges::upper_bound(entries, last, {}, &Listener::id_)
-                       : entries.begin();
+        auto        it =
+            last ? std::ranges::upper_bound(entries, last, {}, &Listener::id_) : entries.begin();
         while (it != entries.end() && it->phase_ != phase) {
             ++it;
         }
         if (it == entries.end() || it->id_ >= end) {
             return;
         }
-        last = it->id_;
-        const bool done = last == entries.back().id_;
-        auto callback = it->handler_;
+        last                = it->id_;
+        const bool done     = last == entries.back().id_;
+        auto       callback = it->handler_;
         (*callback)(event);
         if (done) {
             return;
@@ -557,10 +661,19 @@ bool Element::RequestFocus() {
     return RequestFocusImpl(false);
 }
 
+/**
+ * @brief Request focus as part of pointer interaction.
+ * @return True if the operation succeeds.
+ */
 bool Element::RequestPointerFocus() {
     return RequestFocusImpl(true);
 }
 
+/**
+ * @brief Request keyboard focus with the appropriate pointer or keyboard focus indication.
+ * @param pointer Whether focus was requested by a pointer.
+ * @return True if the focus request succeeded.
+ */
 bool Element::RequestFocusImpl(bool pointer) {
     if (!IsEnabled() || focusable_ == false) {
         return false;
@@ -586,13 +699,16 @@ Element* Element::GetParent() const noexcept {
 
 /**
  * @brief Track active loops in the existing sparse frame traversal; static siblings stay idle.
+ * @param update Update for animation loop.
  */
 void Element::SetAnimationLoop(std::function<void(double)> update) {
     const bool active = static_cast<bool>(animation_loop_);
     if (update) {
-        if (!CanStartAnimation()) return;
-        auto next = std::make_shared<Detail::ElementAnimationLoop>();
-        next->update_ = std::move(update);
+        if (!CanStartAnimation()) {
+            return;
+        }
+        auto next       = std::make_shared<Detail::ElementAnimationLoop>();
+        next->update_   = std::move(update);
         animation_loop_ = std::move(next);
         if (!active) {
             ChangeFrameSources(1, true);
@@ -686,13 +802,19 @@ WindowAppearance Element::GetWindowAppearance() const noexcept {
     return root->host_ ? root->host_->window_->GetAppearance() : WindowAppearance{};
 }
 
-/** @brief Retire cached grid alignment when a root changes scenes. */
+/**
+ * @brief Retire cached grid alignment when a root changes scenes.
+ * @param host Host for host.
+ */
 void Element::SetHost(ElementHost* host) noexcept {
     host_ = host;
     available_.reset();
 }
 
-/** @brief Read the scale captured at frame start, including during a live resize. */
+/**
+ * @brief Read the scale captured at frame start, including during a live resize.
+ * @return The current layout scale.
+ */
 SkSize Element::GetLayoutScale() const noexcept {
     const auto* root = this;
     while (root->parent_) {
@@ -711,8 +833,8 @@ SkMatrix Element::GetLocalToDeviceTransform() const noexcept {
         root = root->parent_;
     }
     if (const auto* host = root->host_) {
-        const auto metrics = host->window_->GetMetrics();
-        auto transform = host->GetTransformToWindow(*this, false).value_or(GetTransform());
+        const auto metrics   = host->window_->GetMetrics();
+        auto       transform = host->GetTransformToWindow(*this, false).value_or(GetTransform());
         transform.postScale(metrics.GetPixelScaleX(), metrics.GetPixelScaleY());
         return transform;
     }
@@ -740,8 +862,8 @@ std::shared_ptr<ElementHost> Element::GetElementHost() const noexcept {
     while (root->parent_) {
         root = root->parent_;
     }
-    return root->host_ && !root->host_->window_->IsClosed()
-               ? root->host_->weak_from_this().lock() : nullptr;
+    return root->host_ && !root->host_->window_->IsClosed() ? root->host_->weak_from_this().lock()
+                                                            : nullptr;
 }
 
 /**
@@ -773,6 +895,10 @@ YGDirection Element::GetWritingDirection() const noexcept {
     return YGDirectionLTR;
 }
 
+/**
+ * @brief Both axes are explicit point lengths and the current layout is settled.
+ * @return True when the element has fixed layout size.
+ */
 bool Element::HasFixedLayoutSize() const noexcept {
     return layout_valid_ && !YGNodeIsDirty(node_) &&
            YGNodeStyleGetWidth(node_).unit == YGUnitPoint &&
@@ -1035,8 +1161,9 @@ std::shared_ptr<const Element::Children> Element::ReadLayoutChildren() const noe
     if (!children_) {
         return {};
     }
-    return children_->layout_order_ ? children_->layout_order_
-                                    : std::shared_ptr<const Children>{children_, &children_->order_};
+    return children_->layout_order_
+               ? children_->layout_order_
+               : std::shared_ptr<const Children>{children_, &children_->order_};
 }
 
 /**
@@ -1073,16 +1200,21 @@ void Element::ClearLayoutBounds() noexcept {
 
 /**
  * @brief Copy Yoga rectangles and refresh cached content when local geometry changes.
+ * @param scale Scale factor applied to local coordinates.
+ * @param remainder Remainder.
+ * @param force Whether to bypass the unchanged-state check.
  * @return True if the subtree's geometry changed in its parent's coordinates.
  */
 bool Element::UpdateBounds(SkSize scale, SkPoint remainder, bool force) {
-    // Yoga reuses whole subtrees. A changed pixel grid or fractional ancestor
-    // translation still requires new device edges even if Yoga reused every size.
+    /*
+     * Yoga reuses whole subtrees. A changed pixel grid or fractional ancestor
+     * translation still requires new device edges even if Yoga reused every size.
+     */
     force = force || !layout_valid_;
     if (!force && !YGNodeGetHasNewLayout(node_)) {
         return false;
     }
-    layout_valid_ = true;
+    layout_valid_   = true;
     layout_pending_ = false;
 #if defined(YG_HAS_HOST_PIXEL_ALIGNMENT)
     const bool childLayout = YGNodeGetHasNewChildLayout(node_);
@@ -1091,33 +1223,39 @@ bool Element::UpdateBounds(SkSize scale, SkPoint remainder, bool force) {
 #endif
     YGNodeSetHasNewLayout(node_, false);
     const auto previous = bounds_;
-    // Round shared edges in window pixels. Passing the residual down the tree is
-    // equivalent to snapping absolute origins and subtracting the snapped parent.
-    // A parent's fractional motion can then cancel a child's opposite inset exactly.
+
+    /*
+     * Round shared edges in window pixels. Passing the residual down the tree is
+     * equivalent to snapping absolute origins and subtracting the snapped parent.
+     * A parent's fractional motion can then cancel a child's opposite inset exactly.
+     */
     const auto snap = [](double pixels) {
-        // Match Yoga's tolerance for values that are effectively half a pixel.
+        /*
+         * Match Yoga's tolerance for values that are effectively half a pixel.
+         */
         constexpr double kTolerance = 1e-4;
         return std::floor(pixels + 0.5 + kTolerance);
     };
-    const double x = remainder.x() + double(YGNodeLayoutGetLeft(node_)) * scale.width();
-    const double y = remainder.y() + double(YGNodeLayoutGetTop(node_)) * scale.height();
-    const auto left   = snap(x);
-    const auto top    = snap(y);
-    const auto right  = snap(x + double(YGNodeLayoutGetWidth(node_)) * scale.width());
-    const auto bottom = snap(y + double(YGNodeLayoutGetHeight(node_)) * scale.height());
-    bounds_ = SkRect::MakeLTRB(
+    const double x      = remainder.x() + double(YGNodeLayoutGetLeft(node_)) * scale.width();
+    const double y      = remainder.y() + double(YGNodeLayoutGetTop(node_)) * scale.height();
+    const auto   left   = snap(x);
+    const auto   top    = snap(y);
+    const auto   right  = snap(x + double(YGNodeLayoutGetWidth(node_)) * scale.width());
+    const auto   bottom = snap(y + double(YGNodeLayoutGetHeight(node_)) * scale.height());
+    bounds_             = SkRect::MakeLTRB(
         left / scale.width(), top / scale.height(), right / scale.width(), bottom / scale.height());
     const bool moved = bounds_ != previous;
     if (moved) {
         InvalidateParentSpatialIndex();
     }
-    const bool resized = bounds_.width() != previous.width() || bounds_.height() != previous.height();
+    const bool resized =
+        bounds_.width() != previous.width() || bounds_.height() != previous.height();
     if (resized) {
         InvalidateChildSpatialIndex();
     }
     bool changed = resized;
     if (children_) {
-        const auto next = SkPoint::Make(x - left, y - top);
+        const auto next   = SkPoint::Make(x - left, y - top);
         const bool resnap = force || children_->layout_remainder_ != next;
         if (resnap || childLayout) {
             children_->layout_remainder_ = next;
@@ -1143,7 +1281,9 @@ bool Element::UpdateBounds(SkSize scale, SkPoint remainder, bool force) {
  * @return True if this view handled the event.
  */
 bool Element::DispatchPointer(const PointerEvent& event) {
-    // Retain the active listener if it replaces itself during dispatch.
+    /*
+     * Retain the active listener if it replaces itself during dispatch.
+     */
     const auto handler = pointer_handler_;
     return (handler && (*handler)(event)) || OnPointer(event);
 }
@@ -1151,14 +1291,19 @@ bool Element::DispatchPointer(const PointerEvent& event) {
 /**
  * @brief Advance visible time-dependent content in the current frame.
  * @param timestamp Monotonic UI frame time.
+ * @param paced Paced.
+ * @param displayTick Display tick.
  * @return True if another native frame is requested.
  */
 bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced, bool displayTick) {
     if (frame_sources_ == 0 || !IsPresented()) {
         return false;
     }
-    // A collapsed element can own the animation that reopens it. Leave drawing
-    // callbacks dormant until it has a drawable area again.
+
+    /*
+     * A collapsed element can own the animation that reopens it. Leave drawing
+     * callbacks dormant until it has a drawable area again.
+     */
     if (bounds_.isEmpty()) {
         return animations_ && animations_->active_ != 0 && AdvanceAnimations(timestamp, paced);
     }
@@ -1167,7 +1312,7 @@ bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced, bool
     const bool transition = state_transition_ && state_transition_->running_ &&
                             AdvanceStateTransition(timestamp, paced);
     const bool content = automatic_frame_ && OnFrame(timestamp);
-    const bool sample = displayTick && animation_loop_;
+    const bool sample  = displayTick && animation_loop_;
     if (sample) {
         const auto loop = animation_loop_;
         if (!loop->start_) {
@@ -1186,7 +1331,8 @@ bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced, bool
     }
     frame_animated_       = content;
     bool       more       = properties || transition || content || (animation_loop_ && paced);
-    const auto ownSources = static_cast<std::size_t>(automatic_frame_) + static_cast<bool>(animation_loop_) +
+    const auto ownSources = static_cast<std::size_t>(automatic_frame_) +
+                            static_cast<bool>(animation_loop_) +
                             (animations_ && animations_->active_ != 0) +
                             (state_transition_ && state_transition_->running_);
     if (frame_sources_ == ownSources) {
@@ -1213,8 +1359,11 @@ bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced, bool
             more = child->AdvanceFrame(timestamp, paced, displayTick) || more;
         }
     };
-    // Dense branches are cheaper to traverse in place. The subtree source count bounds the
-    // number of direct child candidates without scanning the children to estimate sparsity.
+
+    /*
+     * Dense branches are cheaper to traverse in place. The subtree source count bounds the
+     * number of direct child candidates without scanning the children to estimate sparsity.
+     */
     constexpr std::size_t kMinimumIndexedChildren = 32;
     constexpr std::size_t kSparseDivisor          = 8;
     const auto            descendantSources       = frame_sources_ - ownSources;
@@ -1234,8 +1383,10 @@ bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced, bool
         for (const auto index : *snapshot) {
             advance(index);
             if (children != children_ || children->frame_indices_ != snapshot) {
-                // A callback can awaken a later sibling. Continue in the original tree order
-                // with the same live eligibility checks as a dense traversal.
+                /*
+                 * A callback can awaken a later sibling. Continue in the original tree order
+                 * with the same live eligibility checks as a dense traversal.
+                 */
                 next = index + 1;
                 break;
             }

@@ -1,9 +1,14 @@
+/**
+ * @file breadcrumb.cc
+ * @brief Display an ordered path with keyboard navigation and overflow handling.
+ */
+
 #include "breadcrumb.h"
 
 #include "button.h"
 #include "choice-items.h"
-#include "view/attr/attributes.h"
-#include "view/x/menu-window.h"
+#include "../../attr/attributes.h"
+#include "../../x/menu-window.h"
 
 #include <algorithm>
 #include <charconv>
@@ -12,14 +17,26 @@
 namespace XOS::UI {
 
 namespace {
+/**
+ * @brief Clickable breadcrumb that opens its associated path.
+ */
 class PathLink final : public Button {
 public:
+
+    /**
+     * @brief Initialize the path link with the supplied title.
+     * @param title User-visible title.
+     */
     explicit PathLink(std::string_view title) : Button(title) {
         SetBorderless();
         SetDesktopTransition();
         SetAttribute("focus-ring-color", "#4387F6");
     }
 
+    /**
+     * @brief Navigate to the directory represented by this breadcrumb.
+     * @param items Entries in display order.
+     */
     void OpenPath(std::vector<MenuItem> items) {
         const auto style = MenuStyle::FromAppearance(GetWindowAppearance());
         static_cast<void>(MenuWindow::Open(
@@ -28,6 +45,9 @@ public:
 };
 }
 
+/**
+ * @brief Initialize the breadcrumb.
+ */
 Breadcrumb::Breadcrumb() {
     SetAttribute("flex-direction", "row");
     SetAttribute("align-items", "center");
@@ -35,6 +55,12 @@ Breadcrumb::Breadcrumb() {
     SetAttribute("min-height", "32");
 }
 
+/**
+ * @brief Apply a declarative property or delegate an inherited attribute to the base view.
+ * @param name Attribute name from the layout declaration.
+ * @param value New property value.
+ * @return True if the property was recognized and accepted.
+ */
 bool Breadcrumb::SetAttribute(std::string_view name, std::string_view value) {
     if (name == "items") {
         return Detail::ApplyChoiceItems(*this, value);
@@ -62,6 +88,11 @@ bool Breadcrumb::SetAttribute(std::string_view name, std::string_view value) {
     return true;
 }
 
+/**
+ * @brief Limit the breadcrumb entries shown before overflow is needed.
+ * @param count Number of entries in the range.
+ * @return True if the change to max visible was accepted.
+ */
 bool Breadcrumb::SetMaxVisible(std::size_t count) {
     if (count < 3) {
         return false;
@@ -72,6 +103,11 @@ bool Breadcrumb::SetMaxVisible(std::size_t count) {
     return true;
 }
 
+/**
+ * @brief Replace the ordered entries and refresh the corresponding controls.
+ * @param items Entries in display order.
+ * @return True if the change to items was accepted.
+ */
 bool Breadcrumb::SetItems(std::vector<std::string> items) {
     if (items == items_) {
         return true;
@@ -84,10 +120,18 @@ bool Breadcrumb::SetItems(std::vector<std::string> items) {
     return true;
 }
 
+/**
+ * @brief Install the handler for navigate.
+ * @param callback Handler for subsequent notifications.
+ */
 void Breadcrumb::SetOnNavigate(std::function<void(std::size_t)> callback) {
     navigate_ = callback ? std::make_shared<decltype(callback)>(std::move(callback)) : nullptr;
 }
 
+/**
+ * @brief Request a new location through the breadcrumb callback.
+ * @param index Zero-based position in the collection.
+ */
 void Breadcrumb::Navigate(std::size_t index) {
     if (items_.empty() || index >= items_.size() - 1 || !IsEnabled()) {
         return;
@@ -101,6 +145,9 @@ void Breadcrumb::Navigate(std::size_t index) {
     }
 }
 
+/**
+ * @brief Synchronize the preview colors with the selected value.
+ */
 void Breadcrumb::UpdateColors() {
     const auto children = GetChildren();
     for (const auto& child : children) {
@@ -110,6 +157,9 @@ void Breadcrumb::UpdateColors() {
     }
 }
 
+/**
+ * @brief Recreate the path segments for the current location.
+ */
 void Breadcrumb::Rebuild() {
     while (!GetChildren().empty()) {
         static_cast<void>(RemoveChild(*GetChildren().back()));
@@ -135,7 +185,10 @@ void Breadcrumb::Rebuild() {
                 link->SetAttribute("accessibility-label", zh ? "更多位置" : "More locations");
                 link->SetTooltip(zh ? "显示完整路径" : "Show full path");
             }
-            // Resolve the current parent from the link. A menu can outlive its path.
+
+            /*
+             * Resolve the current parent from the link. A menu can outlive its path.
+             */
             link->SetOnClick([weak = std::weak_ptr(link), i, overflow, tail] {
                 const auto button = weak.lock();
                 if (!button) {

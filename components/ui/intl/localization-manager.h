@@ -66,7 +66,10 @@ public:
      */
     [[nodiscard]] std::optional<std::string> GetDirection() const;
 
-    /** @brief Copy the configured application language tag. */
+    /**
+     * @brief Copy the configured application language tag.
+     * @return The current locale.
+     */
     [[nodiscard]] std::string GetLocale() const;
 
 private:

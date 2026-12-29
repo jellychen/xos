@@ -4,10 +4,10 @@
  */
 
 #include "radio-button.h"
-#include "backend/text-input-event.h"
-#include "renderer/control-relief.h"
+#include "../../../backend/text-input-event.h"
+#include "../../../renderer/control-relief.h"
 
-#include "view/base/element-group.h"
+#include "../../base/element-group.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -65,30 +65,44 @@ void RadioButton::Activate() {
     Button::Activate();
 }
 
+/**
+ * @brief Route text editing commands from the native input system.
+ * @param event Input or control event being dispatched.
+ * @return True if the input was consumed.
+ */
 bool RadioButton::OnTextInput(const TextInputEvent& event) {
     if (!IsEnabled() || event.type_ != TextInputEvent::Type::COMMAND) {
         return CheckBox::OnTextInput(event);
     }
     bool forward;
     switch (event.command_) {
-    case TextCommand::UP: forward = false; break;
+    case TextCommand::UP:   forward = false; break;
     case TextCommand::DOWN: forward = true; break;
     case TextCommand::LEFT:
     case TextCommand::RIGHT:
-        forward = (event.command_ == TextCommand::RIGHT) != (GetWritingDirection() == YGDirectionRTL);
+        forward =
+            (event.command_ == TextCommand::RIGHT) != (GetWritingDirection() == YGDirectionRTL);
         break;
     default: return CheckBox::OnTextInput(event);
     }
     const auto* parent = dynamic_cast<ElementGroup*>(GetParent());
-    if (!parent) return false;
-    const auto siblings = parent->GetChildren();
-    std::size_t i = 0;
-    while (i < siblings.size() && siblings[i].get() != this) ++i;
-    if (i == siblings.size()) return false;
+    if (!parent) {
+        return false;
+    }
+    const auto  siblings = parent->GetChildren();
+    std::size_t i        = 0;
+    while (i < siblings.size() && siblings[i].get() != this) {
+        ++i;
+    }
+    if (i == siblings.size()) {
+        return false;
+    }
     for (std::size_t step = 1; step < siblings.size(); ++step) {
-        i = forward ? (i + 1) % siblings.size() : (i ? i - 1 : siblings.size() - 1);
+        i               = forward ? (i + 1) % siblings.size() : (i ? i - 1 : siblings.size() - 1);
         const auto next = std::dynamic_pointer_cast<RadioButton>(siblings[i]);
-        if (!next || next->group_ != group_ || !next->IsVisible() || !next->IsEnabled()) continue;
+        if (!next || next->group_ != group_ || !next->IsVisible() || !next->IsEnabled()) {
+            continue;
+        }
         if (next->RequestFocus() && next->GetParent() == parent && next->HasActiveKeyboardFocus() &&
             next->IsEnabled() && next->IsVisible() && next->group_ == group_) {
             next->Activate();
@@ -111,9 +125,13 @@ void RadioButton::DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const {
     paint.setColor(GetIndicatorFill());
     canvas.drawCircle(x, bounds.centerY(), radius, paint);
     if (HasRelief() && IsEnabled()) {
-        const auto circle = SkRect::MakeXYWH(x - radius, bounds.centerY() - radius, 2 * radius, 2 * radius);
-        Detail::ControlRelief(canvas, SkRRect::MakeOval(circle), GetStateWeight(ElementState::PRESSED),
-                              GetStateWeight(ElementState::HOVER));
+        const auto circle =
+            SkRect::MakeXYWH(x - radius, bounds.centerY() - radius, 2 * radius, 2 * radius);
+        Detail::ControlRelief(
+            canvas,
+            SkRRect::MakeOval(circle),
+            GetStateWeight(ElementState::PRESSED),
+            GetStateWeight(ElementState::HOVER));
     }
     paint.setColor(GetIndicatorBorder());
     paint.setStrokeWidth(HasRelief() ? 0 : 1);

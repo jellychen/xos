@@ -163,8 +163,11 @@ double Easing::Evaluate(double time, double* velocityWeight) const noexcept {
         const auto envelope  = std::exp(-decay * time);
         const auto sine      = SineOverFrequency(frequency, time);
         const auto residual  = envelope * (std::cos(frequency * time) + decay * sine);
-        // A cubic Hermite correction preserves rest at the start and removes the remaining
-        // position and velocity at the destination, without a frame-rate-dependent integrator.
+
+        /*
+         * A cubic Hermite correction preserves rest at the start and removes the remaining
+         * position and velocity at the destination, without a frame-rate-dependent integrator.
+         */
         if (velocityWeight) {
             const auto impulseEnd =
                 spring->endpoint_velocity_ / (decay * decay + frequency * frequency);

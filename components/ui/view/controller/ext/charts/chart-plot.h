@@ -8,7 +8,7 @@
 
 #include "chart-item.h"
 #include "chart-series.h"
-#include "renderer/canvas-layer.h"
+#include "../../../../renderer/canvas-layer.h"
 
 #include "include/core/SkPicture.h"
 #include "include/core/SkSize.h"
@@ -31,6 +31,8 @@ public:
 
     /**
      * @brief Records the plot from the view's immutable configuration.
+     * @param view View involved in this operation.
+     * @param bounds Rectangle delimiting the operation.
      */
     ChartPlot(const Charts& view, SkRect bounds);
 
@@ -41,16 +43,24 @@ public:
 
     /**
      * @brief Queries Cartesian marks or the angular intervals of the radial chart.
+     * @param point Position to test in the target coordinate space.
+     * @return The matching value, or no value if unavailable.
      */
     [[nodiscard]] std::optional<ChartItem> Pick(SkPoint point) const noexcept;
 
     /**
      * @brief Returns the legend entry under a local point, including hidden entries.
+     * @param point Position to test in the target coordinate space.
+     * @return The matching position, or no value if unavailable.
      */
     [[nodiscard]] std::optional<std::size_t> PickLegend(SkPoint point) const noexcept;
 
     /**
      * @brief Replays the chart and draws transient feedback for one hovered item.
+     * @param canvas Canvas borrowed for the drawing operation.
+     * @param view View involved in this operation.
+     * @param item Item.
+     * @param pointer Whether focus was requested by a pointer.
      */
     void Paint(
         SkCanvas&                       canvas,
@@ -60,11 +70,14 @@ public:
 
     /**
      * @brief Returns the geometry used to normalize wheel zoom.
+     * @return The current plot bounds.
      */
     [[nodiscard]] SkRect GetPlotBounds() const noexcept;
 
     /**
      * @brief Tests whether the cached drawing matches the new viewport.
+     * @param bounds Rectangle delimiting the operation.
+     * @return True when the input matches the shortcut.
      */
     [[nodiscard]] bool Matches(SkRect bounds) const noexcept;
 
@@ -97,16 +110,22 @@ private:
 
     /**
      * @brief Draws the title and legend and reserves their shared vertical space.
+     * @param canvas Canvas borrowed for the drawing operation.
+     * @param view View involved in this operation.
      */
     void DrawHeader(SkCanvas& canvas, const Charts& view);
 
     /**
      * @brief Builds the axis domain and draws the Cartesian series.
+     * @param canvas Canvas borrowed for the drawing operation.
+     * @param view View involved in this operation.
      */
     void DrawCartesian(SkCanvas& canvas, const Charts& view);
 
     /**
      * @brief Draws one pie or donut and stores the painted sector intervals.
+     * @param canvas Canvas borrowed for the drawing operation.
+     * @param view View involved in this operation.
      */
     void DrawRadial(SkCanvas& canvas, const Charts& view);
 
@@ -168,6 +187,9 @@ private:
 
     /**
      * @brief Resolves an explicit series color or the theme's default palette.
+     * @param view View involved in this operation.
+     * @param index Zero-based position in the collection.
+     * @return Color selected for drawing.
      */
     [[nodiscard]] static SkColor Color(const Charts& view, std::size_t index) noexcept;
 
@@ -279,6 +301,8 @@ private:
 
 /**
  * @brief Returns true for the two exclusive radial series.
+ * @param type Kind of event or operation.
+ * @return True when the target is radial.
  */
 [[nodiscard]] bool IsRadial(ChartType type) noexcept;
 

@@ -4,7 +4,7 @@
  */
 
 #include "sliding-pane.h"
-#include "view/animation/easing.h"
+#include "../../animation/easing.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -107,7 +107,9 @@ void SlidingPane::Show(bool expanded, bool motion) {
         on_present_(true);
     }
 
-    // The pane owns its track, including the first tick at zero width.
+    /*
+     * The pane owns its track, including the first tick at zero width.
+     */
     const float target   = expanded ? width_ : 0;
     const float distance = std::abs(target - extent_);
     if (!motion || !available_ || !row || distance * GetLayoutScale().width() <= 1) {
@@ -115,7 +117,10 @@ void SlidingPane::Show(bool expanded, bool motion) {
         return;
     }
     SetVisible(true);
-    // Accelerate gently. A steep ease-out moves a quarter of a pane in one 60 Hz refresh.
+
+    /*
+     * Accelerate gently. A steep ease-out moves a quarter of a pane in one 60 Hz refresh.
+     */
     const auto duration = std::chrono::milliseconds(std::lround(85 + 165 * distance / width_));
     const auto curve    = Easing::CubicBezier(.36, .09, .31, 1).value_or(Easing::EaseInOut());
     const auto weak     = std::weak_ptr(std::static_pointer_cast<SlidingPane>(shared_from_this()));
@@ -124,8 +129,10 @@ void SlidingPane::Show(bool expanded, bool motion) {
         curve,
         [weak, start = extent_, target](UI::Element&, double t) {
             if (auto pane = weak.lock()) {
-                // Share one physical edge with observers. Leave endpoints and the
-                // extent copied by Resume intact, even before the new tree is hosted.
+                /*
+                 * Share one physical edge with observers. Leave endpoints and the
+                 * extent copied by Resume intact, even before the new tree is hosted.
+                 */
                 const float scale = pane->GetLayoutScale().width();
                 const float value = std::lerp(start, target, static_cast<float>(t));
                 pane->Place(t > 0 && t < 1 ? std::round(value * scale) / scale : value);

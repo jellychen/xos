@@ -36,10 +36,18 @@ namespace XOS::UI::Detail {
  */
 [[nodiscard]] std::optional<SkColor> ParseColor(std::string_view value) noexcept;
 
-/** @brief Read a space-separated point with normalized or percentage coordinates. */
+/**
+ * @brief Read a space-separated point with normalized or percentage coordinates.
+ * @param value Input text to decode.
+ * @return The matching value, or no value if unavailable.
+ */
 [[nodiscard]] std::optional<SkPoint> ParsePoint(std::string_view value) noexcept;
 
-/** @brief Parse sRGB layer and paint compositing operations. */
+/**
+ * @brief Parse sRGB layer and paint compositing operations.
+ * @param value Input text to decode.
+ * @return The matching value, or no value if unavailable.
+ */
 [[nodiscard]] std::optional<SkBlendMode> ParseBlendMode(std::string_view value) noexcept;
 
 }

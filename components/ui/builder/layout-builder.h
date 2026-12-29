@@ -7,9 +7,9 @@
 #define NXR_UI_BUILDER_LAYOUT_BUILDER_H
 
 #include "layout-node.h"
-#include "intl/localization-manager.h"
-#include "view/attr/theme.h"
-#include "view/attr/theme-package.h"
+#include "../intl/localization-manager.h"
+#include "../view/attr/theme.h"
+#include "../view/attr/theme-package.h"
 
 #include <filesystem>
 #include <functional>
@@ -75,17 +75,26 @@ struct LayoutOptions {
      */
     std::function<bool(std::string_view, Element&)> bind_controller_;
 
-    /** Optional named actions borrowed during construction. Installed handlers are owned by views. */
+    /**
+     * @brief Optional named actions borrowed during construction. Installed handlers are owned by
+     * views.
+     */
     const LayoutActions* actions_ = nullptr;
 
-    /** Optional development observer. Called during construction, before commit.
-     * Borrowed node and element are valid for this call only. Discard on build failure. */
+    /**
+     * @brief Optional development observer. Called during construction, before commit.
+     * Borrowed node and element are valid for this call only. Discard on build failure.
+     */
     std::function<void(const LayoutNode&, Element&)> inspect_;
 
-    /** Optional local templates. Expanded only during BuildLayout. */
+    /**
+     * @brief Optional local templates. Expanded only during BuildLayout.
+     */
     const LayoutComponents* components_ = nullptr;
 
-    /** Shared model, selection, command and drag bindings for both layout sources. */
+    /**
+     * @brief Shared model, selection, command and drag bindings for both layout sources.
+     */
     std::shared_ptr<Bindings> bindings_;
 };
 
@@ -113,17 +122,36 @@ struct LayoutOptions {
  * @param error Output file-aware diagnostic, cleared on success.
  * @return Shared immutable bundle, or null when any declaration or theme fails to load.
  */
-[[nodiscard]] std::shared_ptr<const ThemePackage>
-LoadThemePackage(const std::filesystem::path& path, std::string& error);
+[[nodiscard]] std::shared_ptr<const ThemePackage> LoadThemePackage(
+    const std::filesystem::path& path,
+    std::string&                 error);
 
-/** Parse UTF-8 once for reuse. Components, attributes and bindings are checked by BuildLayout. */
+/**
+ * @brief Parse UTF-8 once for reuse. Components, attributes and bindings are checked by
+ * BuildLayout.
+ * @param xml XML text containing the declaration.
+ * @param error Receives diagnostic text on failure.
+ * @return The matching value, or no value if unavailable.
+ */
 [[nodiscard]] std::optional<LayoutNode> ParseLayoutXml(std::string_view xml, std::string& error);
 
-/** Export a portable declaration. Inline callbacks must first be replaced by named actions. */
+/**
+ * @brief Export a portable declaration. Inline callbacks must first be replaced by named actions.
+ * @param root Root of the hierarchy.
+ * @param error Receives diagnostic text on failure.
+ * @return The matching value, or no value if unavailable.
+ */
 [[nodiscard]] std::optional<std::string> SerializeLayoutXml(
-    const LayoutNode& root, std::string& error);
+    const LayoutNode& root,
+    std::string&      error);
 
-/** Build a detached tree with the same registry, themes and event stages as XML. */
+/**
+ * @brief Build a detached tree with the same registry, themes and event stages as XML.
+ * @param root Root of the hierarchy.
+ * @param options Configuration for this request.
+ * @param error Receives diagnostic text on failure.
+ * @return Shared element, or null if unavailable.
+ */
 [[nodiscard]] std::shared_ptr<Element>
 BuildLayout(const LayoutNode& root, const LayoutOptions& options, std::string& error);
 

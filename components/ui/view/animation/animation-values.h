@@ -36,15 +36,38 @@ struct AnimationValues {
      */
     std::optional<SkMatrix> from_transform_;
 
-    // Layout dimensions in logical points. A zero dimension is a valid collapsed state.
+    /**
+     * @brief Layout dimensions in logical points. A zero dimension is a valid collapsed state.
+     */
     std::optional<float> width_;
+
+    /**
+     * @brief Layout height in logical pixels for this animation sample.
+     */
     std::optional<float> height_;
+
+    /**
+     * @brief Initial width captured before interpolating the layout.
+     */
     std::optional<float> from_width_;
+
+    /**
+     * @brief Initial height captured before interpolating the layout.
+     */
     std::optional<float> from_height_;
 
+    /**
+     * @brief Determine whether the animation values has width.
+     * @return True when the animation values has width.
+     */
     [[nodiscard]] bool HasWidth() const noexcept {
         return width_ || from_width_ || keyframes_.HasWidth();
     }
+
+    /**
+     * @brief Determine whether the animation values has height.
+     * @return True when the animation values has height.
+     */
     [[nodiscard]] bool HasHeight() const noexcept {
         return height_ || from_height_ || keyframes_.HasHeight();
     }
@@ -84,10 +107,11 @@ struct AnimationValues {
         const auto validTransform = [](const std::optional<SkMatrix>& value) {
             return !value || (value->isFinite() && !value->hasPerspective());
         };
-        return keyframes_.IsValid() && (HasOpacity() || HasTransform() || HasWidth() || HasHeight()) &&
+        return keyframes_.IsValid() &&
+               (HasOpacity() || HasTransform() || HasWidth() || HasHeight()) &&
                AnimationKeyframe::ValidSize(width_) && AnimationKeyframe::ValidSize(height_) &&
-               AnimationKeyframe::ValidSize(from_width_) && AnimationKeyframe::ValidSize(from_height_) &&
-               validOpacity(opacity_) &&
+               AnimationKeyframe::ValidSize(from_width_) &&
+               AnimationKeyframe::ValidSize(from_height_) && validOpacity(opacity_) &&
                validOpacity(from_opacity_) && validTransform(transform_) &&
                validTransform(from_transform_);
     }

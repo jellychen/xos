@@ -8,8 +8,8 @@
 
 #include "layout-builder.h"
 
-#include "backend/window-options.h"
-#include "view/base/element-host.h"
+#include "../backend/window-options.h"
+#include "../view/base/element-host.h"
 
 namespace XOS::UI {
 
@@ -59,7 +59,7 @@ struct LayoutWindowOptions {
     Application&                 app,
     const std::filesystem::path& file,
     const LayoutWindowOptions&   options,
-    std::string&                  error);
+    std::string&                 error);
 
 /**
  * @brief Open a local XML layout with default window and layout settings.
@@ -68,8 +68,8 @@ struct LayoutWindowOptions {
  * @param error Cleared on success, or set to a file-aware diagnostic.
  * @return Shared scene or null on failure.
  */
-[[nodiscard]] inline std::shared_ptr<ElementHost> OpenLayoutWindow(
-    Application& app, const std::filesystem::path& file, std::string& error) {
+[[nodiscard]] inline std::shared_ptr<ElementHost>
+OpenLayoutWindow(Application& app, const std::filesystem::path& file, std::string& error) {
     return OpenLayoutWindow(app, file, {}, error);
 }
 

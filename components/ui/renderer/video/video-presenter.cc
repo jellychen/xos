@@ -19,7 +19,11 @@ using Output  = AV::FrameOutput;
 using Path    = VideoPlaybackStatus::Presentation;
 
 #if !defined(XOS_UI_APPKIT) || defined(NXR_UI_APPKIT_METAL)
-/** @brief Match the decoded YUV matrix and range used by the AV software converter. */
+/**
+ * @brief Match the decoded YUV matrix and range used by the AV software converter.
+ * @param surface Native or rendering surface.
+ * @return YUV conversion matrix selected for the source frame.
+ */
 SkYUVColorSpace ColorSpace(const Surface& surface) {
     const bool full = surface.full_range_;
     switch (surface.matrix_) {
@@ -39,7 +43,11 @@ SkYUVColorSpace ColorSpace(const Surface& surface) {
     }
 }
 
-/** @brief Let the sampler rotate the source planes without a CPU pixel shuffle. */
+/**
+ * @brief Let the sampler rotate the source planes without a CPU pixel shuffle.
+ * @param frame Frame supplied for presentation.
+ * @return Plane layout and color information for Skia.
+ */
 SkYUVAInfo Describe(const AV::VideoFrame& frame) {
     const auto& surface = *frame.surface_;
     auto        origin  = kTopLeft_SkEncodedOrigin;
@@ -59,7 +67,13 @@ SkYUVAInfo Describe(const AV::VideoFrame& frame) {
     };
 }
 
-/** @brief Upload only the actual YUV planes, respecting decoder padding and odd dimensions. */
+/**
+ * @brief Upload only the actual YUV planes, respecting decoder padding and odd dimensions.
+ * @param context Context for the current operation.
+ * @param surface Native or rendering surface.
+ * @param info Metadata for the current operation.
+ * @return Uploaded frame image, or null on failure.
+ */
 sk_sp<SkImage> Upload(GrDirectContext& context, const Surface& surface, const SkYUVAInfo& info) {
     SkISize    sizes[SkYUVAInfo::kMaxPlanes];
     SkPixmap   planes[SkYUVAInfo::kMaxPlanes];
@@ -118,11 +132,18 @@ sk_sp<SkImage> RetainImage(const AV::VideoFramePtr& frame) {
 
 }  // namespace
 
-/** @brief Invalidate only the per-picture resources, keeping renderer negotiation intact. */
+/**
+ * @brief Invalidate only the per-picture resources, keeping renderer negotiation intact.
+ * @param frame Frame supplied for presentation.
+ * @param refreshed Refreshed for frame.
+ * @return True if the change to frame was accepted.
+ */
 bool VideoPresenter::SetFrame(AV::VideoFramePtr frame, bool refreshed) {
     if (frame_ == frame) {
         if (refreshed && refresh_) {
-            // A cancelled seek can leave the old picture selected. Bound the next retry too.
+            /*
+             * A cancelled seek can leave the old picture selected. Bound the next retry too.
+             */
             refresh_ = false;
             return true;
         }
@@ -140,149 +161,171 @@ bool VideoPresenter::SetFrame(AV::VideoFramePtr frame, bool refreshed) {
     return true;
 }
 
-/** @brief Keep the raster and device caches separate for offscreen paints and context loss. */
+/**
+ * @brief Keep the raster and device caches separate for offscreen paints and context loss.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param status Status.
+ * @param canRefresh Can refresh.
+ * @return Image for this frame or a presentation error.
+ */
 AV::Result<sk_sp<SkImage>> VideoPresenter::Image(
     SkCanvas&             canvas,
     VideoPlaybackStatus&  status,
-    [[maybe_unused]] bool canRefresh) try {
-    using Result = AV::Result<sk_sp<SkImage>>;
+    [[maybe_unused]] bool canRefresh) {
+    try {
+        using Result = AV::Result<sk_sp<SkImage>>;
 #if !defined(XOS_UI_APPKIT) || defined(NXR_UI_APPKIT_METAL)
-    auto* context = GrAsDirectContext(PaintDeviceTransform::GetTarget(canvas).recordingContext());
-    if (context && context->abandoned()) {
-        // A lost GPU target cannot display a raster fallback. Keep the decoder surface for
-        // re-import on the replacement device instead of triggering a pointless readback.
-        texture_.reset();
-        previous_.reset();
-        retry_draw_ = refresh_ = false;
-        status.presentation_   = Path::NONE;
-        return Result::Success({});
-    }
-    if (context && device_ != context->directContextID()) {
-        texture_.reset();
-        previous_.reset();
-        attempts_   = 0;
-        retry_draw_ = refresh_ = false;
-        device_                = context->directContextID();
-        auto* importer         = VideoImporter::Find(context);
-        gpu_output_            = importer ? importer->Output()
-                                 : policy_ == VideoPresentationPolicy::COMPATIBLE ? Output::YUV_PLANES
-                                                                                  : Output::PRESENTATION;
-    }
-    // A CPU snapshot of the GPU picture must not change the decoder's ongoing policy.
-    if (context || (!texture_ && !retry_draw_ && !refresh_)) {
-        output_ = context ? gpu_output_ : Output::RGBA;
-    }
-#else
-    static_cast<void>(canvas);
-    output_ = Output::RGBA;
-#endif
-    if (!frame_) {
-        return Result::Success({});
-    }
-    const auto& surface     = frame_->surface_;
-    bool        allowStaging = AllowsCpu();
-    const auto  unsupported = [&] {
-        status.presentation_ = Path::NONE;
-        return Result::Failure(
-            {AV::Error::Code::UNSUPPORTED,
-             policy_ == VideoPresentationPolicy::DIRECT
-                  ? "This window cannot sample the decoder surface directly"
-                  : "This window cannot present the video without CPU staging"});
-    };
-    if (!AllowsCpu() && (!surface || surface->storage_ == Surface::Storage::CPU ||
-                         (policy_ == VideoPresentationPolicy::DIRECT &&
-                          (surface->storage_ == Surface::Storage::DXGI_SHARED ||
-                           surface->storage_ == Surface::Storage::DXGI_RGBA)))) {
-        return unsupported();
-    }
-#if !defined(XOS_UI_APPKIT) || defined(NXR_UI_APPKIT_METAL)
-    const bool sharing =
-        context && (gpu_output_ == Output::PRESENTATION || gpu_output_ == Output::SHARED_RGBA);
-    if (context) {
-        // A hardware picture must never take a round trip through host memory on a GPU window
-        // unless the caller has explicitly requested compatible presentation.
-        allowStaging =
-            policy_ == VideoPresentationPolicy::COMPATIBLE ||
-            (policy_ == VideoPresentationPolicy::AUTO && status.hardware_device_.empty());
-        retry_draw_ = false;
-        // A different backend can re-export even a paused picture directly from the decoder.
-        const bool reexport =
-            canRefresh && sharing && !status.hardware_device_.empty() &&
-            (!surface || surface->requested_ != Output() || surface->export_busy_);
-        if (reexport && !texture_ && (refresh_ || attempts_ < 3)) {
-            if (!refresh_) {
-                ++attempts_;
-                refresh_ = true;
-            }
-            status.presentation_ = Path::NONE;
-            return Result::Success(previous_);
+        auto* context =
+            GrAsDirectContext(PaintDeviceTransform::GetTarget(canvas).recordingContext());
+        if (context && context->abandoned()) {
+            /*
+             * A lost GPU target cannot display a raster fallback. Keep the decoder surface for
+             * re-import on the replacement device instead of triggering a pointless readback.
+             */
+            texture_.reset();
+            previous_.reset();
+            retry_draw_ = refresh_ = false;
+            status.presentation_   = Path::NONE;
+            return Result::Success({});
         }
-    }
-    if (!allowStaging && (!surface || surface->storage_ == Surface::Storage::CPU)) {
-        return unsupported();
-    }
-    if (context && surface && surface->format_ != Surface::Format::OTHER) {
-        const bool cpu = surface->storage_ == Surface::Storage::CPU;
-        if (!texture_ && gpu_output_ != Output::RGBA) {
-            const auto info = Describe(*frame_);
-            bool       busy = surface->export_busy_;
-            if (cpu) {
-                texture_ = Upload(*context, *surface, info);
-            } else if (sharing) {
-                if (auto* importer = VideoImporter::Find(context)) {
-                    texture_ = importer->TryImport(surface, info);
-                    busy |= importer->Busy();
+        if (context && device_ != context->directContextID()) {
+            texture_.reset();
+            previous_.reset();
+            attempts_   = 0;
+            retry_draw_ = refresh_ = false;
+            device_                = context->directContextID();
+            auto* importer         = VideoImporter::Find(context);
+            gpu_output_            = importer ? importer->Output()
+                                     : policy_ == VideoPresentationPolicy::COMPATIBLE ? Output::YUV_PLANES
+                                                                                      : Output::PRESENTATION;
+        }
+
+        /*
+         * A CPU snapshot of the GPU picture must not change the decoder's ongoing policy.
+         */
+        if (context || (!texture_ && !retry_draw_ && !refresh_)) {
+            output_ = context ? gpu_output_ : Output::RGBA;
+        }
+#else
+        static_cast<void>(canvas);
+        output_ = Output::RGBA;
+#endif
+        if (!frame_) {
+            return Result::Success({});
+        }
+        const auto& surface      = frame_->surface_;
+        bool        allowStaging = AllowsCpu();
+        const auto  unsupported  = [&] {
+            status.presentation_ = Path::NONE;
+            return Result::Failure(
+                {AV::Error::Code::UNSUPPORTED,
+                 policy_ == VideoPresentationPolicy::DIRECT
+                       ? "This window cannot sample the decoder surface directly"
+                       : "This window cannot present the video without CPU staging"});
+        };
+        if (!AllowsCpu() && (!surface || surface->storage_ == Surface::Storage::CPU ||
+                             (policy_ == VideoPresentationPolicy::DIRECT &&
+                              (surface->storage_ == Surface::Storage::DXGI_SHARED ||
+                               surface->storage_ == Surface::Storage::DXGI_RGBA)))) {
+            return unsupported();
+        }
+#if !defined(XOS_UI_APPKIT) || defined(NXR_UI_APPKIT_METAL)
+        const bool sharing =
+            context && (gpu_output_ == Output::PRESENTATION || gpu_output_ == Output::SHARED_RGBA);
+        if (context) {
+            /*
+             * A hardware picture must never take a round trip through host memory on a GPU window
+             * unless the caller has explicitly requested compatible presentation.
+             */
+            allowStaging =
+                policy_ == VideoPresentationPolicy::COMPATIBLE ||
+                (policy_ == VideoPresentationPolicy::AUTO && status.hardware_device_.empty());
+            retry_draw_ = false;
+
+            /*
+             * A different backend can re-export even a paused picture directly from the decoder.
+             */
+            const bool reexport =
+                canRefresh && sharing && !status.hardware_device_.empty() &&
+                (!surface || surface->requested_ != Output() || surface->export_busy_);
+            if (reexport && !texture_ && (refresh_ || attempts_ < 3)) {
+                if (!refresh_) {
+                    ++attempts_;
+                    refresh_ = true;
                 }
-            }
-            if (!texture_ && busy && attempts_ < 3) {
-                ++attempts_;
-                retry_draw_          = true;
                 status.presentation_ = Path::NONE;
                 return Result::Success(previous_);
             }
-            if (allowStaging && !texture_ && !busy) {
-                output_ = gpu_output_ = cpu ? Output::RGBA : Output::YUV_PLANES;
+        }
+        if (!allowStaging && (!surface || surface->storage_ == Surface::Storage::CPU)) {
+            return unsupported();
+        }
+        if (context && surface && surface->format_ != Surface::Format::OTHER) {
+            const bool cpu = surface->storage_ == Surface::Storage::CPU;
+            if (!texture_ && gpu_output_ != Output::RGBA) {
+                const auto info = Describe(*frame_);
+                bool       busy = surface->export_busy_;
+                if (cpu) {
+                    texture_ = Upload(*context, *surface, info);
+                } else if (sharing) {
+                    if (auto* importer = VideoImporter::Find(context)) {
+                        texture_ = importer->TryImport(surface, info);
+                        busy |= importer->Busy();
+                    }
+                }
+                if (!texture_ && busy && attempts_ < 3) {
+                    ++attempts_;
+                    retry_draw_          = true;
+                    status.presentation_ = Path::NONE;
+                    return Result::Success(previous_);
+                }
+                if (allowStaging && !texture_ && !busy) {
+                    output_ = gpu_output_ = cpu ? Output::RGBA : Output::YUV_PLANES;
+                }
+            }
+            if (texture_) {
+                attempts_ = 0;
+                previous_.reset();
+                status.presentation_ = cpu ? Path::YUV_UPLOAD
+                                       : (surface->storage_ == Surface::Storage::DXGI_SHARED ||
+                                          surface->storage_ == Surface::Storage::DXGI_RGBA)
+                                           ? Path::GPU_COPY
+                                           : Path::SHARED_TEXTURE;
+                return Result::Success(texture_);
             }
         }
-        if (texture_) {
-            attempts_ = 0;
-            previous_.reset();
-            status.presentation_ = cpu ? Path::YUV_UPLOAD
-                                   : (surface->storage_ == Surface::Storage::DXGI_SHARED ||
-                                      surface->storage_ == Surface::Storage::DXGI_RGBA)
-                                       ? Path::GPU_COPY
-                                       : Path::SHARED_TEXTURE;
-            return Result::Success(texture_);
+        if (allowStaging && context && surface && surface->format_ == Surface::Format::OTHER) {
+            output_ = gpu_output_ = Output::RGBA;
         }
-    }
-    if (allowStaging && context && surface && surface->format_ == Surface::Format::OTHER) {
-        output_ = gpu_output_ = Output::RGBA;
-    }
 #endif
-    previous_.reset();
-    if (!allowStaging) {
-        return unsupported();
-    }
-    // Only a first paint or change of destination needs a late conversion.
-    if (!raster_) {
-        auto pixels = frame_;
-        if (surface) {
-            auto converted = surface->ReadRgba();
-            if (!converted) {
-                return Result::Failure(std::move(converted).GetError());
-            }
-            pixels = std::move(converted).GetValue();
+        previous_.reset();
+        if (!allowStaging) {
+            return unsupported();
         }
-        raster_ = RetainImage(pixels);
+
+        /*
+         * Only a first paint or change of destination needs a late conversion.
+         */
         if (!raster_) {
-            return Result::Failure({AV::Error::Code::DECODE, "Cannot present video pixels"});
+            auto pixels = frame_;
+            if (surface) {
+                auto converted = surface->ReadRgba();
+                if (!converted) {
+                    return Result::Failure(std::move(converted).GetError());
+                }
+                pixels = std::move(converted).GetValue();
+            }
+            raster_ = RetainImage(pixels);
+            if (!raster_) {
+                return Result::Failure({AV::Error::Code::DECODE, "Cannot present video pixels"});
+            }
         }
+        status.presentation_ = Path::RGBA;
+        return Result::Success(raster_);
+    } catch (const std::bad_alloc&) {
+        return AV::Result<sk_sp<SkImage>>::Failure(
+            {AV::Error::Code::INTERNAL, "Video allocation failed"});
     }
-    status.presentation_ = Path::RGBA;
-    return Result::Success(raster_);
-} catch (const std::bad_alloc&) {
-    return AV::Result<sk_sp<SkImage>>::Failure(
-        {AV::Error::Code::INTERNAL, "Video allocation failed"});
 }
 
 }  // namespace XOS::UI::Detail

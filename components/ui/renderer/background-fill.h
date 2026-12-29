@@ -2,9 +2,11 @@
  * @file background-fill.h
  * @brief Resolution-independent fills for the common element background.
  */
+
 #ifndef NXR_UI_RENDERER_BACKGROUND_FILL_H
 #define NXR_UI_RENDERER_BACKGROUND_FILL_H
 
+#include "gradient-stop.h"
 #include "include/core/SkBlendMode.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkPoint.h"
@@ -14,41 +16,91 @@
 
 namespace XOS::UI {
 
-struct GradientStop {
-    float position_ = 0;
-    SkColor color_ = SK_ColorTRANSPARENT;
-    bool operator==(const GradientStop&) const = default;
-};
-
-/** Coordinates are fractions of the local bounds and may extend beyond the box.
+/**
+ * @brief Coordinates are fractions of the local bounds and may extend beyond the box.
  * For a radial, angular or diamond fill, from_ is the center. axis_ optionally
  * specifies the endpoint of the second basis vector for elliptic or tilted fills.
  * Stops are nondecreasing, including equal offsets for a hard transition.
  */
 struct BackgroundFill {
-    enum class Kind { SOLID, LINEAR, RADIAL, ANGULAR, DIAMOND };
-    Kind kind_ = Kind::SOLID;
-    SkColor color_ = SK_ColorTRANSPARENT;
-    SkPoint from_{0, 0};
-    SkPoint to_{1, 0};
-    std::optional<SkPoint> axis_;
-    Common::SmallVector<GradientStop, 4> stops_;
-    float opacity_ = 1;
-    SkBlendMode blend_ = SkBlendMode::kSrcOver;
-    bool operator==(const BackgroundFill&) const = default;
-};
+    /**
+     * @brief Selects the representation or behavior for this operation.
+     */
+    enum class Kind {
+        /**
+         * @brief Solid kind for the background fill.
+         */
+        SOLID,
 
-/** Painted above content. Alignment does not change the Yoga layout or hit target. */
-struct OutlineStroke {
-    enum class Align { INSIDE, CENTER, OUTSIDE };
-    float width_ = 1;
-    BackgroundFill paint_;
-    Align align_ = Align::INSIDE;
-    Common::SmallVector<float, 2> dashes_;
-    float phase_ = 0;
-    bool operator==(const OutlineStroke&) const = default;
+        /**
+         * @brief Linear kind for the background fill.
+         */
+        LINEAR,
+
+        /**
+         * @brief Radial kind for the background fill.
+         */
+        RADIAL,
+
+        /**
+         * @brief Angular kind for the background fill.
+         */
+        ANGULAR,
+
+        /**
+         * @brief Diamond kind for the background fill.
+         */
+        DIAMOND
+    };
+
+    /**
+     * @brief Paint source used to interpret the remaining fill settings.
+     */
+    Kind kind_ = Kind::SOLID;
+
+    /**
+     * @brief Color used when painting the current content.
+     */
+    SkColor color_ = SK_ColorTRANSPARENT;
+
+    /**
+     * @brief Start position of the gradient.
+     */
+    SkPoint from_{0, 0};
+
+    /**
+     * @brief End position of the gradient.
+     */
+    SkPoint to_{1, 0};
+
+    /**
+     * @brief Orientation used to evaluate the gradient.
+     */
+    std::optional<SkPoint> axis_;
+
+    /**
+     * @brief Ordered color samples used for interpolation.
+     */
+    Common::SmallVector<GradientStop, 4> stops_;
+
+    /**
+     * @brief Opacity multiplier from transparent zero to opaque one.
+     */
+    float opacity_ = 1;
+
+    /**
+     * @brief Blend operation applied over the preceding fill.
+     */
+    SkBlendMode blend_ = SkBlendMode::kSrcOver;
+
+    /**
+     * @brief Compare the stored values for equality.
+     * @return True when both values compare equal.
+     */
+    bool operator==(const BackgroundFill&) const = default;
 };
 
 }
 
+#include "outline-stroke.h"
 #endif

@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_SCROLL_BAR_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_SCROLL_BAR_H
 
-#include "view/base/element.h"
+#include "../../base/element.h"
 
 namespace XOS::UI {
 
@@ -80,14 +80,35 @@ public:
     void SetOnScroll(std::function<void(double)> callback);
 
 private:
+
+    /**
+     * @brief Identify the native accessibility role exposed by this control.
+     * @return Role reported to the native accessibility bridge.
+     */
     AccessibilityRole GetAccessibilityRole() const noexcept override {
         return HasAccessibilityLabel() && content_ > viewport_ ? AccessibilityRole::SCROLL_BAR
                                                                : AccessibilityRole::NONE;
     }
+
+    /**
+     * @brief Populate the semantic description consumed by the platform accessibility bridge.
+     * @param node Node being processed in the hierarchy.
+     */
     void DescribeAccessibility(AccessibilityNode& node) const override {
         node.value_ = content_ > viewport_ ? offset_ / (content_ - viewport_) : 0.;
     }
+
+    /**
+     * @brief Apply a value change requested by assistive technology.
+     * @param fraction Fraction for accessible range value.
+     * @return True if the change to accessible range value was accepted.
+     */
     bool SetAccessibleRangeValue(double fraction) override;
+
+    /**
+     * @brief Convert a normalized thumb position to a scroll offset.
+     * @param fraction Fraction.
+     */
     void ApplyScrollFraction(double fraction);
 
     /**

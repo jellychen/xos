@@ -28,12 +28,20 @@ public:
      * @param refreshHz Current output rate, or zero when unknown.
      * @return A nondecreasing sample. Fall back to local time when display ticks stop.
      */
-    Clock::time_point
-    Sample(std::optional<Clock::time_point> tick, Clock::time_point now, bool paced, float refreshHz = 0) noexcept {
-        // Hold across incidental resize paints, but release a stale pose after three
-        // missing refreshes. Keep the 50 ms limit for unknown or slower outputs.
+    Clock::time_point Sample(
+        std::optional<Clock::time_point> tick,
+        Clock::time_point                now,
+        bool                             paced,
+        float                            refreshHz = 0) noexcept {
+        /*
+         * Hold across incidental resize paints, but release a stale pose after three
+         * missing refreshes. Keep the 50 ms limit for unknown or slower outputs.
+         */
         const auto timeout = std::chrono::duration<double>(refreshHz > 60 ? 3.0 / refreshHz : .05);
-        // Replayed timestamps cannot keep the fallback timer alive indefinitely.
+
+        /*
+         * Replayed timestamps cannot keep the fallback timer alive indefinitely.
+         */
         if (tick && (!last_tick_ || *tick > sample_)) {
             last_tick_ = now;
             sample_    = std::max(sample_, *tick);
@@ -49,7 +57,11 @@ private:
     /**
      * @brief Previous animation time and local arrival of the last display tick.
      */
-    Clock::time_point                sample_{};
+    Clock::time_point sample_{};
+
+    /**
+     * @brief Timestamp of the most recent frame update.
+     */
     std::optional<Clock::time_point> last_tick_;
 };
 

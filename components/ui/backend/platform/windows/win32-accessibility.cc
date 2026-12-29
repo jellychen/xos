@@ -6,8 +6,8 @@
 #include "win32-accessibility.h"
 
 #include "win32-accessibility-state.h"
-#include "backend/unicode.h"
-#include "backend/window.h"
+#include "../../unicode.h"
+#include "../../window.h"
 
 #include <ole2.h>
 #include <uiautomation.h>
@@ -98,8 +98,7 @@ bool CanSetValue(const AccessibilityNode& node) noexcept {
  * @return True for an invokable button or logical item.
  */
 bool CanInvoke(const AccessibilityNode& node) noexcept {
-    return node.role_ == AccessibilityRole::BUTTON ||
-           node.role_ == AccessibilityRole::LINK ||
+    return node.role_ == AccessibilityRole::BUTTON || node.role_ == AccessibilityRole::LINK ||
            node.role_ == AccessibilityRole::RADIO_BUTTON ||
            (node.role_ == AccessibilityRole::ROW && node.row_pressable_);
 }
@@ -172,12 +171,16 @@ public:
         return S_OK;
     }
 
-    /** @brief Retain this native object. @return Updated reference count. */
+    /**
+     * @brief Retain this native object. @return Updated reference count.
+     */
     ULONG STDMETHODCALLTYPE AddRef() override {
         return ++references_;
     }
 
-    /** @brief Drop one native reference. @return Updated reference count. */
+    /**
+     * @brief Drop one native reference. @return Updated reference count.
+     */
     ULONG STDMETHODCALLTYPE Release() override {
         const auto remaining = --references_;
         if (remaining == 0) {
@@ -219,15 +222,18 @@ public:
             if (!node) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
-            if (pattern == UIA_RangeValuePatternId && std::holds_alternative<double>(node->value_)) {
+            if (pattern == UIA_RangeValuePatternId &&
+                std::holds_alternative<double>(node->value_)) {
                 *output = static_cast<IRangeValueProvider*>(this);
             } else if (pattern == UIA_InvokePatternId && CanInvoke(*node)) {
                 *output = static_cast<IInvokeProvider*>(this);
-            } else if (pattern == UIA_ExpandCollapsePatternId &&
-                       (node->role_ == AccessibilityRole::COMBO_BOX || node->row_expandable_)) {
+            } else if (
+                pattern == UIA_ExpandCollapsePatternId &&
+                (node->role_ == AccessibilityRole::COMBO_BOX || node->row_expandable_)) {
                 *output = static_cast<IExpandCollapseProvider*>(this);
-            } else if (pattern == UIA_ValuePatternId &&
-                       (CanSetValue(*node) || node->role_ == AccessibilityRole::COMBO_BOX)) {
+            } else if (
+                pattern == UIA_ValuePatternId &&
+                (CanSetValue(*node) || node->role_ == AccessibilityRole::COMBO_BOX)) {
                 *output = static_cast<IValueProvider*>(this);
             } else if (
                 pattern == UIA_TogglePatternId && node->role_ == AccessibilityRole::CHECK_BOX) {
@@ -272,9 +278,9 @@ public:
             switch (property) {
             case UIA_ControlTypePropertyId:
                 output->vt   = VT_I4;
-                output->lVal = node->row_level_ ? UIA_TreeItemControlTypeId
+                output->lVal = node->row_level_                       ? UIA_TreeItemControlTypeId
                                : node->list_ && node->list_->outline_ ? UIA_TreeControlTypeId
-                                                                     : ControlType(node->role_);
+                                                                      : ControlType(node->role_);
                 break;
             case UIA_NamePropertyId:
                 output->vt = VT_BSTR;
@@ -584,12 +590,16 @@ public:
         });
     }
 
-    /** @brief Activate a button or logical row. @return COM status. */
+    /**
+     * @brief Activate a button or logical row. @return COM status.
+     */
     HRESULT STDMETHODCALLTYPE Invoke() override {
         return RunAction(AccessibilityAction::PRESS);
     }
 
-    /** @brief Toggle a check box through its normal action. @return COM status. */
+    /**
+     * @brief Toggle a check box through its normal action. @return COM status.
+     */
     HRESULT STDMETHODCALLTYPE Toggle() override {
         return RunAction(AccessibilityAction::PRESS);
     }
@@ -616,27 +626,49 @@ public:
         });
     }
 
-    /** @brief Reveal a logical list row. @return COM status. */
+    /**
+     * @brief Reveal a logical list row. @return COM status.
+     */
     HRESULT STDMETHODCALLTYPE ScrollIntoView() override {
         return RunAction(AccessibilityAction::SCROLL_TO_VISIBLE);
     }
 
+    /**
+     * @brief Expose the children of this accessible item.
+     * @return COM status, including an error for an unavailable element.
+     */
     HRESULT STDMETHODCALLTYPE Expand() override {
         return RunAction(AccessibilityAction::EXPAND);
     }
 
+    /**
+     * @brief Hide the children of this accessible item.
+     * @return COM status, including an error for an unavailable element.
+     */
     HRESULT STDMETHODCALLTYPE Collapse() override {
         return RunAction(AccessibilityAction::COLLAPSE);
     }
 
+    /**
+     * @brief Read the disclosure state of this item.
+     * @param output Receives the current state on success.
+     * @return COM status, including an error for an unavailable element.
+     */
     HRESULT STDMETHODCALLTYPE get_ExpandCollapseState(ExpandCollapseState* output) override {
-        if (!output) return E_POINTER;
+        if (!output) {
+            return E_POINTER;
+        }
         *output = ExpandCollapseState_LeafNode;
         return Guard([&]() -> HRESULT {
             const auto node = ReadNode();
-            if (!node) return UIA_E_ELEMENTNOTAVAILABLE;
-            if (node->role_ != AccessibilityRole::COMBO_BOX && !node->row_expandable_) return UIA_E_NOTSUPPORTED;
-            *output = node->expanded_ ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
+            if (!node) {
+                return UIA_E_ELEMENTNOTAVAILABLE;
+            }
+            if (node->role_ != AccessibilityRole::COMBO_BOX && !node->row_expandable_) {
+                return UIA_E_NOTSUPPORTED;
+            }
+            *output =
+                node->expanded_ ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
             return S_OK;
         });
     }
@@ -696,32 +728,85 @@ public:
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
             *output = !node->enabled_ ||
-                      (!IsEditableRange(node->role_) &&
-                       (!CanSetValue(*node) || !node->focusable_));
+                      (!IsEditableRange(node->role_) && (!CanSetValue(*node) || !node->focusable_));
             return S_OK;
         });
     }
 
+    /**
+     * @brief Request a numeric value through the range provider.
+     * @param value New value in the accessible range.
+     * @return COM status, including an error for an unavailable element.
+     */
     HRESULT STDMETHODCALLTYPE SetValue(double value) override {
-        if (!(value >= 0 && value <= 1)) return E_INVALIDARG;
+        if (!(value >= 0 && value <= 1)) {
+            return E_INVALIDARG;
+        }
         return Guard([&]() -> HRESULT {
-            const auto window = LockWindow();
+            const auto window  = LockWindow();
             const auto element = element_.lock();
-            const auto node = ReadNode();
-            if (!window || !element || !node) return UIA_E_ELEMENTNOTAVAILABLE;
-            if (!node->enabled_) return UIA_E_ELEMENTNOTENABLED;
-            if (row_ || !IsEditableRange(node->role_)) return UIA_E_NOTSUPPORTED;
+            const auto node    = ReadNode();
+            if (!window || !element || !node) {
+                return UIA_E_ELEMENTNOTAVAILABLE;
+            }
+            if (!node->enabled_) {
+                return UIA_E_ELEMENTNOTENABLED;
+            }
+            if (row_ || !IsEditableRange(node->role_)) {
+                return UIA_E_NOTSUPPORTED;
+            }
             return window->SetAccessibilityRangeValue(*element, value) ? S_OK : UIA_E_NOTSUPPORTED;
         });
     }
 
-    HRESULT STDMETHODCALLTYPE get_Value(double* out) override { return ReadRange(out); }
-    HRESULT STDMETHODCALLTYPE get_Minimum(double* out) override { return ReadRange(out, 0.); }
-    HRESULT STDMETHODCALLTYPE get_Maximum(double* out) override { return ReadRange(out, 1.); }
-    HRESULT STDMETHODCALLTYPE get_SmallChange(double* out) override { return ReadRange(out, .01, true); }
-    HRESULT STDMETHODCALLTYPE get_LargeChange(double* out) override { return ReadRange(out, .1, true); }
+    /**
+     * @brief Read the current value of the accessible range.
+     * @param out Receives the numeric result on success.
+     * @return COM status, including an error for an unavailable element.
+     */
+    HRESULT STDMETHODCALLTYPE get_Value(double* out) override {
+        return ReadRange(out);
+    }
 
-    /** @brief Invalidate all related providers before releasing the native window. */
+    /**
+     * @brief Read the lower bound of the accessible range.
+     * @param out Receives the numeric result on success.
+     * @return COM status, including an error for an unavailable element.
+     */
+    HRESULT STDMETHODCALLTYPE get_Minimum(double* out) override {
+        return ReadRange(out, 0.);
+    }
+
+    /**
+     * @brief Read the upper bound of the accessible range.
+     * @param out Receives the numeric result on success.
+     * @return COM status, including an error for an unavailable element.
+     */
+    HRESULT STDMETHODCALLTYPE get_Maximum(double* out) override {
+        return ReadRange(out, 1.);
+    }
+
+    /**
+     * @brief Read the fine adjustment step of the accessible range.
+     * @param out Receives the numeric result on success.
+     * @return COM status, including an error for an unavailable element.
+     */
+    HRESULT STDMETHODCALLTYPE get_SmallChange(double* out) override {
+        return ReadRange(out, .01, true);
+    }
+
+    /**
+     * @brief Read the coarse adjustment step of the accessible range.
+     * @param out Receives the numeric result on success.
+     * @return COM status, including an error for an unavailable element.
+     */
+    HRESULT STDMETHODCALLTYPE get_LargeChange(double* out) override {
+        return ReadRange(out, .1, true);
+    }
+
+    /**
+     * @brief Invalidate all related providers before releasing the native window.
+     */
     void Disconnect() noexcept {
         state_->root_ = nullptr;
         state_->window_.reset();
@@ -730,7 +815,9 @@ public:
 
 private:
 
-    /** @brief Determine whether this handle represents the window root. @return Root status. */
+    /**
+     * @brief Determine whether this handle represents the window root. @return Root status.
+     */
     [[nodiscard]] bool IsRoot() const noexcept {
         return identity_ == 0;
     }
@@ -796,16 +883,30 @@ private:
         return new Win32AccessibilityProvider(state_, key, row, identity);
     }
 
+    /**
+     * @brief Read the current numeric bounds and step sizes.
+     * @param out Receives the requested result on success.
+     * @param fixed Fixed.
+     * @param step Step.
+     * @return COM status for the requested operation.
+     */
     HRESULT ReadRange(double* out, std::optional<double> fixed = {}, bool step = false) {
-        if (!out) return E_POINTER;
+        if (!out) {
+            return E_POINTER;
+        }
         *out = 0;
         return Guard([&]() -> HRESULT {
             const auto node = ReadNode();
-            if (!node) return UIA_E_ELEMENTNOTAVAILABLE;
+            if (!node) {
+                return UIA_E_ELEMENTNOTAVAILABLE;
+            }
             const auto* value = std::get_if<double>(&node->value_);
-            if (!value) return UIA_E_NOTSUPPORTED;
+            if (!value) {
+                return UIA_E_NOTSUPPORTED;
+            }
             *out = step && node->role_ == AccessibilityRole::PROGRESS_BAR
-                ? std::numeric_limits<double>::quiet_NaN() : fixed.value_or(*value);
+                       ? std::numeric_limits<double>::quiet_NaN()
+                       : fixed.value_or(*value);
             return S_OK;
         });
     }
@@ -823,7 +924,8 @@ private:
             if (!window || !element) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
-            const auto node = window->QueryAccessibilityNode(*element, AccessibilityQuery::METADATA);
+            const auto node =
+                window->QueryAccessibilityNode(*element, AccessibilityQuery::METADATA);
             if (!MatchesTarget(node)) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
@@ -886,7 +988,9 @@ Win32Accessibility::Win32Accessibility(HWND handle, std::weak_ptr<Window> window
     }
 }
 
-/** @brief Retire the HWND provider and its apartment reference. */
+/**
+ * @brief Retire the HWND provider and its apartment reference.
+ */
 Win32Accessibility::~Win32Accessibility() {
     if (root_) {
         root_->Disconnect();
@@ -918,7 +1022,9 @@ LRESULT Win32Accessibility::Respond(HWND handle, WPARAM wParam, LPARAM lParam) c
     return root_ ? UiaReturnRawElementProvider(handle, wParam, lParam, root_) : 0;
 }
 
-/** @brief Raise the standard UI Automation focus event for the current semantic focus. */
+/**
+ * @brief Raise the standard UI Automation focus event for the current semantic focus.
+ */
 void Win32Accessibility::NotifyFocusChanged() const noexcept {
     if (!root_ || !UiaClientsAreListening()) {
         return;

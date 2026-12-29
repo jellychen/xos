@@ -11,6 +11,7 @@
 #include "export.h"
 #include "common/types/result.h"
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <string_view>
@@ -263,7 +264,11 @@ private:
     /**
      * @brief Native reference accessed through the snapshot and exchange operations.
      */
+#if defined(__cpp_lib_atomic_shared_ptr)
+    std::atomic<std::shared_ptr<Detail::LoadedImage>> handle_;
+#else
     std::shared_ptr<Detail::LoadedImage> handle_;
+#endif
 };
 
 }  // namespace XOS::Dll

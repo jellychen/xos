@@ -5,9 +5,9 @@
 
 #include "label.h"
 
-#include "view/attr/attributes.h"
-#include "backend/external-link.h"
-#include "renderer/text/text-layout.h"
+#include "../../attr/attributes.h"
+#include "../../../backend/external-link.h"
+#include "../../../renderer/text/text-layout.h"
 
 #include "common/strings/ascii.h"
 #include "common/strings/utf8.h"
@@ -244,7 +244,9 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
     }
     if (name == kLinkColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            if (link_color_ == *color) return true;
+            if (link_color_ == *color) {
+                return true;
+            }
             link_color_ = *color;
             Invalidate();
             return true;
@@ -263,10 +265,15 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
         return true;
     }
     if (name == kTextOverflowAttribute) {
-        if (value == kClip) SetTextOverflow(TextOverflow::CLIP);
-        else if (value == kEllipsis) SetTextOverflow(TextOverflow::ELLIPSIS);
-        else if (value == kFilename) SetTextOverflow(TextOverflow::FILENAME);
-        else return false;
+        if (value == kClip) {
+            SetTextOverflow(TextOverflow::CLIP);
+        } else if (value == kEllipsis) {
+            SetTextOverflow(TextOverflow::ELLIPSIS);
+        } else if (value == kFilename) {
+            SetTextOverflow(TextOverflow::FILENAME);
+        } else {
+            return false;
+        }
         return true;
     }
     if (name == kTextColorAttribute || name == kDisabledTextColorAttribute) {
@@ -305,7 +312,9 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
         } else {
             return false;
         }
-        if (previous == alignment_) return true;
+        if (previous == alignment_) {
+            return true;
+        }
         paragraph_.reset();
         Invalidate();
         return true;
@@ -313,10 +322,16 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
     return Element::SetAttribute(name, value);
 }
 
+/**
+ * @brief Discard stale text metrics before the next layout pass.
+ */
 void Label::InvalidateTextLayout() noexcept {
     paragraph_.reset();
-    // Fixed labels still shape and paint new text. Preserve normal layout hooks for subclasses
-    // and let Yoga invalidate its measurement cache on any subsequent size/style change.
+
+    /*
+     * Fixed labels still shape and paint new text. Preserve normal layout hooks for subclasses
+     * and let Yoga invalidate its measurement cache on any subsequent size/style change.
+     */
     if (typeid(*this) == typeid(Label) && HasFixedLayoutSize()) {
         const auto bounds = GetBounds();
         InvalidatePaint(SkRect::MakeWH(bounds.width(), bounds.height()));
@@ -353,7 +368,9 @@ std::string_view Label::GetText() const noexcept {
  * @param font New Skia font.
  */
 void Label::SetFont(const SkFont& font) {
-    if (font_ == font) return;
+    if (font_ == font) {
+        return;
+    }
     font_ = font;
     InvalidateTextLayout();
 }
@@ -389,7 +406,7 @@ float Label::GetFontSize() const noexcept {
  */
 void Label::SetTextColor(SkColor color) noexcept {
     const bool changed = text_color_ != color || (!explicit_ink_ && IsContentOnly());
-    explicit_ink_ = true;
+    explicit_ink_      = true;
     if (changed) {
         text_color_ = color;
         paragraph_.reset();
@@ -397,8 +414,14 @@ void Label::SetTextColor(SkColor color) noexcept {
     }
 }
 
+/**
+ * @brief Read the text color.
+ * @return The current text color.
+ */
 SkColor Label::GetTextColor() const noexcept {
-    if (explicit_ink_ || !IsContentOnly()) return text_color_;
+    if (explicit_ink_ || !IsContentOnly()) {
+        return text_color_;
+    }
     return GetWindowAppearance().dark_ ? 0xfff3f3f5 : 0xff1d1d21;
 }
 
@@ -410,8 +433,14 @@ void Label::SetTextEllipsis(bool enabled) noexcept {
     SetTextOverflow(enabled ? TextOverflow::ELLIPSIS : TextOverflow::CLIP);
 }
 
+/**
+ * @brief Set the single-line overflow policy without changing the stored or accessible text.
+ * @param overflow Overflow for text overflow.
+ */
 void Label::SetTextOverflow(TextOverflow overflow) noexcept {
-    if (overflow_ == overflow || overflow > TextOverflow::FILENAME) return;
+    if (overflow_ == overflow || overflow > TextOverflow::FILENAME) {
+        return;
+    }
     overflow_ = overflow;
     paragraph_.reset();
     Invalidate();
@@ -597,7 +626,10 @@ SkSize Label::MeasureContent() const {
 SkSize Label::MeasureContentForWidth(std::optional<float> width) const {
     if (!wrap_ || !width) {
         const auto natural = MeasureContent();
-        // SkParagraph can reduce a fractional line constraint to a whole logical pixel.
+
+        /*
+         * SkParagraph can reduce a fractional line constraint to a whole logical pixel.
+         */
         return SkSize::Make(std::ceil(natural.width()), natural.height());
     }
     EnsureParagraph(std::max(1.f, *width));
@@ -642,8 +674,9 @@ void Label::DrawText(SkCanvas& canvas, const SkRect& bounds, bool centerHorizont
     if (bounds.isEmpty()) {
         return;
     }
-    EnsureParagraph(wrap_ || overflow_ != TextOverflow::CLIP
-                        ? std::max(1.f, bounds.width()) : kNaturalTextWidth);
+    EnsureParagraph(
+        wrap_ || overflow_ != TextOverflow::CLIP ? std::max(1.f, bounds.width())
+                                                 : kNaturalTextWidth);
     if (!paragraph_) {
         return;
     }
@@ -660,10 +693,15 @@ void Label::DrawText(SkCanvas& canvas, const SkRect& bounds, bool centerHorizont
     }
     auto midpoint = paragraph_->getHeight() * .5f;
     if (ink_center_ && !wrap_) {
-        // Resolve the actual shaped glyphs, including fallback fonts, once per layout.
+        /*
+         * Resolve the actual shaped glyphs, including fallback fonts, once per layout.
+         */
         if (!ink_midpoint_) {
             SkRect ink = SkRect::MakeEmpty();
-            // Units such as px and Latin descenders must not move neighboring baselines.
+
+            /*
+             * Units such as px and Latin descenders must not move neighboring baselines.
+             */
             const char lead      = text_.empty() ? 0 : text_.front();
             const bool capHeight = (lead >= 'A' && lead <= 'Z') || (lead >= '0' && lead <= '9');
             paragraph_->extendedVisit([&](int, const auto* run) {
@@ -699,11 +737,16 @@ void Label::DrawText(SkCanvas& canvas, const SkRect& bounds, bool centerHorizont
 void Label::EnsureParagraph(float width) const {
     const auto direction = GetWritingDirection();
     const bool isLink    = !GetLinkTarget().empty();
-    const auto ink = GetTextColor();
-    const auto color = IsEnabled() ? (isLink ? link_color_ : ink)
-        : DisabledInk(IsContentOnly() ? SkColorSetA(ink, SkColorGetA(ink) * 115 / 255) : ink);
-    // Fractional bounds of a centered caption can round down by a pixel in SkParagraph.
-    // Reuse a fitting natural line across width and color changes instead of ellipsizing it.
+    const auto ink       = GetTextColor();
+    const auto color =
+        IsEnabled()
+            ? (isLink ? link_color_ : ink)
+            : DisabledInk(IsContentOnly() ? SkColorSetA(ink, SkColorGetA(ink) * 115 / 255) : ink);
+
+    /*
+     * Fractional bounds of a centered caption can round down by a pixel in SkParagraph.
+     * Reuse a fitting natural line across width and color changes instead of ellipsizing it.
+     */
     if (!wrap_ && paragraph_ && paragraph_direction_ == direction && natural_size_.width() >= 0 &&
         natural_size_.width() <= width + .001f) {
         width = kNaturalTextWidth;
@@ -748,9 +791,11 @@ void Label::EnsureParagraph(float width) const {
         if (overflow_ != TextOverflow::CLIP) {
             SkString marker(kEllipsisText);
             if (overflow_ == TextOverflow::FILENAME) {
-                // Let SkParagraph choose the truncation point at a shaped cluster boundary.
+                /*
+                 * Let SkParagraph choose the truncation point at a shaped cluster boundary.
+                 */
                 const std::string_view name = text_;
-                const auto dot = name.rfind('.');
+                const auto             dot  = name.rfind('.');
                 if (dot != name.npos && dot > 0 && name.size() - dot <= 9 &&
                     Common::IsAsciiAlnum(name.substr(dot + 1))) {
                     marker.append(" ");  // Separate the ellipsis from the extension's dot.

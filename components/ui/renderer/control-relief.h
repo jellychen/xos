@@ -1,4 +1,10 @@
-#pragma once
+/**
+ * @file control-relief.h
+ * @brief Paint the shared bevel, edge highlight and inner shading of native controls.
+ */
+
+#ifndef XOS_UI_RENDERER_CONTROL_RELIEF_H
+#define XOS_UI_RENDERER_CONTROL_RELIEF_H
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -16,14 +22,25 @@
 
 namespace XOS::UI::Detail {
 
-// A translucent light pass preserves the resolved theme, hover transition
-// and animated switch fill below it. No offscreen layers or blur filters.
-inline void ControlRelief(SkCanvas& canvas, const SkRRect& shape, float pressed = 0,
-                          float hover = 0) {
-    if (shape.isEmpty()) return;
-    const auto rect = shape.rect();
+/**
+ * @brief A translucent light pass preserves the resolved theme, hover transition
+ * and animated switch fill below it. No offscreen layers or blur filters.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param shape Shape.
+ * @param pressed Pressed.
+ * @param hover Hover.
+ */
+inline void
+ControlRelief(SkCanvas& canvas, const SkRRect& shape, float pressed = 0, float hover = 0) {
+    if (shape.isEmpty()) {
+        return;
+    }
+    const auto rect  = shape.rect();
     const auto shade = [&](SkColor top, SkColor bottom, float height) {
-        const SkPoint points[]{{0, rect.top()}, {0, rect.top() + height}};
+        const SkPoint points[]{
+            {0,          rect.top()},
+            {0, rect.top() + height}
+        };
 #if __has_include("include/effects/SkGradient.h")
         const std::array colors{SkColor4f::FromColor(top), SkColor4f::FromColor(bottom)};
         const SkGradient gradient(SkGradient::Colors(colors, SkTileMode::kClamp), {});
@@ -36,14 +53,20 @@ inline void ControlRelief(SkCanvas& canvas, const SkRRect& shape, float pressed 
     SkPaint paint;
     paint.setAntiAlias(true);
     const auto light = [pressed, hover](float normal, float highlight, float shadow) {
-        const float amount = (normal + (highlight - normal) * hover) * (1 - pressed) - shadow * pressed;
-        return SkColorSetA(amount >= 0 ? SK_ColorWHITE : SK_ColorBLACK,
-                           static_cast<unsigned>(std::abs(amount) + .5f));
+        const float amount =
+            (normal + (highlight - normal) * hover) * (1 - pressed) - shadow * pressed;
+        return SkColorSetA(
+            amount >= 0 ? SK_ColorWHITE : SK_ColorBLACK,
+            static_cast<unsigned>(std::abs(amount) + .5f));
     };
-    paint.setShader(shade(light(10, 19, 16), SkColorSetA(0x00000A24,
-                          static_cast<unsigned>(6.5f - 3 * pressed)), rect.height()));
+    paint.setShader(shade(
+        light(10, 19, 16),
+        SkColorSetA(0x00000A24, static_cast<unsigned>(6.5f - 3 * pressed)),
+        rect.height()));
     canvas.drawRRect(shape, paint);
-    if (rect.height() < 8) return;
+    if (rect.height() < 8) {
+        return;
+    }
     SkRRect edge;
     shape.inset(.9f, .9f, &edge);
     paint.setStyle(SkPaint::kStroke_Style);
@@ -53,11 +76,20 @@ inline void ControlRelief(SkCanvas& canvas, const SkRRect& shape, float pressed 
     canvas.drawRRect(edge, paint);
 }
 
-// One optical silhouette for slider and switch thumbs. The two short
-// contact shadows move with the center, without changing hit geometry.
-inline void ControlThumb(SkCanvas& canvas, SkPoint center, float radius, SkColor color,
-                         float pressed) {
-    if (radius <= 0) return;
+/**
+ * @brief One optical silhouette for slider and switch thumbs. The two short
+ * contact shadows move with the center, without changing hit geometry.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param center Center of the target geometry.
+ * @param radius Corner radius in local units.
+ * @param color Color to apply.
+ * @param pressed Pressed.
+ */
+inline void
+ControlThumb(SkCanvas& canvas, SkPoint center, float radius, SkColor color, float pressed) {
+    if (radius <= 0) {
+        return;
+    }
     SkPaint paint;
     paint.setAntiAlias(true);
     const auto x = center.x(), y = center.y();
@@ -76,3 +108,5 @@ inline void ControlThumb(SkCanvas& canvas, SkPoint center, float radius, SkColor
 }
 
 }
+
+#endif  // XOS_UI_RENDERER_CONTROL_RELIEF_H

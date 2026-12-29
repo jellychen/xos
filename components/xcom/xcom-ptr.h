@@ -343,6 +343,26 @@ private:
     std::shared_ptr<Detail::ModuleImage> image_;
 };
 
+/**
+ * @brief Compare component identity across interface types and adapted method tables.
+ * @tparam Left First interface tag.
+ * @tparam Right Second interface tag.
+ * @param left First owning view.
+ * @param right Second owning view.
+ * @return True when both queries yield the same live Supports identity. An empty
+ *         pointer or a failed query always gives false.
+ */
+template <class Left, class Right>
+[[nodiscard]] bool SameObject(const XComPtr<Left>& left, const XComPtr<Right>& right) noexcept {
+    if (!left || !right) {
+        return false;
+    }
+    const auto leftBase  = left.template As<Supports>();
+    const auto rightBase = right.template As<Supports>();
+    return leftBase && rightBase && leftBase.Borrow().object_ == rightBase.Borrow().object_ &&
+           leftBase.Borrow().ops_ == rightBase.Borrow().ops_;
+}
+
 }  // namespace XOS::Xcom
 
 #endif  // XOS_XCOM_XCOM_PTR_H

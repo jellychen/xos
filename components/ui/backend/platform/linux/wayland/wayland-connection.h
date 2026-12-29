@@ -7,11 +7,11 @@
 #define NXR_UI_BACKEND_PLATFORM_LINUX_WAYLAND_CONNECTION_H
 
 #include "background-effect.h"
-#include "backend/platform/desktop-backend.h"
-#include "backend/platform/linux/desktop-egl-displays.h"
-#include "backend/platform/linux/linux-appearance.h"
+#include "../../desktop-backend.h"
+#include "../desktop-egl-displays.h"
+#include "../linux-appearance.h"
 
-#include "backend/cursor.h"
+#include "../../../cursor.h"
 
 #include <EGL/egl.h>
 #include <wayland-client.h>
@@ -81,7 +81,17 @@ public:
      */
     void Unregister(WaylandWindow* window) noexcept;
 
-    const WaylandBackgroundEffects& BackgroundEffects() const noexcept { return effects_; }
+    /**
+     * @brief Access the compositor background effect manager.
+     * @return Connection-owned effect manager.
+     */
+    const WaylandBackgroundEffects& BackgroundEffects() const noexcept {
+        return effects_;
+    }
+
+    /**
+     * @brief Reapply registered window materials after compositor capabilities change.
+     */
     void RefreshBackdrops();
 
     /**
@@ -112,9 +122,11 @@ public:
 
     /**
      * @brief Optional layer-shell manager for borderless exclusive windows.
+     * @return The current layer shell.
      */
-    [[nodiscard]] wl_proxy* GetLayerShell() const noexcept { return layer_shell_; }
-
+    [[nodiscard]] wl_proxy* GetLayerShell() const noexcept {
+        return layer_shell_;
+    }
 
     /**
      * @brief Lazily initialize EGL on the Wayland connection.
@@ -288,9 +300,13 @@ private:
      * @brief Owned compositor global used to create surfaces.
      */
     wl_compositor* compositor_ = nullptr;
+
+    /**
+     * @brief Registry of compositor protocols for background effects.
+     */
     WaylandBackgroundEffects effects_{this, [](void* data) {
-        static_cast<WaylandConnection*>(data)->RefreshBackdrops();
-    }};
+                                          static_cast<WaylandConnection*>(data)->RefreshBackdrops();
+                                      }};
 
     /**
      * @brief Owned shared-memory global.

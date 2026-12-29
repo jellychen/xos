@@ -8,9 +8,9 @@
 #include "common/container/inlined-vector.h"
 
 #include "sublime-editor-theme.h"
-#include "view/attr/attributes.h"
-#include "backend/system-fonts.h"
-#include "backend/unicode.h"
+#include "../../attr/attributes.h"
+#include "../../../backend/system-fonts.h"
+#include "../../../backend/unicode.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkFont.h"
@@ -82,6 +82,7 @@ constexpr char kDefaultFontSize[] = "13";
 /**
  * @brief Default monospace family available on the desktop.
  */
+
 #if defined(__APPLE__)
 constexpr auto kMonospace = "Menlo";
 #elif defined(_WIN32)
@@ -102,11 +103,7 @@ constexpr std::u16string_view kLineBreaks = u"\r\n\u2028\u2029";
  * @param last Exclusive end of the scan.
  * @param starts Receives line starts in document UTF-16 coordinates.
  */
-void AppendLineStarts(
-    std::u16string_view       text,
-    std::size_t               first,
-    std::size_t               last,
-    auto&                     starts) {
+void AppendLineStarts(std::u16string_view text, std::size_t first, std::size_t last, auto& starts) {
     const auto prefix = text.substr(0, last);
     for (auto end = prefix.find_first_of(kLineBreaks, first); end != std::u16string_view::npos;
          end      = prefix.find_first_of(kLineBreaks, end)) {
@@ -145,7 +142,7 @@ template <typename Visit>
 bool VisitSyntaxEntries(std::string_view value, Visit visit) {
     constexpr std::string_view kWhitespace = kWhitespaceText;
     for (auto start = value.find_first_not_of(kWhitespace); start != value.npos;
-         start = value.find_first_not_of(kWhitespace, start)) {
+         start      = value.find_first_not_of(kWhitespace, start)) {
         const auto end = value.find_first_of(kWhitespace, start);
         if (!visit(value.substr(start, end - start))) {
             return false;
@@ -203,7 +200,8 @@ std::size_t ScanSourceNumber(std::u16string_view text, std::size_t start) noexce
         while (at < text.size()) {
             const auto unit = text[at];
             if ((unit < u'0' || unit > maximum) && unit != u'_' &&
-                !(hexadecimal && ((unit >= u'a' && unit <= u'f') || (unit >= u'A' && unit <= u'F')))) {
+                !(hexadecimal &&
+                  ((unit >= u'a' && unit <= u'f') || (unit >= u'A' && unit <= u'F')))) {
                 break;
             }
             ++at;
@@ -212,15 +210,12 @@ std::size_t ScanSourceNumber(std::u16string_view text, std::size_t start) noexce
     };
     if (text[start] == u'0' && text.size() - start > 2) {
         switch (text[start + 1]) {
-            case u'x':
-            case u'X':
-                return scanDigits(start + 2, u'9', true);
-            case u'o':
-            case u'O':
-                return scanDigits(start + 2, u'7');
-            case u'b':
-            case u'B':
-                return scanDigits(start + 2, u'1');
+        case u'x':
+        case u'X': return scanDigits(start + 2, u'9', true);
+        case u'o':
+        case u'O': return scanDigits(start + 2, u'7');
+        case u'b':
+        case u'B': return scanDigits(start + 2, u'1');
         }
     }
     auto end = scanDigits(start, u'9');
@@ -604,8 +599,8 @@ void SublimeEditor::AppendParagraphText(
     }
 
     const std::u16string_view source(text);
-    auto       plainStart = std::size_t{0};
-    const auto append = [&](std::size_t start, std::size_t end, SkColor color) {
+    auto                      plainStart = std::size_t{0};
+    const auto                append     = [&](std::size_t start, std::size_t end, SkColor color) {
         if (color == style.getColor()) {
             return;
         }
@@ -644,9 +639,8 @@ void SublimeEditor::AppendParagraphText(
         for (auto start = std::size_t{0}; start < source.size();) {
             const auto unit    = source[start];
             const bool comment = std::ranges::any_of(
-                syntax_line_comments_, [&](const auto& prefix) {
-                    return source.substr(start).starts_with(prefix);
-                });
+                syntax_line_comments_,
+                [&](const auto& prefix) { return source.substr(start).starts_with(prefix); });
             auto end = start + 1;
             if (comment) {
                 end = std::min(source.find_first_of(kLineBreaks, start), source.size());
@@ -654,8 +648,8 @@ void SublimeEditor::AppendParagraphText(
             } else if (syntax_quotes_.find(unit) != syntax_quotes_.npos) {
                 end = ScanString(source, start);
                 append(start, end, string_color_);
-            } else if (IsDigit(unit) ||
-                       (unit == u'.' && end < source.size() && IsDigit(source[end]))) {
+            } else if (
+                IsDigit(unit) || (unit == u'.' && end < source.size() && IsDigit(source[end]))) {
                 end = ScanSourceNumber(source, start);
                 append(start, end, number_color_);
             } else if (IsSourceWord(unit)) {
@@ -722,7 +716,9 @@ std::u16string_view SublimeEditor::GetParagraphContext(std::size_t offset) const
     const auto state    = QueryTextInputState(TextInputQuery::SUMMARY);
     const auto revision = state.document_revision_.value_or(state.revision_);
     if (syntax_revision_ != revision) {
-        // Keep the hard-line boundaries available even while the gutter is hidden.
+        /*
+         * Keep the hard-line boundaries available even while the gutter is hidden.
+         */
         RefreshLines();
         Detail::IndexCppContinuations(GetCommittedTextView(), cpp_continuations_);
         syntax_revision_ = revision;
@@ -751,14 +747,20 @@ void SublimeEditor::OnCommittedTextSpliced(
         return;
     }
     const auto text = GetCommittedTextView();
-    // Retain the line containing the preceding unit to catch CRLF joins or splits.
+
+    /*
+     * Retain the line containing the preceding unit to catch CRLF joins or splits.
+     */
     const auto line      = LineAt(offset - (offset > 0));
     const auto first     = line_starts_[line];
     const auto suffix    = std::ranges::upper_bound(line_starts_, offset + erased);
     const bool hasSuffix = suffix != line_starts_.end();
     const auto oldEnd    = hasSuffix ? *suffix : text.size() - inserted + erased;
     const auto newEnd    = oldEnd - erased + inserted;
-    // The first unchanged line start is included in the local scan.
+
+    /*
+     * The first unchanged line start is included in the local scan.
+     */
     const auto after = static_cast<std::size_t>(suffix - line_starts_.begin()) + hasSuffix;
     try {
         if (language_ == Language::CPP && syntax_revision_ == revision - 1 &&
@@ -767,14 +769,17 @@ void SublimeEditor::OnCommittedTextSpliced(
         }
         Common::SmallVector<std::size_t, 8> replacement;
         AppendLineStarts(text, first, newEnd, replacement);
-        const auto begin = line + 1;
+        const auto begin    = line + 1;
         const auto retained = std::min(after - begin, replacement.size());
         if (erased != inserted) {
             for (auto next = line_starts_.begin() + after; next != line_starts_.end(); ++next) {
                 *next = *next - erased + inserted;
             }
         }
-        // Most keystrokes replace the same number of starts. Keep that suffix in place.
+
+        /*
+         * Most keystrokes replace the same number of starts. Keep that suffix in place.
+         */
         const auto slot = line_starts_.begin() + begin;
         std::copy_n(replacement.begin(), retained, slot);
         if (replacement.size() > retained) {
@@ -784,7 +789,9 @@ void SublimeEditor::OnCommittedTextSpliced(
         }
         line_revision_ = revision;
     } catch (const std::bad_alloc&) {
-        // The committed edit has already succeeded. Rebuild the derived indexes on demand.
+        /*
+         * The committed edit has already succeeded. Rebuild the derived indexes on demand.
+         */
         line_starts_.clear();
         syntax_revision_.reset();
     }

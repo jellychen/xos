@@ -3,7 +3,7 @@
  * @brief Presents Skia frames into Vulkan WSI images without CPU readback.
  */
 
-#include "renderer/nerion-host.h"
+#include "../../renderer/nerion-host.h"
 
 #include "vulkan-swapchain.h"
 
@@ -186,7 +186,10 @@ struct VulkanSwapchain::State {
      */
     sk_sp<GrDirectContext> context_;
 #if defined(XOS_UI_VIDEO_VULKAN)
-    std::unique_ptr<VulkanVideoImporter> video_;  ///< Decoder resources tied to this device.
+    /**
+     * @brief Decoder resources tied to this device.
+     */
+    std::unique_ptr<VulkanVideoImporter> video_;
 #endif
 
 #if defined(XOS_UI_HAS_NERION)
@@ -273,11 +276,15 @@ struct VulkanSwapchain::State {
         devices.resize(count);
         for (const auto physical : devices) {
 #if defined(XOS_UI_VIDEO_VULKAN)
-            if (VulkanVideoImporter::Enable(instance_, get_instance_proc_, physical, deviceExtensions)) {
+            if (VulkanVideoImporter::Enable(
+                    instance_, get_instance_proc_, physical, deviceExtensions)) {
                 if (InitializeDevice(physical, deviceExtensions)) {
                     break;
                 }
-                // Optional video features must never disqualify a working presentation device.
+
+                /*
+                 * Optional video features must never disqualify a working presentation device.
+                 */
                 deviceExtensions.resize(1);
             }
 #endif
@@ -327,13 +334,21 @@ struct VulkanSwapchain::State {
 #if defined(XOS_UI_VIDEO_VULKAN)
         if (context_ && deviceExtensions.size() > 1) {
             video_ = std::make_unique<VulkanVideoImporter>(
-                *context_, instance_, physical_, device_, get_instance_proc_, get_device_proc_addr_);
+                *context_,
+                instance_,
+                physical_,
+                device_,
+                get_instance_proc_,
+                get_device_proc_addr_);
         }
 #endif
 #if defined(XOS_UI_HAS_NERION)
         if (context_) {
-            nerion_ = std::make_unique<NerionHost>(*context_, Nerion::IsolatedOptions{
-                .host_ = Nerion::HostGraphics::Vulkan(instance_, physical_, device_, queue_, queue_family_)});
+            nerion_ = std::make_unique<NerionHost>(
+                *context_,
+                Nerion::IsolatedOptions{
+                    .host_ = Nerion::HostGraphics::Vulkan(
+                        instance_, physical_, device_, queue_, queue_family_)});
         }
 #endif
         return static_cast<bool>(context_);
@@ -664,7 +679,7 @@ sk_sp<SkSurface> VulkanSwapchain::Acquire(WindowMetrics metrics) {
         state.valid_    = state.recreate_ || result == VK_NOT_READY || result == VK_TIMEOUT;
         return {};
     }
-    state.acquired_      = index;
+    state.acquired_ = index;
 #if defined(XOS_UI_VIDEO_VULKAN)
     if (state.video_) {
         state.video_->Collect();
@@ -672,7 +687,9 @@ sk_sp<SkSurface> VulkanSwapchain::Acquire(WindowMetrics metrics) {
 #endif
     const auto semaphore = GrBackendSemaphores::MakeVk(available);
     if (!state.frames_[index]->wait(1, &semaphore)) {
-        // Drain the WSI signal before destroying a semaphore that Ganesh did not accept.
+        /*
+         * Drain the WSI signal before destroying a semaphore that Ganesh did not accept.
+         */
         const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
         VkSubmitInfo               wait{};
         wait.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;

@@ -30,7 +30,11 @@ struct LoadedImage {
     /**
      * @brief Immutable metadata shared through atomic operations once parsed.
      */
+#if defined(__cpp_lib_atomic_shared_ptr)
+    std::atomic<ExportSnapshot> exports_;
+#else
     ExportSnapshot exports_;
+#endif
 };
 
 }  // namespace XOS::Dll::Detail

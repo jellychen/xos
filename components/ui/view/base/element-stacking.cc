@@ -31,7 +31,9 @@ void Element::SetZIndex(std::int32_t index) noexcept {
     }
     parent_->InvalidateChildStacking();
     if (decoration_) {
-        // A shadow can contribute outside the transformed layout rectangle.
+        /*
+         * A shadow can contribute outside the transformed layout rectangle.
+         */
         parent_->InvalidateAppearance();
     } else {
         parent_->InvalidatePaint(GetTransformedBounds(parent_->GetChildOffset(*this)));

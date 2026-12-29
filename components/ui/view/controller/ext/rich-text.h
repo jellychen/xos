@@ -9,7 +9,7 @@
 #include "rich-document.h"
 #include "rich-text-layout.h"
 #include "rich-text-run.h"
-#include "view/base/element.h"
+#include "../../base/element.h"
 
 namespace skia::textlayout {
 enum class TextAlign;
@@ -150,9 +150,9 @@ protected:
      * @return True on success.
      */
     [[nodiscard]] bool InstallRuns(
-        std::vector<RichTextRun> runs,
+        std::vector<RichTextRun>                runs,
         std::unique_ptr<Detail::RichTextLayout> prepared,
-        bool preserveSelection = false);
+        bool                                    preserveSelection = false);
 
     /**
      * @brief Invalidate shaping and dependent layout after a typography change.
@@ -259,6 +259,7 @@ private:
     /**
      * @brief Shape once per document, then reflow when the width changes.
      * @param width Logical paragraph width.
+     * @return Measured dimensions of the prepared content.
      */
     [[nodiscard]] SkSize EnsureLayout(float width) const;
 

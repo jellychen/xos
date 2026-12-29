@@ -53,9 +53,15 @@ public:
 
 private:
 
+    /**
+     * @brief Allow the package loader to initialize the immutable theme variants.
+     * @param path Local package path or asset URL.
+     * @param error Receives the loading diagnostic on failure.
+     * @return Shared package, or null if validation fails.
+     */
     friend std::shared_ptr<const ThemePackage> LoadThemePackage(
-        const std::filesystem::path&,
-        std::string&);
+        const std::filesystem::path& path,
+        std::string&                 error);
 
     /**
      * @brief Stable package identity.

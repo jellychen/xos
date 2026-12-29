@@ -26,7 +26,9 @@ namespace XOS::UI::Detail {
     } else {
         const auto delta = timestamp - static_cast<std::uint32_t>(*latest);
         if (delta > std::numeric_limits<std::uint32_t>::max() / 2) {
-            // Skip the interval across a reset instead of reporting a 49-day stall.
+            /*
+             * Skip the interval across a reset instead of reporting a 49-day stall.
+             */
             latest = timestamp;
             return {};
         }

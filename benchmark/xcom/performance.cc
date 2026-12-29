@@ -102,7 +102,11 @@ void Measure(const char* name, const Operation& operation) {
  * @param argv Fixture library path, when supplied.
  * @return Zero after successfully measuring the counter.
  */
+#if defined(_WIN32) && !defined(__CYGWIN__)
+int wmain(int argc, wchar_t** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     using namespace XOS::Xcom;
     using namespace XOS::Xcom::Test;
 

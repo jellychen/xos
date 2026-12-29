@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_ADVANCED_CONSOLE_H
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_CONSOLE_H
 
-#include "view/base/element-group.h"
+#include "../../base/element-group.h"
 
 #include <deque>
 #include <functional>

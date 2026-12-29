@@ -5,7 +5,7 @@
 
 #include "text-word-navigation.h"
 
-#include "renderer/text/text-layout.h"
+#include "../../../renderer/text/text-layout.h"
 
 #include "modules/skunicode/include/SkUnicode.h"
 
@@ -100,7 +100,9 @@ void TextWordNavigation::IndexRun(
         ++last;
     }
 
-    // An allocation failure must leave the previous coordinates ineligible for reuse.
+    /*
+     * An allocation failure must leave the previous coordinates ineligible for reuse.
+     */
     first_ = last_ = 0;
     boundaries_.clear();
     boundaries_.push_back(0);

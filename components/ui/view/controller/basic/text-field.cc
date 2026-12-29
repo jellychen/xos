@@ -9,12 +9,12 @@
 #include "text-block-layout.h"
 #include "text-word-navigation.h"
 #if !defined(XOS_UI_DISABLE_VIEW_MENU_WINDOW)
-#include "view/x/menu-window.h"
+#include "../../x/menu-window.h"
 #endif
-#include "view/attr/attributes.h"
-#include "renderer/text/text-layout.h"
-#include "renderer/paint-border-style.h"
-#include "backend/unicode.h"
+#include "../../attr/attributes.h"
+#include "../../../renderer/text/text-layout.h"
+#include "../../../renderer/paint-border-style.h"
+#include "../../../backend/unicode.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -92,6 +92,7 @@ constexpr char kSubmitEvent[]      = "submit";
 constexpr char kTextChangedEvent[] = "text-changed";
 
 }
+
 namespace Detail {
 
 /**
@@ -273,9 +274,13 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         return true;
     }
     if (name == kPlaceholderAttribute) {
-        if (Detail::EqualsUtf8(placeholder_, value)) return true;
+        if (Detail::EqualsUtf8(placeholder_, value)) {
+            return true;
+        }
         auto placeholder = Detail::ToUtf16(value);
-        if (placeholder.empty() && !value.empty()) return false;
+        if (placeholder.empty() && !value.empty()) {
+            return false;
+        }
         placeholder_ = std::move(placeholder);
         InvalidateText();
         return true;
@@ -347,8 +352,11 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         if (!color) {
             return false;
         }
-        auto& current = name == kScrollbarTrackColorAttribute ? scrollbar_track_color_ : scrollbar_thumb_color_;
-        if (current == *color) return true;
+        auto& current =
+            name == kScrollbarTrackColorAttribute ? scrollbar_track_color_ : scrollbar_thumb_color_;
+        if (current == *color) {
+            return true;
+        }
         current = *color;
         Invalidate();
         return true;
@@ -364,7 +372,9 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
             edit_.text_.size() > size) {
             return false;
         }
-        if (has_explicit_limit_ && max_length_ == size) return true;
+        if (has_explicit_limit_ && max_length_ == size) {
+            return true;
+        }
         max_length_         = size;
         has_explicit_limit_ = true;
         undo_.clear();
@@ -380,7 +390,9 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
             return false;
         }
         const float alignment = value == kTop ? 0.f : value == kCenter ? 0.5f : 1.f;
-        if (vertical_alignment_ == alignment) return true;
+        if (vertical_alignment_ == alignment) {
+            return true;
+        }
         vertical_alignment_ = alignment;
         Invalidate();
         return true;
@@ -388,7 +400,9 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
     if (name == kTextColorAttribute || name == kAccentColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
             auto& current = name == kTextColorAttribute ? text_color_ : accent_;
-            if (current == *color) return true;
+            if (current == *color) {
+                return true;
+            }
             current = *color;
             InvalidateText();
             return true;
@@ -397,7 +411,9 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
     }
     if (name == kOutlineColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
-            if (outline_color_ == *color) return true;
+            if (outline_color_ == *color) {
+                return true;
+            }
             outline_color_ = *color;
             Invalidate();
             return true;
@@ -406,7 +422,9 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
     }
     if (name == kOutlineWidthAttribute) {
         if (const auto width = Detail::ParseNumber(value); width && *width >= 0) {
-            if (outline_width_ == *width) return true;
+            if (outline_width_ == *width) {
+                return true;
+            }
             outline_width_ = *width;
             Invalidate();
             return true;
@@ -422,8 +440,12 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
  * @return True when valid for the current input mode.
  */
 bool TextField::SetText(std::string_view text) {
-    // Structured editor replacements still go through SetCommittedText to reset their formatting.
-    if (Detail::EqualsUtf8(edit_.text_, text)) return true;
+    /*
+     * Structured editor replacements still go through SetCommittedText to reset their formatting.
+     */
+    if (Detail::EqualsUtf8(edit_.text_, text)) {
+        return true;
+    }
     auto value = Detail::ToUtf16(text);
     return (text.empty() || !value.empty()) && SetCommittedText(std::move(value));
 }
@@ -463,7 +485,9 @@ std::string TextField::GetText() const {
  * @return True when the new mode was installed.
  */
 bool TextField::SetInputType(InputType type) {
-    if (type == input_type_) return true;
+    if (type == input_type_) {
+        return true;
+    }
     const auto previous = input_type_;
     input_type_         = type;
     if (!IsValid(edit_.text_) || (multiline_ && type != InputType::TEXT)) {
@@ -487,7 +511,9 @@ bool TextField::SetInputType(InputType type) {
  * @return True after applying a compatible mode.
  */
 bool TextField::SetMultiline(bool multiline) {
-    if (multiline == multiline_) return true;
+    if (multiline == multiline_) {
+        return true;
+    }
     const auto previous = multiline_;
     multiline_          = multiline;
     if (!IsValid(edit_.text_) || (multiline && input_type_ != InputType::TEXT)) {
@@ -508,10 +534,17 @@ bool TextField::SetMultiline(bool multiline) {
     return true;
 }
 
+/**
+ * @brief Use a physical face for single-line text. Null restores theme resolution.
+ * @param face Face for single line font.
+ * @param centered Centered for single line font.
+ */
 void TextField::SetSingleLineFont(sk_sp<SkTypeface> face, bool centered) {
-    if (single_line_face_ == face && center_line_ == centered) return;
+    if (single_line_face_ == face && center_line_ == centered) {
+        return;
+    }
     single_line_face_ = std::move(face);
-    center_line_ = centered;
+    center_line_      = centered;
     cap_height_.reset();
     InvalidateText();
     InvalidateMeasurement();
@@ -606,8 +639,8 @@ CursorKind TextField::GetDefaultCursorKind() const noexcept {
 CursorKind TextField::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
     if (captured) {
         return scrollbar_grab_ ? CursorKind::ARROW
-               : dragging_   ? CursorKind::TEXT
-                             : CursorKind::AUTO;
+               : dragging_     ? CursorKind::TEXT
+                               : CursorKind::AUTO;
     }
     if (vertical_scrollbar_) {
         const auto viewport = GetLocalTextViewport();
@@ -757,8 +790,8 @@ bool TextField::OnContextMenu(SkPoint position) {
     };
     const bool selection = edit_.anchor_ != edit_.caret_ && input_type_ != InputType::PASSWORD;
     const bool hasText   = !edit_.text_.empty();
-    auto style = MenuStyle::FromAppearance(GetWindowAppearance());
-    style.width_ = 184;
+    auto       style     = MenuStyle::FromAppearance(GetWindowAppearance());
+    style.width_         = 184;
     return MenuWindow::Open(
         *this,
         {
@@ -913,7 +946,10 @@ bool TextField::OnTextInput(const TextInputEvent& event) {
                 auto       candidate     = event.text_;
                 const auto erased        = markLast - markFirst;
                 const auto displayLength = edit_.text_.size() - erased + candidate.size();
-                // A full-layout preedit is already materialized in the paragraph index.
+
+                /*
+                 * A full-layout preedit is already materialized in the paragraph index.
+                 */
                 const bool local =
                     use_block_layout_ && focused_ &&
                     (marked_.empty() || block_layout_->HasPreedit()) &&
@@ -1025,8 +1061,8 @@ TextInputState TextField::QueryTextInputState(TextInputQuery query) const {
  * @return Logical editor dimensions.
  */
 SkSize TextField::MeasureContent() const noexcept {
-    return SkSize::Make(180, multiline_ ? font_size_ * 4.5f + 2 * kInset
-                                        : std::max(24.f, font_size_ * 1.4f + 8));
+    return SkSize::Make(
+        180, multiline_ ? font_size_ * 4.5f + 2 * kInset : std::max(24.f, font_size_ * 1.4f + 8));
 }
 
 /**
@@ -1081,7 +1117,10 @@ Detail::PaintBorderStyle TextField::GetPaintBorder() const noexcept {
         border.width_ = outline_width_;
         border.color_ = outline_color_;
     }
-    // Unusually wide borders can cover the editor's content viewport and must paint last.
+
+    /*
+     * Unusually wide borders can cover the editor's content viewport and must paint last.
+     */
     border.paint_with_background_ = border.width_ <= kInset;
     return border;
 }
@@ -1100,7 +1139,10 @@ void TextField::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     if (geometry.viewport_.isEmpty()) {
         return;
     }
-    // A measured block can shift the visible anchor relative to its estimated position.
+
+    /*
+     * A measured block can shift the visible anchor relative to its estimated position.
+     */
     scroll_motion_.Translate(geometry.scroll_.y() - scroll_.y());
     scroll_ = geometry.scroll_;
     if (focused_) {
@@ -1120,7 +1162,9 @@ void TextField::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     }
     canvas.clipRect(geometry.viewport_);
     if (caret_visible_ && block_caret_) {
-        // Paint behind the shaped text so an insertion point over a character leaves it legible.
+        /*
+         * Paint behind the shaped text so an insertion point over a character leaves it legible.
+         */
         paint.setColor(caret_color_.value_or(SkColorSetA(accent_, 140)));
         canvas.drawRect(caret_rect_, paint);
     }
@@ -1245,7 +1289,9 @@ std::size_t TextField::AlignOffset(std::size_t offset, bool forward) const {
         const auto                limit = offset - std::min(offset, kGraphemeContext);
         auto                      begin = offset;
         while (begin > limit) {
-            // A boundary between ordinary characters or before a hard break resets ICU context.
+            /*
+             * A boundary between ordinary characters or before a hard break resets ICU context.
+             */
             if ((IsSimpleGrapheme(text[begin - 1]) && IsSimpleGrapheme(text[begin])) ||
                 (Detail::kTextHardBreaks.find(text[begin]) != std::u16string_view::npos &&
                  !(text[begin] == u'\n' && text[begin - 1] == u'\r'))) {
@@ -1258,7 +1304,10 @@ std::size_t TextField::AlignOffset(std::size_t offset, bool forward) const {
             end -= !Detail::IsUtf16Boundary(text, end);
             const auto breaks = FindGraphemeBreaks(text.substr(begin, end - begin));
             const auto match  = begin + align(breaks, offset - begin);
-            // A truncated cluster can create an artificial break at the end of the slice.
+
+            /*
+             * A truncated cluster can create an artificial break at the end of the slice.
+             */
             if (match < end || end == text.size()) {
                 return match;
             }
@@ -1296,7 +1345,10 @@ bool TextField::Replace(
         CancelTextComposition();
         return false;
     }
-    // Numeric grammar spans the whole value. Ordinary text only needs to validate the insertion.
+
+    /*
+     * Numeric grammar spans the whole value. Ordinary text only needs to validate the insertion.
+     */
     auto           proposed = text;
     std::u16string numeric;
     if (input_type_ == InputType::NUMBER || input_type_ == InputType::INTEGER) {
@@ -1318,7 +1370,9 @@ bool TextField::Replace(
     const bool changed        = !previous.empty() || !insertion.empty();
     bool       retainedLayout = false;
     if (changed) {
-        // Native replacements can include unchanged surrounding text on both sides.
+        /*
+         * Native replacements can include unchanged surrounding text on both sides.
+         */
         auto suffix = static_cast<std::size_t>(
             std::mismatch(previous.rbegin(), previous.rend(), insertion.rbegin(), insertion.rend())
                 .first -
@@ -1342,11 +1396,15 @@ bool TextField::Replace(
         edit_.anchor_ = AlignOffset(selectionAfter->first);
         edit_.caret_  = AlignOffset(selectionAfter->second);
     } else {
-        // Insertion or deletion can join characters on both sides of the edit.
+        /*
+         * Insertion or deletion can join characters on both sides of the edit.
+         */
         edit_.anchor_ = edit_.caret_ = AlignOffset(caret, true);
     }
     if (changed) {
-        // Confirmation can borrow the marked string, so clear it after copying the replacement.
+        /*
+         * Confirmation can borrow the marked string, so clear it after copying the replacement.
+         */
         RefreshCommittedLayout(retainedLayout);
         NotifyChanged();
     } else {
@@ -1417,6 +1475,7 @@ bool TextField::ApplyDocumentEdit(
  * @param eraseCount Number of code units to replace.
  * @param text Code units inserted at the offset.
  * @param history Stack receiving the operation that restores the displaced text and selection.
+ * @param restorePresentation Restore presentation.
  * @return True when the block index was updated for the committed edit.
  */
 bool TextField::ReplaceCommittedSpan(
@@ -1563,7 +1622,9 @@ bool TextField::Execute(TextCommand command, bool extend) {
             adjacent = AlignOffset(
                 backward ? caret - (caret > 0) : caret + (caret < edit_.text_.size()), !backward);
         } else if (input_type_ == InputType::PASSWORD) {
-            // Treat a masked value as one word so motion cannot expose its word boundaries.
+            /*
+             * Treat a masked value as one word so motion cannot expose its word boundaries.
+             */
             adjacent = backward ? 0 : edit_.text_.size();
         } else {
             using Motion = Detail::TextWordNavigation::Motion;
@@ -1988,18 +2049,20 @@ void TextField::LayoutText(float width) const {
         return;
     }
     const auto lineOffset = [&] {
-        if (multiline_ || (!center_line_ && direction != YGDirectionRTL)) return 0.f;
+        if (multiline_ || (!center_line_ && direction != YGDirectionRTL)) {
+            return 0.f;
+        }
         const float spare = std::max(0.f, width - paragraph_.Get()->getLongestLine() - 1);
         return center_line_ ? spare * .5f : spare;
     };
     constexpr float kSingleLineWidth = 1048576.f;
-    const float layoutWidth = multiline_ ? width : std::max(width, kSingleLineWidth);
+    const float     layoutWidth      = multiline_ ? width : std::max(width, kSingleLineWidth);
     if (paragraph_.Get() && paragraph_direction_ == direction) {
         if (multiline_ || layoutWidth != std::max(text_width_, kSingleLineWidth)) {
             paragraph_.Layout(layoutWidth);
         }
         alignment_x_ = lineOffset();
-        text_width_ = width;
+        text_width_  = width;
         return;
     }
     if (use_block_layout_ && paragraph_direction_ == direction && block_layout_->Reflow(width)) {
@@ -2081,7 +2144,8 @@ void TextField::LayoutText(float width) const {
     block_layout_.reset();
     auto builder = ParagraphBuilder::make(
         style,
-        explicitFonts ? explicitFonts : Detail::GetTextFonts(display->size() < Detail::kLargeEditorTextLength),
+        explicitFonts ? explicitFonts
+                      : Detail::GetTextFonts(display->size() < Detail::kLargeEditorTextLength),
         Detail::GetTextUnicode());
     if (!builder) {
         return;
@@ -2133,7 +2197,9 @@ Detail::TextFieldGeometry TextField::ResolveTextGeometry(const SkRect& bounds, b
     auto       caret        = resolveCaret ? GetCaret(index) : SkRect::MakeEmpty();
     auto       scroll       = scroll_;
     const auto reveal       = [&] {
-        // Preview the scroll so an immediate native query sees the same point as the next paint.
+        /*
+         * Preview the scroll so an immediate native query sees the same point as the next paint.
+         */
         if (caret.left() < scroll.x()) {
             scroll.fX = caret.left();
         } else if (caret.right() - scroll.x() > viewport.width()) {
@@ -2168,8 +2234,11 @@ Detail::TextFieldGeometry TextField::ResolveTextGeometry(const SkRect& bounds, b
             if (scroll.y() == preparedY || scroll.y() == requestedY) {
                 break;
             }
-            // A measured block can shift the caret into a new viewport. Measure that viewport
-            // before committing the scroll so paint does not move the caret after positioning it.
+
+            /*
+             * A measured block can shift the caret into a new viewport. Measure that viewport
+             * before committing the scroll so paint does not move the caret after positioning it.
+             */
         }
     }
 
@@ -2178,7 +2247,10 @@ Detail::TextFieldGeometry TextField::ResolveTextGeometry(const SkRect& bounds, b
     }
     const auto origin =
         SkPoint::Make(viewport.left() + alignment_x_ - scroll.x(), GetTextOriginY(scroll.y()));
-    // Scrolling can leave the caret in an oversized paragraph far from the visible blocks.
+
+    /*
+     * Scrolling can leave the caret in an oversized paragraph far from the visible blocks.
+     */
     if (focused_ && !resolveCaret &&
         block_layout_->IsBlockVisible(
             index, viewport.top() - origin.y(), viewport.bottom() - origin.y())) {
@@ -2269,7 +2341,9 @@ float TextField::GetTextOriginY(float scrollY) const noexcept {
     if (IsCenteredSingleLine() && cap_height_ && paragraph_.Get()) {
         const auto baseline = paragraph_.Get()->getAlphabeticBaseline();
         if (std::isfinite(baseline) && baseline > 0) {
-            // Align the typeface's cap band, which remains stable as the user edits the string.
+            /*
+             * Align the typeface's cap band, which remains stable as the user edits the string.
+             */
             const auto centered = (height + *cap_height_) / 2 - baseline;
             return std::clamp(centered, inset, inset + spare);
         }
@@ -2297,13 +2371,19 @@ SkRect TextField::GetCaret(std::size_t index) const {
     }
     index            = std::clamp(index, block.first_, block.last_) - block.first_;
     const bool after = index == block.last_ - block.first_;
-    // A one-code-unit selection can cut a surrogate pair or a joined emoji cluster.
+
+    /*
+     * A one-code-unit selection can cut a surrogate pair or a joined emoji cluster.
+     */
     Paragraph::GlyphInfo glyph;
     if (paragraph->getGlyphInfoAtUTF16Offset(after ? index - 1 : index, &glyph)) {
         const auto& bounds     = glyph.fGraphemeLayoutBounds;
         const bool  forward    = glyph.fDirection == TextDirection::kLtr;
         const auto  caretWidth = block_caret_ && !after ? std::max(1.f, bounds.width()) : width;
-        // A block occupies the cell at the insertion point, or the empty cell after the text.
+
+        /*
+         * A block occupies the cell at the insertion point, or the empty cell after the text.
+         */
         auto x = after == forward ? bounds.right() : bounds.left();
         if (block_caret_ && !forward) {
             x -= caretWidth;
@@ -2497,7 +2577,9 @@ std::optional<AccessibilityTextLine> TextField::ReadAccessibilityTextLine(
     auto       line    = use_block_layout_ ? block_layout_->GetVisualLine(query, display)
                                            : paragraph_.GetVisualLine(query, display, display_length_);
     if (line && !marked_.empty()) {
-        // Consecutive visual lines through one candidate can share a committed boundary.
+        /*
+         * Consecutive visual lines through one candidate can share a committed boundary.
+         */
         const auto displayEnd = marked_range_.first + marked_.size();
         const auto committed  = [&](std::size_t offset) {
             if (offset <= marked_range_.first) {

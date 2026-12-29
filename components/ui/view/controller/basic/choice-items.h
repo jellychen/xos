@@ -1,4 +1,10 @@
-#pragma once
+/**
+ * @file choice-items.h
+ * @brief Parse and validate the ordered alternatives used by compact selection controls.
+ */
+
+#ifndef XOS_UI_VIEW_CONTROLLER_BASIC_CHOICE_ITEMS_H
+#define XOS_UI_VIEW_CONTROLLER_BASIC_CHOICE_ITEMS_H
 
 #include <string>
 #include <string_view>
@@ -7,8 +13,13 @@
 
 namespace XOS::UI::Detail {
 
-// Test the common replay path before allocating any captions. Validation completes
-// before the control replaces its children or changes its selection.
+/**
+ * @brief Test the common replay path before allocating any captions. Validation completes
+ * before the control replaces its children or changes its selection.
+ * @param control Control.
+ * @param value New property value.
+ * @return True if the operation succeeds.
+ */
 template <class Control>
 bool ApplyChoiceItems(Control& control, std::string_view value) {
     if (value.empty()) {
@@ -47,3 +58,5 @@ bool ApplyChoiceItems(Control& control, std::string_view value) {
 }
 
 }
+
+#endif  // XOS_UI_VIEW_CONTROLLER_BASIC_CHOICE_ITEMS_H

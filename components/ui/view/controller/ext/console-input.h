@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_ADVANCED_CONSOLE_INPUT_H
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_CONSOLE_INPUT_H
 
-#include "view/controller/basic/text-field.h"
+#include "../basic/text-field.h"
 
 namespace XOS::UI::Detail {
 

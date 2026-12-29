@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_CONTAINER_CAROUSEL_OPTIONS_H
 #define NXR_UI_VIEW_CONTROLLER_CONTAINER_CAROUSEL_OPTIONS_H
 
-#include "view/animation/easing.h"
+#include "../../animation/easing.h"
 
 #include "include/core/SkColor.h"
 
@@ -18,7 +18,14 @@ namespace XOS::UI {
  * @brief Axis along which the slides advance.
  */
 enum class CarouselDirection {
+    /**
+     * @brief Horizontal carousel direction for the carousel options.
+     */
     HORIZONTAL,
+
+    /**
+     * @brief Vertical carousel direction for the carousel options.
+     */
     VERTICAL
 };
 
@@ -26,8 +33,19 @@ enum class CarouselDirection {
  * @brief Presentation used to move between pages.
  */
 enum class CarouselEffect {
+    /**
+     * @brief Slide carousel effect for the carousel options.
+     */
     SLIDE,
+
+    /**
+     * @brief Fade carousel effect for the carousel options.
+     */
     FADE,
+
+    /**
+     * @brief Card carousel effect for the carousel options.
+     */
     CARD
 };
 
@@ -35,9 +53,24 @@ enum class CarouselEffect {
  * @brief Edge on which to place the page indicators.
  */
 enum class CarouselDotPlacement {
+    /**
+     * @brief Top carousel dot placement for the carousel options.
+     */
     TOP,
+
+    /**
+     * @brief Bottom carousel dot placement for the carousel options.
+     */
     BOTTOM,
+
+    /**
+     * @brief Left carousel dot placement for the carousel options.
+     */
     LEFT,
+
+    /**
+     * @brief Right carousel dot placement for the carousel options.
+     */
     RIGHT
 };
 

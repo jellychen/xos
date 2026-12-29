@@ -28,7 +28,10 @@ struct TileDamage {
             if (SkIRect::Intersects(rect, rectangles_[index])) {
                 rect.join(rectangles_[index]);
                 rectangles_[index] = rectangles_[--count_];
-                // The enlarged rectangle can now overlap one already visited.
+
+                /*
+                 * The enlarged rectangle can now overlap one already visited.
+                 */
                 index = 0;
             } else {
                 ++index;

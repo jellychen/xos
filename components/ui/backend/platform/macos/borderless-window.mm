@@ -6,13 +6,18 @@
 #include "borderless-window.h"
 
 @implementation NXRDesktopWindow {
+    /**
+     * @brief Whether AppKit is performing a system window transition.
+     */
     BOOL native_animation_;
 }
 
-// AppKit can reenter either frame setter while running its own zoom animation.
+/*
+ * AppKit can reenter either frame setter while running its own zoom animation.
+ */
 - (void)zoom:(id)sender {
     const BOOL previous = native_animation_;
-    native_animation_ = YES;
+    native_animation_   = YES;
     [super zoom:sender];
     native_animation_ = previous;
 }
@@ -37,7 +42,7 @@
         return;
     }
     const BOOL previous = native_animation_;
-    native_animation_ = previous || animate;
+    native_animation_   = previous || animate;
     [super setFrame:frame display:display animate:animate];
     native_animation_ = previous;
 }

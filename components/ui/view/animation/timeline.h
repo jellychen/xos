@@ -32,9 +32,25 @@ public:
      */
     explicit Timeline(Element& clock) noexcept;
 
-    Timeline(const Timeline&)                = delete;
-    Timeline& operator=(const Timeline&)     = delete;
-    Timeline(Timeline&&) noexcept            = default;
+    /**
+     * @brief Prevent copying of the timeline instance.
+     */
+    Timeline(const Timeline&) = delete;
+
+    /**
+     * @brief Disallow assignment to preserve instance identity.
+     */
+    Timeline& operator=(const Timeline&) = delete;
+
+    /**
+     * @brief Use the default initial state of the timeline.
+     */
+    Timeline(Timeline&&) noexcept = default;
+
+    /**
+     * @brief Replace the state of this instance with the supplied state.
+     * @return A reference to this instance.
+     */
     Timeline& operator=(Timeline&&) noexcept = default;
 
     /**
@@ -48,7 +64,7 @@ public:
     Timeline& Add(
         Element&                                 target,
         const AnimationValues&                   values,
-        const AnimationOptions&                  options = {},
+        const AnimationOptions&                  options  = {},
         std::optional<std::chrono::milliseconds> position = std::nullopt);
 
     /**
@@ -99,10 +115,10 @@ public:
     template <std::convertible_to<std::string_view> Position>
     Timeline& Add(
         std::span<Element* const> targets,
-        const AnimationValues&   values,
-        const AnimationOptions&  options,
-        Stagger                  stagger,
-        const Position&          position) {
+        const AnimationValues&    values,
+        const AnimationOptions&   options,
+        Stagger                   stagger,
+        const Position&           position) {
         return AddAt(targets, values, options, stagger, std::string_view(position));
     }
 
@@ -113,7 +129,8 @@ public:
      * @return This timeline. Defining a label again updates it for subsequent calls.
      */
     Timeline& Label(
-        std::string_view name, std::optional<std::chrono::milliseconds> position = std::nullopt);
+        std::string_view                         name,
+        std::optional<std::chrono::milliseconds> position = std::nullopt);
 
     /**
      * @brief Read the end of the last clip, including delay and repeated traversals.
@@ -150,10 +167,10 @@ private:
      */
     Timeline& AddAt(
         std::span<Element* const> targets,
-        const AnimationValues&   values,
-        const AnimationOptions&  options,
-        Stagger                  stagger,
-        std::string_view         position);
+        const AnimationValues&    values,
+        const AnimationOptions&   options,
+        Stagger                   stagger,
+        std::string_view          position);
 
     /**
      * @brief Compile all clips into a single animation registry entry.
@@ -168,8 +185,8 @@ private:
      * @param position Position expression to resolve.
      * @return Absolute offset in the supported time range, or empty for invalid input.
      */
-    [[nodiscard]] std::optional<std::chrono::milliseconds>
-    ResolvePosition(std::string_view position) const;
+    [[nodiscard]] std::optional<std::chrono::milliseconds> ResolvePosition(
+        std::string_view position) const;
 
     /**
      * @brief Check that a component can use the timing owner's native frame clock.

@@ -26,19 +26,38 @@ constexpr GrGLenum kRed16            = 0x822A;
 constexpr GrGLenum kRedGreen16       = 0x822C;
 }  // namespace
 
-/** @brief A slot cannot be reused until both Skia and the GPU have finished sampling it. */
+/**
+ * @brief A slot cannot be reused until both Skia and the GPU have finished sampling it.
+ */
 struct GlVideoImporter::Slot {
-    std::shared_ptr<const void> owner_;       ///< Decoder or shared texture lease.
-    GrGLuint                    names_[2]{};  ///< Y and UV texture names in this context only.
-    GrGLsync                    fence_{};     ///< Last submitted use of these planes.
+    /**
+     * @brief Decoder or shared texture lease.
+     */
+    std::shared_ptr<const void> owner_;
+
+    /**
+     * @brief Y and UV texture names in this context only.
+     */
+    GrGLuint names_[2]{};
+
+    /**
+     * @brief Last submitted use of these planes.
+     */
+    GrGLsync fence_{};
 };
 
-/** @brief Keep GL dispatch paired with the context, including on application-bundled ANGLE. */
+/**
+ * @brief Keep GL dispatch paired with the context, including on application-bundled ANGLE.
+ * @param context Context for the current operation.
+ * @param gl OpenGL entry points for the active context.
+ */
 GlVideoImporter::GlVideoImporter(GrDirectContext& context, sk_sp<const GrGLInterface> gl)
     : VideoImporter(context), gl_(std::move(gl)) {
 }
 
-/** @brief Use zero-timeout fence queries. Never stall the UI thread waiting for a free slot. */
+/**
+ * @brief Use zero-timeout fence queries. Never stall the UI thread waiting for a free slot.
+ */
 void GlVideoImporter::Collect() noexcept {
     if (sync_failed_) {
         return;
@@ -68,7 +87,9 @@ void GlVideoImporter::Collect() noexcept {
     }
 }
 
-/** @brief Only renderer teardown may wait for outstanding reads of decoder-owned memory. */
+/**
+ * @brief Only renderer teardown may wait for outstanding reads of decoder-owned memory.
+ */
 void GlVideoImporter::Drain() noexcept {
     if (std::any_of(slots_.begin(), slots_.end(), [](const auto& slot) { return !!slot; })) {
         const auto& gl = gl_->fFunctions;
@@ -94,13 +115,21 @@ bool GlVideoImporter::CanSynchronize() const noexcept {
     return !sync_failed_ && gl.fFenceSync && gl.fClientWaitSync && gl.fDeleteSync && gl.fFinish;
 }
 
-/** @brief Only enable sharing when image import and nonblocking fences work together. */
+/**
+ * @brief Only enable sharing when image import and nonblocking fences work together.
+ * @return True if the operation succeeds.
+ */
 bool GlVideoImporter::Available() const noexcept {
     return bind_ && destroy_ && display_ && CanSynchronize() &&
            gl_->hasExtension("GL_OES_EGL_image");
 }
 
-/** @brief The GL memory object is held by the texture independently of the original handle. */
+/**
+ * @brief The GL memory object is held by the texture independently of the original handle.
+ * @param name Name used for lookup.
+ * @param size Requested dimensions.
+ * @return Image referencing the RGBA plane, or null if wrapping failed.
+ */
 sk_sp<SkImage> GlVideoImporter::WrapRgba(GrGLuint name, SkISize size) {
     Common::ScopeExit cleanup([&]() noexcept { gl_->fFunctions.fDeleteTextures(1, &name); });
     Collect();
@@ -130,7 +159,12 @@ sk_sp<SkImage> GlVideoImporter::WrapRgba(GrGLuint name, SkISize size) {
         new std::shared_ptr<Slot>(std::move(slot)));
 }
 
-/** @brief Bind the images temporarily and restore the caller's active texture binding. */
+/**
+ * @brief Bind the images temporarily and restore the caller's active texture binding.
+ * @param source Source of the operation.
+ * @param info Metadata for the current operation.
+ * @return Imported image, or null when this path cannot handle the frame.
+ */
 sk_sp<SkImage> GlVideoImporter::Import(
     const std::shared_ptr<const AV::VideoSurface>& source,
     const SkYUVAInfo&                              info) {
@@ -194,7 +228,10 @@ sk_sp<SkImage> GlVideoImporter::Import(
     }
     *available = slot;
     releaseNames.Release();
-    // Release callbacks may run when a different GL context is current. Collect on the owner.
+
+    /*
+     * Release callbacks may run when a different GL context is current. Collect on the owner.
+     */
     return SkImages::TextureFromYUVATextures(
         &context_,
         textures,

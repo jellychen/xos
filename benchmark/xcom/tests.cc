@@ -96,22 +96,6 @@ void Check(bool ok, const char* message) {
 }
 
 /**
- * @brief Compare canonical interface identity from two different views.
- * @tparam Left First interface tag.
- * @tparam Right Second interface tag.
- * @param left First owning view.
- * @param right Second owning view.
- * @return True if both views refer to the same live component.
- */
-template <class Left, class Right>
-[[nodiscard]] bool SameObject(const XComPtr<Left>& left, const XComPtr<Right>& right) {
-    const auto leftBase  = left.template As<Supports>();
-    const auto rightBase = right.template As<Supports>();
-    return leftBase && rightBase && leftBase.Borrow().object_ == rightBase.Borrow().object_ &&
-           leftBase.Borrow().ops_ == rightBase.Borrow().ops_;
-}
-
-/**
  * @brief Verify generated factories, typed calls, querying and final object destruction.
  */
 void TestReferences() {
@@ -129,6 +113,9 @@ void TestReferences() {
 
     XComPtr<Missing> missing;
     Check(reader.QueryInterface(missing) == XCOM_NO_INTERFACE && !missing, "unknown interface");
+    Check(
+        !SameObject(counter, missing) && !SameObject(missing, reader) && !SameObject(missing, missing),
+        "empty interfaces have no object identity");
     auto second = registry.CreateInstance<Counter>(kCounterAliases[0]);
     Check(second && !SameObject(counter, second), "create by alias yields a new object");
 
@@ -368,6 +355,9 @@ void TestRegistration() {
     Check(
         registry.CreateInstance(Detail::SingleClass{}, result) == XCOM_AMBIGUOUS_CLASS && !result,
         "implicit selection rejects multiple classes before calling a factory");
+    Check(
+        registry.GetService(Detail::SingleClass{}, result) == XCOM_AMBIGUOUS_CLASS && !result,
+        "implicit service lookup rejects multiple classes");
     names[0] = nullptr;
     Check(registry.CreateInstance(alias, result) == XCOM_OK, "alias storage belongs to registry");
 
@@ -770,6 +760,11 @@ void TestLoaderSupport() {
         loader.GetClasses(classes) == lookup && classes.empty() &&
             loader.CreateInstance(kCounterClass, instance) == lookup && !instance,
         "detached lookups distinguish unsupported from not found");
+    Check(
+        loader.GetService(instance) == lookup &&
+            loader.GetService(kCounterClass, instance) == lookup && !instance &&
+            !loader.GetService<Counter>(),
+        "service lookups preserve detached and unsupported errors");
     diagnostic = "old diagnostic";
     Check(
         registry.LoadModule({}, module, &diagnostic) == error && module == Id{} &&
@@ -878,7 +873,11 @@ void TestDynamic(const std::filesystem::path& path) {
  * @param argv Optional fixture library path.
  * @return Zero after all enabled tests pass.
  */
+#if defined(_WIN32) && !defined(__CYGWIN__)
+int wmain(int argc, wchar_t** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     using namespace XOS::Xcom::Test;
     Check(XcomCModuleSize() == sizeof(XComModule), "C and C++ agree on the module ABI");
     TestReferences();

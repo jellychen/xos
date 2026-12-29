@@ -6,22 +6,22 @@
 #include "x11-window.h"
 
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
-#include "backend/platform/linux/wpe-web-view.h"
+#include "../wpe-web-view.h"
 #endif
-#include "backend/key-event.h"
+#include "../../../key-event.h"
 
 #include "x11-clipboard.h"
 
 #include "x11-connection.h"
 #include "x11-file-drop.h"
 #include "x11-visual.h"
-#include "backend/platform/linux/egl-renderer.h"
-#include "backend/platform/linux/vulkan-surfaces.h"
-#include "backend/pointer-event.h"
-#include "backend/text-input-event.h"
-#include "backend/text-input-state.h"
-#include "backend/unicode.h"
-#include "backend/window-options.h"
+#include "../egl-renderer.h"
+#include "../vulkan-surfaces.h"
+#include "../../../pointer-event.h"
+#include "../../../text-input-event.h"
+#include "../../../text-input-state.h"
+#include "../../../unicode.h"
+#include "../../../window-options.h"
 
 #include "include/core/SkPixmap.h"
 
@@ -50,15 +50,54 @@ namespace {
  * @brief Explicit commands in the EWMH move and resize client message.
  */
 enum MoveResizeDirection : std::uint32_t {
+    /**
+     * @brief Top left move resize direction for the x11 window.
+     */
     TOP_LEFT = 0,
+
+    /**
+     * @brief Top move resize direction for the x11 window.
+     */
     TOP,
+
+    /**
+     * @brief Top right move resize direction for the x11 window.
+     */
     TOP_RIGHT,
+
+    /**
+     * @brief Right move resize direction for the x11 window.
+     */
     RIGHT,
+
+    /**
+     * @brief Bottom right move resize direction for the x11 window.
+     */
     BOTTOM_RIGHT,
+
+    /**
+     * @brief Bottom move resize direction for the x11 window.
+     */
     BOTTOM,
+
+    /**
+     * @brief Bottom left move resize direction for the x11 window.
+     */
     BOTTOM_LEFT,
+
+    /**
+     * @brief Left move resize direction for the x11 window.
+     */
     LEFT,
+
+    /**
+     * @brief Move move resize direction for the x11 window.
+     */
     MOVE,
+
+    /**
+     * @brief The user cancelled the request.
+     */
     CANCEL = 11
 };
 
@@ -72,10 +111,11 @@ enum MoveResizeDirection : std::uint32_t {
  */
 bool MatchAtomList(
     xcb_connection_t* connection,
-    xcb_window_t window,
-    xcb_atom_t property,
-    auto predicate) {
-    const auto cookie = xcb_get_property(connection, false, window, property, XCB_ATOM_ATOM, 0, 1024);
+    xcb_window_t      window,
+    xcb_atom_t        property,
+    auto              predicate) {
+    const auto cookie =
+        xcb_get_property(connection, false, window, property, XCB_ATOM_ATOM, 0, 1024);
     const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply(
         xcb_get_property_reply(connection, cookie, nullptr), std::free);
     if (!reply || reply->format != 32 || reply->type != XCB_ATOM_ATOM) {
@@ -94,8 +134,9 @@ bool MatchAtomList(
  * @return Owned browser, or null if the window closed or WPE is unavailable.
  */
 std::shared_ptr<NativeWebView> X11Window::CreateNativeWebView(NativeWebView::ReadyCallback ready) {
-    return IsClosed() ? nullptr : CreateWpeWebView(
-        std::move(ready), egl_ ? egl_->GetActiveDisplay() : EGL_NO_DISPLAY);
+    return IsClosed() ? nullptr
+                      : CreateWpeWebView(
+                            std::move(ready), egl_ ? egl_->GetActiveDisplay() : EGL_NO_DISPLAY);
 }
 #endif
 
@@ -116,38 +157,46 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
     try_vulkan_ = useGpu;
 #endif
     egl_candidates_ = useGpu ? 2 : 0;
-    // A compositor material may need ARGB even for a normally decorated toplevel.
+
+    /*
+     * A compositor material may need ARGB even for a normally decorated toplevel.
+     */
     const bool explicitAlpha = IsPerPixelTransparent();
-    const bool borderless = options.borderless_ || explicitAlpha;
-    resize_from_client_    = borderless && options.resizable_ && !options.popup_placement_;
-    auto*       native = backend_.connection_;
-    const auto* screen = backend_.screen_;
-    xcb_atom_t blur = XCB_ATOM_NONE;
+    const bool borderless    = options.borderless_ || explicitAlpha;
+    resize_from_client_      = borderless && options.resizable_ && !options.popup_placement_;
+    auto*       native       = backend_.connection_;
+    const auto* screen       = backend_.screen_;
+    xcb_atom_t  blur         = XCB_ATOM_NONE;
     if (options.backdrop_ != WindowBackdrop::NONE) {
         const auto atom = backend_.GetAtom("_KDE_NET_WM_BLUR_BEHIND_REGION");
         if (atom != XCB_ATOM_NONE) {
-            // KWin advertises the property on the root. Interning an atom alone proves nothing.
+            /*
+             * KWin advertises the property on the root. Interning an atom alone proves nothing.
+             */
             const auto cookie = xcb_get_property(
                 native, false, screen->root, atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 0);
             const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply(
                 xcb_get_property_reply(native, cookie, nullptr), std::free);
             if ((reply && reply->type != XCB_ATOM_NONE) ||
-                MatchAtomList(native, screen->root, backend_.GetAtom("_NET_SUPPORTED"),
-                              [atom](auto first, auto last) {
-                                  return std::find(first, last, atom) != last;
-                              })) {
+                MatchAtomList(
+                    native,
+                    screen->root,
+                    backend_.GetAtom("_NET_SUPPORTED"),
+                    [atom](auto first, auto last) {
+                        return std::find(first, last, atom) != last;
+                    })) {
                 blur = atom;
             }
         }
     }
-    const auto argb = (explicitAlpha || blur) ? FindArgbVisual(native, *screen) : 0;
+    const auto argb        = (explicitAlpha || blur) ? FindArgbVisual(native, *screen) : 0;
     const bool transparent = explicitAlpha || (blur && argb);
-    const auto visual = transparent ? argb : screen->root_visual;
+    const auto visual      = transparent ? argb : screen->root_visual;
     if (!visual) {
         return;
     }
     native_visual_ = visual;
-    depth_ = transparent ? 32 : screen->root_depth;
+    depth_         = transparent ? 32 : screen->root_depth;
     if (transparent) {
         const auto colormap = xcb_generate_id(native);
         const auto create   = xcb_create_colormap_checked(
@@ -158,24 +207,25 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
         }
         colormap_ = colormap;
     }
-    metrics_.scale_    = backend_.GetScale();
+    metrics_.scale_ = backend_.GetScale();
     metrics_.pixel_width_ =
         std::clamp(static_cast<int>(std::lround(options.width_ * metrics_.scale_)), 1, 32767);
     metrics_.pixel_height_ =
         std::clamp(static_cast<int>(std::lround(options.height_ * metrics_.scale_)), 1, 32767);
-    const auto          xid  = xcb_generate_id(native);
-    const std::uint32_t mask = XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY |
-                               XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
-                               XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_FOCUS_CHANGE |
-                               XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW |
-                               XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
-                               XCB_EVENT_MASK_PROPERTY_CHANGE;
+    const auto          xid = xcb_generate_id(native);
+    const std::uint32_t mask =
+        XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_BUTTON_PRESS |
+        XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION |
+        XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW |
+        XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_PROPERTY_CHANGE;
     const std::array<std::uint32_t, 5> values{
         0, 0, options.popup_placement_ ? 1u : 0u, mask, colormap_};
     auto  attributes      = static_cast<std::uint32_t>(XCB_CW_EVENT_MASK);
     auto* attributeValues = &values[3];
     if (transparent) {
-        // Inherited root pixels and colormap are incompatible with a depth-32 child.
+        /*
+         * Inherited root pixels and colormap are incompatible with a depth-32 child.
+         */
         attributes |=
             XCB_CW_BACK_PIXEL | XCB_CW_BORDER_PIXEL | XCB_CW_OVERRIDE_REDIRECT | XCB_CW_COLORMAP;
         attributeValues = values.data();
@@ -210,7 +260,9 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
 
     xid_ = xid;
     if (blur && argb) {
-        // An empty CARDINAL array covers the entire client, including subsequent resizes.
+        /*
+         * An empty CARDINAL array covers the entire client, including subsequent resizes.
+         */
         const auto set = xcb_change_property_checked(
             native, XCB_PROP_MODE_REPLACE, xid_, blur, XCB_ATOM_CARDINAL, 32, 0, nullptr);
         if (auto* error = xcb_request_check(native, set)) {
@@ -219,6 +271,7 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
             SetNativeBackdrop(options.backdrop_, WindowBackdropProvider::X11_KDE);
         }
     }
+
     /*
      * A zero initial user time asks the window manager to leave focus on
      * the window holding the pointer grab until the drag is committed.
@@ -227,12 +280,19 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
         if (const auto time = backend_.GetAtom("_NET_WM_USER_TIME")) {
             constexpr std::uint32_t kNoActivation = 0;
             xcb_change_property(
-                native, XCB_PROP_MODE_REPLACE, xid_, time, XCB_ATOM_CARDINAL, 32, 1, &kNoActivation);
+                native,
+                XCB_PROP_MODE_REPLACE,
+                xid_,
+                time,
+                XCB_ATOM_CARDINAL,
+                32,
+                1,
+                &kNoActivation);
         }
     }
-    file_drop_ = std::make_unique<X11FileDrop>(native, xid_, screen->root);
-    xi_pointer_ = backend_.SelectPointerInput(xid_);
-    gc_  = xcb_generate_id(native);
+    file_drop_                    = std::make_unique<X11FileDrop>(native, xid_, screen->root);
+    xi_pointer_                   = backend_.SelectPointerInput(xid_);
+    gc_                           = xcb_generate_id(native);
     const std::uint32_t exposures = 0;
     xcb_create_gc(native, gc_, xid_, XCB_GC_GRAPHICS_EXPOSURES, &exposures);
     protocols_     = backend_.GetAtom("WM_PROTOCOLS");
@@ -241,15 +301,29 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
         native, XCB_PROP_MODE_REPLACE, xid_, protocols_, XCB_ATOM_ATOM, 32, 1, &delete_window_);
     if (backend_.has_sync_ && options.resizable_ && !options.popup_placement_ &&
         options.render_mode_ != RenderMode::EXTERNAL) {
-        sync_request_ = backend_.GetAtom("_NET_WM_SYNC_REQUEST");
+        sync_request_       = backend_.GetAtom("_NET_WM_SYNC_REQUEST");
         const auto property = backend_.GetAtom("_NET_WM_SYNC_REQUEST_COUNTER");
         if (sync_request_ && property) {
             sync_counter_ = xcb_generate_id(native);
             xcb_sync_create_counter(native, sync_counter_, {});
-            xcb_change_property(native, XCB_PROP_MODE_REPLACE, xid_, property,
-                                XCB_ATOM_CARDINAL, 32, 1, &sync_counter_);
-            xcb_change_property(native, XCB_PROP_MODE_APPEND, xid_, protocols_,
-                                XCB_ATOM_ATOM, 32, 1, &sync_request_);
+            xcb_change_property(
+                native,
+                XCB_PROP_MODE_REPLACE,
+                xid_,
+                property,
+                XCB_ATOM_CARDINAL,
+                32,
+                1,
+                &sync_counter_);
+            xcb_change_property(
+                native,
+                XCB_PROP_MODE_APPEND,
+                xid_,
+                protocols_,
+                XCB_ATOM_ATOM,
+                32,
+                1,
+                &sync_request_);
         }
     }
     SetNativeTitle(options.title_);
@@ -257,7 +331,9 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
     if (borderless || !options.draggable_ || !options.closable_ || !options.resizable_ ||
         !AllowsFrameAction(WindowFrameAction::MINIMIZE) ||
         !AllowsFrameAction(WindowFrameAction::MAXIMIZE)) {
-        // When MWM_FUNC_ALL is present, additional flags indicate disabled WM functions.
+        /*
+         * When MWM_FUNC_ALL is present, additional flags indicate disabled WM functions.
+         */
         constexpr std::uint32_t kFunctions   = 1u;
         constexpr std::uint32_t kDecorations = 2u;
         constexpr std::uint32_t kAll         = 1u << 0;
@@ -271,10 +347,13 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
                               (AllowsFrameAction(WindowFrameAction::MINIMIZE) ? 0u : kMinimize) |
                               (options.resizable_ ? 0u : kResize) |
                               (AllowsFrameAction(WindowFrameAction::MAXIMIZE) ? 0u : kMaximize);
-        const auto                         motif = backend_.GetAtom("_MOTIF_WM_HINTS");
-        // Request only border, resize handles and title for a buttonless native frame.
+        const auto motif = backend_.GetAtom("_MOTIF_WM_HINTS");
+
+        /*
+         * Request only border, resize handles and title for a buttonless native frame.
+         */
         constexpr std::uint32_t kBorder = 1u << 1, kResizeHandles = 1u << 2, kTitle = 1u << 3;
-        const bool specifyDecorations = borderless || !HasCaptionButtons();
+        const bool              specifyDecorations = borderless || !HasCaptionButtons();
         const std::array<std::uint32_t, 5> hints{
             (specifyDecorations ? kDecorations : 0u) | (disabled ? kFunctions : 0u),
             kAll | disabled,
@@ -285,6 +364,7 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
         xcb_change_property(
             native, XCB_PROP_MODE_REPLACE, xid_, motif, motif, 32, hints.size(), hints.data());
     }
+
     /*
      * Preserve dialog modality and menu placement while asking the desktop
      * to omit every tool from its task list and workspace pager.
@@ -423,11 +503,13 @@ void X11Window::Dispatch(XEvent& event) {
     switch (event.type) {
     case PropertyNotify:
         if (event.xproperty.atom == backend_.GetAtom("_NET_WM_STATE")) {
-            // Read only on notification. A frame callback must not round-trip to X.
+            /*
+             * Read only on notification. A frame callback must not round-trip to X.
+             */
             const auto horizontal = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_HORZ");
-            const auto vertical = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_VERT");
-            const bool zoomed = MatchAtomList(backend_.connection_, xid_, event.xproperty.atom,
-                [&](auto first, auto last) {
+            const auto vertical   = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_VERT");
+            const bool zoomed     = MatchAtomList(
+                backend_.connection_, xid_, event.xproperty.atom, [&](auto first, auto last) {
                     return std::find(first, last, horizontal) != last &&
                            std::find(first, last, vertical) != last;
                 });
@@ -443,7 +525,7 @@ void X11Window::Dispatch(XEvent& event) {
             initial_anchor_.reset();
         }
         mapped_          = true;
-        verify_extent_  = true;
+        verify_extent_   = true;
         refresh_pending_ = true;
         RequestFrame();
         break;
@@ -461,7 +543,9 @@ void X11Window::Dispatch(XEvent& event) {
         break;
     case Expose:
         if (event.xexpose.count == 0) {
-            // A locally queued event has no server request serial.
+            /*
+             * A locally queued event has no server request serial.
+             */
             if (event.xexpose.send_event && event.xexpose.serial == 0) {
                 redraw_pending_ = true;
             } else {
@@ -480,10 +564,13 @@ void X11Window::Dispatch(XEvent& event) {
             if (next_sync_) {
                 configured_sync_ = std::exchange(next_sync_, std::nullopt);
             }
-            verify_extent_ = true;
+            verify_extent_         = true;
             metrics_.pixel_width_  = event.xconfigure.width;
             metrics_.pixel_height_ = event.xconfigure.height;
-            // Paint once after the batch, even when shrinking generates no Expose.
+
+            /*
+             * Paint once after the batch, even when shrinking generates no Expose.
+             */
             redraw_pending_ = mapped_;
             RequestGeometryFrame();
         }
@@ -542,9 +629,10 @@ void X11Window::Dispatch(XEvent& event) {
         if (!xi_pointer_ || event.xbutton.send_event) {
             const auto& button = event.xbutton;
             ForwardButton(
-                {.type_ = event.type == ButtonPress ? PointerEvent::Type::DOWN : PointerEvent::Type::UP,
-                 .x_ = static_cast<float>(button.x),
-                 .y_ = static_cast<float>(button.y),
+                {.type_ =
+                     event.type == ButtonPress ? PointerEvent::Type::DOWN : PointerEvent::Type::UP,
+                 .x_                = static_cast<float>(button.x),
+                 .y_                = static_cast<float>(button.y),
                  .extend_selection_ = (button.state & ShiftMask) != 0,
                  .toggle_selection_ = (button.state & ControlMask) != 0},
                 button.button,
@@ -597,31 +685,34 @@ void X11Window::ForwardButton(
     if (button == 1) {
         if (event.type_ == PointerEvent::Type::DOWN) {
             move_resize_atom_ = XCB_ATOM_NONE;
-            press_x_      = rootX;
-            press_y_      = rootY;
-            press_time_   = time;
-            press_device_ = device;
+            press_x_          = rootX;
+            press_y_          = rootY;
+            press_time_       = time;
+            press_device_     = device;
             if (BeginEdgeResize(event)) {
                 return;
             }
         } else if (move_resize_atom_ && device == press_device_) {
-            // An early button release can reach the client before the WM takes the grab.
+            /*
+             * An early button release can reach the client before the WM takes the grab.
+             */
             const auto operation = std::exchange(move_resize_atom_, XCB_ATOM_NONE);
             static_cast<void>(SendMoveResize(operation, MoveResizeDirection::CANCEL));
             return;
         }
         ForwardPointer(event);
     } else if (button == 2 || button == 3) {
-        event.button_ = button == 2 ? PointerEvent::Button::MIDDLE : PointerEvent::Button::SECONDARY;
+        event.button_ =
+            button == 2 ? PointerEvent::Button::MIDDLE : PointerEvent::Button::SECONDARY;
         ForwardPointer(event);
     } else if (event.type_ == PointerEvent::Type::DOWN && button >= 4 && button <= 7) {
         event.type_          = PointerEvent::Type::SCROLL;
         event.scroll_source_ = PointerEvent::ScrollSource::WHEEL;
         switch (button) {
-        case 4: event.scroll_y_ = -kWheelStep; break;
-        case 5: event.scroll_y_ = kWheelStep; break;
-        case 6: event.scroll_x_ = -kWheelStep; break;
-        case 7: event.scroll_x_ = kWheelStep; break;
+        case 4: event.scroll_y_ = -wheel_step_; break;
+        case 5: event.scroll_y_ = wheel_step_; break;
+        case 6: event.scroll_x_ = -wheel_step_; break;
+        case 7: event.scroll_x_ = wheel_step_; break;
         }
         ForwardPointer(event);
     }
@@ -716,14 +807,14 @@ void X11Window::HandleKey(XKeyEvent& event) {
     unsigned int modifiers = 0;
     XkbLookupKeySym(backend_.display_, event.keycode, event.state, &modifiers, &symbol);
     const KeyEvent key{
-        .code_ = event.keycode,
-        .symbol_ = static_cast<std::uint32_t>(symbol),
-        .time_ms_ = static_cast<std::uint32_t>(event.time),
-        .pressed_ = event.type == KeyPress,
-        .shift_ = (event.state & ShiftMask) != 0,
-        .control_ = (event.state & ControlMask) != 0,
-        .alt_ = (event.state & Mod1Mask) != 0,
-        .super_ = (event.state & Mod4Mask) != 0,
+        .code_      = event.keycode,
+        .symbol_    = static_cast<std::uint32_t>(symbol),
+        .time_ms_   = static_cast<std::uint32_t>(event.time),
+        .pressed_   = event.type == KeyPress,
+        .shift_     = (event.state & ShiftMask) != 0,
+        .control_   = (event.state & ControlMask) != 0,
+        .alt_       = (event.state & Mod1Mask) != 0,
+        .super_     = (event.state & Mod4Mask) != 0,
         .caps_lock_ = (event.state & LockMask) != 0,
     };
     if (!key.pressed_) {
@@ -756,12 +847,12 @@ void X11Window::HandleKey(XKeyEvent& event) {
     }
     if (!command) {
         switch (symbol) {
-        case XK_Left:         command = word ? TextCommand::PREVIOUS_WORD_START : TextCommand::LEFT; break;
-        case XK_Right:        command = word ? TextCommand::NEXT_WORD_START : TextCommand::RIGHT; break;
-        case XK_Up:           command = TextCommand::UP; break;
-        case XK_Down:         command = TextCommand::DOWN; break;
-        case XK_Home:         command = TextCommand::HOME; break;
-        case XK_End:          command = TextCommand::END; break;
+        case XK_Left:  command = word ? TextCommand::PREVIOUS_WORD_START : TextCommand::LEFT; break;
+        case XK_Right: command = word ? TextCommand::NEXT_WORD_START : TextCommand::RIGHT; break;
+        case XK_Up:    command = TextCommand::UP; break;
+        case XK_Down:  command = TextCommand::DOWN; break;
+        case XK_Home:  command = TextCommand::HOME; break;
+        case XK_End:   command = TextCommand::END; break;
         case XK_BackSpace:
             command = word ? TextCommand::DELETE_WORD_BACKWARD : TextCommand::BACKSPACE;
             break;
@@ -781,7 +872,7 @@ void X11Window::HandleKey(XKeyEvent& event) {
         }
     }
     std::string text;
-    Status lookup = XLookupNone;
+    Status      lookup = XLookupNone;
     if (editor_enabled_ && input_context_ && !(event.state & ControlMask)) {
         text.resize(64);
         int size =
@@ -797,7 +888,10 @@ void X11Window::HandleKey(XKeyEvent& event) {
             text.clear();
         }
     }
-    // XIM can replace the key's normal text or deliver a commit with no physical key at all.
+
+    /*
+     * XIM can replace the key's normal text or deliver a commit with no physical key at all.
+     */
     char plain[8]{};
     if (!text.empty()) {
         xkb_keysym_to_utf8(key.symbol_, plain, sizeof(plain));
@@ -806,7 +900,10 @@ void X11Window::HandleKey(XKeyEvent& event) {
     if (!composition && key.code_ && DispatchKeyInput(key)) {
         return;
     }
-    // A lookup containing committed text is authoritative even when Return triggered it.
+
+    /*
+     * A lookup containing committed text is authoritative even when Return triggered it.
+     */
     if (!text.empty() && static_cast<unsigned char>(text.front()) >= 32 && text.front() != 127) {
         TextInputEvent input;
         input.type_ = TextInputEvent::Type::COMMIT;
@@ -820,7 +917,10 @@ void X11Window::HandleKey(XKeyEvent& event) {
     if (!editor_enabled_ || input_context_ || (event.state & ControlMask)) {
         return;
     }
-    // Use the Unicode key symbol when no XIM server is installed.
+
+    /*
+     * Use the Unicode key symbol when no XIM server is installed.
+     */
     char32_t unicode = 0;
     if ((symbol >= 32 && symbol <= 126) || (symbol >= 160 && symbol <= 255)) {
         unicode = static_cast<char32_t>(symbol);
@@ -864,7 +964,9 @@ void X11Window::UpdateNativeTextInput(const TextInputState& state) {
         return;
     }
     if (previous && (!enabled || previousSession != state.focus_session_)) {
-        // Reset pending input before moving the caret or releasing the native context focus.
+        /*
+         * Reset pending input before moving the caret or releasing the native context focus.
+         */
         if (auto* preedit = Xutf8ResetIC(input_context_)) {
             XFree(preedit);
         }
@@ -901,37 +1003,43 @@ bool X11Window::BeginNativeMove() {
  * @return True if the press was handed off for resizing.
  */
 bool X11Window::BeginEdgeResize(PointerEvent event) {
-    const auto width = static_cast<float>(metrics_.pixel_width_);
+    const auto width  = static_cast<float>(metrics_.pixel_width_);
     const auto height = static_cast<float>(metrics_.pixel_height_);
     if (!resize_from_client_ || !mapped_ || IsClosed() || IsInputBlocked() ||
         !(event.x_ >= 0 && event.x_ < width && event.y_ >= 0 && event.y_ < height)) {
         return false;
     }
     constexpr float kGripWidth = 6;
-    const auto horizontal = std::min(kGripWidth * metrics_.scale_, width / 2);
-    const auto vertical = std::min(kGripWidth * metrics_.scale_, height / 2);
-    const bool left = event.x_ < horizontal;
-    const bool right = event.x_ >= width - horizontal;
-    const bool top = event.y_ < vertical;
-    const bool bottom = event.y_ >= height - vertical;
+    const auto      horizontal = std::min(kGripWidth * metrics_.scale_, width / 2);
+    const auto      vertical   = std::min(kGripWidth * metrics_.scale_, height / 2);
+    const bool      left       = event.x_ < horizontal;
+    const bool      right      = event.x_ >= width - horizontal;
+    const bool      top        = event.y_ < vertical;
+    const bool      bottom     = event.y_ >= height - vertical;
     if (!left && !right && !top && !bottom) {
         return false;
     }
     const auto maxHorizontal = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_HORZ");
-    const auto maxVertical = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_VERT");
-    const auto fullscreen = backend_.GetAtom("_NET_WM_STATE_FULLSCREEN");
-    const auto state = backend_.GetAtom("_NET_WM_STATE");
-    const auto locked = MatchAtomList(backend_.connection_, xid_, state, [&](auto first, auto last) {
-        return std::find(first, last, fullscreen) != last ||
-               ((left || right) && std::find(first, last, maxHorizontal) != last) ||
-               ((top || bottom) && std::find(first, last, maxVertical) != last);
-    });
+    const auto maxVertical   = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_VERT");
+    const auto fullscreen    = backend_.GetAtom("_NET_WM_STATE_FULLSCREEN");
+    const auto state         = backend_.GetAtom("_NET_WM_STATE");
+    const auto locked =
+        MatchAtomList(backend_.connection_, xid_, state, [&](auto first, auto last) {
+            return std::find(first, last, fullscreen) != last ||
+                   ((left || right) && std::find(first, last, maxHorizontal) != last) ||
+                   ((top || bottom) && std::find(first, last, maxVertical) != last);
+        });
     if (locked) {
         return false;
     }
-    const auto direction = top ? (left ? TOP_LEFT : right ? TOP_RIGHT : TOP)
-                         : bottom ? (left ? BOTTOM_LEFT : right ? BOTTOM_RIGHT : BOTTOM)
-                         : left ? LEFT : RIGHT;
+    const auto direction = top      ? (left    ? TOP_LEFT
+                                       : right ? TOP_RIGHT
+                                               : TOP)
+                           : bottom ? (left    ? BOTTOM_LEFT
+                                       : right ? BOTTOM_RIGHT
+                                               : BOTTOM)
+                           : left   ? LEFT
+                                    : RIGHT;
     return BeginMoveResize(direction);
 }
 
@@ -945,9 +1053,10 @@ bool X11Window::BeginMoveResize(std::uint32_t direction) {
     const auto root       = backend_.screen_->root;
     const auto move       = backend_.GetAtom("_NET_WM_MOVERESIZE");
     if (move_resize_atom_ || !move ||
-        !MatchAtomList(connection, root, backend_.GetAtom("_NET_SUPPORTED"), [&](auto first, auto last) {
-            return std::find(first, last, move) != last;
-        })) {
+        !MatchAtomList(
+            connection, root, backend_.GetAtom("_NET_SUPPORTED"), [&](auto first, auto last) {
+                return std::find(first, last, move) != last;
+            })) {
         return false;
     }
     if (press_device_) {
@@ -970,7 +1079,7 @@ bool X11Window::BeginMoveResize(std::uint32_t direction) {
  * @return True when the native message was flushed.
  */
 bool X11Window::SendMoveResize(xcb_atom_t operation, std::uint32_t direction) {
-    auto* connection = backend_.connection_;
+    auto*                      connection = backend_.connection_;
     xcb_client_message_event_t request{};
     request.response_type  = XCB_CLIENT_MESSAGE;
     request.format         = 32;
@@ -1036,7 +1145,7 @@ void X11Window::DispatchPendingUpdates() noexcept {
         UpdateRefresh();
     }
     const bool exposed = std::exchange(expose_pending_, false) && mapped_;
-    const bool redraw = std::exchange(redraw_pending_, false);
+    const bool redraw  = std::exchange(redraw_pending_, false);
     if (exposed || redraw) {
         PaintFromNativeCallback(exposed);
     }
@@ -1053,8 +1162,10 @@ bool X11Window::DispatchPresent() noexcept {
     auto* connection = backend_.connection_;
     auto* event      = xcb_poll_for_special_event(connection, present_events_);
     if (!event && present_request_.sequence) {
-        // A checked request keeps protocol errors out of Xlib's ordinary event and error path.
-        // Poll it without a round trip so the server can still pace successful requests.
+        /*
+         * A checked request keeps protocol errors out of Xlib's ordinary event and error path.
+         * Poll it without a round trip so the server can still pace successful requests.
+         */
         void*                reply = nullptr;
         xcb_generic_error_t* error = nullptr;
         if (xcb_poll_for_reply(connection, present_request_.sequence, &reply, &error)) {
@@ -1065,8 +1176,11 @@ bool X11Window::DispatchPresent() noexcept {
                 present_clock_invalid_ = true;
                 DiscardNativeVSync();
             }
-            // Reading the acknowledgement can also queue its Present event. Re-enter this
-            // dispatch before the application waits on the native file descriptor again.
+
+            /*
+             * Reading the acknowledgement can also queue its Present event. Re-enter this
+             * dispatch before the application waits on the native file descriptor again.
+             */
             return true;
         }
         event = xcb_poll_for_special_event(connection, present_events_);
@@ -1083,13 +1197,18 @@ bool X11Window::DispatchPresent() noexcept {
         const auto nativeTime = static_cast<std::uint64_t>(completion.ust);
         if (!nativeTime ||
             (present_ust_ && (sequence <= present_msc_ || nativeTime <= present_ust_))) {
-            // A successful NotifyMSC request can still complete without a usable refresh.
+            /*
+             * A successful NotifyMSC request can still complete without a usable refresh.
+             */
             present_clock_invalid_ = true;
             DiscardNativeVSync();
             std::free(event);
             return true;
         }
-        // A skipped refresh still provides a usable period when divided by the counter delta.
+
+        /*
+         * A skipped refresh still provides a usable period when divided by the counter delta.
+         */
         present_period_ = {};
         if (present_ust_) {
             const auto interval = (nativeTime - present_ust_) / (sequence - present_msc_);
@@ -1133,7 +1252,7 @@ void X11Window::DiscardPresentRequest() noexcept {
  * @param topologyChanged True for a RandR display reconfiguration.
  */
 void X11Window::UpdateRefresh(bool topologyChanged) noexcept {
-    refresh_pending_   = false;
+    refresh_pending_ = false;
     const auto* output =
         backend_.GetWindowOutput(xid_, metrics_.pixel_width_, metrics_.pixel_height_);
     const auto id      = output ? output->id_ : 0;
@@ -1165,9 +1284,11 @@ void X11Window::UpdateScale(float scale) noexcept {
  * @brief Set WM_SIZE_HINTS from the same scale used by drawing and input.
  */
 void X11Window::UpdateSizeHints() noexcept {
-    // ICCCM WM_SIZE_HINTS stores min and max width and height at words 5 through 8.
+    /*
+     * ICCCM WM_SIZE_HINTS stores min and max width and height at words 5 through 8.
+     */
     std::array<std::uint32_t, 18> hints{};
-    const auto toPixels = [&](int size) {
+    const auto                    toPixels = [&](int size) {
         return std::clamp(static_cast<int>(std::lround(size * metrics_.scale_)), 1, 32767);
     };
     if (!resizable_ || min_size_.width() || min_size_.height()) {
@@ -1263,41 +1384,75 @@ bool X11Window::SetClientSize(int width, int height) {
     return true;
 }
 
+/**
+ * @brief Apply a window anchor using the platform work area.
+ * @param anchor Reference point or element for positioning.
+ * @return True if the operation succeeds.
+ */
 bool X11Window::PlaceNative(WindowAnchor anchor) {
-    if (!xid_) return false;
-    auto* display = backend_.display_;
-    const auto root = backend_.screen_->root;
-    // EWMH values have 32-bit wire format even on LP64.
-    const auto property = [&](xcb_window_t window, const char* name, unsigned offset,
-                              unsigned count, std::uint32_t* result) {
-        const auto request = xcb_get_property(backend_.connection_, 0, window, backend_.GetAtom(name),
-                                              XCB_ATOM_CARDINAL, offset, count);
-        auto* reply = xcb_get_property_reply(backend_.connection_, request, nullptr);
-        const bool ok = reply && reply->format == 32 && reply->value_len == count;
-        if (ok) std::copy_n(static_cast<const std::uint32_t*>(xcb_get_property_value(reply)), count, result);
+    if (!xid_) {
+        return false;
+    }
+    auto*      display = backend_.display_;
+    const auto root    = backend_.screen_->root;
+
+    /*
+     * EWMH values have 32-bit wire format even on LP64.
+     */
+    const auto property = [&](xcb_window_t   window,
+                              const char*    name,
+                              unsigned       offset,
+                              unsigned       count,
+                              std::uint32_t* result) {
+        const auto request = xcb_get_property(
+            backend_.connection_,
+            0,
+            window,
+            backend_.GetAtom(name),
+            XCB_ATOM_CARDINAL,
+            offset,
+            count);
+        auto*      reply = xcb_get_property_reply(backend_.connection_, request, nullptr);
+        const bool ok    = reply && reply->format == 32 && reply->value_len == count;
+        if (ok) {
+            std::copy_n(
+                static_cast<const std::uint32_t*>(xcb_get_property_value(reply)), count, result);
+        }
         std::free(reply);
         return ok;
     };
     XWindowAttributes attr{};
-    int x = 0, y = 0;
-    ::Window child{};
+    int               x = 0, y = 0;
+    ::Window          child{};
     if (!XGetWindowAttributes(display, xid_, &attr) ||
-        !XTranslateCoordinates(display, xid_, root, 0, 0, &x, &y, &child)) return false;
-    auto work = SkIRect::MakeWH(backend_.screen_->width_in_pixels, backend_.screen_->height_in_pixels);
+        !XTranslateCoordinates(display, xid_, root, 0, 0, &x, &y, &child)) {
+        return false;
+    }
+    auto work =
+        SkIRect::MakeWH(backend_.screen_->width_in_pixels, backend_.screen_->height_in_pixels);
     if (const auto* out = backend_.FindOutput(x + attr.width / 2, y + attr.height / 2)) {
         work = SkIRect::MakeXYWH(out->x_, out->y_, out->width_, out->height_);
     }
     std::uint32_t desktop{}, area[4]{}, edges[4]{};
     property(root, "_NET_CURRENT_DESKTOP", 0, 1, &desktop);
     if (desktop < 65536 && property(root, "_NET_WORKAREA", desktop * 4, 4, area)) {
-        const auto usable = SkIRect::MakeXYWH(int(area[0]), int(area[1]), int(area[2]), int(area[3]));
-        if (SkIRect::Intersects(work, usable)) static_cast<void>(work.intersect(usable));
+        const auto usable =
+            SkIRect::MakeXYWH(int(area[0]), int(area[1]), int(area[2]), int(area[3]));
+        if (SkIRect::Intersects(work, usable)) {
+            static_cast<void>(work.intersect(usable));
+        }
     }
     property(xid_, "_NET_FRAME_EXTENTS", 0, 4, edges);
-    for (auto edge : edges) if (edge > 65535) return false;
-    const int dx = edges[0] + edges[1], dy = edges[2] + edges[3];
+    for (auto edge : edges) {
+        if (edge > 65535) {
+            return false;
+        }
+    }
+    const int  dx = edges[0] + edges[1], dy = edges[2] + edges[3];
     const auto box = Detail::AnchorFrame(anchor, work, attr.width + dx, attr.height + dy);
-    if (box.width() <= dx || box.height() <= dy) return false;
+    if (box.width() <= dx || box.height() <= dy) {
+        return false;
+    }
     XMoveResizeWindow(display, xid_, box.left(), box.top(), box.width() - dx, box.height() - dy);
     XFlush(display);
     return true;
@@ -1318,12 +1473,16 @@ bool X11Window::SetDesktopPosition(int x, int y) {
     return true;
 }
 
+/**
+ * @brief Read the current client area in desktop coordinates.
+ * @return Client rectangle in desktop coordinates.
+ */
 std::optional<SkRect> X11Window::GetDesktopClientBounds() const {
-    int x = 0, y = 0;
+    int      x = 0, y = 0;
     ::Window child{};
     if (IsClosed() || !mapped_ || !xid_ ||
-        !XTranslateCoordinates(backend_.display_, xid_, DefaultRootWindow(backend_.display_),
-                               0, 0, &x, &y, &child)) {
+        !XTranslateCoordinates(
+            backend_.display_, xid_, DefaultRootWindow(backend_.display_), 0, 0, &x, &y, &child)) {
         return std::nullopt;
     }
     return SkRect::MakeXYWH(x, y, metrics_.pixel_width_, metrics_.pixel_height_);
@@ -1345,8 +1504,11 @@ bool X11Window::ArmVSync() {
     if (!HasNativeVSync()) {
         return false;
     }
-    // Continue an active redraw at the adjacent native MSC. A fresh or explicit callback
-    // starts at a future refresh selected by the server.
+
+    /*
+     * Continue an active redraw at the adjacent native MSC. A fresh or explicit callback
+     * starts at a future refresh selected by the server.
+     */
     const bool adjacent = !HasPendingDisplayCallbacks() && present_period_.count() > 0 &&
                           Clock::now() - present_received_ <= 2 * present_period_ &&
                           present_msc_ < std::numeric_limits<std::uint64_t>::max();
@@ -1398,7 +1560,7 @@ sk_sp<SkSurface> X11Window::AcquireFrameSurface(WindowMetrics metrics) {
         const auto display = backend_.GetEglDisplay(--egl_candidates_ != 0);
         if (display.handle_ != EGL_NO_DISPLAY) {
             ::Window nativeWindow = xid_;
-            auto candidate = std::make_unique<EglRenderer>(
+            auto     candidate    = std::make_unique<EglRenderer>(
                 display, &nativeWindow, native_visual_, IsPerPixelTransparent(), true);
             if (candidate->IsValid()) {
                 egl_ = std::move(candidate);
@@ -1428,18 +1590,21 @@ sk_sp<SkSurface> X11Window::AcquireFrameSurface(WindowMetrics metrics) {
  */
 bool X11Window::PresentFrameSurface(SkSurface& surface) {
     if (const auto query = std::exchange(geometry_query_, std::nullopt)) {
-        auto* actual = xcb_get_geometry_reply(backend_.connection_, *query, nullptr);
-        const bool matches = actual && actual->width == surface.width() && actual->height == surface.height();
+        auto*      actual = xcb_get_geometry_reply(backend_.connection_, *query, nullptr);
+        const bool matches =
+            actual && actual->width == surface.width() && actual->height == surface.height();
         std::free(actual);
         if (!matches) {
-            // A newer ConfigureNotify may already be in the Xlib queue. Keep the sync
-            // counter pending so the WM cannot reveal this obsolete framebuffer.
+            /*
+             * A newer ConfigureNotify may already be in the Xlib queue. Keep the sync
+             * counter pending so the WM cannot reveal this obsolete framebuffer.
+             */
             RequestFrame();
             return false;
         }
     }
-    const auto revision = GetPlacementRevision();
-    bool submitted = false;
+    const auto revision  = GetPlacementRevision();
+    bool       submitted = false;
     if (!surface.recordingContext()) {
         submitted = Window::PresentFrameSurface(surface);
     }
@@ -1456,8 +1621,11 @@ bool X11Window::PresentFrameSurface(SkSurface& surface) {
     } else if (revision == GetPlacementRevision()) {
         verify_extent_ = false;
     }
-    // A nested configure during swap belongs to a future buffer. Never release
-    // the window manager for that newer size using the previous frame.
+
+    /*
+     * A nested configure during swap belongs to a future buffer. Never release
+     * the window manager for that newer size using the previous frame.
+     */
     if (submitted && sync_counter_ && configured_sync_ && revision == GetPlacementRevision()) {
         xcb_sync_set_counter(backend_.connection_, sync_counter_, *configured_sync_);
         configured_sync_.reset();
@@ -1503,17 +1671,22 @@ bool X11Window::Present(const SkPixmap& pixels) {
     const bool striped = rows < static_cast<std::size_t>(pixels.height());
     if (striped && (!raster_pixmap_ || pixels.width() > raster_capacity_.width() ||
                     pixels.height() > raster_capacity_.height())) {
-        // Grow in chunks to avoid a server allocation and round trip for every drag pixel.
+        /*
+         * Grow in chunks to avoid a server allocation and round trip for every drag pixel.
+         */
         const auto width  = (pixels.width() + 255) & ~255;
         const auto height = (pixels.height() + 255) & ~255;
-        const auto next = xcb_generate_id(connection);
-        const auto create = xcb_create_pixmap_checked(connection, depth_, next, xid_, width, height);
+        const auto next   = xcb_generate_id(connection);
+        const auto create =
+            xcb_create_pixmap_checked(connection, depth_, next, xid_, width, height);
         if (auto* error = xcb_request_check(connection, create)) {
             std::free(error);
             return false;
         }
-        if (raster_pixmap_) xcb_free_pixmap(connection, raster_pixmap_);
-        raster_pixmap_ = next;
+        if (raster_pixmap_) {
+            xcb_free_pixmap(connection, raster_pixmap_);
+        }
+        raster_pixmap_   = next;
         raster_capacity_ = SkISize::Make(width, height);
     }
     for (int top = 0; top < pixels.height();) {
@@ -1535,7 +1708,8 @@ bool X11Window::Present(const SkPixmap& pixels) {
         top += static_cast<int>(count);
     }
     if (striped) {
-        xcb_copy_area(connection, raster_pixmap_, xid_, gc_, 0, 0, 0, 0, pixels.width(), pixels.height());
+        xcb_copy_area(
+            connection, raster_pixmap_, xid_, gc_, 0, 0, 0, 0, pixels.width(), pixels.height());
     }
     return xcb_flush(connection) > 0;
 }
@@ -1567,7 +1741,9 @@ void X11Window::DestroyNative() noexcept {
     if (sync_counter_) {
         xcb_sync_destroy_counter(connection, std::exchange(sync_counter_, XCB_NONE));
     }
-    if (raster_pixmap_) xcb_free_pixmap(connection, std::exchange(raster_pixmap_, XCB_NONE));
+    if (raster_pixmap_) {
+        xcb_free_pixmap(connection, std::exchange(raster_pixmap_, XCB_NONE));
+    }
     xcb_free_gc(connection, gc_);
     if (!destroyed_) {
         xcb_destroy_window(connection, xid_);
@@ -1612,21 +1788,27 @@ bool X11Window::PerformNativeFrameAction(WindowFrameAction action) {
     case WindowFrameAction::ACTIVATE: {
         xcb_map_window(backend_.connection_, xid_);
         xcb_client_message_event_t request{};
-        request.response_type = XCB_CLIENT_MESSAGE;
-        request.format = 32;
-        request.window = xid_;
-        request.type = backend_.GetAtom("_NET_ACTIVE_WINDOW");
+        request.response_type  = XCB_CLIENT_MESSAGE;
+        request.format         = 32;
+        request.window         = xid_;
+        request.type           = backend_.GetAtom("_NET_ACTIVE_WINDOW");
         request.data.data32[0] = 1;
         request.data.data32[1] = XCB_CURRENT_TIME;
-        xcb_send_event(backend_.connection_, false, backend_.screen_->root,
-                       XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
-                       reinterpret_cast<const char*>(&request));
+        xcb_send_event(
+            backend_.connection_,
+            false,
+            backend_.screen_->root,
+            XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+            reinterpret_cast<const char*>(&request));
         return xcb_flush(backend_.connection_) > 0;
     }
     case WindowFrameAction::TOGGLE_MAXIMIZE: {
         const auto horizontal = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_HORZ");
-        const auto vertical = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_VERT");
-        const auto maximized = MatchAtomList(backend_.connection_, xid_, backend_.GetAtom("_NET_WM_STATE"),
+        const auto vertical   = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_VERT");
+        const auto maximized  = MatchAtomList(
+            backend_.connection_,
+            xid_,
+            backend_.GetAtom("_NET_WM_STATE"),
             [&](auto first, auto last) {
                 return std::find(first, last, horizontal) != last &&
                        std::find(first, last, vertical) != last;

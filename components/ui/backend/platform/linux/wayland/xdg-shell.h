@@ -6,7 +6,7 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_LINUX_WAYLAND_XDG_SHELL_H
 #define NXR_UI_BACKEND_PLATFORM_LINUX_WAYLAND_XDG_SHELL_H
 
-#include "backend/tool-popup-placement.h"
+#include "../../../tool-popup-placement.h"
 
 #include <wayland-client.h>
 
@@ -37,8 +37,8 @@ extern const wl_interface kDragManagerInterface;
  * @param grip Press offset from the top left in surface units.
  * @return Owned drag proxy or null on allocation failure.
  */
-[[nodiscard]] wl_proxy* AttachDrag(
-    wl_proxy* manager, wl_data_source* source, wl_proxy* toplevel, SkPoint grip);
+[[nodiscard]] wl_proxy*
+AttachDrag(wl_proxy* manager, wl_data_source* source, wl_proxy* toplevel, SkPoint grip);
 
 /**
  * @brief Attach a modal hint to an already parented top-level window.

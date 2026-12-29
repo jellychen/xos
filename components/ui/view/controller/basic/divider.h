@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_DIVIDER_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_DIVIDER_H
 
-#include "view/base/element.h"
+#include "../../base/element.h"
 
 namespace XOS::UI {
 

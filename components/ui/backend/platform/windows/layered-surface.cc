@@ -63,6 +63,7 @@ void* LayeredSurface::GetPixels() const noexcept {
 /**
  * @brief Have Win32 blend the full premultiplied bitmap into the window.
  * @param window Layered window to present to.
+ * @param damage Region requiring a repaint.
  * @return True when the compositor accepted the current frame.
  */
 bool LayeredSurface::Present(HWND window, const RECT* damage) const noexcept {

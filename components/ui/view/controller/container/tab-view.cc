@@ -6,8 +6,8 @@
 #include "tab-view.h"
 
 #include "tab-page.h"
-#include "view/controller/basic/choice-button.h"
-#include "view/attr/attributes.h"
+#include "../basic/choice-button.h"
+#include "../../attr/attributes.h"
 
 #include <algorithm>
 #include <charconv>
@@ -42,11 +42,20 @@ constexpr char kFocusRingColorAttribute[]       = "focus-ring-color";
  */
 constexpr char kTransparent[] = "transparent";
 
+/**
+ * @brief Choice button selecting one page of its owning tab view.
+ */
 class TabSelector final : public Detail::ChoiceButton {
 public:
+
     using ChoiceButton::ChoiceButton;
 
 private:
+
+    /**
+     * @brief Select the item at a position in the control.
+     * @param index Zero-based position in the collection.
+     */
     void Choose(std::size_t index) override {
         auto* bar = GetParent();
         if (auto* tabs = bar ? dynamic_cast<TabView*>(bar->GetParent()) : nullptr) {
@@ -74,6 +83,9 @@ TabView::TabView() : bar_(std::make_shared<ElementGroup>()) {
         kTitleChangedEvent, EventPhase::BUBBLE, [this](ViewEvent&) { RefreshSelection(); });
 }
 
+/**
+ * @brief Release the selector strip and pages.
+ */
 TabView::~TabView() = default;
 
 /**
@@ -85,7 +97,9 @@ TabView::~TabView() = default;
 bool TabView::SetAttribute(std::string_view name, std::string_view value) {
     if (name == "raised-tabs") {
         auto enabled = Detail::ParseBoolean(value);
-        if (!enabled) return false;
+        if (!enabled) {
+            return false;
+        }
         raised_tabs_ = *enabled;
         RefreshSelection();
         return true;
@@ -219,8 +233,8 @@ std::shared_ptr<Element> TabView::RemoveChild(const Element& child) {
         return {};
     }
     const auto previous = GetSelectedIndex();
-    const auto removed = static_cast<std::size_t>(found - children.begin() - 1);
-    auto       result  = ElementGroup::RemoveChild(child);
+    const auto removed  = static_cast<std::size_t>(found - children.begin() - 1);
+    auto       result   = ElementGroup::RemoveChild(child);
     if (removed < selected_) {
         --selected_;
     }
@@ -244,7 +258,7 @@ bool TabView::Select(std::size_t index) {
     }
     if (index != selected_) {
         const auto previous = GetSelectedIndex();
-        selected_ = index;
+        selected_           = index;
         RefreshSelection();
         if (previous != GetSelectedIndex()) {
             NotifySelectionChanged();
@@ -258,12 +272,14 @@ bool TabView::Select(std::size_t index) {
  */
 void TabView::NotifySelectionChanged() {
     const auto selected = GetSelectedIndex();
-    const auto bar = bar_;
+    const auto bar      = bar_;
     if (HasEventSubscriber(kSelectionChangedEvent)) {
         static_cast<void>(
             EmitEvent(kSelectionChangedEvent, selected ? std::to_string(*selected) : k1Event));
     }
-    if (selected) Detail::ChoiceButton::FollowSelection(*bar, *selected);
+    if (selected) {
+        Detail::ChoiceButton::FollowSelection(*bar, *selected);
+    }
 }
 
 /**
@@ -309,7 +325,9 @@ void TabView::RefreshSelection() {
         button->SetTextColor(active ? selected_tab_text_color_ : tab_text_color_);
         button->SetBorder(1, active ? tab_border_color_ : SK_ColorTRANSPARENT);
         button->SetAttribute("raised", active && raised_tabs_ ? "true" : "false");
-        if (raised_tabs_) button->SetAttribute("border-width", "1px");
+        if (raised_tabs_) {
+            button->SetAttribute("border-width", "1px");
+        }
     }
 }
 

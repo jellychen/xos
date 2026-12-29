@@ -39,9 +39,22 @@ public:
      */
     bool SetPoints(std::span<const std::uint32_t> points);
     using Intervals = std::map<std::uint32_t, std::uint32_t>;
-    /** Half-open preorder spans. Count excludes disabled and collapsed members. */
+
+    /**
+     * @brief Half-open preorder spans. Count excludes disabled and collapsed members.
+     * @param next Replacement state.
+     * @param count Number of entries in the range.
+     * @return True if the change to intervals was accepted.
+     */
     bool SetIntervals(Intervals next, std::size_t count);
-    [[nodiscard]] const Intervals& GetIntervals() const noexcept { return ranges_; }
+
+    /**
+     * @brief Read the intervals.
+     * @return The current intervals.
+     */
+    [[nodiscard]] const Intervals& GetIntervals() const noexcept {
+        return ranges_;
+    }
 
     /**
      * @brief Toggle an existing interactive position.

@@ -31,14 +31,24 @@ public:
     void SetOnValueChanged(std::function<void(float)> callback);
 
 private:
+
+    /**
+     * @brief Identify the native accessibility role exposed by this control.
+     * @return Role reported to the native accessibility bridge.
+     */
     AccessibilityRole GetAccessibilityRole() const noexcept override {
         return AccessibilityRole::SLIDER;
     }
+
+    /**
+     * @brief Apply a value change requested by assistive technology.
+     * @param value Accessible range value to apply.
+     * @return True if the change to accessible range value was accepted.
+     */
     bool SetAccessibleRangeValue(double value) override {
         SetValue(static_cast<float>(value));
         return true;
     }
-
 
     /**
      * @brief Draw the progress track and overlaid slider thumb.
@@ -108,6 +118,10 @@ private:
      * @brief Horizontal offset from the thumb's center at the time it was grabbed.
      */
     float grab_ = 0;
+
+    /**
+     * @brief Drag start used by the slider.
+     */
     float drag_start_ = 0;
 
     /**

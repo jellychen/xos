@@ -42,6 +42,12 @@ private:
      * @brief Select this radio option and deselect checked siblings in the same group.
      */
     void Activate() override;
+
+    /**
+     * @brief Route text editing commands from the native input system.
+     * @param event Input or control event being dispatched.
+     * @return True if the input was consumed.
+     */
     bool OnTextInput(const TextInputEvent& event) override;
 
     /**

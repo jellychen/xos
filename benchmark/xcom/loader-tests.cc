@@ -62,7 +62,7 @@ void Reject(Loader& loader, const std::filesystem::path& path, XComStatus expect
  * @brief Verify a missing image, a foreign library, a rejected ABI and a malformed class.
  * @param paths Paths to the valid, foreign, incompatible, malformed and data fixtures.
  */
-void TestFailures(char** paths) {
+void TestFailures(const std::filesystem::path::value_type* const* paths) {
     /*
      * Start empty so the first rejected image also tests a retry without an explicit reset.
      */
@@ -141,6 +141,61 @@ void TestDirectLoad(const std::filesystem::path& path) {
     Check(
         loader.CreateInstance(counter) == XCOM_OK && counter && fresh && fresh->Add(1) == 1,
         "reuse the single class without repeating its ID");
+}
+
+/**
+ * @brief Check service identity across aliases, multiple loaders and plugin replacements.
+ * @param path Path to the single-class counter plugin.
+ */
+void TestServices(const std::filesystem::path& path) {
+    Loader loader;
+    Check(loader.Load(path) == XCOM_OK, "load service fixture");
+    const std::weak_ptr original(loader.GetModuleEntry());
+    auto                service = loader.GetService<Counter>();
+    XComPtr<Counter>    output;
+    Check(
+        service && loader.GetService(output) == XCOM_OK && SameObject(service, output) &&
+            service->Add(17) == 17,
+        "implicit service activation shares one counter");
+    {
+        const auto adapted = loader.GetService<ReorderedCounter>(kCounterAliases[1]);
+        Check(
+            loader.GetService(kCounterClass, output) == XCOM_OK && SameObject(service, output) &&
+                SameObject(service, loader.GetService<CounterReader>(kCounterAliases[0])) &&
+                SameObject(service, adapted) && adapted->Read() == 17,
+            "class, aliases and adapted views use the same service");
+    }
+    Check(
+        loader.GetService("missing", output) == XCOM_NOT_FOUND && !output &&
+            !loader.GetService<Counter>("missing"),
+        "a missing service clears the output");
+
+    /*
+     * Registration lifetime, not the OS library handle, defines the scope of the cache.
+     */
+    Loader other;
+    Check(other.Load(path) == XCOM_OK, "load the same plugin independently");
+    const auto separate = other.GetService<Counter>();
+    auto       fresh    = loader.CreateInstance<Counter>();
+    Check(
+        separate && fresh && separate->Read() == 0 && fresh->Read() == 0 &&
+            !SameObject(service, separate) && !SameObject(service, fresh),
+        "different loaders and ordinary instances do not share a service");
+    fresh.Reset();
+    Check(
+        loader.Load({}) == XCOM_LOAD_FAILED && SameObject(service, loader.GetService<Counter>()),
+        "a failed replacement preserves the cache");
+    Check(
+        loader.Load(path) == XCOM_OK && loader.GetService(output) == XCOM_OK &&
+            !SameObject(service, output) && output->Read() == 0 && service->Read() == 17,
+        "a successful reload starts a new cache and preserves acquired references");
+    loader.Unload();
+    Check(
+        loader.GetService(output) == XCOM_NOT_FOUND && !output && service->Add(2) == 19,
+        "detaching disables new service queries without invalidating existing pointers");
+    Check(!original.expired(), "the service pins its original registration");
+    service.Reset();
+    Check(original.expired(), "the last service reference releases the original registration");
 }
 
 /**
@@ -307,6 +362,11 @@ void TestConcurrentLoad(const std::filesystem::path& path) {
                 (status == XCOM_NOT_FOUND && !counter) ||
                     (status == XCOM_OK && counter && counter->Add(1) == 1),
                 "a racing lookup sees an empty loader or a live instance");
+            const auto shared = loader.GetService(counter);
+            Check(
+                (shared == XCOM_NOT_FOUND && !counter) ||
+                    (shared == XCOM_OK && counter && counter->Read() == 0),
+                "service lookup observes one complete registration during reload");
             started.store(true);
         }
     });
@@ -331,10 +391,15 @@ void TestConcurrentLoad(const std::filesystem::path& path) {
  * @param argv Executable and five fixture paths.
  * @return Zero on success.
  */
+#if defined(_WIN32) && !defined(__CYGWIN__)
+int wmain(int argc, wchar_t** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     using namespace XOS::Xcom::Test;
     Check(argc == 6, "expected five fixture paths");
     TestDirectLoad(argv[1]);
+    TestServices(argv[1]);
     TestOwnership(argv[1]);
     TestLayoutBinding(argv[1]);
     TestConcurrentLoad(argv[1]);

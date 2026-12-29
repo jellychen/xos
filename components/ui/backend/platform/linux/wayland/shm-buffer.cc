@@ -27,10 +27,14 @@ namespace {
  * @return Owned descriptor or -1 when allocation fails.
  */
 int OpenStorage(std::size_t bytes) {
-    // The compositor needs only the descriptor. An anonymous file also works without /dev/shm.
+    /*
+     * The compositor needs only the descriptor. An anonymous file also works without /dev/shm.
+     */
     int fd = memfd_create("nxr-ui", MFD_CLOEXEC);
     if (fd < 0) {
-        // Keep the POSIX path for older kernels and sandboxes that restrict memfd_create.
+        /*
+         * Keep the POSIX path for older kernels and sandboxes that restrict memfd_create.
+         */
         static std::atomic<unsigned int> kNextId{0};
         do {
             char name[64];
@@ -109,7 +113,9 @@ bool ShmBuffer::EnsureStorage(std::size_t bytes) {
         return true;
     }
     if (pool_ && !fits) {
-        // Reuse the fd and grow geometrically so a continuous enlargement needs few remaps.
+        /*
+         * Reuse the fd and grow geometrically so a continuous enlargement needs few remaps.
+         */
         const auto capacity =
             std::min<std::size_t>(INT_MAX, std::max(bytes, capacity_ + capacity_ / 2));
         if (ftruncate(fd_, capacity) != 0) {
@@ -125,7 +131,10 @@ bool ShmBuffer::EnsureStorage(std::size_t bytes) {
         capacity_ = capacity;
         return true;
     }
-    // The protocol cannot shrink a pool. Replace it only after a large size reduction.
+
+    /*
+     * The protocol cannot shrink a pool. Replace it only after a large size reduction.
+     */
     const int fd = OpenStorage(bytes);
     if (fd < 0) {
         return fits;
@@ -207,12 +216,19 @@ bool ShmBuffer::IsBusy() const noexcept {
  * @return Native buffer prepared for attachment, or null on failure.
  */
 wl_buffer* ShmBuffer::ClearTransparent() noexcept {
-    if (!buffer_ || busy_) return nullptr;
+    if (!buffer_ || busy_) {
+        return nullptr;
+    }
     std::memset(mapping_, 0, static_cast<std::size_t>(width_) * height_ * 4);
     busy_ = true;
     return buffer_;
 }
 
+/**
+ * @brief Copy raster pixels and mark the buffer unavailable until release.
+ * @param pixels Matching BGRA raster.
+ * @return Borrowed buffer for surface attachment, or null if allocation failed.
+ */
 wl_buffer* ShmBuffer::CopyPixels(const SkPixmap& pixels) noexcept {
     if (!CanReuse(pixels.width(), pixels.height())) {
         return nullptr;

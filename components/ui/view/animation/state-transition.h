@@ -7,11 +7,11 @@
 #define NXR_UI_VIEW_ANIMATION_STATE_TRANSITION_H
 
 #include <array>
-#include "view/base/element-state.h"
+#include "../base/element-state.h"
 #include "affine-interpolation.h"
 #include "easing.h"
-#include "view/attr/element-state-style.h"
-#include "backend/window.h"
+#include "../attr/element-state-style.h"
+#include "../../backend/window.h"
 
 namespace XOS::UI::Detail {
 
@@ -69,12 +69,34 @@ struct StateTransition {
      */
     bool running_ = false;
 
-    // Preserve partially displayed hover/press/focus across rapid reversals.
+    /*
+     * Preserve partially displayed hover/press/focus across rapid reversals.
+     */
     using Weights = std::array<float, static_cast<std::size_t>(ElementState::ERROR_STATE) + 1>;
+
+    /**
+     * @brief State contributions captured when the transition began.
+     */
     Weights start_weights_{};
+
+    /**
+     * @brief Interpolated contributions used to blend the current appearance.
+     */
     Weights weights_{};
+
+    /**
+     * @brief Interaction state toward which the appearance is easing.
+     */
     ElementStates target_;
+
+    /**
+     * @brief Whether to use the desktop transition timing curve.
+     */
     bool desktop_timing_ = false;
+
+    /**
+     * @brief Duration of the transition currently in progress.
+     */
     std::chrono::milliseconds active_duration_{};
 };
 

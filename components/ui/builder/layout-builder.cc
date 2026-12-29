@@ -4,24 +4,26 @@
  */
 
 #include "layout-builder.h"
-#include "view/model/bindings.h"
 
-#include "view/attr/layout-attributes.h"
-#include "view/attr/theme-bindings.h"
-#include "view/attr/theme-session.h"
+#include "../assets/assets.h"
+#include "../view/model/bindings.h"
+
+#include "../view/attr/layout-attributes.h"
+#include "../view/attr/theme-bindings.h"
+#include "../view/attr/theme-session.h"
 
 #include "view-factory.h"
 #include "layout-paint.h"
-#include "view/base/element-group.h"
+#include "../view/base/element-group.h"
 #if !defined(XOS_UI_DISABLE_VIEW_TOOL_BAR) || !defined(XOS_UI_DISABLE_VIEW_MENU_BAR)
-#include "view/controller/basic/command-bar.h"
+#include "../view/controller/basic/command-bar.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_VIEW)
-#include "view/controller/ext/markdown-view.h"
+#include "../view/controller/ext/markdown-view.h"
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_RICH_TEXT)
 #include "rich-text-xml.h"
-#include "view/controller/ext/rich-text.h"
+#include "../view/controller/ext/rich-text.h"
 #endif
 #include "xml/xml-element.h"
 
@@ -39,11 +41,18 @@ using Detail::XmlElement;
 
 constexpr std::string_view kBindController = "bind-controller";
 
+/**
+ * @brief Controller initialization deferred until the view tree is complete.
+ */
 struct PendingController {
-    /** @brief Source of the binding name and diagnostic. */
+    /**
+     * @brief Source of the binding name and diagnostic.
+     */
     const XmlElement& source_;
 
-    /** @brief Keeps the target alive if another controller changes the tree during binding. */
+    /**
+     * @brief Keeps the target alive if another controller changes the tree during binding.
+     */
     std::shared_ptr<Element> target_;
 };
 
@@ -93,6 +102,14 @@ bool HasOnly(const XmlElement& element, std::initializer_list<std::string_view> 
  * @return File text or no value.
  */
 std::optional<std::string> ReadDocument(const std::filesystem::path& file, std::string& error) {
+    if (Assets::IsAsset(file)) {
+        auto text = Assets::ReadText(file);
+        if (text) {
+            return std::move(text).GetValue();
+        }
+        error = text.GetError().message();
+        return {};
+    }
     std::ifstream input(file, std::ios::binary);
     if (!input) {
         error = "could not open file";
@@ -123,9 +140,10 @@ void AddSourcePath(const std::filesystem::path& file, std::string& error) {
  * @return Resolved value, or no value when the reference is invalid.
  */
 std::optional<std::string> ResolveLayoutValue(
-    std::string_view value, const LayoutOptions& options) {
+    std::string_view     value,
+    const LayoutOptions& options) {
     if (value.starts_with("@string/")) {
-        const auto id = value.substr(8);
+        const auto  id           = value.substr(8);
         const auto& localization = LocalizationManager::GetInstance();
         return options.string_arguments_ ? localization.Format(id, *options.string_arguments_)
                                          : localization.Format(id);
@@ -133,11 +151,23 @@ std::optional<std::string> ResolveLayoutValue(
     return options.theme_ ? options.theme_->Resolve(value) : Theme{}.Resolve(value);
 }
 
-// All event forms are installed at the registration's normal attribute stage.
-// Resolve named actions once, before any input can reach the new window.
-bool BindEvent(Element& view, const LayoutNode& source, std::string_view key,
-               std::string_view action, const LayoutOptions& options) {
-    auto name = key.substr(3);
+/**
+ * @brief All event forms are installed at the registration's normal attribute stage.
+ * Resolve named actions once, before any input can reach the new window.
+ * @param view View involved in this operation.
+ * @param source Source of the operation.
+ * @param key Lookup key.
+ * @param action Action to perform.
+ * @param options Configuration for this request.
+ * @return True if the operation succeeds.
+ */
+bool BindEvent(
+    Element&             view,
+    const LayoutNode&    source,
+    std::string_view     key,
+    std::string_view     action,
+    const LayoutOptions& options) {
+    auto name  = key.substr(3);
     auto phase = EventPhase::TARGET;
     if (name.starts_with("capture-")) {
         name.remove_prefix(8);
@@ -146,7 +176,9 @@ bool BindEvent(Element& view, const LayoutNode& source, std::string_view key,
         name.remove_prefix(7);
         phase = EventPhase::BUBBLE;
     }
-    if (name.empty()) return false;
+    if (name.empty()) {
+        return false;
+    }
     const auto* actions = action.empty() ? source.callbacks_.get() : options.actions_;
     if (actions) {
         const auto found = actions->find(action.empty() ? key : action);
@@ -154,11 +186,15 @@ bool BindEvent(Element& view, const LayoutNode& source, std::string_view key,
             return found->second && view.AddEventListener(std::string(name), phase, found->second);
         }
     }
-    if (action.empty() || !options.on_event_) return false;
-    return view.AddEventListener(std::string(name), phase,
-        [dispatch = options.on_event_, id = std::string(action)](ViewEvent& event) {
-            dispatch(id, event);
-        }) != 0;
+    if (action.empty() || !options.on_event_) {
+        return false;
+    }
+    return view.AddEventListener(
+               std::string(name),
+               phase,
+               [dispatch = options.on_event_, id = std::string(action)](ViewEvent& event) {
+                   dispatch(id, event);
+               }) != 0;
 }
 
 /**
@@ -177,17 +213,21 @@ bool Apply(
     std::string_view      value,
     const LayoutOptions&  options,
     const ViewDefinition& definition,
-    std::string* installed) {
+    std::string*          installed) {
     if (name == "id" && (value.starts_with("@+id/") || value.starts_with("@id/"))) {
         value.remove_prefix(value.starts_with("@+id/") ? 5 : 4);
         return !value.empty() && view.SetAttribute(name, value);
     }
 
-    // Literal attributes already own their bytes. Only references require resolution.
+    /*
+     * Literal attributes already own their bytes. Only references require resolution.
+     */
     std::optional<std::string> resolved;
     if (value.starts_with('@')) {
         resolved = ResolveLayoutValue(value, options);
-        if (!resolved) return false;
+        if (!resolved) {
+            return false;
+        }
     }
     const auto token = resolved ? std::string_view(*resolved) : value;
     if (installed) {
@@ -200,19 +240,14 @@ bool Apply(
         (token.starts_with("http://") || token.starts_with("https://"))) {
         return view.SetAttribute(name, token);
     }
-    if ((name == "src" && definition.src_is_file_) || name == "icon-src" || name == "svg-icon-src" ||
+    if ((name == "src" && definition.src_is_file_) || name == "icon-src" ||
+        name == "svg-icon-src" ||
         std::ranges::find(definition.file_attributes_, name) != definition.file_attributes_.end()) {
         if (token.empty()) {
             return false;
         }
-        const auto* utf8 = reinterpret_cast<const char8_t*>(token.data());
-        auto        path = std::filesystem::path(std::u8string_view(utf8, token.size()));
-        if (path.is_relative() && !options.directory_.empty()) {
-            path = options.directory_ / path;
-        }
-        const auto encoded = path.u8string();
-        return view.SetAttribute(
-            name, std::string_view(reinterpret_cast<const char*>(encoded.data()), encoded.size()));
+        const auto path = Assets::Resolve(options.directory_, Assets::FromUtf8(token));
+        return view.SetAttribute(name, Assets::ToUtf8(path));
     }
     return view.SetAttribute(name, token);
 }
@@ -225,6 +260,7 @@ bool Apply(
  * @param ids Output set of assigned layout identifiers.
  * @param controllers Deferred application bindings in document order.
  * @param error Output diagnostic on failure.
+ * @param depth Depth.
  * @return Owned detached subtree or null.
  */
 std::shared_ptr<Element> Build(
@@ -246,22 +282,26 @@ std::shared_ptr<Element> Build(
         return {};
     }
     const auto style = Attribute(element, "style");
-    auto inherited =
+    auto       inherited =
         options.theme_
-            ? options.theme_->GetAttributes(element.name_, style)
-            : (style.empty() ? std::optional<Theme::Attributes>(std::in_place) : std::nullopt);
+                  ? options.theme_->GetAttributes(element.name_, style)
+                  : (style.empty() ? std::optional<Theme::Attributes>(std::in_place) : std::nullopt);
     if (!inherited) {
         error = Error(element, "unknown or cyclic style");
         return {};
     }
-    if (const auto it = element.attributes_.find(kBindController); it != element.attributes_.end()) {
+    if (const auto it = element.attributes_.find(kBindController);
+        it != element.attributes_.end()) {
         if (!options.bind_controller_ || it->second.empty()) {
             error = Error(element, "bind-controller requires a name and a controller resolver");
             return {};
         }
         controllers.push_back({element, view});
     }
-    // Borrow unstyled properties directly. Reuse the theme's existing map when merging.
+
+    /*
+     * Borrow unstyled properties directly. Reuse the theme's existing map when merging.
+     */
     if (!inherited->empty()) {
         for (const auto& [name, value] : element.attributes_) {
             inherited->insert_or_assign(name, value);
@@ -275,7 +315,10 @@ std::shared_ptr<Element> Build(
                std::ranges::find(definition->after_configuration_, name) !=
                    definition->after_configuration_.end();
     };
-    // By default assets load before properties such as animation progress that depend on them.
+
+    /*
+     * By default assets load before properties such as animation progress that depend on them.
+     */
     for (const auto name : {"src", "svg", "json"}) {
         if (const auto asset = effective.find(name); asset != effective.end() && !deferred(name)) {
             if (!Apply(*view, asset->first, asset->second, options, *definition, nullptr)) {
@@ -290,13 +333,17 @@ std::shared_ptr<Element> Build(
             return false;
         }
         if (name.starts_with("on-")) {
-            if (BindEvent(*view, element, name, value, options)) return true;
-            error = Error(element, "invalid or unbound event '" + name + "'" +
-                                       (value.empty() ? "" : " for action '" + value + "'"));
+            if (BindEvent(*view, element, name, value, options)) {
+                return true;
+            }
+            error = Error(
+                element,
+                "invalid or unbound event '" + name + "'" +
+                    (value.empty() ? "" : " for action '" + value + "'"));
             return false;
         }
         std::string installed;
-        const bool bind = options.theme_bindings_ && value.starts_with("@color/");
+        const bool  bind = options.theme_bindings_ && value.starts_with("@color/");
         if (Apply(*view, name, value, options, *definition, bind ? &installed : nullptr)) {
             if (bind) {
                 options.theme_bindings_->Add(view, name, value, installed);
@@ -319,13 +366,16 @@ std::shared_ptr<Element> Build(
             }
             continue;
         }
-        if (name.starts_with("bind-") && (name == "bind-model" || name == "bind-selection" ||
-            name == "bind-command" || name == "bind-commands" || name == "bind-menus" || name == "bind-drag")) {
+        if (name.starts_with("bind-") &&
+            (name == "bind-model" || name == "bind-selection" || name == "bind-command" ||
+             name == "bind-commands" || name == "bind-menus" || name == "bind-drag")) {
             hasBindings = true;
             continue;
         }
-        if (name == "style" || name == kBindController || name == "src" ||
-            name == "svg" || name == "json") continue;
+        if (name == "style" || name == kBindController || name == "src" || name == "svg" ||
+            name == "json") {
+            continue;
+        }
         if (name != "animate" && !deferred(name) && !applyProperty(name, value)) {
             return {};
         }
@@ -337,8 +387,11 @@ std::shared_ptr<Element> Build(
     }
 
     auto children = std::span(element.children_);
-    if (!children.empty() && children.front().name_ == "Paint" && !factory.FindDefinition("Paint")) {
-        if (!Detail::ApplyLayoutPaint(*view, children.front(), options.theme_, error)) return {};
+    if (!children.empty() && children.front().name_ == "Paint" &&
+        !factory.FindDefinition("Paint")) {
+        if (!Detail::ApplyLayoutPaint(*view, children.front(), options.theme_, error)) {
+            return {};
+        }
         children = children.subspan(1);
     }
     if (!children.empty()) {
@@ -354,7 +407,8 @@ std::shared_ptr<Element> Build(
             const auto resolve = [&](std::string_view value) {
                 return ResolveLayoutValue(value, options);
             };
-            if (!Detail::ApplyRichTextXml(*rich, element, children, options.directory_, resolve, error)) {
+            if (!Detail::ApplyRichTextXml(
+                    *rich, element, children, options.directory_, resolve, error)) {
                 return {};
             }
             inlineContent = true;
@@ -367,7 +421,8 @@ std::shared_ptr<Element> Build(
                 return {};
             }
             for (const auto& child : children) {
-                auto descendant = Build(child, options, factory, ids, controllers, error, depth + 1);
+                auto descendant =
+                    Build(child, options, factory, ids, controllers, error, depth + 1);
                 if (!descendant) {
                     return {};
                 }
@@ -390,42 +445,65 @@ std::shared_ptr<Element> Build(
     if (!applyStage(definition->after_children_) || !applyStage(definition->after_configuration_)) {
         return {};
     }
-    // Bind after presentation properties and before OnCreate. A drag target needs
-    // its data source even when the XML attributes were specified in reverse order.
+
+    /*
+     * Bind after presentation properties and before OnCreate. A drag target needs
+     * its data source even when the XML attributes were specified in reverse order.
+     */
     if (hasBindings) {
-        for (const auto name : {"bind-model", "bind-selection", "bind-command", "bind-commands", "bind-menus", "bind-drag"}) {
+        for (const auto name :
+             {"bind-model",
+              "bind-selection",
+              "bind-command",
+              "bind-commands",
+              "bind-menus",
+              "bind-drag"}) {
             const auto binding = effective.find(name);
-            if (binding == effective.end()) continue;
-            if (binding->first=="bind-commands" || binding->first=="bind-menus") {
+            if (binding == effective.end()) {
+                continue;
+            }
+            if (binding->first == "bind-commands" || binding->first == "bind-menus") {
                 std::string reason;
                 if (options.bindings_) {
 #if !defined(XOS_UI_DISABLE_VIEW_TOOL_BAR)
-                    if (auto* bar = dynamic_cast<ToolBar*>(view.get()); bar && binding->first == "bind-commands" &&
-                        bar->SetCommands(*options.bindings_, binding->second, &reason)) continue;
+                    if (auto* bar = dynamic_cast<ToolBar*>(view.get());
+                        bar && binding->first == "bind-commands" &&
+                        bar->SetCommands(*options.bindings_, binding->second, &reason)) {
+                        continue;
+                    }
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MENU_BAR)
-                    if (auto* bar = dynamic_cast<MenuBar*>(view.get()); bar && binding->first == "bind-menus" &&
-                        bar->SetMenus(*options.bindings_, binding->second, &reason)) continue;
+                    if (auto* bar = dynamic_cast<MenuBar*>(view.get());
+                        bar && binding->first == "bind-menus" &&
+                        bar->SetMenus(*options.bindings_, binding->second, &reason)) {
+                        continue;
+                    }
 #endif
                 }
-                error = Error(element, std::string(name) + " " +
-                            (reason.empty() ? "requires a compatible bar and bindings" : reason));
+                error = Error(
+                    element,
+                    std::string(name) + " " +
+                        (reason.empty() ? "requires a compatible bar and bindings" : reason));
                 return {};
             }
             if (binding->first == "bind-model") {
                 const auto item = effective.find("item-template");
                 if (item != effective.end()) {
-                    if (!options.bindings_ || !options.bindings_->BindItems(*view, binding->second, item->second)) {
-                        error = Error(element, "unknown or incompatible item-template '" + item->second +
-                                              "' for bind-model '" + binding->second + "'");
+                    if (!options.bindings_ ||
+                        !options.bindings_->BindItems(*view, binding->second, item->second)) {
+                        error = Error(
+                            element,
+                            "unknown or incompatible item-template '" + item->second +
+                                "' for bind-model '" + binding->second + "'");
                         return {};
                     }
                     continue;
                 }
             }
             if (!options.bindings_ || !options.bindings_->Bind(*view, name, binding->second)) {
-                error = Error(element, "unknown or incompatible " + std::string(name) + " '" +
-                                       binding->second + "'");
+                error = Error(
+                    element,
+                    "unknown or incompatible " + std::string(name) + " '" + binding->second + "'");
                 return {};
             }
         }
@@ -434,11 +512,18 @@ std::shared_ptr<Element> Build(
         error = Error(element, "OnCreate target type does not match this component");
         return {};
     }
-    // Capture the configured starting pose only after all properties have been applied.
+
+    /*
+     * Capture the configured starting pose only after all properties have been applied.
+     */
     if (const auto motion = effective.find("animate");
         motion != effective.end() && !deferred("animate") &&
-        !applyProperty(motion->first, motion->second)) return {};
-    if (options.inspect_) options.inspect_(element, *view);
+        !applyProperty(motion->first, motion->second)) {
+        return {};
+    }
+    if (options.inspect_) {
+        options.inspect_(element, *view);
+    }
     return view;
 }
 
@@ -523,17 +608,26 @@ std::optional<Theme> LoadThemeXml(std::string_view xml, std::string& error) {
  * @return Loaded theme or no value.
  */
 std::optional<Theme> LoadThemeFile(const std::filesystem::path& file, std::string& error) {
-    const auto text = ReadDocument(file, error);
-    auto theme = text ? LoadThemeXml(*text, error) : std::nullopt;
+    const auto text  = ReadDocument(file, error);
+    auto       theme = text ? LoadThemeXml(*text, error) : std::nullopt;
     if (!theme) {
         AddSourcePath(file, error);
     }
     return theme;
 }
 
+/**
+ * @brief Parse UTF-8 once for reuse. Components, attributes and bindings are checked by
+ * BuildLayout.
+ * @param xml XML text containing the declaration.
+ * @param error Receives diagnostic text on failure.
+ * @return The matching value, or no value if unavailable.
+ */
 std::optional<LayoutNode> ParseLayoutXml(std::string_view xml, std::string& error) {
     LayoutNode root;
-    if (!Detail::ParseXml(xml, root, error)) return std::nullopt;
+    if (!Detail::ParseXml(xml, root, error)) {
+        return std::nullopt;
+    }
     return root;
 }
 
@@ -551,23 +645,46 @@ BuildLayoutXml(std::string_view xml, const LayoutOptions& options, std::string& 
 }
 
 namespace {
-// Expand before creating views. Controller diagnostics retain references to the expanded
-// tree until the entire build commits. Plain layouts never allocate a second tree.
-struct Expansion {
-    const LayoutComponents& components;
-    std::string& error;
-    std::size_t remaining = 65536;
-    using Slots = std::map<std::string, std::vector<LayoutNode>, std::less<>>;
+/**
+ * @brief Expand before creating views. Controller diagnostics retain references to the expanded
+ * tree until the entire build commits. Plain layouts never allocate a second tree.
+ */
+class Expansion {
+public:
 
+    /**
+     * @brief Components used by the layout builder.
+     */
+    const LayoutComponents& components_;
+
+    /**
+     * @brief Diagnostic text retained after an unsuccessful operation.
+     */
+    std::string& error_;
+
+    /**
+     * @brief Remaining expansion budget for nested component declarations.
+     */
+    std::size_t remaining_ = 65536;
+    using Slots            = std::map<std::string, std::vector<LayoutNode>, std::less<>>;
+
+    /**
+     * @brief Resolve reusable component declarations and slot content.
+     * @param source Source of the operation.
+     * @param out Receives the requested result on success.
+     * @param slots Slots.
+     * @param depth Depth.
+     * @return True if the operation succeeds.
+     */
     bool Expand(const LayoutNode& source, LayoutNode& out, Slots* slots, unsigned depth) {
-        if (depth >= 128 || !remaining) {
-            error = Error(source, "component expansion limit reached (check recursive templates)");
+        if (depth >= 128 || !remaining_) {
+            error_ = Error(source, "component expansion limit reached (check recursive templates)");
             return false;
         }
-        --remaining;
-        const auto component = components.find(source.name_);
+        --remaining_;
+        const auto component = components_.find(source.name_);
         if (source.name_ == "Slot") {
-            error = Error(source, "Slot must be a child inside a component template");
+            error_ = Error(source, "Slot must be a child inside a component template");
             return false;
         }
         std::vector<LayoutNode> children;
@@ -575,20 +692,28 @@ struct Expansion {
             if (child.name_ == "Slot") {
                 if (!slots || !child.children_.empty() ||
                     child.attributes_.size() != child.attributes_.count("name")) {
-                    error = Error(child, "expected an empty template Slot with optional name");
+                    error_ = Error(child, "expected an empty template Slot with optional name");
                     return false;
                 }
                 const auto name = Attribute(child, "name");
                 if (auto it = slots->find(name); it != slots->end()) {
-                    for (auto& item : it->second) children.push_back(std::move(item));
+                    for (auto& item : it->second) {
+                        children.push_back(std::move(item));
+                    }
                     slots->erase(it);
                 }
-            } else if (!Expand(child, children.emplace_back(), slots, depth + 1)) return false;
+            } else if (!Expand(child, children.emplace_back(), slots, depth + 1)) {
+                return false;
+            }
         }
-        if (component == components.end()) {
-            out = {.name_ = source.name_, .attributes_ = source.attributes_,
-                   .children_ = std::move(children), .line_ = source.line_, .callbacks_ = source.callbacks_,
-                   .initialize_ = source.initialize_};
+        if (component == components_.end()) {
+            out = {
+                .name_       = source.name_,
+                .attributes_ = source.attributes_,
+                .children_   = std::move(children),
+                .line_       = source.line_,
+                .callbacks_  = source.callbacks_,
+                .initialize_ = source.initialize_};
             return true;
         }
         Slots supplied;
@@ -597,42 +722,66 @@ struct Expansion {
             child.attributes_.erase("slot");
             supplied[name].push_back(std::move(child));
         }
-        if (!Expand(component->second, out, &supplied, depth + 1)) return false;
-        if (!supplied.empty()) {
-            error = Error(source, "no matching Slot for child content '" + supplied.begin()->first + "'");
+        if (!Expand(component->second, out, &supplied, depth + 1)) {
             return false;
         }
-        if (source.line_) out.line_ = source.line_;
-        if (source.initialize_) out.AddInitializer(*source.initialize_);
+        if (!supplied.empty()) {
+            error_ = Error(
+                source, "no matching Slot for child content '" + supplied.begin()->first + "'");
+            return false;
+        }
+        if (source.line_) {
+            out.line_ = source.line_;
+        }
+        if (source.initialize_) {
+            out.AddInitializer(*source.initialize_);
+        }
         for (const auto& [name, value] : source.attributes_) {
             if (source.callbacks_ && source.callbacks_->contains(name)) {
                 out.On(std::string_view(name).substr(3), source.callbacks_->at(name));
-            } else out.Attr(name, value);
+            } else {
+                out.Attr(name, value);
+            }
         }
         return true;
     }
 };
 }
 
+/**
+ * @brief Resolve the declarative tree into a live hierarchy of UI elements.
+ * @param declaration Layout declaration to instantiate.
+ * @param options Configuration for this request.
+ * @param error Receives diagnostic text on failure.
+ * @return Shared element, or null if unavailable.
+ */
 std::shared_ptr<Element>
 BuildLayout(const LayoutNode& declaration, const LayoutOptions& options, std::string& error) {
     error.clear();
     std::optional<LayoutNode> expanded;
     if (options.components_ && !options.components_->empty()) {
         Expansion expansion{*options.components_, error};
-        if (!expansion.Expand(declaration, expanded.emplace(), nullptr, 0)) return {};
+        if (!expansion.Expand(declaration, expanded.emplace(), nullptr, 0)) {
+            return {};
+        }
     }
-    const auto& root = expanded ? *expanded : declaration;
+    const auto&                        root = expanded ? *expanded : declaration;
     static const ViewFactory           kBuiltins;
     std::set<std::string, std::less<>> ids;
-    auto effective = options;
+    auto                               effective = options;
     if (effective.theme_session_) {
-        effective.theme_ = &effective.theme_session_->GetTheme();
+        effective.theme_          = &effective.theme_session_->GetTheme();
         effective.theme_bindings_ = &effective.theme_session_->GetBindings();
     }
     std::vector<PendingController> controllers;
-    auto layout = Build(root, effective, effective.factory_ ? *effective.factory_ : kBuiltins,
-                        ids, controllers, error, 1);
+    auto                           layout = Build(
+        root,
+        effective,
+        effective.factory_ ? *effective.factory_ : kBuiltins,
+        ids,
+        controllers,
+        error,
+        1);
     if (layout && !root.attributes_.contains("direction")) {
         if (const auto direction = LocalizationManager::GetInstance().GetDirection()) {
             static_cast<void>(layout->SetAttribute("direction", *direction));
@@ -672,7 +821,7 @@ std::shared_ptr<Element> BuildLayoutFile(
     }
     auto local = options;
     if (local.directory_.empty()) {
-        local.directory_ = file.parent_path();
+        local.directory_ = Assets::Parent(file);
     }
     auto root = BuildLayoutXml(*text, local, error);
     if (!root) {

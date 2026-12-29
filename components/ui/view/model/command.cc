@@ -1,3 +1,8 @@
+/**
+ * @file command.cc
+ * @brief Coordinate the enabled state, checked state and invocation of a shared action.
+ */
+
 #include "command.h"
 
 #include "common/functional/scope-exit.h"
@@ -6,10 +11,19 @@
 
 namespace XOS::UI {
 
+/**
+ * @brief Initialize the command.
+ * @param title User-visible title.
+ * @param execute Execute.
+ */
 Command::Command(std::string title, std::function<void()> execute)
     : title_(std::move(title)), execute_(std::move(execute)) {
 }
 
+/**
+ * @brief Run the registered action if the command is enabled.
+ * @return True if the operation succeeds.
+ */
 bool Command::Invoke() {
     if (!IsEnabled() || executing_) {
         return false;
@@ -21,11 +35,18 @@ bool Command::Invoke() {
     return true;
 }
 
+/**
+ * @brief Deliver a change to the current set of live observers.
+ */
 void Command::Notify() {
     const auto keep = weak_from_this().lock();
     changed_.Notify();
 }
 
+/**
+ * @brief Update the enabled.
+ * @param enabled Enabled to apply.
+ */
 void Command::SetEnabled(bool enabled) {
     if (changed_.IsNotifying()) {
         return;
@@ -35,6 +56,10 @@ void Command::SetEnabled(bool enabled) {
     }
 }
 
+/**
+ * @brief Update the checked.
+ * @param checked Checked for checked.
+ */
 void Command::SetChecked(bool checked) {
     if (changed_.IsNotifying()) {
         return;
@@ -44,6 +69,10 @@ void Command::SetChecked(bool checked) {
     }
 }
 
+/**
+ * @brief Update the title.
+ * @param title User-visible title.
+ */
 void Command::SetTitle(std::string_view title) {
     if (changed_.IsNotifying()) {
         return;
@@ -55,6 +84,10 @@ void Command::SetTitle(std::string_view title) {
     Notify();
 }
 
+/**
+ * @brief Format a shortcut for display next to its command.
+ * @return Formatted keyboard shortcut.
+ */
 std::string Shortcut::Label() const {
 #if defined(__APPLE__)
     std::string label = shift_ ? "⇧⌘" : "⌘";
@@ -65,6 +98,11 @@ std::string Shortcut::Label() const {
     return label;
 }
 
+/**
+ * @brief Compare the key and modifiers against the registered shortcut.
+ * @param key Lookup key.
+ * @return True when the input matches the shortcut.
+ */
 bool Shortcut::Matches(const KeyEvent& key) const noexcept {
 #if defined(__APPLE__)
     const bool primary = key.super_ && !key.control_;

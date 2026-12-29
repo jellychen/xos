@@ -24,6 +24,10 @@ struct ChartItem {
      */
     std::size_t point_;
 
+    /**
+     * @brief Compare the stored values for equality.
+     * @return True when both values compare equal.
+     */
     bool operator==(const ChartItem&) const noexcept = default;
 };
 

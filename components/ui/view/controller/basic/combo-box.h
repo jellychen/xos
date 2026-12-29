@@ -124,12 +124,27 @@ public:
     [[nodiscard]] bool IsOpen() const noexcept;
 
 protected:
+
+    /**
+     * @brief Identify the native accessibility role exposed by this control.
+     * @return Role reported to the native accessibility bridge.
+     */
     [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override {
         return AccessibilityRole::COMBO_BOX;
     }
-    void DescribeAccessibility(AccessibilityNode& node) const override;
-    bool SetAccessibleExpanded(bool expanded) override;
 
+    /**
+     * @brief Populate the semantic description consumed by the platform accessibility bridge.
+     * @param node Node being processed in the hierarchy.
+     */
+    void DescribeAccessibility(AccessibilityNode& node) const override;
+
+    /**
+     * @brief Update the accessible expanded.
+     * @param expanded Expanded for accessible expanded.
+     * @return True if the change to accessible expanded was accepted.
+     */
+    bool SetAccessibleExpanded(bool expanded) override;
 
     /**
      * @brief Toggle the popup after a routed click.

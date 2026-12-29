@@ -6,9 +6,9 @@
 #ifndef NXR_UI_VIEW_BASE_ELEMENT_HOST_H
 #define NXR_UI_VIEW_BASE_ELEMENT_HOST_H
 
-#include "view/animation/frame-clock.h"
-#include "backend/tool-popup-placement.h"
-#include "backend/window-client.h"
+#include "../animation/frame-clock.h"
+#include "../../backend/tool-popup-placement.h"
+#include "../../backend/window-client.h"
 #include "element-draw-timing.h"
 #include "element.h"
 
@@ -200,8 +200,13 @@ public:
      */
     void SetShortcutHandler(std::function<bool(const KeyEvent&)> handler);
 
-    /** Commands run only after focused keys and the application shortcut hook decline. */
-    void SetBindings(std::shared_ptr<Bindings> bindings) { bindings_ = std::move(bindings); }
+    /**
+     * @brief Commands run only after focused keys and the application shortcut hook decline.
+     * @param bindings Bindings for bindings.
+     */
+    void SetBindings(std::shared_ptr<Bindings> bindings) {
+        bindings_ = std::move(bindings);
+    }
 
     /**
      * @brief Cancel a held shortcut when key-up will go to another window.
@@ -215,7 +220,10 @@ public:
      */
     [[nodiscard]] bool NeedsPaintOnKeyboardFocusChange() const noexcept override;
 
-    /** @brief Only native children, anchored popups and active editors track desktop moves. */
+    /**
+     * @brief Only native children, anchored popups and active editors track desktop moves.
+     * @return True if the operation succeeds.
+     */
     [[nodiscard]] bool NeedsPaintOnWindowMove() const noexcept override;
 
     /**
@@ -275,7 +283,8 @@ public:
      * @return Live properties, or no value for a hidden or detached control.
      */
     [[nodiscard]] std::optional<AccessibilityNode> QueryAccessibilityNode(
-        const Element& element, AccessibilityQuery query) const override;
+        const Element&     element,
+        AccessibilityQuery query) const override;
 
     /**
      * @brief Validate the live control before reading a public UTF-16 span.
@@ -330,7 +339,8 @@ public:
      * @return Row properties, or empty when the identifier is stale.
      */
     [[nodiscard]] std::optional<AccessibilityNode> GetAccessibilityRow(
-        const Element& list, AccessibilityRowId row) const override;
+        const Element&     list,
+        AccessibilityRowId row) const override;
 
     /**
      * @brief Validate the list's ownership and dispatch a row action to its model.
@@ -340,13 +350,28 @@ public:
      * @return True when the logical row handles the action.
      */
     bool PerformAccessibilityRowAction(
-        Element& list, AccessibilityRowId row, AccessibilityAction action) override;
+        Element&            list,
+        AccessibilityRowId  row,
+        AccessibilityAction action) override;
 
-    /** Apply to subsequent tooltip activations. Zero shows on the next paint. */
+    /**
+     * @brief Apply to subsequent tooltip activations. Zero shows on the next paint.
+     * @param delay Delay for tooltip delay.
+     */
     void SetTooltipDelay(std::chrono::milliseconds delay) noexcept;
-    [[nodiscard]] bool IsTooltipVisible() const noexcept { return tooltip_visible_; }
 
-    /** Logical keyboard target, including while the native window is inactive. */
+    /**
+     * @brief Check whether the element host is tooltip visible.
+     * @return True when the element host is tooltip visible.
+     */
+    [[nodiscard]] bool IsTooltipVisible() const noexcept {
+        return tooltip_visible_;
+    }
+
+    /**
+     * @brief Logical keyboard target, including while the native window is inactive.
+     * @return Shared element, or null if unavailable.
+     */
     [[nodiscard]] std::shared_ptr<Element> GetFocusedElement() const noexcept {
         return focused_.lock();
     }
@@ -365,7 +390,16 @@ public:
      * @return True when the control handled the action.
      */
     bool PerformAccessibilityAction(
-        Element& element, AccessibilityAction action, std::u16string_view text) override;
+        Element&            element,
+        AccessibilityAction action,
+        std::u16string_view text) override;
+
+    /**
+     * @brief Update the accessibility range value.
+     * @param element Element receiving the operation.
+     * @param value Accessibility range value to apply.
+     * @return True if the change to accessibility range value was accepted.
+     */
     bool SetAccessibilityRangeValue(Element& element, double value) override;
 
 private:
@@ -404,8 +438,19 @@ private:
      * @brief Select which elements can terminate a geometric hit test.
      */
     enum class HitTestMode {
+        /**
+         * @brief Input hit test mode for the element host.
+         */
         INPUT,
+
+        /**
+         * @brief Inspection hit test mode for the element host.
+         */
         INSPECTION,
+
+        /**
+         * @brief Accessibility hit test mode for the element host.
+         */
         ACCESSIBILITY
     };
 
@@ -443,6 +488,10 @@ private:
      * @brief Remove native browsers before the native parent disappears.
      */
     void OnWindowClosing() noexcept override;
+
+    /**
+     * @brief Release backing storage held by this view during a cache purge.
+     */
     void OnReleaseTileCaches() noexcept override;
 
     /**
@@ -501,7 +550,8 @@ private:
      * @return Window-local visible bounds or no value when the anchor is outside the view.
      */
     [[nodiscard]] std::optional<SkRect> GetVisibleAnchor(
-        const Element& anchor, SkRect* nativeBounds = nullptr) const noexcept;
+        const Element& anchor,
+        SkRect*        nativeBounds = nullptr) const noexcept;
 
     /**
      * @brief Describe native menu geometry after laying out the main tree.
@@ -534,8 +584,8 @@ private:
      * @return Borrowed target, or null if neither root contains the point.
      */
     Element* HitWindow(
-        SkPoint point,
-        InputPath* path = nullptr,
+        SkPoint     point,
+        InputPath*  path = nullptr,
         HitTestMode mode = HitTestMode::INPUT) const;
 
     /**
@@ -575,15 +625,53 @@ private:
      * @param target Deepest geometric hit, or null when the pointer leaves the tree.
      */
     void UpdateHoverState(Element* target);
+
+    /**
+     * @brief Schedule tooltip display for the current hover target.
+     * @param target Destination of the operation.
+     * @param keyboard Whether navigation originated from the keyboard.
+     */
     void ArmTooltip(Element* target, bool keyboard);
+
+    /**
+     * @brief Cancel the pending tooltip and dismiss its visible surface.
+     */
     void ClearTooltip() noexcept;
+
+    /**
+     * @brief Paint the current tooltip in the host overlay.
+     * @param canvas Canvas borrowed for the drawing operation.
+     */
     void DrawTooltip(SkCanvas& canvas);
 
+    /**
+     * @brief Pointer or focus location used for tooltip placement.
+     */
     std::weak_ptr<Element> tooltip_anchor_;
+
+    /**
+     * @brief Text element used to paint the active tooltip.
+     */
     std::shared_ptr<Element> tooltip_label_;
+
+    /**
+     * @brief Earliest time at which the pending tooltip can be shown.
+     */
     Window::Clock::time_point tooltip_due_{};
+
+    /**
+     * @brief Delay before showing a newly requested tooltip.
+     */
     std::chrono::milliseconds tooltip_delay_{480};
+
+    /**
+     * @brief Whether the tooltip was requested by keyboard focus.
+     */
     bool tooltip_keyboard_ = false;
+
+    /**
+     * @brief Whether the tooltip participates in overlay painting.
+     */
     bool tooltip_visible_ = false;
 
     /**
@@ -654,12 +742,13 @@ private:
      * @param event Dispatch-local event.
      * @param host Optional host used to localize a pointer payload.
      * @param hitPath Complete root-to-target path retained by native hit testing, when available.
+     * @param subscribed Subscribed.
      */
     static void DispatchEvent(
         ViewEvent&                                event,
-        const ElementHost*                        host    = nullptr,
-        std::span<const std::shared_ptr<Element>> hitPath = {},
-        bool                                     subscribed = false);
+        const ElementHost*                        host       = nullptr,
+        std::span<const std::shared_ptr<Element>> hitPath    = {},
+        bool                                      subscribed = false);
 
     /**
      * @brief Change the keyboard recipient and update native IME.
@@ -699,11 +788,8 @@ private:
      * @param mode Selection rule for candidate elements.
      * @return Borrowed deepest target or null on a miss.
      */
-    static Element* Hit(
-        const std::shared_ptr<Element>&        view,
-        SkPoint                                point,
-        InputPath* path,
-        HitTestMode                            mode);
+    static Element*
+    Hit(const std::shared_ptr<Element>& view, SkPoint point, InputPath* path, HitTestMode mode);
 
     /**
      * @brief Resolve the matrix used for this view's rendering and input.
@@ -712,7 +798,8 @@ private:
      * @return Local-to-window transform when the candidate belongs to this host.
      */
     [[nodiscard]] std::optional<SkMatrix> GetTransformToWindow(
-        const Element& view, bool requirePresented = true) const noexcept;
+        const Element& view,
+        bool           requirePresented = true) const noexcept;
 
     /**
      * @brief Get the window-space rectangle covered by this presented element.
@@ -751,7 +838,9 @@ private:
      */
     SkSize viewport_ = SkSize::Make(0, 0);
 
-    /** @brief Pixel grid of this frame, shared by the root and in-scene popup. */
+    /**
+     * @brief Pixel grid of this frame, shared by the root and in-scene popup.
+     */
     SkSize layout_scale_ = SkSize::Make(1, 1);
 
     /**
@@ -838,7 +927,12 @@ private:
      * @brief Optional scene accelerator, retained during dispatch even if the callback is replaced.
      */
     std::shared_ptr<std::function<bool(const KeyEvent&)>> shortcut_handler_;
+
+    /**
+     * @brief Registry retained for the lifetime of the hosted tree.
+     */
     std::shared_ptr<Bindings> bindings_;
+
     /**
      * @brief Optional cancellation for held shortcuts only.
      */

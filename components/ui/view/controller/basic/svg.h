@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_SVG_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_SVG_H
 
-#include "view/base/element.h"
+#include "../../base/element.h"
 
 #include <optional>
 
@@ -14,7 +14,9 @@ class SkSVGDOM;
 class SkStream;
 
 namespace XOS::UI {
-namespace Detail { class CanvasLayer; }
+namespace Detail {
+class CanvasLayer;
+}
 
 /**
  * @brief Renders a vector document through the Skia SVG module.
@@ -32,9 +34,16 @@ public:
      */
     ~SvgView() override;
 
-    /** By default the renderer promotes repeatedly painted complex SVGs to device layers. */
+    /**
+     * @brief By default the renderer promotes repeatedly painted complex SVGs to device layers.
+     * @param enabled Layer caching enabled to apply.
+     */
     void SetLayerCachingEnabled(std::optional<bool> enabled = std::nullopt);
-    /** Whether this source is eligible for caching, subject to device and memory limits. */
+
+    /**
+     * @brief Whether this source is eligible for caching, subject to device and memory limits.
+     * @return True when the svg view is layer caching enabled.
+     */
     [[nodiscard]] bool IsLayerCachingEnabled() const noexcept {
         return cache_override_.value_or(cache_candidate_);
     }
@@ -47,6 +56,10 @@ public:
      */
     bool SetAttribute(std::string_view name, std::string_view value) override;
 
+    /**
+     * @brief Identify the native accessibility role exposed by this control.
+     * @return Role reported to the native accessibility bridge.
+     */
     [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override {
         return AccessibleImageRole();
     }
@@ -78,9 +91,18 @@ private:
      * @brief Parse an SVG and record its intrinsic viewport.
      * @param stream Borrowed SVG bytes.
      * @param directory Root for relative assets or empty for embedded assets.
+     * @param source Source of the operation.
+     * @param bundled Bundled.
      * @return True when the SVG was accepted.
      */
     bool LoadIcon(std::string_view source, bool bundled);
+
+    /**
+     * @brief Parse vector data and determine its natural Yoga size.
+     * @param stream Borrowed SVG bytes.
+     * @param directory Optional relative asset directory.
+     * @return True when the parser produces an SVG DOM.
+     */
     bool Load(SkStream& stream, std::string_view directory);
 
     /**
@@ -97,15 +119,41 @@ private:
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override;
 
     /**
-     * @brief Skia SVG DOM used during drawing.
+     * @brief Parsed document retained for subsequent painting.
      */
     sk_sp<SkSVGDOM> document_;
+
+    /**
+     * @brief Exclusively owned layer released with the svg.
+     */
     std::unique_ptr<Detail::CanvasLayer> layer_;
+
+    /**
+     * @brief Optional caller override of the default layer caching policy.
+     */
     std::optional<bool> cache_override_;
+
+    /**
+     * @brief Whether measured rendering cost warrants retaining a layer.
+     */
     bool cache_candidate_ = false;
+
+    /**
+     * @brief Whether the document has already produced a visible frame.
+     */
     bool painted_ = false;
 
+    /**
+     * @brief Draw the requested layer into the current canvas.
+     * @param canvas Canvas borrowed for the drawing operation.
+     * @return True if the operation succeeds.
+     */
     bool PaintLayer(SkCanvas& canvas);
+
+    /**
+     * @brief Invalidate the cached drawing after an asset or scale change.
+     * @param candidate Candidate.
+     */
     void ResetLayer(bool candidate) noexcept;
 
     /**

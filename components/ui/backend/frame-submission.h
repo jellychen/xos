@@ -71,7 +71,9 @@ struct FrameSubmission {
      */
     std::optional<std::chrono::steady_clock::time_point> geometry_changed_;
 
-    /** Actual paint clip in physical pixels. GPU backbuffers may require full redraw. */
+    /**
+     * @brief Actual paint clip in physical pixels. GPU backbuffers may require full redraw.
+     */
     SkIRect paint_bounds_ = SkIRect::MakeEmpty();
 };
 

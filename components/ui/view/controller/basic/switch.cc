@@ -4,9 +4,9 @@
  */
 
 #include "switch.h"
-#include "renderer/control-relief.h"
+#include "../../../renderer/control-relief.h"
 
-#include "view/attr/attributes.h"
+#include "../../attr/attributes.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -44,7 +44,7 @@ Switch::Switch(std::string_view text) : CheckBox(text) {
  */
 Switch::Switch(std::string_view text, SkSize track) : CheckBox(text) {
     if (std::isfinite(track.width()) && track.width() > track.height() && track.height() >= 8) {
-        track_width_ = track.width();
+        track_width_      = track.width();
         indicator_height_ = track.height();
     }
 }
@@ -177,17 +177,24 @@ void Switch::DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const {
     } else {
         const auto color = position == 0 ? offColor : GetButtonColor();
         paint.setColor(
-            IsEnabled() ? (IsArmed() && !HasRelief() ? SkColorSetA(color, 180) : color) : SkColorSetA(color, 115));
+            IsEnabled() ? (IsArmed() && !HasRelief() ? SkColorSetA(color, 180) : color)
+                        : SkColorSetA(color, 115));
     }
     const float radius = bounds.height() / 2;
     canvas.drawRoundRect(bounds, radius, radius, paint);
-    const auto  fraction = GetWritingDirection() == YGDirectionRTL ? 1 - position : position;
-    const auto  x        = std::lerp(bounds.left() + radius, bounds.right() - radius, fraction);
+    const auto fraction = GetWritingDirection() == YGDirectionRTL ? 1 - position : position;
+    const auto x        = std::lerp(bounds.left() + radius, bounds.right() - radius, fraction);
     if (HasRelief() && IsEnabled()) {
         const float press = GetStateWeight(ElementState::PRESSED);
-        Detail::ControlRelief(canvas, SkRRect::MakeRectXY(bounds, radius, radius),
-                              press, GetStateWeight(ElementState::HOVER));
-        // Press feedback changes the lighting without distorting the moving circle.
+        Detail::ControlRelief(
+            canvas,
+            SkRRect::MakeRectXY(bounds, radius, radius),
+            press,
+            GetStateWeight(ElementState::HOVER));
+
+        /*
+         * Press feedback changes the lighting without distorting the moving circle.
+         */
         Detail::ControlThumb(canvas, {x, bounds.centerY()}, radius - 1.5f, SK_ColorWHITE, press);
         return;
     }

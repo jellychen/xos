@@ -5,12 +5,14 @@
 
 #include "markdown-editor.h"
 
+#include "../../../assets/assets.h"
+
 #include "markdown-view.h"
 #include "markdown-parser.h"
 #include "markdown-preview-job.h"
-#include "view/attr/attributes.h"
-#include "backend/application.h"
-#include "backend/unicode.h"
+#include "../../attr/attributes.h"
+#include "../../../backend/application.h"
+#include "../../../backend/unicode.h"
 #include "common/thread/post-task-and-reply.h"
 #include "common/thread/task-thread.h"
 
@@ -84,10 +86,10 @@ Common::TaskThread* GetMarkdownWorker() {
 void PrepareMarkdownPreview(Detail::MarkdownPreviewJob& job) {
     const auto stop = job.stop_.get_token();
     if (!job.runs_) {
-        job.runs_ = Detail::ParseMarkdown(job.source_, job.style_, {}, stop);
+        job.runs_ = Detail::ParseMarkdown(job.source_, job.style_, {}, stop, job.asset_directory_);
     }
-    if (stop.stop_requested() || !job.runs_ || !job.request_ ||
-        job.request_->width_ <= 0 || job.runs_->empty()) {
+    if (stop.stop_requested() || !job.runs_ || !job.request_ || job.request_->width_ <= 0 ||
+        job.runs_->empty()) {
         return;
     }
     if (!job.layout_) {
@@ -109,7 +111,10 @@ void PrepareMarkdownPreview(Detail::MarkdownPreviewJob& job) {
         }
         job.layout_ = std::move(layout);
     }
-    // Width can change while text is being shaped. Wrap once at the most recent viewport.
+
+    /*
+     * Width can change while text is being shaped. Wrap once at the most recent viewport.
+     */
     job.request_->width_ = job.wrap_width_.load(std::memory_order_relaxed);
     static_cast<void>(job.layout_->Layout(job.request_->width_, stop));
 }
@@ -223,8 +228,9 @@ bool MarkdownEditor::SetAttribute(std::string_view name, std::string_view value)
         return SetMarkdown(value);
     }
     if (name == kSrcAttribute) {
-        return LoadFile(std::filesystem::path(
-            std::u8string_view(reinterpret_cast<const char8_t*>(value.data()), value.size())));
+        return LoadFile(
+            std::filesystem::path(
+                std::u8string_view(reinterpret_cast<const char8_t*>(value.data()), value.size())));
     }
     if (name == kMarkdownSyntaxColorAttribute || name == kMarkdownCodeColorAttribute) {
         const auto color = Detail::ParseColor(value);
@@ -253,6 +259,10 @@ bool MarkdownEditor::SetMarkdown(std::string_view markdown) {
     if (!SetText(markdown)) {
         return false;
     }
+    if (!asset_directory_.empty()) {
+        asset_directory_.clear();
+        QueuePreview();
+    }
     SchedulePreview();
     return true;
 }
@@ -272,7 +282,16 @@ std::string MarkdownEditor::GetMarkdown() const {
  */
 bool MarkdownEditor::LoadFile(const std::filesystem::path& path) {
     const auto text = Detail::ReadMarkdownFile(path);
-    return text && SetMarkdown(*text);
+    if (!text || !SetText(*text)) {
+        return false;
+    }
+    const auto directory = Assets::IsAsset(path) ? Assets::Parent(path) : std::filesystem::path{};
+    if (asset_directory_ != directory) {
+        asset_directory_ = directory;
+        QueuePreview();
+    }
+    SchedulePreview();
+    return true;
 }
 
 /**
@@ -281,7 +300,10 @@ bool MarkdownEditor::LoadFile(const std::filesystem::path& path) {
  * @return True when the document was published.
  */
 bool MarkdownEditor::RefreshPreview(MarkdownView& preview) const {
-    return preview.SetMarkdown(GetMarkdown());
+    if (asset_directory_.empty()) {
+        return preview.SetMarkdown(GetMarkdown());
+    }
+    return preview.Update(GetMarkdown(), preview.style_, preview.images_, asset_directory_);
 }
 
 /**
@@ -322,12 +344,12 @@ void MarkdownEditor::DiscardPreview() noexcept {
  * @return True once the worker owns the next step.
  */
 bool MarkdownEditor::SubmitPreview(MarkdownView& preview) {
-    auto* const app = GetApplication();
+    auto* const app    = GetApplication();
     auto* const worker = GetMarkdownWorker();
     if (!app || !worker) {
         return false;
     }
-    using Task = Common::SequencedTaskRunner::Task;
+    using Task     = Common::SequencedTaskRunner::Task;
     const auto job = preview_job_;
     job->wrap_width_.store(job->request_ ? job->request_->width_ : 0.f, std::memory_order_relaxed);
     auto result = Common::PostTaskAndReply(
@@ -337,7 +359,9 @@ bool MarkdownEditor::SubmitPreview(MarkdownView& preview) {
             try {
                 PrepareMarkdownPreview(*job);
             } catch (...) {
-                // Keep the previous preview visible if this snapshot could not be prepared.
+                /*
+                 * Keep the previous preview visible if this snapshot could not be prepared.
+                 */
                 job->runs_.reset();
             }
             if (!job->runs_ || job->stop_.stop_requested()) {
@@ -353,7 +377,7 @@ bool MarkdownEditor::SubmitPreview(MarkdownView& preview) {
     if (!result) {
         return false;
     }
-    preview_ticket_ = std::move(result.GetValue());
+    preview_ticket_      = std::move(result.GetValue());
     preview.preview_job_ = job;
     return true;
 }
@@ -377,8 +401,8 @@ void MarkdownEditor::SchedulePreview() {
     if (auto* app = GetApplication()) {
         const auto delay = std::max(
             1ms, std::chrono::ceil<std::chrono::milliseconds>(preview_due_ - Window::Clock::now()));
-        const auto weak  = weak_from_this();
-        preview_queued_  = app->StartTimer(delay, false, [weak, owner = preview_host_] {
+        const auto weak = weak_from_this();
+        preview_queued_ = app->StartTimer(delay, false, [weak, owner = preview_host_] {
             if (const auto keepAlive = weak.lock()) {
                 auto& editor = static_cast<MarkdownEditor&>(*keepAlive);
                 if (const auto active = owner.lock();
@@ -409,11 +433,13 @@ void MarkdownEditor::AdvancePreview() {
     }
 
     if (!preview_job_ || preview_job_->style_ != preview->style_) {
-        preview_job_ = std::make_shared<Detail::MarkdownPreviewJob>();
-        preview_job_->source_ = GetMarkdown();
-        preview_job_->style_ = preview->style_;
+        preview_job_                   = std::make_shared<Detail::MarkdownPreviewJob>();
+        preview_job_->source_          = GetMarkdown();
+        preview_job_->asset_directory_ = asset_directory_;
+        preview_job_->style_           = preview->style_;
     }
-    if (preview->IsPreviewCurrent(preview_job_->source_, preview_job_->style_) ||
+    if ((preview->asset_directory_ == preview_job_->asset_directory_ &&
+         preview->IsPreviewCurrent(preview_job_->source_, preview_job_->style_)) ||
         !GetMarkdownWorker()) {
         preview_job_.reset();
         preview_finished_ = preview_generation_;
@@ -445,7 +471,7 @@ void MarkdownEditor::FinishPreview(const std::shared_ptr<Detail::MarkdownPreview
     if (preview_job_ != job) {
         return;
     }
-    preview_ticket_ = {};
+    preview_ticket_    = {};
     const auto preview = live_preview_.lock();
     if (!preview || !GetApplication() || GetElementHost() != preview_host_.lock() ||
         job->style_ != preview->style_) {
@@ -457,7 +483,9 @@ void MarkdownEditor::FinishPreview(const std::shared_ptr<Detail::MarkdownPreview
     if (job->runs_ && !preview->images_) {
         auto current = preview->GetPreviewLayoutRequest();
         if (current.width_ > 0 && (!job->request_ || current != *job->request_)) {
-            // Retry from the completed runs if the viewport changed during preparation.
+            /*
+             * Retry from the completed runs if the viewport changed during preparation.
+             */
             preview_due_ = Window::Clock::now();
             AdvancePreview();
             return;
@@ -471,6 +499,7 @@ void MarkdownEditor::FinishPreview(const std::shared_ptr<Detail::MarkdownPreview
             std::move(job->source_),
             std::move(job->style_),
             preview->images_,
+            std::move(job->asset_directory_),
             std::move(job->runs_),
             std::move(job->layout_)));
     }

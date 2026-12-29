@@ -28,20 +28,22 @@ PlaceToolPopup(SkRect anchor, SkSize size, SkRect workArea, bool alignRight, boo
     }
 
     if (beside) {
-        const auto left = std::max(0.f, anchor.left() - workArea.left());
-        const auto right = std::max(0.f, workArea.right() - anchor.right());
+        const auto left      = std::max(0.f, anchor.left() - workArea.left());
+        const auto right     = std::max(0.f, workArea.right() - anchor.right());
         const auto preferred = alignRight ? left : right;
         const auto alternate = alignRight ? right : left;
-        const bool flip = (preferred < size.width() && alternate > preferred);
+        const bool flip      = (preferred < size.width() && alternate > preferred);
         const bool placeLeft = alignRight != flip;
-        const auto width = std::min(size.width(), placeLeft ? left : right);
-        const auto height = std::min(size.height(), workArea.height());
+        const auto width     = std::min(size.width(), placeLeft ? left : right);
+        const auto height    = std::min(size.height(), workArea.height());
         if (width <= 0) {
             return {};
         }
         return SkRect::MakeXYWH(
             placeLeft ? anchor.left() - width : anchor.right(),
-            std::clamp(anchor.top(), workArea.top(), workArea.bottom() - height), width, height);
+            std::clamp(anchor.top(), workArea.top(), workArea.bottom() - height),
+            width,
+            height);
     }
 
     const auto above  = std::max(0.f, anchor.top() - workArea.top());

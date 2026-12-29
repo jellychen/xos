@@ -6,7 +6,7 @@
 #include "appkit-accessibility.h"
 #include "appkit-accessibility-rows.h"
 
-#include "backend/window.h"
+#include "../../window.h"
 
 #include <algorithm>
 
@@ -40,8 +40,7 @@ NSString* ToNativeString(const std::string& value) {
  */
 bool CanPress(AccessibilityRole role) {
     return role == AccessibilityRole::BUTTON || role == AccessibilityRole::LINK ||
-           role == AccessibilityRole::COMBO_BOX ||
-           role == AccessibilityRole::CHECK_BOX ||
+           role == AccessibilityRole::COMBO_BOX || role == AccessibilityRole::CHECK_BOX ||
            role == AccessibilityRole::RADIO_BUTTON;
 }
 
@@ -61,6 +60,7 @@ bool CanSetText(AccessibilityRole role) {
  */
 @interface NXRAccessibilityElement : NSAccessibilityElement {
 @public
+
     /**
      * @brief Window whose current client validates accessibility queries and actions.
      */
@@ -157,8 +157,12 @@ bool CanSetText(AccessibilityRole role) {
  */
 - (NSAccessibilityRole)accessibilityRole {
     const auto node = [self ReadNode];
-    if (!node) return NSAccessibilityUnknownRole;
-    if (node->list_ && node->list_->outline_) return NSAccessibilityOutlineRole;
+    if (!node) {
+        return NSAccessibilityUnknownRole;
+    }
+    if (node->list_ && node->list_->outline_) {
+        return NSAccessibilityOutlineRole;
+    }
     switch (node->role_) {
     case AccessibilityRole::COMBO_BOX:      return NSAccessibilityPopUpButtonRole;
     case AccessibilityRole::IMAGE:          return NSAccessibilityImageRole;
@@ -206,7 +210,9 @@ bool CanSetText(AccessibilityRole role) {
  */
 - (id)accessibilityValue {
     if (const auto node = [self ReadNodeForQuery:AccessibilityQuery::FULL]) {
-        if (const auto* range = std::get_if<double>(&node->value_)) return @(*range);
+        if (const auto* range = std::get_if<double>(&node->value_)) {
+            return @(*range);
+        }
         if (const auto* checked = std::get_if<bool>(&node->value_)) {
             return @(*checked);
         }
@@ -363,12 +369,13 @@ bool CanSetText(AccessibilityRole role) {
 }
 
 - (BOOL)applyRangeValue:(double)value {
-    const auto window = window_.lock();
+    const auto window  = window_.lock();
     const auto element = element_.lock();
-    const auto before = [self ReadNode];
-    if (!window || !element || !before || !before->enabled_ ||
-        !IsEditableRange(before->role_) ||
-        !window->SetAccessibilityRangeValue(*element, value)) return NO;
+    const auto before  = [self ReadNode];
+    if (!window || !element || !before || !before->enabled_ || !IsEditableRange(before->role_) ||
+        !window->SetAccessibilityRangeValue(*element, value)) {
+        return NO;
+    }
     if (const auto after = [self ReadNode]; after && before->value_ != after->value_) {
         NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
     }
@@ -376,14 +383,21 @@ bool CanSetText(AccessibilityRole role) {
 }
 
 - (BOOL)adjustRangeBy:(double)delta {
-    const auto node = [self ReadNode];
+    const auto  node  = [self ReadNode];
     const auto* value = node ? std::get_if<double>(&node->value_) : nullptr;
-    if (!value) return NO;
+    if (!value) {
+        return NO;
+    }
     return [self applyRangeValue:std::clamp(*value + delta, 0., 1.)];
 }
 
-- (BOOL)accessibilityPerformIncrement { return [self adjustRangeBy:.01]; }
-- (BOOL)accessibilityPerformDecrement { return [self adjustRangeBy:-.01]; }
+- (BOOL)accessibilityPerformIncrement {
+    return [self adjustRangeBy:.01];
+}
+
+- (BOOL)accessibilityPerformDecrement {
+    return [self adjustRangeBy:-.01];
+}
 
 /**
  * @brief Route a native text replacement through the editor's ordinary edit and undo path.
@@ -556,9 +570,10 @@ bool CanSetText(AccessibilityRole role) {
         initWithName:NSLocalizedString(@"Scroll to Row", @"Reveal an offscreen virtual list row")
              handler:^BOOL {
                const auto window = self->window_.lock();
-               const auto list = self->element_.lock();
-               return window && list && window->PerformAccessibilityRowAction(
-                                            *list, *self->row_, AccessibilityAction::SCROLL_TO_VISIBLE);
+               const auto list   = self->element_.lock();
+               return window && list &&
+                      window->PerformAccessibilityRowAction(
+                          *list, *self->row_, AccessibilityAction::SCROLL_TO_VISIBLE);
              }];
     return @[ reveal ];
 }
@@ -574,7 +589,7 @@ bool CanSetText(AccessibilityRole role) {
         if (bounds.isEmpty()) {
             return NSZeroRect;
         }
-        const auto  rect   = NSMakeRect(bounds.x(), bounds.y(), bounds.width(), bounds.height());
+        const auto rect = NSMakeRect(bounds.x(), bounds.y(), bounds.width(), bounds.height());
         return [parent.window convertRectToScreen:[parent convertRect:rect toView:nil]];
     }
     return NSZeroRect;
@@ -630,13 +645,17 @@ bool CanSetText(AccessibilityRole role) {
 }
 
 - (void)setAccessibilityDisclosed:(BOOL)disclosed {
-    if (row_) [self setAccessibilityExpanded:disclosed];
+    if (row_) {
+        [self setAccessibilityExpanded:disclosed];
+    }
 }
 
 - (void)setAccessibilityExpanded:(BOOL)expanded {
-    const auto window = window_.lock();
+    const auto window  = window_.lock();
     const auto element = element_.lock();
-    if (!window || !element) return;
+    if (!window || !element) {
+        return;
+    }
     const auto action = expanded ? AccessibilityAction::EXPAND : AccessibilityAction::COLLAPSE;
     if (row_) {
         static_cast<void>(window->PerformAccessibilityRowAction(*element, *row_, action));
@@ -651,29 +670,35 @@ bool CanSetText(AccessibilityRole role) {
  * @return True for a supported accessibility operation.
  */
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
-    if (selector == @selector(isAccessibilityExpanded) || selector == @selector(setAccessibilityExpanded:)) {
+    if (selector == @selector(isAccessibilityExpanded) || selector == @selector
+                                                              (setAccessibilityExpanded:)) {
         const auto node = [self ReadNode];
         return node && (node->role_ == AccessibilityRole::COMBO_BOX || node->row_expandable_) &&
                (selector == @selector(isAccessibilityExpanded) || node->enabled_);
     }
     if (selector == @selector(accessibilityDisclosureLevel) ||
-        selector == @selector(isAccessibilityDisclosed) || selector == @selector(setAccessibilityDisclosed:)) {
+        selector == @selector(isAccessibilityDisclosed) ||
+        selector == @selector(setAccessibilityDisclosed:)) {
         const auto node = [self ReadNode];
-        if (!node || !node->row_level_) return NO;
+        if (!node || !node->row_level_) {
+            return NO;
+        }
         return selector == @selector(accessibilityDisclosureLevel) ||
-            (node->row_expandable_ && (selector == @selector(isAccessibilityDisclosed) || node->enabled_));
+               (node->row_expandable_ &&
+                (selector == @selector(isAccessibilityDisclosed) || node->enabled_));
     }
     if (selector == @selector(setAccessibilityValue:)) {
         const auto node = [self ReadNode];
-        return node && node->enabled_ && ((CanSetText(node->role_) && node->focusable_) ||
-                                            IsEditableRange(node->role_));
+        return node && node->enabled_ &&
+               ((CanSetText(node->role_) && node->focusable_) || IsEditableRange(node->role_));
     }
     if (selector == @selector(accessibilityPerformIncrement) ||
         selector == @selector(accessibilityPerformDecrement)) {
         const auto node = [self ReadNode];
         return node && node->enabled_ && IsEditableRange(node->role_);
     }
-    if (selector == @selector(accessibilityMinValue) || selector == @selector(accessibilityMaxValue)) {
+    if (selector == @selector(accessibilityMinValue) || selector == @selector
+                                                            (accessibilityMaxValue)) {
         const auto node = [self ReadNode];
         return node && std::holds_alternative<double>(node->value_);
     }

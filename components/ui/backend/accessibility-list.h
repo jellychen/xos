@@ -35,7 +35,9 @@ struct AccessibilityList {
      */
     std::size_t visible_end_ = 0;
 
-    /** Logical rows carry a disclosure level. */
+    /**
+     * @brief Logical rows carry a disclosure level.
+     */
     bool outline_ = false;
 };
 

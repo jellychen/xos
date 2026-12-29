@@ -5,8 +5,8 @@
 
 #include "view-factory.h"
 
-#include "view/views.h"
-#include "view/controller/ext/rich-strings.h"
+#include "../view/views.h"
+#include "../view/controller/ext/rich-strings.h"
 
 #include <algorithm>
 #include <utility>
@@ -35,17 +35,27 @@ bool HasValidPhases(const std::vector<std::string>& names) {
  */
 ViewFactory::ViewFactory() {
 #if !defined(XOS_UI_DISABLE_VIEW_ACTIVITY_INDICATOR)
-    Register<ActivityIndicator>("ActivityIndicator", {.after_configuration_ = {"on-running-changed"}});
+    Register<ActivityIndicator>(
+        "ActivityIndicator", {.after_configuration_ = {"on-running-changed"}});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_SEGMENTED_CONTROL)
-    Register<SegmentedControl>("SegmentedControl", {.after_children_ = {"selected-index"},
-        .after_configuration_ = {"on-selection-changed"}, .accepts_children_ = false});
+    Register<SegmentedControl>(
+        "SegmentedControl",
+        {.after_children_      = {"selected-index"},
+         .after_configuration_ = {"on-selection-changed"},
+         .accepts_children_    = false});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_BREADCRUMB)
-    Register<Breadcrumb>("Breadcrumb", {.after_configuration_ = {"on-navigate"}, .accepts_children_ = false});
+    Register<Breadcrumb>(
+        "Breadcrumb", {.after_configuration_ = {"on-navigate"}, .accepts_children_ = false});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TOAST)
-    Register<Toast>("Toast", {.after_configuration_ = {"on-action", "on-dismissed"}, .accepts_children_ = false});
+    Register<Toast>(
+        "Toast",
+        {
+            .after_configuration_ = {"on-action", "on-dismissed"},
+              .accepts_children_ = false
+    });
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_BUTTON)
     Register<Button>("Button");
@@ -71,8 +81,12 @@ ViewFactory::ViewFactory() {
     Register<CanvasBoard>("canvas-board");
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_CAROUSEL)
-    Register<Carousel>("Carousel", {.after_children_ = {"default-index", "current-index"},
-                                    .after_configuration_ = {"on-current-changed"}});
+    Register<Carousel>(
+        "Carousel",
+        {
+            .after_children_      = {"default-index", "current-index"},
+            .after_configuration_ = {"on-current-changed"}
+    });
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_CHARTS)
     Register<Charts>("Charts", {.accepts_children_ = false});
@@ -149,31 +163,43 @@ ViewFactory::ViewFactory() {
     Register<ListView>("RecyclerView", {.accepts_children_ = false});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TABLE_VIEW)
-    Register<TableView>("TableView", {
-        .after_children_ = {"column-widths", "column-editable", "frozen-columns"},
-        .accepts_children_ = false});
+    Register<TableView>(
+        "TableView",
+        {
+            .after_children_   = {"column-widths", "column-editable", "frozen-columns"},
+            .accepts_children_ = false
+    });
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TREE_TABLE_VIEW)
-    Register<TreeTableView>("TreeTableView", {
-        .after_children_ = {"column-widths", "column-editable", "frozen-columns"},
-        .accepts_children_ = false});
+    Register<TreeTableView>(
+        "TreeTableView",
+        {
+            .after_children_   = {"column-widths", "column-editable", "frozen-columns"},
+            .accepts_children_ = false
+    });
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TREE_VIEW)
     const ViewDefinition tree{
-        .file_attributes_ = {"file-icon-src", "folder-icon-src"}, .accepts_children_ = false};
+        .file_attributes_ = {"file-icon-src", "folder-icon-src"},
+          .accepts_children_ = false
+    };
     Register<TreeView>("TreeView", tree);
     Register<TreeView>("tree-view", tree);
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_EDITOR)
-    Register<MarkdownEditor>("MarkdownEditor", {
-        .after_children_ = {"src", "markdown", "text"},
-        .accepts_children_ = false,
+    Register<MarkdownEditor>(
+        "MarkdownEditor",
+        {
+            .after_children_   = {"src", "markdown", "text"},
+            .accepts_children_ = false,
     });
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_VIEW)
-    Register<MarkdownView>("MarkdownView", {
-        .after_children_ = {"src", "markdown", "text"},
-        .accepts_children_ = false,
+    Register<MarkdownView>(
+        "MarkdownView",
+        {
+            .after_children_   = {"src", "markdown", "text"},
+            .accepts_children_ = false,
     });
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_RICH_EDITOR)
@@ -229,8 +255,9 @@ ViewFactory::ViewFactory() {
     Register<TabPage>("TabPage");
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TAB_VIEW)
-    Register<TabView>("TabView", {.after_children_ = {"selected-index"},
-                                  .after_configuration_ = {"on-selection-changed"}});
+    Register<TabView>(
+        "TabView",
+        {.after_children_ = {"selected-index"}, .after_configuration_ = {"on-selection-changed"}});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TEXT_FIELD)
     Register<TextField>("TextField");
@@ -252,8 +279,9 @@ ViewFactory::ViewFactory() {
     Register<Element>("Element");
     Register<ElementGroup>("ElementGroup");
 #if !defined(XOS_UI_DISABLE_VIEW_VIDEO_VIEW)
-    Register<VideoView>("VideoView", {.after_configuration_ = {"src"},
-                                      .accepts_children_ = false, .src_accepts_http_ = true});
+    Register<VideoView>(
+        "VideoView",
+        {.after_configuration_ = {"src"}, .accepts_children_ = false, .src_accepts_http_ = true});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
     Register<WebView>("WebView", {.accepts_children_ = false, .src_is_file_ = false});
@@ -287,11 +315,16 @@ bool ViewFactory::RegisterDefinition(std::string name, ViewDefinition definition
             return false;
         }
     }
-    // Keep factory-managed child lists private during live document edits too.
+
+    /*
+     * Keep factory-managed child lists private during live document edits too.
+     */
     if (!definition.accepts_children_) {
         definition.create_ = [make = std::move(definition.create_)] {
             auto view = make();
-            if (view) view->accepts_layout_children_ = false;
+            if (view) {
+                view->accepts_layout_children_ = false;
+            }
             return view;
         };
     }
@@ -322,6 +355,7 @@ std::shared_ptr<Element> ViewFactory::Create(std::string_view name) const {
 
 /**
  * @brief Return a stable snapshot of the tag names available to this factory.
+ * @return The current registered tags.
  */
 std::vector<std::string> ViewFactory::GetRegisteredTags() const {
     std::vector<std::string> tags;

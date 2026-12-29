@@ -5,7 +5,7 @@
 
 #include "animation-handle.h"
 
-#include "view/base/element.h"
+#include "../base/element.h"
 
 #include <algorithm>
 #include <cmath>
@@ -109,13 +109,20 @@ bool AnimationHandle::Complete() const {
     return target && target->FinishAnimation(id_);
 }
 
-/** Set the observer and immediately report the current state of a live track. */
+/**
+ * @brief Set the observer and immediately report the current state of a live track.
+ * @param observer Listener for subsequent state changes.
+ * @return True if the event was handled.
+ */
 bool AnimationHandle::OnState(AnimationStateCallback observer) const {
     const auto target = target_.lock();
     return target && target->ObserveAnimation(id_, std::move(observer));
 }
 
-/** Release the track without applying its terminal values. */
+/**
+ * @brief Release the track without applying its terminal values.
+ * @return True when the animation handle can cel.
+ */
 bool AnimationHandle::Cancel() const noexcept {
     const auto target = target_.lock();
     return target && target->CancelAnimation(id_);

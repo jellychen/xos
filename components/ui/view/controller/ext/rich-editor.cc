@@ -5,11 +5,11 @@
 
 #include "rich-editor.h"
 
-#include "view/attr/attributes.h"
+#include "../../attr/attributes.h"
 #include "common/json/codec.h"
-#include "backend/key-event.h"
-#include "backend/unicode.h"
-#include "renderer/text/text-layout.h"
+#include "../../../backend/key-event.h"
+#include "../../../backend/unicode.h"
+#include "../../../renderer/text/text-layout.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSamplingOptions.h"
@@ -300,7 +300,9 @@ bool RichEditor::ApplyRichEdit(
                     SpliceStyles(edit.first_, edit.text_.size(), edit.text_.size(), edit.spans_);
                     typing_offset_.reset();
                 } catch (const std::bad_alloc&) {
-                    // Retain the committed text without exposing stale formatting offsets.
+                    /*
+                     * Retain the committed text without exposing stale formatting offsets.
+                     */
                     OnCommittedTextReset();
                 }
             },
@@ -546,7 +548,9 @@ void RichEditor::OnCommittedTextSpliced(
             SpliceStyles(offset, erased, inserted, {});
         }
     } catch (const std::bad_alloc&) {
-        // The base document already committed. Discard stale offsets before paint or export.
+        /*
+         * The base document already committed. Discard stale offsets before paint or export.
+         */
         spans_.clear();
         image_count_      = 0;
         line_style_count_ = 0;
@@ -715,7 +719,10 @@ bool RichEditor::ApplyFormat(std::string_view name, const Value& value) {
     if (read_only_) {
         return false;
     }
-    // Complete preedit before applying attributes to committed offsets.
+
+    /*
+     * Complete preedit before applying attributes to committed offsets.
+     */
     static_cast<void>(TextField::OnTextInput({.type_ = TextInputEvent::Type::CONFIRM_MARKED}));
     const auto [first, last] = GetSelection();
     if (first == last) {
@@ -845,6 +852,7 @@ bool RichEditor::OnKeyInput(const KeyEvent& event) {
 /**
  * @brief Toggle a boolean style using the first selected character or current typing style.
  * @param name Boolean attribute name.
+ * @param format Format.
  * @return True when the command was applied.
  */
 bool RichEditor::ToggleFormat(RichFormat format) {

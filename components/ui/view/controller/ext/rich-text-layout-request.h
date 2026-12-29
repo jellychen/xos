@@ -16,6 +16,7 @@ namespace XOS::UI::Detail {
 struct RichTextLayoutRequest {
     /**
      * @brief Compare an in-flight request against the live layout inputs.
+     * @return True when both values compare equal.
      */
     bool operator==(const RichTextLayoutRequest&) const = default;
 

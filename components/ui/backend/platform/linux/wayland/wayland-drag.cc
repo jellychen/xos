@@ -55,6 +55,7 @@ bool WaylandClipboard::BeginDrag(
     if (!source) {
         return false;
     }
+
     /*
      * No document bytes leave the process. Only our data device reports
      * receiving windows, and the caller revalidates the destination on drop.

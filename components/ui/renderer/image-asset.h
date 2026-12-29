@@ -41,7 +41,8 @@ DecodeThumbnail(std::string_view bytes, std::int64_t maxPixels, SkISize* dimensi
  * @param dimensions Optional original dimensions after orientation on success.
  * @return An owned raster or null for invalid, incomplete or oversized input.
  */
-[[nodiscard]] sk_sp<SkImage> DecodePreview(std::string_view bytes, std::int64_t maxPixels, int edge, SkISize* dimensions);
+[[nodiscard]] sk_sp<SkImage>
+DecodePreview(std::string_view bytes, std::int64_t maxPixels, int edge, SkISize* dimensions);
 
 }
 

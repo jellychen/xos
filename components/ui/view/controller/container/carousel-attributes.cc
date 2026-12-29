@@ -5,7 +5,7 @@
 
 #include "carousel.h"
 
-#include "view/attr/attributes.h"
+#include "../../attr/attributes.h"
 
 #include <charconv>
 
@@ -66,6 +66,8 @@ constexpr std::pair<std::string_view, SkColor CarouselOptions::*> kColors[]{
 
 /**
  * @brief Read an integer without accepting a truncated or overflowing token.
+ * @param value Input text to decode.
+ * @return The matching value, or no value if unavailable.
  */
 template <class Integer>
 std::optional<Integer> ParseInteger(std::string_view value) {
@@ -82,6 +84,9 @@ std::optional<Integer> ParseInteger(std::string_view value) {
 
 /**
  * @brief Configure the carousel through the same validated API used by C++ applications.
+ * @param name Attribute name from the layout declaration.
+ * @param value New property value.
+ * @return True if the property was recognized and accepted.
  */
 bool Carousel::SetAttribute(std::string_view name, std::string_view value) {
     if (name == kIndex || name == kDefaultIndex) {

@@ -4,7 +4,7 @@
  */
 
 #include "chart-drawing.h"
-#include "renderer/text/text-layout.h"
+#include "../../../../renderer/text/text-layout.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPathBuilder.h"
@@ -25,6 +25,12 @@ constexpr double kDegrees    = 360.0;
 
 /**
  * @brief Creates one shaped and ellipsized chart label, including fallback fonts.
+ * @param text Text supplied by the caller.
+ * @param width Horizontal extent in the target coordinate space.
+ * @param size Requested dimensions.
+ * @param color Color to apply.
+ * @param align Align.
+ * @return An owned text paragraph for subsequent layout.
  */
 std::unique_ptr<skia::textlayout::Paragraph> Shape(
     std::string_view            text,
@@ -53,6 +59,12 @@ std::unique_ptr<skia::textlayout::Paragraph> Shape(
 
 /**
  * @brief Places a one-line label in its allotted rectangle.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param value New property value.
+ * @param bounds Rectangle delimiting the operation.
+ * @param ink Foreground color for drawing.
+ * @param align Align.
+ * @param size Requested dimensions.
  */
 void Text(
     SkCanvas&                   canvas,
@@ -68,6 +80,8 @@ void Text(
 
 /**
  * @brief Formats a locale-neutral numeric value without a fixed precision or length.
+ * @param value New property value.
+ * @return Text representation of the numeric value.
  */
 std::string Number(double value) {
     std::array<char, 32> bytes{};
@@ -82,6 +96,10 @@ std::string Number(double value) {
 
 /**
  * @brief Converts a normalized sector angle to a local point.
+ * @param center Center of the target geometry.
+ * @param radius Corner radius in local units.
+ * @param angle Angle.
+ * @return Point after applying the requested transformation.
  */
 SkPoint Around(SkPoint center, float radius, double angle) {
     const double radians = (angle - 90) * std::numbers::pi / 180;
@@ -92,6 +110,13 @@ SkPoint Around(SkPoint center, float radius, double angle) {
 
 /**
  * @brief Paints a sector or an annular sector, including the single-slice case.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param center Center of the target geometry.
+ * @param radius Corner radius in local units.
+ * @param hole Hole.
+ * @param start Start.
+ * @param end End.
+ * @param paint Paint parameters for drawing.
  */
 void Sector(
     SkCanvas&      canvas,

@@ -4,11 +4,13 @@
  */
 
 #include "rich-text-xml.h"
-#include "view/controller/ext/rich-strings.h"
 
-#include "view/attr/attributes.h"
-#include "renderer/image-asset.h"
-#include "view/controller/ext/rich-text.h"
+#include "../assets/assets.h"
+#include "../view/controller/ext/rich-strings.h"
+
+#include "../view/attr/attributes.h"
+#include "../renderer/image-asset.h"
+#include "../view/controller/ext/rich-text.h"
 #include "xml/xml-element.h"
 
 #include <utility>
@@ -96,14 +98,8 @@ sk_sp<SkImage> LoadImage(const std::string& source, const std::filesystem::path&
     if (source.empty() || source.find('\0') != std::string::npos) {
         return nullptr;
     }
-    const auto* utf8 = reinterpret_cast<const char8_t*>(source.data());
-    auto        path = std::filesystem::path(std::u8string_view(utf8, source.size()));
-    if (path.is_relative()) {
-        path = directory / path;
-    }
-    const auto encoded = path.u8string();
-    return LoadRasterImage(
-        std::string_view(reinterpret_cast<const char*>(encoded.data()), encoded.size()));
+    const auto path = Assets::Resolve(directory, Assets::FromUtf8(source));
+    return LoadRasterImage(Assets::ToUtf8(path));
 }
 
 /**
@@ -114,7 +110,8 @@ sk_sp<SkImage> LoadImage(const std::string& source, const std::filesystem::path&
  * @return False for propagating the failure.
  */
 bool Fail(const XmlElement& element, std::string message, std::string& error) {
-    error = RichStrings::kErrorLine + std::to_string(element.line_) + RichStrings::kErrorTagStart + element.name_ + RichStrings::kErrorTagEnd + message;
+    error = RichStrings::kErrorLine + std::to_string(element.line_) + RichStrings::kErrorTagStart +
+            element.name_ + RichStrings::kErrorTagEnd + message;
     return false;
 }
 
@@ -124,6 +121,7 @@ bool Fail(const XmlElement& element, std::string message, std::string& error) {
  * @brief Read inline markup in document order without creating additional Yoga nodes.
  * @param view Target rich text view.
  * @param element Parsed RichText node.
+ * @param children Child declarations in display order.
  * @param directory Base directory of image assets.
  * @param resolve Theme and localization resolver.
  * @param error Output parse or layout diagnostic.
@@ -155,22 +153,32 @@ bool ApplyRichTextXml(
             return Fail(child, RichStrings::kErrorInlineTag, error);
         }
         if (!child.attributes_.contains(image ? RichStrings::kSource : RichStrings::kText)) {
-            return Fail(child, image ? RichStrings::kErrorImageSource : RichStrings::kErrorRunText, error);
+            return Fail(
+                child, image ? RichStrings::kErrorImageSource : RichStrings::kErrorRunText, error);
         }
         RichTextRun run;
         for (const auto& [name, raw] : child.attributes_) {
             const auto value = resolve(raw);
             if (!value) {
-                return Fail(child, RichStrings::kErrorUnresolved + name + RichStrings::kDiagnosticQuote, error);
+                return Fail(
+                    child,
+                    RichStrings::kErrorUnresolved + name + RichStrings::kDiagnosticQuote,
+                    error);
             }
             if (image && name == RichStrings::kSource) {
                 run.image_ = LoadImage(*value, directory);
                 if (!run.image_) {
-                    return Fail(child, RichStrings::kErrorOpenRaster + *value + RichStrings::kDiagnosticQuote, error);
+                    return Fail(
+                        child,
+                        RichStrings::kErrorOpenRaster + *value + RichStrings::kDiagnosticQuote,
+                        error);
                 }
             } else if (!(image ? ReadImageAttribute(run, name, *value)
                                : ReadRunAttribute(run, name, *value))) {
-                return Fail(child, RichStrings::kErrorInvalidAttribute + name + RichStrings::kDiagnosticQuote, error);
+                return Fail(
+                    child,
+                    RichStrings::kErrorInvalidAttribute + name + RichStrings::kDiagnosticQuote,
+                    error);
             }
         }
         runs.push_back(std::move(run));

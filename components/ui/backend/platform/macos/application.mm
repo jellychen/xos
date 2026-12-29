@@ -3,7 +3,7 @@
  * @brief Implements the AppKit event pump and display enumeration.
  */
 
-#include "backend/platform/desktop-backend.h"
+#include "../desktop-backend.h"
 
 #include "appkit-window.h"
 
@@ -137,7 +137,7 @@ public:
         @autoreleasepool {
             pumping_ = true;
             const XOS::Common::ScopeExit reset([&]() noexcept { pumping_ = false; });
-            constexpr int           kMaxEvents = 64;
+            constexpr int                kMaxEvents = 64;
             NSDate* until = [NSDate dateWithTimeIntervalSinceNow:timeout.count() / 1000.0];
             for (int index = 0; index < kMaxEvents; ++index) {
                 NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny

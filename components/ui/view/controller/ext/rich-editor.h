@@ -9,7 +9,7 @@
 #include "rich-document.h"
 #include "rich-delta-edit.h"
 #include "rich-strings.h"
-#include "view/controller/basic/text-field.h"
+#include "../basic/text-field.h"
 
 #include <array>
 #include <utility>

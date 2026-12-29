@@ -112,8 +112,16 @@ std::optional<AccessibilityNode> ElementHost::GetAccessibilityNode(const Element
     return QueryAccessibilityNode(element, AccessibilityQuery::FULL);
 }
 
+/**
+ * @brief Update the accessibility range value.
+ * @param element Element receiving the operation.
+ * @param value Accessibility range value to apply.
+ * @return True if the change to accessibility range value was accepted.
+ */
 bool ElementHost::SetAccessibilityRangeValue(Element& element, double value) {
-    if (!(value >= 0 && value <= 1)) return false;
+    if (!(value >= 0 && value <= 1)) {
+        return false;
+    }
     const auto node = QueryAccessibilityNode(element, AccessibilityQuery::METADATA);
     return node && node->enabled_ && IsEditableRange(node->role_) &&
            element.SetAccessibleRangeValue(value);
@@ -143,8 +151,11 @@ std::optional<AccessibilityNode> ElementHost::QueryAccessibilityNode(
     AccessibilityNode node;
     node.role_   = role;
     node.bounds_ = bounds;
-    // Caption buttons remain invokable even though they deliberately skip Tab.
-    node.enabled_ = element.IsEnabled();
+
+    /*
+     * Caption buttons remain invokable even though they deliberately skip Tab.
+     */
+    node.enabled_   = element.IsEnabled();
     node.focusable_ = window_->IsFocusable() && element.CanReceiveFocus() &&
                       role != AccessibilityRole::LABEL && role != AccessibilityRole::LIST &&
                       role != AccessibilityRole::PROGRESS_BAR && role != AccessibilityRole::IMAGE;
@@ -327,8 +338,7 @@ bool ElementHost::PerformAccessibilityAction(
         if (node->role_ == AccessibilityRole::COMBO_BOX) {
             return element.SetAccessibleExpanded(!node->expanded_);
         }
-        if (node->role_ == AccessibilityRole::BUTTON ||
-            node->role_ == AccessibilityRole::LINK ||
+        if (node->role_ == AccessibilityRole::BUTTON || node->role_ == AccessibilityRole::LINK ||
             node->role_ == AccessibilityRole::CHECK_BOX ||
             node->role_ == AccessibilityRole::RADIO_BUTTON) {
             return element.OnTextInput(MakeTextCommand(TextCommand::ACTIVATE));

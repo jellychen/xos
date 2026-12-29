@@ -6,7 +6,7 @@
 #include "x11-clipboard.h"
 
 #include "x11-connection.h"
-#include "backend/unicode.h"
+#include "../../../unicode.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -88,8 +88,11 @@ bool X11Clipboard::SetText(std::u16string_view text) {
     auto       encoded    = ToUtf8(text);
     const auto requestLimit =
         static_cast<std::size_t>(xcb_get_maximum_request_length(connection)) * 4;
-    // Outgoing transfers use one property request. Avoid claiming selections the server cannot
-    // carry.
+
+    /*
+     * Outgoing transfers use one property request. Avoid claiming selections the server cannot
+     * carry.
+     */
     if (encoded.empty() || encoded.size() > kClipboardByteLimit ||
         encoded.size() + 32 > requestLimit) {
         return false;
@@ -131,7 +134,9 @@ bool X11Clipboard::RequestText(ClipboardTextCallback callback) {
         return false;
     }
 
-    // A fresh XID prevents delayed replies from a previous request from modifying the new transfer.
+    /*
+     * A fresh XID prevents delayed replies from a previous request from modifying the new transfer.
+     */
     auto previous = std::move(callback_);
     ResetRead();
     requestor_ = requestor;
@@ -154,7 +159,10 @@ bool X11Clipboard::Dispatch(const XEvent& event) {
         const auto cookie = xcb_get_selection_owner(backend_.connection_, clipboard_);
         const std::unique_ptr<xcb_get_selection_owner_reply_t, decltype(&std::free)> reply(
             xcb_get_selection_owner_reply(backend_.connection_, cookie, nullptr), std::free);
-        // A newer write may already have reclaimed the selection before this older clear arrived.
+
+        /*
+         * A newer write may already have reclaimed the selection before this older clear arrived.
+         */
         if (!reply || reply->owner != owner_) {
             text_.clear();
         }
@@ -301,7 +309,10 @@ void X11Clipboard::Reply(const XSelectionRequestEvent& request) {
             reply.property = property;
         }
     }
-    // XSendEvent takes a complete 32-byte wire event, including its reserved tail.
+
+    /*
+     * XSendEvent takes a complete 32-byte wire event, including its reserved tail.
+     */
     std::array<char, 32> wire{};
     static_assert(sizeof(reply) <= sizeof(wire));
     std::memcpy(wire.data(), &reply, sizeof(reply));

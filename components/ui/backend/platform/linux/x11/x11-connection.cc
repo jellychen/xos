@@ -5,13 +5,15 @@
 
 #include "x11-connection.h"
 
-#include "backend/platform/linux/event-poll.h"
+#include "../event-poll.h"
 
 #include "x11-clipboard.h"
 #include "x11-pointer-input.h"
 #include "x11-window.h"
-#include "backend/platform/linux/backends.h"
-// Xlib's Success macro collides with Common::Result::Success.
+#include "../backends.h"
+/*
+ * Xlib's Success macro collides with Common::Result::Success.
+ */
 #undef Success
 #include "common/thread/event-looper.h"
 
@@ -33,7 +35,12 @@
 namespace XOS::UI::Detail {
 namespace {
 
-/** @brief Resolve one intern request, leaving failed names eligible for retry. */
+/**
+ * @brief Resolve one intern request, leaving failed names eligible for retry.
+ * @param connection Connection.
+ * @param request Request identifying the pending operation.
+ * @return X11 atom identifier for the requested name.
+ */
 xcb_atom_t ReadAtom(xcb_connection_t* connection, xcb_intern_atom_cookie_t request) noexcept {
     const std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> reply(
         xcb_intern_atom_reply(connection, request, nullptr), std::free);
@@ -109,7 +116,9 @@ X11Connection::X11Connection(Display* display, xcb_connection_t* connection, xcb
     if (input_method_) {
         XIMStyles* styles = nullptr;
         if (!XGetIMValues(input_method_, XNQueryInputStyle, &styles, nullptr) && styles) {
-            // Prefer IME-owned positioned preedit, then the IME's default composition UI.
+            /*
+             * Prefer IME-owned positioned preedit, then the IME's default composition UI.
+             */
             constexpr XIMStyle kPreferred[]{
                 XIMPreeditPosition | XIMStatusNothing,
                 XIMPreeditNothing | XIMStatusNothing,
@@ -124,25 +133,43 @@ X11Connection::X11Connection(Display* display, xcb_connection_t* connection, xcb
             XFree(styles);
         }
     }
-    // Pipeline stable IDs with extension discovery. In particular, an edge press
-    // used to wait for six intern replies before the WM could start resizing.
+
+    /*
+     * Pipeline stable IDs with extension discovery. In particular, an edge press
+     * used to wait for six intern replies before the WM could start resizing.
+     */
     static constexpr std::string_view kNames[] = {
-        "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_SYNC_REQUEST",
-        "_NET_WM_SYNC_REQUEST_COUNTER", "_MOTIF_WM_HINTS", "_NET_WM_NAME",
-        "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT",
-        "_NET_WM_STATE_FULLSCREEN", "_NET_WM_MOVERESIZE", "_NET_SUPPORTED",
-        "_NET_WM_STATE_ABOVE", "_NET_ACTIVE_WINDOW", "CLIPBOARD", "TARGETS", "INCR",
-        "_NXR_CLIPBOARD", "UTF8_STRING", "text/plain;charset=utf-8", "text/plain"};
+        "WM_PROTOCOLS",
+        "WM_DELETE_WINDOW",
+        "_NET_WM_SYNC_REQUEST",
+        "_NET_WM_SYNC_REQUEST_COUNTER",
+        "_MOTIF_WM_HINTS",
+        "_NET_WM_NAME",
+        "_NET_WM_STATE",
+        "_NET_WM_STATE_MAXIMIZED_HORZ",
+        "_NET_WM_STATE_MAXIMIZED_VERT",
+        "_NET_WM_STATE_FULLSCREEN",
+        "_NET_WM_MOVERESIZE",
+        "_NET_SUPPORTED",
+        "_NET_WM_STATE_ABOVE",
+        "_NET_ACTIVE_WINDOW",
+        "CLIPBOARD",
+        "TARGETS",
+        "INCR",
+        "_NXR_CLIPBOARD",
+        "UTF8_STRING",
+        "text/plain;charset=utf-8",
+        "text/plain"};
     std::array<xcb_intern_atom_cookie_t, std::size(kNames)> requests{};
     for (std::size_t i = 0; i < requests.size(); ++i) {
         requests[i] = xcb_intern_atom(connection_, false, kNames[i].size(), kNames[i].data());
     }
     const auto* present = xcb_get_extension_data(connection_, &xcb_present_id);
     has_present_        = present && present->present;
-    const auto* sync = xcb_get_extension_data(connection_, &xcb_sync_id);
+    const auto* sync    = xcb_get_extension_data(connection_, &xcb_sync_id);
     if (sync && sync->present) {
-        const auto request = xcb_sync_initialize(
-            connection_, XCB_SYNC_MAJOR_VERSION, XCB_SYNC_MINOR_VERSION);
+        const auto request =
+            xcb_sync_initialize(connection_, XCB_SYNC_MAJOR_VERSION, XCB_SYNC_MINOR_VERSION);
         const std::unique_ptr<xcb_sync_initialize_reply_t, decltype(&std::free)> version(
             xcb_sync_initialize_reply(connection_, request, nullptr), std::free);
         has_sync_ = version && version->major_version >= 3;
@@ -161,7 +188,7 @@ X11Connection::X11Connection(Display* display, xcb_connection_t* connection, xcb
             atoms_.emplace(kNames[i], atom);
         }
     }
-    clipboard_ = std::make_unique<X11Clipboard>(*this);
+    clipboard_     = std::make_unique<X11Clipboard>(*this);
     pointer_input_ = std::make_unique<X11PointerInput>(display_, screen_->root);
     RefreshScreens();
 }
@@ -217,8 +244,8 @@ const Screen* X11Connection::FindOutput(float x, float y) const noexcept {
  * @param height Client height in pixels.
  * @return Borrowed monitor description, or null if unavailable.
  */
-const Screen* X11Connection::GetWindowOutput(
-    xcb_window_t window, int width, int height) const noexcept {
+const Screen* X11Connection::GetWindowOutput(xcb_window_t window, int width, int height)
+    const noexcept {
     if (screens_.empty()) {
         return nullptr;
     }
@@ -315,8 +342,10 @@ bool X11Connection::Pump(std::chrono::milliseconds timeout) {
     clipboard_->Expire();
     xcb_flush(connection_);
 
-    // Xlib owns ordinary events so XFilterEvent can deliver the XIM protocol. XCB's
-    // special Present events remain separate and are drained after each ordinary batch.
+    /*
+     * Xlib owns ordinary events so XFilterEvent can deliver the XIM protocol. XCB's
+     * special Present events remain separate and are drained after each ordinary batch.
+     */
     constexpr int kMaxEvents = 64;
     bool          hadWork    = false;
     for (int pass = 0; pass < 2; ++pass) {
@@ -328,8 +357,11 @@ bool X11Connection::Pump(std::chrono::milliseconds timeout) {
                 Dispatch(event);
             }
         }
-        // Merge exposures with the latest configure event before rendering each mapped window.
-        // Paint can enter a nested pump, so resume by XID after callbacks.
+
+        /*
+         * Merge exposures with the latest configure event before rendering each mapped window.
+         * Paint can enter a nested pump, so resume by XID after callbacks.
+         */
         const auto last = windows_.empty() ? 0u : windows_.rbegin()->first;
         for (auto entry = windows_.begin(); entry != windows_.end() && entry->first <= last;) {
             const auto xid = entry->first;
@@ -344,9 +376,9 @@ bool X11Connection::Pump(std::chrono::milliseconds timeout) {
         if (hadWork || pass == 1 || timeout.count() == 0 || xcb_connection_has_error(connection_)) {
             break;
         }
-        auto* const           host = EventLooper::Current();
-        std::array descriptors{
-            pollfd{xcb_get_file_descriptor(connection_), POLLIN, 0},
+        auto* const host = EventLooper::Current();
+        std::array  descriptors{
+            pollfd{ xcb_get_file_descriptor(connection_), POLLIN, 0},
             pollfd{host ? host->GetHostDescriptor() : -1, POLLIN, 0},
         };
         LinuxEventPoll wait(descriptors);
@@ -502,7 +534,9 @@ std::shared_ptr<X11Window> X11Connection::FindWindow(xcb_window_t window) const 
  * @return X11 connection, or null when the display or visual is unavailable.
  */
 std::unique_ptr<DesktopBackend> CreateX11Backend() {
-    // XIM uses LC_CTYPE. Respect an application-selected locale when it is already set.
+    /*
+     * XIM uses LC_CTYPE. Respect an application-selected locale when it is already set.
+     */
     const auto* current = std::setlocale(LC_CTYPE, nullptr);
     if (current && std::string_view(current) == "C") {
         std::setlocale(LC_CTYPE, "");

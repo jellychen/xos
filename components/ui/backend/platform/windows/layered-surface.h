@@ -39,6 +39,7 @@ public:
     /**
      * @brief Compose the bitmap over the desktop at the current window bounds.
      * @param window Live layered window with the same dimensions as the bitmap.
+     * @param damage Region requiring a repaint.
      * @return True when the window compositor accepted the frame.
      */
     [[nodiscard]] bool Present(HWND window, const RECT* damage = nullptr) const noexcept;

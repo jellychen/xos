@@ -16,6 +16,7 @@ enum class RenderMode {
      * @brief Draw on a GPU-backed Skia surface.
      */
     GPU,
+
     /**
      * @brief Draw on a CPU-backed Skia surface.
      */

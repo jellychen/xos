@@ -6,8 +6,8 @@
 #ifndef NXR_UI_VIEW_X_MENU_STYLE_H
 #define NXR_UI_VIEW_X_MENU_STYLE_H
 
-#include "backend/render-mode.h"
-#include "backend/window-appearance.h"
+#include "../../backend/render-mode.h"
+#include "../../backend/window-appearance.h"
 
 #include "include/core/SkColor.h"
 

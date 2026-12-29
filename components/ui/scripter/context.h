@@ -90,7 +90,11 @@ struct Context : std::enable_shared_from_this<Context> {
     /**
      * @brief Weak native modal and its optional script callback, owned only during display.
      */
-    std::weak_ptr<Window>   alert_;
+    std::weak_ptr<Window> alert_;
+
+    /**
+     * @brief Optional alert callback used by the context when supplied.
+     */
     std::optional<Callback> alert_callback_;
 #endif
 

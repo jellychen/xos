@@ -5,7 +5,7 @@
 
 #include "theme-session.h"
 
-#include "view/base/element.h"
+#include "../base/element.h"
 #include "common/functional/scope-exit.h"
 
 #include <algorithm>
@@ -66,7 +66,9 @@ bool ThemeSession::SetTheme(Theme theme) {
  * @param variant Requested identifier, or empty for the default.
  * @return True on success.
  */
-bool ThemeSession::SetPackage(std::shared_ptr<const ThemePackage> package, std::string_view variant) {
+bool ThemeSession::SetPackage(
+    std::shared_ptr<const ThemePackage> package,
+    std::string_view                    variant) {
     const auto* theme = package ? package->GetTheme(variant) : nullptr;
     if (!theme) {
         return false;
@@ -100,7 +102,10 @@ std::string_view ThemeSession::GetVariant() const noexcept {
  * @param variant Package variant, or empty for an ordinary theme.
  * @return True when all known bindings accepted the palette.
  */
-bool ThemeSession::Commit(Theme theme, std::shared_ptr<const ThemePackage> package, std::string variant) {
+bool ThemeSession::Commit(
+    Theme                               theme,
+    std::shared_ptr<const ThemePackage> package,
+    std::string                         variant) {
     if (committing_) {
         return false;
     }
@@ -110,8 +115,11 @@ bool ThemeSession::Commit(Theme theme, std::shared_ptr<const ThemePackage> packa
     {
         committing_ = true;
         const Common::ScopeExit finish([&]() noexcept { committing_ = false; });
-        // Layouts built by a binding callback resolve against the incoming palette.
-        auto previous = std::exchange(theme_, std::move(theme));
+
+        /*
+         * Layouts built by a binding callback resolve against the incoming palette.
+         */
+        auto              previous = std::exchange(theme_, std::move(theme));
         Common::ScopeExit restore([&]() noexcept { theme_ = std::move(previous); });
         if (!bindings_.Apply(theme_)) {
             return false;

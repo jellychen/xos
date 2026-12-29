@@ -5,6 +5,9 @@
 
 #include "cursor.h"
 
+#include "../assets/assets.h"
+#include "../assets/skia.h"
+
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkData.h"
@@ -60,20 +63,20 @@ std::string_view Trim(std::string_view value) {
  * @return Raster image, or null if Skia cannot use the candidate.
  */
 sk_sp<SkImage> LoadImage(std::string_view url, const std::filesystem::path& directory) {
-    if (url.empty() || url.find("://") != std::string_view::npos ||
+    if (url.empty() || (!Assets::IsUrl(url) && url.find("://") != std::string_view::npos) ||
         url.find('\0') != std::string_view::npos) {
         return {};
     }
-    auto path = std::filesystem::path(
-        std::u8string_view(reinterpret_cast<const char8_t*>(url.data()), url.size()));
-    if (path.is_relative()) {
-        path = directory / path;
+    const auto path = Assets::Resolve(directory, Assets::FromUtf8(url));
+    auto       data = Assets::LoadData(Assets::ToUtf8(path));
+    if (!data) {
+        return {};
     }
-    const auto  filename = path.u8string();
-    const auto* encoded  = reinterpret_cast<const char*>(filename.c_str());
     if (path.extension() == ".svg") {
-        SkFILEStream stream(encoded);
-        auto         document = stream.isValid() ? SkSVGDOM::Builder().make(stream) : nullptr;
+        SkMemoryStream    stream(std::move(data));
+        SkSVGDOM::Builder builder;
+        builder.setResourceProvider(Assets::Resources(Assets::ToUtf8(Assets::Parent(path))));
+        auto document = builder.make(stream);
         if (!document || !document->getRoot()) {
             return {};
         }
@@ -87,8 +90,10 @@ sk_sp<SkImage> LoadImage(std::string_view url, const std::filesystem::path& dire
               size.height() <= kMaxImageSize)) {
             return {};
         }
-        auto raster = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(
-            static_cast<int>(std::ceil(size.width())), static_cast<int>(std::ceil(size.height()))));
+        auto raster = SkSurfaces::Raster(
+            SkImageInfo::MakeN32Premul(
+                static_cast<int>(std::ceil(size.width())),
+                static_cast<int>(std::ceil(size.height()))));
         if (!raster) {
             return {};
         }
@@ -98,7 +103,6 @@ sk_sp<SkImage> LoadImage(std::string_view url, const std::filesystem::path& dire
         document->render(canvas);
         return raster->makeImageSnapshot();
     }
-    auto data  = SkData::MakeFromFileName(encoded);
     auto image = data ? SkImages::DeferredFromEncodedData(std::move(data)) : nullptr;
     if (!image || image->width() > kMaxImageSize || image->height() > kMaxImageSize) {
         return {};
@@ -219,10 +223,12 @@ bool RasterizeCursor(const Cursor& cursor, SkBitmap& bitmap) {
     }
     const auto info = SkImageInfo::Make(
         image->width(), image->height(), kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-    SkPixmap source;
+    SkPixmap       source;
     sk_sp<SkImage> decoded;
     if (!image->peekPixels(&source)) {
-        // Lazy CPU images can be decoded, while native cursors never download textures.
+        /*
+         * Lazy CPU images can be decoded, while native cursors never download textures.
+         */
         decoded = image->makeRasterImage();
         if (!decoded || !decoded->peekPixels(&source)) {
             return false;

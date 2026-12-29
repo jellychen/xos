@@ -6,7 +6,7 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_MACOS_APPKIT_WINDOW_H
 #define NXR_UI_BACKEND_PLATFORM_MACOS_APPKIT_WINDOW_H
 
-#include "backend/window.h"
+#include "../../window.h"
 #include "appkit-shared-raster.h"
 
 #import <CoreVideo/CoreVideo.h>
@@ -39,6 +39,10 @@ public:
      */
     ~AppKitWindow() override;
 
+    /**
+     * @brief Measure the native caption controls for client-side layout.
+     * @return Bounds reserved for the native window controls.
+     */
     [[nodiscard]] SkRect GetTitleBarButtonsBounds() const noexcept override;
 
     /**
@@ -46,6 +50,11 @@ public:
      * @return True when creation succeeded.
      */
     [[nodiscard]] bool IsValid() const noexcept;
+
+    /**
+     * @brief Query the current zoom state of the native window.
+     * @return True while the window is maximized.
+     */
     [[nodiscard]] bool IsWindowMaximized() const noexcept override;
 
     /**
@@ -91,20 +100,30 @@ public:
      * @param query Requested text and candidate geometry.
      * @return Context for the active Cocoa editor session.
      */
-    [[nodiscard]] TextInputState GetEditorState(TextInputQuery query = TextInputQuery::SUMMARY) const;
+    [[nodiscard]] TextInputState GetEditorState(
+        TextInputQuery query = TextInputQuery::SUMMARY) const;
 
     /**
      * @brief Make the new native client size or backing scale eligible for rendering.
      */
     void OnGeometryChanged() noexcept;
 
-    /** AppKit owns the frame throughout native fullscreen entry, exit and cancellation. */
+    /**
+     * @brief AppKit owns the frame throughout native fullscreen entry, exit and cancellation.
+     * @param active Whether this state is currently active.
+     */
     void OnFullscreenTransition(bool active) noexcept;
 
-    /** @brief Defer an interactive resize until the latest client frame can be submitted. */
+    /**
+     * @brief Defer an interactive resize until the latest client frame can be submitted.
+     * @param frame Frame supplied for presentation.
+     * @return True if the operation succeeds.
+     */
     bool QueueLiveFrame(CGRect frame) noexcept;
 
-    /** @brief Flush any remaining placement when native tracking stops. */
+    /**
+     * @brief Flush any remaining placement when native tracking stops.
+     */
     void EndLiveResize() noexcept;
 
     /**
@@ -148,8 +167,8 @@ public:
     void OnDisplayTick(
         CADisplayLink*                   sender,
         double                           nativeTimeSeconds,
-        std::optional<Clock::time_point> posted = {},
-        CGDirectDisplayID sourceDisplay = 0) noexcept;
+        std::optional<Clock::time_point> posted        = {},
+        CGDirectDisplayID                sourceDisplay = 0) noexcept;
 
     /**
      * @brief Draw the current frame in AppKit's layer update callback.
@@ -158,19 +177,37 @@ public:
 
     /**
      * @brief Return the exclusive drawable and the window's present display assignment.
+     * @return The current external drawable.
      */
     NativeDrawable GetExternalDrawable() const noexcept override;
 
     /**
      * @brief Set the logical size of a renderer-owned window.
+     * @param width Horizontal extent in the target coordinate space.
+     * @param height Vertical extent in the target coordinate space.
+     * @return True if the change to client size was accepted.
      */
     bool SetClientSize(int width, int height) override;
 
     /**
      * @brief Move the window in the desktop coordinates exposed by GetScreens().
+     * @param x Horizontal coordinate.
+     * @param y Vertical coordinate.
+     * @return True if the change to desktop position was accepted.
      */
     bool SetDesktopPosition(int x, int y) override;
+
+    /**
+     * @brief Read the current client area in desktop coordinates.
+     * @return Client rectangle in desktop coordinates.
+     */
     [[nodiscard]] std::optional<SkRect> GetDesktopClientBounds() const override;
+
+    /**
+     * @brief Apply a window anchor using the platform work area.
+     * @param anchor Reference point or element for positioning.
+     * @return True if the operation succeeds.
+     */
     bool PlaceNative(WindowAnchor anchor) override;
 
 private:
@@ -342,13 +379,35 @@ private:
      */
     NSWindow* window_ = nullptr;
 
+    /**
+     * @brief Read the frame metrics.
+     * @return The current frame metrics.
+     */
     [[nodiscard]] WindowMetrics GetFrameMetrics() const noexcept override;
+
+    /**
+     * @brief Update the AppKit frame when the corresponding client pixels are ready.
+     */
     void ApplyLiveFrame() noexcept;
 
-    // One replaceable target. Actual metrics continue to describe visible input coordinates.
+    /**
+     * @brief Geometry update waiting for the next live resize frame.
+     */
     std::optional<CGRect> pending_live_frame_;
+
+    /**
+     * @brief Guards against recursive updates while a live resize frame is applied.
+     */
     bool applying_live_frame_ = false;
+
+    /**
+     * @brief Whether AppKit is entering or leaving full screen.
+     */
     bool fullscreen_transition_ = false;
+
+    /**
+     * @brief Window geometry corresponding to the submitted surface.
+     */
     WindowMetrics submitted_geometry_{};
 
     /**
@@ -386,7 +445,11 @@ private:
      * @brief GPU renderer, absent while drawing with the CPU renderer.
      */
     std::unique_ptr<MetalRenderer> metal_;
-    bool raster_retry_ = false;  ///< One software repair of non-deferrable geometry inside the same transaction.
+
+    /**
+     * @brief One software repair of non-deferrable geometry inside the same transaction.
+     */
+    bool raster_retry_ = false;
 #endif
 
     /**
@@ -413,7 +476,11 @@ private:
      * @brief Whether a native display callback is queued to retry a missing drawable.
      */
     bool metal_retry_pending_ = false;
-    bool metal_geometry_pending_ = false;  ///< Pair the next presentation with the native resize.
+
+    /**
+     * @brief Pair the next presentation with the native resize.
+     */
+    bool metal_geometry_pending_ = false;
 
     /**
      * @brief Strong reference to the AppKit display link on macOS 14 or later.

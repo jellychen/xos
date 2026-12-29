@@ -7,8 +7,8 @@
 #define NXR_UI_VIEW_X_FILE_PICKER_ART_H
 
 #include "file-picker-model.h"
-#include "renderer/fit-rect.h"
-#include "view/base/element.h"
+#include "../../renderer/fit-rect.h"
+#include "../base/element.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
@@ -27,31 +27,133 @@
 
 namespace XOS::UI::Detail {
 
+/**
+ * @brief Vector artwork used in the file chooser.
+ */
 enum class PickerSymbol {
-    FOLDER, PHOTO, VECTOR, CODE, DOCUMENT, ARCHIVE, AUDIO, VIDEO, FILE, BROWSE, MULTIPLE, SEARCH
+    /**
+     * @brief Vector symbol for folder.
+     */
+    FOLDER,
+
+    /**
+     * @brief Vector symbol for photo.
+     */
+    PHOTO,
+
+    /**
+     * @brief Vector symbol for vector.
+     */
+    VECTOR,
+
+    /**
+     * @brief Vector symbol for code.
+     */
+    CODE,
+
+    /**
+     * @brief Vector symbol for document.
+     */
+    DOCUMENT,
+
+    /**
+     * @brief Vector symbol for archive.
+     */
+    ARCHIVE,
+
+    /**
+     * @brief Vector symbol for audio.
+     */
+    AUDIO,
+
+    /**
+     * @brief Vector symbol for video.
+     */
+    VIDEO,
+
+    /**
+     * @brief Vector symbol for file.
+     */
+    FILE,
+
+    /**
+     * @brief Vector symbol for browse.
+     */
+    BROWSE,
+
+    /**
+     * @brief Vector symbol for multiple.
+     */
+    MULTIPLE,
+
+    /**
+     * @brief Vector symbol for search.
+     */
+    SEARCH
 };
 
-/** Classify an already case-folded name. No path conversion or file access on row reuse. */
+/**
+ * @brief Classify an already case-folded name. No path conversion or file access on row reuse.
+ * @param entry Directory item being examined.
+ * @return Symbol for this type of directory entry.
+ */
 inline PickerSymbol PickerEntrySymbol(const PickerEntry& entry) {
     using enum PickerSymbol;
-    if (entry.directory_) return FOLDER;
+    if (entry.directory_) {
+        return FOLDER;
+    }
     const std::string_view name = entry.key_;
-    const auto dot = name.rfind('.');
-    if (dot == 0 || dot == name.npos) return FILE;
-    const auto ext = name.substr(dot + 1);
+    const auto             dot  = name.rfind('.');
+    if (dot == 0 || dot == name.npos) {
+        return FILE;
+    }
+    const auto ext   = name.substr(dot + 1);
     const auto oneOf = [ext](std::initializer_list<std::string_view> suffixes) {
         return std::ranges::find(suffixes, ext) != suffixes.end();
     };
-    if (oneOf({"png","jpg","jpeg","webp","bmp","gif","heic","avif","tiff"})) return PHOTO;
-    if (oneOf({"svg","eps","ai"})) return VECTOR;
-    if (oneOf({"xml","json","js","ts","html","css","h","cc","cpp","c","rs","py","lua","swift"})) return CODE;
-    if (oneOf({"pdf","txt","md","doc","docx","odt","rtf","pages"})) return DOCUMENT;
-    if (oneOf({"zip","tar","gz","rar","7z","bz2","xz"})) return ARCHIVE;
-    if (oneOf({"mp3","wav","m4a","flac","ogg","aac"})) return AUDIO;
-    if (oneOf({"mp4","mov","mkv","webm","avi","m4v"})) return VIDEO;
+    if (oneOf({"png", "jpg", "jpeg", "webp", "bmp", "gif", "heic", "avif", "tiff"})) {
+        return PHOTO;
+    }
+    if (oneOf({"svg", "eps", "ai"})) {
+        return VECTOR;
+    }
+    if (oneOf(
+            {"xml",
+             "json",
+             "js",
+             "ts",
+             "html",
+             "css",
+             "h",
+             "cc",
+             "cpp",
+             "c",
+             "rs",
+             "py",
+             "lua",
+             "swift"})) {
+        return CODE;
+    }
+    if (oneOf({"pdf", "txt", "md", "doc", "docx", "odt", "rtf", "pages"})) {
+        return DOCUMENT;
+    }
+    if (oneOf({"zip", "tar", "gz", "rar", "7z", "bz2", "xz"})) {
+        return ARCHIVE;
+    }
+    if (oneOf({"mp3", "wav", "m4a", "flac", "ogg", "aac"})) {
+        return AUDIO;
+    }
+    if (oneOf({"mp4", "mov", "mkv", "webm", "avi", "m4v"})) {
+        return VIDEO;
+    }
     return FILE;
 }
 
+/**
+ * @brief Map the picker symbol to its resource name.
+ * @param symbol Symbol.
+ * @return A borrowed view of the picker symbol name.
+ */
 inline std::string_view PickerSymbolName(PickerSymbol symbol) {
     using enum PickerSymbol;
     switch (symbol) {
@@ -67,19 +169,32 @@ inline std::string_view PickerSymbolName(PickerSymbol symbol) {
     }
 }
 
-/** Only compile the fixed, built-in artwork. User SVG files are never interpreted here. */
+/**
+ * @brief Only compile the fixed, built-in artwork. User SVG files are never interpreted here.
+ * @param body Body.
+ * @return Shared picture containing the recorded symbol.
+ */
 inline sk_sp<SkPicture> RecordPickerSymbol(std::string_view body) {
-    const auto xml = std::string("<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'>") +
-                     std::string(body) + "</svg>";
+    const auto xml =
+        std::string("<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'>") +
+        std::string(body) + "</svg>";
     SkMemoryStream input(xml.data(), xml.size(), false);
-    const auto svg = SkSVGDOM::Builder().make(input);
-    if (!svg) return {};
+    const auto     svg = SkSVGDOM::Builder().make(input);
+    if (!svg) {
+        return {};
+    }
     SkPictureRecorder recorder;
     svg->render(recorder.beginRecording(64, 64));
     return recorder.finishRecordingAsPicture();
 }
 
-/** Share a single immutable display list per symbol, independent of the window and device scale. */
+/**
+ * @brief Share a single immutable display list per symbol, independent of the window and device
+ * scale.
+ * @param symbol Symbol.
+ * @param dark Whether the dark appearance is active.
+ * @return Recorded artwork for the requested symbol.
+ */
 inline const SkPicture* PickerPicture(PickerSymbol symbol, bool dark) {
     using enum PickerSymbol;
     if (dark && symbol == FOLDER) {
@@ -195,27 +310,54 @@ inline const SkPicture* PickerPicture(PickerSymbol symbol, bool dark) {
     return nullptr;
 }
 
-inline void DrawPickerSymbol(SkCanvas& canvas, const SkPicture* picture, SkPoint center, float edge) {
-    if (!picture || edge <= 0) return;
+/**
+ * @brief Render a vector symbol inside the picker control.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param picture Recorded drawing commands.
+ * @param center Center of the target geometry.
+ * @param edge Edge.
+ */
+inline void
+DrawPickerSymbol(SkCanvas& canvas, const SkPicture* picture, SkPoint center, float edge) {
+    if (!picture || edge <= 0) {
+        return;
+    }
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.translate(center.x() - edge / 2, center.y() - edge / 2);
     canvas.scale(edge / 64, edge / 64);
     canvas.drawPicture(picture);
 }
 
-/** A non-interactive mark, replaced by the complete photo as soon as decoding succeeds. */
+/**
+ * @brief A non-interactive mark, replaced by the complete photo as soon as decoding succeeds.
+ */
 class PickerArt final : public Element {
 public:
+
+    /**
+     * @brief Update the dark.
+     * @param dark Whether the dark appearance is active.
+     */
     void SetDark(bool dark) {
-        if (dark_ == dark) return;
+        if (dark_ == dark) {
+            return;
+        }
         dark_ = dark;
-        if (!image_) SetSymbol(symbol_);
+        if (!image_) {
+            SetSymbol(symbol_);
+        }
     }
 
+    /**
+     * @brief Update the symbol.
+     * @param symbol Symbol for symbol.
+     */
     void SetSymbol(PickerSymbol symbol) {
-        symbol_ = symbol;
+        symbol_            = symbol;
         const auto picture = PickerPicture(symbol, dark_);
-        if (picture == picture_ && !image_) return;
+        if (picture == picture_ && !image_) {
+            return;
+        }
         if (image_) {
             StopAnimations();
             SetOpacity(1);
@@ -225,10 +367,17 @@ public:
         Invalidate();
     }
 
+    /**
+     * @brief Update the photo.
+     * @param photo Photo for photo.
+     */
     void SetPhoto(sk_sp<SkImage> photo) {
         image_ = std::move(photo);
         Invalidate();
-        // Keep the new image readable from the first frame. Never animate its dimensions.
+
+        /*
+         * Keep the new image readable from the first frame. Never animate its dimensions.
+         */
         if (HasDisplayClock() && !GetWindowAppearance().reduced_motion_) {
             SetOpacity(.78f);
             if (!AnimateOpacity(1, std::chrono::milliseconds(115), Easing::EaseOut())) {
@@ -238,14 +387,20 @@ public:
     }
 
 private:
+
+    /**
+     * @brief Paint the visible content in local coordinates using the current interaction state.
+     * @param canvas Canvas borrowed for the drawing operation.
+     * @param bounds Rectangle delimiting the operation.
+     */
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
         if (!image_) {
             const auto edge = std::min({bounds.width(), bounds.height(), 112.f});
             DrawPickerSymbol(canvas, picture_, {bounds.centerX(), bounds.centerY()}, edge);
             return;
         }
-        const auto rect = FitRect(SkSize::Make(image_->dimensions()), bounds);
-        const auto outline = SkRRect::MakeRectXY(rect, 9, 9);
+        const auto          rect    = FitRect(SkSize::Make(image_->dimensions()), bounds);
+        const auto          outline = SkRRect::MakeRectXY(rect, 9, 9);
         SkAutoCanvasRestore restore(&canvas, true);
         canvas.clipRRect(outline, true);
         canvas.drawImageRect(image_, rect, SkSamplingOptions(SkFilterMode::kLinear));
@@ -257,9 +412,24 @@ private:
         canvas.drawRRect(outline, edge);
     }
 
+    /**
+     * @brief True when the dark appearance palette is in use.
+     */
     bool dark_ = false;
+
+    /**
+     * @brief Vector mark representing the file type.
+     */
     PickerSymbol symbol_ = PickerSymbol::FOLDER;
+
+    /**
+     * @brief Picture used by the file picker art.
+     */
     const SkPicture* picture_ = nullptr;
+
+    /**
+     * @brief Raster preview displayed when available.
+     */
     sk_sp<SkImage> image_;
 };
 

@@ -195,7 +195,9 @@ std::optional<TextInputEvent> MakeUtf8SurroundingEdit(
             if (!committed) {
                 const auto selected = surrounding->last_ - surrounding->first_;
                 if (selected && state.marked_replacement_) {
-                    // The advertised text omits the committed span covered by preedit.
+                    /*
+                     * The advertised text omits the committed span covered by preedit.
+                     */
                     if (surrounding->last_ > state.text_.size()) {
                         return {};
                     }

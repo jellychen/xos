@@ -232,8 +232,8 @@ std::size_t ReadHtmlAngle(std::string_view text) noexcept {
             : text.starts_with(kCdataStart)     ? std::string_view(kCdataEnd)
             : text.starts_with('?')             ? std::string_view(kProcessingInstructionEnd)
                                                 : std::string_view(kGreaterThanSign);
-        const auto boundary   = text.find_first_of(kHtmlAngleStops);
-        const auto end        = text.substr(0, boundary).find(terminator);
+        const auto boundary = text.find_first_of(kHtmlAngleStops);
+        const auto end      = text.substr(0, boundary).find(terminator);
         return end == std::string_view::npos ? 0 : end + terminator.size();
     }
 
@@ -327,16 +327,59 @@ private:
      * @brief Kind of inline output deferred until delimiter matching is complete.
      */
     enum class Kind {
+        /**
+         * @brief Raw kind for the markdown inline.
+         */
         RAW,
+
+        /**
+         * @brief Literal kind for the markdown inline.
+         */
         LITERAL,
+
+        /**
+         * @brief Mark kind for the markdown inline.
+         */
         MARK,
+
+        /**
+         * @brief Code kind for the markdown inline.
+         */
         CODE,
+
+        /**
+         * @brief Link kind for the markdown inline.
+         */
         LINK,
+
+        /**
+         * @brief Image kind for the markdown inline.
+         */
         IMAGE,
+
+        /**
+         * @brief Uri kind for the markdown inline.
+         */
         URI,
+
+        /**
+         * @brief Email kind for the markdown inline.
+         */
         EMAIL,
+
+        /**
+         * @brief Web kind for the markdown inline.
+         */
         WEB,
+
+        /**
+         * @brief Soft kind for the markdown inline.
+         */
         SOFT,
+
+        /**
+         * @brief Hard kind for the markdown inline.
+         */
         HARD
     };
 
@@ -535,6 +578,7 @@ private:
     /**
      * @brief Find a GFM bare website or email at a word boundary.
      * @param position Beginning of a possible URL or address.
+     * @param hasEmail Has email.
      * @return Link token and ending offset, or no match.
      */
     [[nodiscard]] std::optional<std::pair<Token, std::size_t>> BareAt(
@@ -559,8 +603,11 @@ private:
                 return {};
             }
         }
-        // An email address is at most 254 octets. Keep unsuccessful probes bounded even when
-        // the paragraph has no whitespace and contains many formatting markers.
+
+        /*
+         * An email address is at most 254 octets. Keep unsuccessful probes bounded even when
+         * the paragraph has no whitespace and contains many formatting markers.
+         */
         auto        value       = url ? tail : tail.substr(0, 255);
         std::size_t parentheses = 0;
         std::size_t index       = 0;

@@ -11,23 +11,48 @@
 
 namespace XOS::UI::Detail {
 namespace {
-constexpr long kMaxPictures = 16;  ///< Limit decoder surfaces held by delayed picture playback.
+/**
+ * @brief Limit decoder surfaces held by delayed picture playback.
+ */
+constexpr long kMaxPictures = 16;
 
-/** @brief Keep both Core Video views and their pool slot alive until Skia releases all planes. */
+/**
+ * @brief Keep both Core Video views and their pool slot alive until Skia releases all planes.
+ */
 struct MetalPlanes {
-    std::shared_ptr<sk_cfp<CVMetalTextureCacheRef>> cache_;        ///< Outlives both plane views.
-    std::shared_ptr<const AV::VideoSurface>         source_;       ///< Original decoder surface.
-    sk_cfp<CVMetalTextureRef>                       textures_[2];  ///< Luma and chroma bindings.
+    /**
+     * @brief Outlives both plane views.
+     */
+    std::shared_ptr<sk_cfp<CVMetalTextureCacheRef>> cache_;
+
+    /**
+     * @brief Original decoder surface.
+     */
+    std::shared_ptr<const AV::VideoSurface> source_;
+
+    /**
+     * @brief Luma and chroma bindings.
+     */
+    sk_cfp<CVMetalTextureRef> textures_[2];
 };
 
 }  // namespace
 
-/** @brief Bind exactly the Metal device that created the target, including external GPUs. */
+/**
+ * @brief Bind exactly the Metal device that created the target, including external GPUs.
+ * @param context Context for the current operation.
+ * @param device Native device for this operation.
+ */
 MetalVideoImporter::MetalVideoImporter(GrDirectContext& context, id<MTLDevice> device)
     : VideoImporter(context), device_(device) {
 }
 
-/** @brief Import only compatible bi-planar buffers. Other formats use the portable path. */
+/**
+ * @brief Import only compatible bi-planar buffers. Other formats use the portable path.
+ * @param surface Native or rendering surface.
+ * @param info Metadata for the current operation.
+ * @return Imported image, or null when this path cannot handle the frame.
+ */
 sk_sp<SkImage> MetalVideoImporter::Import(
     const std::shared_ptr<const AV::VideoSurface>& surface,
     const SkYUVAInfo&                              info) {

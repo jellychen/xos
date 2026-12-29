@@ -12,11 +12,19 @@
 
 namespace XOS::UI::Detail {
 
-/** @brief Borrow only EGL-compatible NV12 or P010 surfaces with known plane layouts. */
+/**
+ * @brief Borrow only EGL-compatible NV12 or P010 surfaces with known plane layouts.
+ */
 class DmaBufImporter final : public GlVideoImporter {
 public:
 
-    /** @brief Discover optional image import functions from the display's own driver. */
+    /**
+     * @brief Discover optional image import functions from the display's own driver.
+     * @param context Context for the current operation.
+     * @param gl OpenGL entry points for the active context.
+     * @param driver Driver.
+     * @param display Native display connection.
+     */
     DmaBufImporter(
         GrDirectContext&           context,
         sk_sp<const GrGLInterface> gl,
@@ -25,14 +33,27 @@ public:
 
 private:
 
-    /** @brief Export each plane using its own file descriptor, offset, pitch and modifier. */
+    /**
+     * @brief Export each plane using its own file descriptor, offset, pitch and modifier.
+     * @param source Source of the operation.
+     * @param size Requested dimensions.
+     * @param images Source images for rendering.
+     * @return Shared owner for the imported resource, or null if import failed.
+     */
     std::shared_ptr<const void> Create(
         const std::shared_ptr<const AV::VideoSurface>& source,
         SkISize                                        size,
         void*                                          images[2]) override;
 
-    PFNEGLCREATEIMAGEKHRPROC create_{};  ///< EGL_KHR_image_base constructor.
-    bool modifiers_{};                   ///< Whether explicit DRM format modifiers are supported.
+    /**
+     * @brief EGL_KHR_image_base constructor.
+     */
+    PFNEGLCREATEIMAGEKHRPROC create_{};
+
+    /**
+     * @brief Whether explicit DRM format modifiers are supported.
+     */
+    bool modifiers_{};
 };
 
 }  // namespace XOS::UI::Detail

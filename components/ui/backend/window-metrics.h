@@ -44,16 +44,23 @@ struct WindowMetrics {
      */
     float logical_height_ = 0;
 
-    /** Reject empty, invalid or unrepresentable layout transforms before issuing any draw. */
+    /**
+     * @brief Reject empty, invalid or unrepresentable layout transforms before issuing any draw.
+     * @return True when the window metrics is drawable.
+     */
     [[nodiscard]] bool IsDrawable() const noexcept {
         return pixel_width_ > 0 && pixel_height_ > 0 && scale_ > 0 && std::isfinite(scale_) &&
-               logical_width_ >= 0 && logical_height_ >= 0 &&
-               GetLogicalWidth() > 0 && std::isfinite(GetLogicalWidth()) &&
-               GetLogicalHeight() > 0 && std::isfinite(GetLogicalHeight()) &&
-               std::isfinite(GetPixelScaleX()) && std::isfinite(GetPixelScaleY());
+               logical_width_ >= 0 && logical_height_ >= 0 && GetLogicalWidth() > 0 &&
+               std::isfinite(GetLogicalWidth()) && GetLogicalHeight() > 0 &&
+               std::isfinite(GetLogicalHeight()) && std::isfinite(GetPixelScaleX()) &&
+               std::isfinite(GetPixelScaleY());
     }
 
-    /** A refresh-rate change alone does not invalidate pixels or a logical viewport. */
+    /**
+     * @brief A refresh-rate change alone does not invalidate pixels or a logical viewport.
+     * @param other Instance used for comparison or transfer.
+     * @return True if the operation succeeds.
+     */
     [[nodiscard]] bool MatchesFrame(const WindowMetrics& other) const noexcept {
         return pixel_width_ == other.pixel_width_ && pixel_height_ == other.pixel_height_ &&
                scale_ == other.scale_ && logical_width_ == other.logical_width_ &&
@@ -76,12 +83,18 @@ struct WindowMetrics {
         return logical_height_ > 0 ? logical_height_ : pixel_height_ / scale_;
     }
 
-    /** @brief Actual horizontal density after the compositor rounds its buffer. */
+    /**
+     * @brief Actual horizontal density after the compositor rounds its buffer.
+     * @return The current pixel scale x.
+     */
     [[nodiscard]] float GetPixelScaleX() const noexcept {
         return logical_width_ > 0 && pixel_width_ > 0 ? pixel_width_ / logical_width_ : scale_;
     }
 
-    /** @brief Actual vertical density after the compositor rounds its buffer. */
+    /**
+     * @brief Actual vertical density after the compositor rounds its buffer.
+     * @return The current pixel scale y.
+     */
     [[nodiscard]] float GetPixelScaleY() const noexcept {
         return logical_height_ > 0 && pixel_height_ > 0 ? pixel_height_ / logical_height_ : scale_;
     }

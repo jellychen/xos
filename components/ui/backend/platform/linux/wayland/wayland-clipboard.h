@@ -6,9 +6,10 @@
 #ifndef NXR_UI_BACKEND_PLATFORM_LINUX_WAYLAND_WAYLAND_CLIPBOARD_H
 #define NXR_UI_BACKEND_PLATFORM_LINUX_WAYLAND_WAYLAND_CLIPBOARD_H
 
-#include "backend/clipboard.h"
-#include "backend/file-drop-event.h"
-#include "backend/window.h"
+#include "wayland-offer.h"
+#include "../../../clipboard.h"
+#include "../../../file-drop-event.h"
+#include "../../../window.h"
 
 #include <wayland-client.h>
 
@@ -60,7 +61,10 @@ public:
      * @return True if the compositor took over the pointer.
      */
     [[nodiscard]] bool BeginDrag(
-        wl_surface* origin, std::uint32_t serial, wl_proxy* toplevel, SkPoint grip,
+        wl_surface*                origin,
+        std::uint32_t              serial,
+        wl_proxy*                  toplevel,
+        SkPoint                    grip,
         Window::SurfaceDragHandler handler);
 
     /**
@@ -121,22 +125,7 @@ private:
     /**
      * @brief Offered text and local file MIME types for a native data source.
      */
-    struct Offer {
-        /**
-         * @brief Preferred clipboard text MIME type, when available.
-         */
-        const char* text_ = nullptr;
-
-        /**
-         * @brief True when the source offers a file URI list.
-         */
-        bool files_ = false;
-
-        /**
-         * @brief Current action negotiated by data-device protocol v3.
-         */
-        std::uint32_t action_ = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
-    };
+    using Offer = Detail::WaylandOffer;
 
     /**
      * @brief One nonblocking read or write in progress.
@@ -251,10 +240,26 @@ private:
      * @brief Local drag state is separate from the text selection and foreign file offers.
      * @details The display owns the manager. A drag role must retire before its source.
      */
-    wl_proxy*                  drag_manager_ = nullptr;
-    std::uint32_t              drag_manager_id_ = 0;
-    wl_proxy*                  drag_role_ = nullptr;
-    wl_data_source*            local_source_ = nullptr;
+    wl_proxy* drag_manager_ = nullptr;
+
+    /**
+     * @brief Registry identifier for the drag protocol manager.
+     */
+    std::uint32_t drag_manager_id_ = 0;
+
+    /**
+     * @brief Drag role used by the wayland clipboard.
+     */
+    wl_proxy* drag_role_ = nullptr;
+
+    /**
+     * @brief Local source used by the wayland clipboard.
+     */
+    wl_data_source* local_source_ = nullptr;
+
+    /**
+     * @brief Callback receiving a local transfer.
+     */
     Window::SurfaceDragHandler local_handler_;
 
     /**

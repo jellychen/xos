@@ -4,29 +4,31 @@
  */
 
 #include "file-picker-window.h"
+#include "picker-thumbnail.h"
+
+#include "../../assets/assets.h"
 
 #include "file-picker-design.h"
 #include "file-picker-model.h"
 #include "file-picker-row.h"
 #include "window-controls.h"
-#include "view/attr/attributes.h"
-#include "view/attr/theme-session.h"
-#include "builder/layout-builder.h"
-#include "intl/localization-manager.h"
-#include "backend/application.h"
-#include "view/base/element-group.h"
+#include "../attr/attributes.h"
+#include "../attr/theme-session.h"
+#include "../../builder/layout-builder.h"
+#include "../../intl/localization-manager.h"
+#include "../../backend/application.h"
+#include "../base/element-group.h"
 #include "dialog.h"
-#include "view/controller/container/list-view.h"
-#include "view/controller/basic/button.h"
-#include "view/controller/basic/check-box.h"
-#include "view/controller/basic/combo-box.h"
-#include "view/controller/basic/text-field.h"
+#include "../controller/container/list-view.h"
+#include "../controller/basic/button.h"
+#include "../controller/basic/check-box.h"
+#include "../controller/basic/combo-box.h"
+#include "../controller/basic/text-field.h"
 
-#include "common/files/util.h"
 #include "common/thread/post-task-and-reply.h"
 #include "common/thread/task-thread.h"
 
-#include "renderer/image-asset.h"
+#include "../../renderer/image-asset.h"
 #include "include/core/SkImage.h"
 
 #include <algorithm>
@@ -49,6 +51,7 @@ namespace FS = std::filesystem;
 using Detail::PickerPath;
 using Detail::PickerPathText;
 using Detail::PickerSort;
+using Detail::PickerThumbnail;
 using namespace std::chrono_literals;
 
 constexpr auto kEmptyDirectory  = "This folder is empty";
@@ -69,23 +72,36 @@ constexpr auto kRecentLimit     = 10u;
 constexpr auto kNavigation =
     std::to_array<std::string_view>({"back", "forward", "parent", "reload"});
 
-/** @brief Selection operation for a click or keyboard command. */
+/**
+ * @brief Selection operation for a click or keyboard command.
+ */
 enum class SelectionAction {
+    /**
+     * @brief Move selection action for the file picker window.
+     */
     MOVE,
+
+    /**
+     * @brief Replace selection action for the file picker window.
+     */
     REPLACE,
+
+    /**
+     * @brief Toggle selection action for the file picker window.
+     */
     TOGGLE,
+
+    /**
+     * @brief Extend selection action for the file picker window.
+     */
     EXTEND
 };
 
-/** @brief The modal thumbnail and original image dimensions. */
-struct PickerThumbnail {
-    /** @brief Decoded, immutable image ready for either renderer. */
-    sk_sp<SkImage> image_;
-    /** @brief Native image width and height after applying orientation. */
-    SkISize dimensions_ = SkISize::MakeEmpty();
-};
-
-/** @brief Select the built-in language for the current dialog. */
+/**
+ * @brief Select the built-in language for the current dialog.
+ * @param options Configuration for this request.
+ * @return True when the active locale requests Chinese labels.
+ */
 bool UsesChinese(const FilePickerOptions& options) {
     const auto locale =
         options.locale_.empty() ? LocalizationManager::GetInstance().GetLocale() : options.locale_;
@@ -93,7 +109,12 @@ bool UsesChinese(const FilePickerOptions& options) {
            locale == "ZH" || locale.starts_with("ZH-") || locale.starts_with("ZH_");
 }
 
-/** @brief Resolve a built-in caption, leaving caller-provided text untouched. */
+/**
+ * @brief Resolve a built-in caption, leaving caller-provided text untouched.
+ * @param english English.
+ * @param chinese Whether to use Chinese interface labels.
+ * @return A borrowed view of the translate.
+ */
 std::string_view Translate(std::string_view english, bool chinese) {
     if (chinese) {
         for (const auto& [source, target] : Detail::kPickerCaptions) {
@@ -105,7 +126,12 @@ std::string_view Translate(std::string_view english, bool chinese) {
     return english;
 }
 
-/** @brief Keep the frame caption and visible title in the same language. */
+/**
+ * @brief Keep the frame caption and visible title in the same language.
+ * @param options Configuration for this request.
+ * @param chinese Whether to use Chinese interface labels.
+ * @return Localized title for this picker mode.
+ */
 std::string WindowTitle(const FilePickerOptions& options, bool chinese) {
     if (!options.window_.title_.empty() && options.window_.title_ != WindowOptions{}.title_) {
         return options.window_.title_;
@@ -114,41 +140,66 @@ std::string WindowTitle(const FilePickerOptions& options, bool chinese) {
     return std::string(Translate(titles[static_cast<std::size_t>(options.mode_)], chinese));
 }
 
-/** @brief Reuse a bounded worker for filesystem snapshots and image decoding. */
+/**
+ * @brief Reuse a bounded worker for filesystem snapshots and image decoding.
+ * @return The current file picker worker.
+ */
 Common::TaskThread* GetFilePickerWorker() {
     static const auto worker = Common::TaskThread::Start(32);
     return worker ? worker.GetValue().get() : nullptr;
 }
 
-/** @brief Decode a bounded thumbnail outside the event and painting paths. */
+/**
+ * @brief Decode a bounded thumbnail outside the event and painting paths.
+ * @param path File path or resource identifier.
+ * @param miniature Miniature.
+ * @return Decoded thumbnail and its associated metadata.
+ */
 PickerThumbnail ReadPickerThumbnail(const FS::path& path, bool miniature = false) {
-    const auto maxBytes = miniature ? Detail::FilePickerRow::kThumbnailByteLimit : 16u * 1024 * 1024;
-    const auto maxPixels = (miniature ? 8 : 24) * 1024 * 1024;
+    const auto maxBytes =
+        miniature ? Detail::FilePickerRow::thumbnail_byte_limit_ : 16u * 1024 * 1024;
+    const auto      maxPixels = (miniature ? 8 : 24) * 1024 * 1024;
     std::error_code error;
-    if (miniature) {
-        // Browsing must not implicitly follow links or hydrate offline files.
+    const bool      mounted = Assets::IsAsset(path);
+    if (!mounted && miniature) {
+        /*
+         * Browsing must not implicitly follow links or hydrate offline files.
+         */
+
 #if defined(_WIN32)
         const auto flags = GetFileAttributesW(path.c_str());
         if (flags == INVALID_FILE_ATTRIBUTES ||
-            (flags & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_REPARSE_POINT))) return {};
+            (flags & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_REPARSE_POINT))) {
+            return {};
+        }
 #endif
-        if (!FS::is_regular_file(FS::symlink_status(path, error))) return {};
-    } else if (!FS::is_regular_file(path, error)) {
+        if (!FS::is_regular_file(FS::symlink_status(path, error))) {
+            return {};
+        }
+    } else if (!mounted && !FS::is_regular_file(path, error)) {
         return {};
     }
-    auto data = Common::ReadFile(path, maxBytes);
+    auto data = Assets::ReadFile(path, maxBytes);
     if (!data || data.GetValue().empty()) {
         return {};
     }
-    const auto& bytes = data.GetValue();
+    const auto&     bytes = data.GetValue();
     PickerThumbnail result;
     result.image_ = Detail::DecodePreview(
         {reinterpret_cast<const char*>(bytes.data()), bytes.size()},
-        maxPixels, miniature ? 64 : 576, &result.dimensions_);
+        maxPixels,
+        miniature ? 64 : 576,
+        &result.dimensions_);
     return result;
 }
 
-/** @brief Scan candidate paths off the UI thread, with a fallback on the first open. */
+/**
+ * @brief Scan candidate paths off the UI thread, with a fallback on the first open.
+ * @param path File path or resource identifier.
+ * @param fallback Fallback.
+ * @param stop Stop.
+ * @return Picker model for the requested directory.
+ */
 Detail::FilePickerModel ReadDirectory(const FS::path& path, bool fallback, std::stop_token stop) {
     Detail::FilePickerModel model;
     const auto              read = [&](const FS::path& candidate) {
@@ -164,17 +215,26 @@ Detail::FilePickerModel ReadDirectory(const FS::path& path, bool fallback, std::
     return model;
 }
 
-/** @brief Owns a browser session. View callbacks hold this state while it weakly references
- * content. */
+/**
+ * @brief Owns a browser session. View callbacks hold this state while it weakly references
+ * content.
+ */
 class FilePickerContent final : public std::enable_shared_from_this<FilePickerContent> {
 public:
 
-    /** @brief Retain launch options and create the first desktop palette. */
+    /**
+     * @brief Retain launch options and create the first desktop palette.
+     * @param options Configuration for this request.
+     * @param completed Completion handler for the request.
+     * @param appearance Active system or application appearance.
+     * @param origin Origin.
+     * @param backend Backend.
+     */
     FilePickerContent(
         FilePickerOptions                          options,
         FilePickerWindow::Completion               completed,
         WindowAppearance                           appearance,
-        std::optional<Common::SequencedTaskRunner> origin = {},
+        std::optional<Common::SequencedTaskRunner> origin  = {},
         BackendKind                                backend = BackendKind::AUTOMATIC)
         : options_(std::move(options)),
           completed_(std::move(completed)),
@@ -189,14 +249,19 @@ public:
         theme_ = std::make_shared<ThemeSession>(std::move(theme));
     }
 
-    /** @brief Cancel queued work and stop scanning when a picker is dismissed. */
+    /**
+     * @brief Cancel queued work and stop scanning when a picker is dismissed.
+     */
     ~FilePickerContent() {
         StopRead();
         miniature_ticket_.Cancel();
         preview_ticket_.Cancel();
     }
 
-    /** @brief Build the layout, populate its initial directory and connect model events. */
+    /**
+     * @brief Build the layout, populate its initial directory and connect model events.
+     * @return Shared element group, or null if unavailable.
+     */
     std::shared_ptr<ElementGroup> Build() {
         std::string error;
         auto        root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
@@ -214,7 +279,9 @@ public:
         ApplyCaptions();
         UpdateTitleBar(false, {});
         if (backend_ != BackendKind::AUTOMATIC && !options_.window_.layered_) {
-            // Paint through to the outside pixel. Only the native frame clips the corners.
+            /*
+             * Paint through to the outside pixel. Only the native frame clips the corners.
+             */
             static_cast<void>(root->SetCornerRadius(0));
         }
         Find<Element>("recent")->SetVisible(false);
@@ -248,7 +315,7 @@ public:
         list->SetFocusable(true);
         list->SetRowHeight(Detail::kPickerRowHeight);
         Find<Element>("columns")->EditLayout([](YGNodeRef node) {
-            YGNodeStyleSetPadding(node, YGEdgeRight, 12 + ListView::kScrollbarGutterWidth);
+            YGNodeStyleSetPadding(node, YGEdgeRight, 12 + ListView::scrollbar_gutter_width_);
         });
         const auto owner = weak_from_this();
         list->SetAccessibleRows(
@@ -304,9 +371,14 @@ public:
         return root;
     }
 
-    /** @brief Update both XML bindings and the recycled Skia rows on a system theme change. */
+    /**
+     * @brief Update both XML bindings and the recycled Skia rows on a system theme change.
+     * @param appearance Active system or application appearance.
+     * @param material Material for appearance.
+     * @param controls Controls for appearance.
+     */
     void SetAppearance(WindowAppearance appearance, bool material, SkRect controls) {
-        dark_ = options_.dark_.value_or(appearance.dark_);
+        dark_            = options_.dark_.value_or(appearance.dark_);
         appearance.dark_ = dark_;
         for (const auto& art : {preview_art_, empty_art_, caption_art_}) {
             art->SetDark(dark_);
@@ -328,11 +400,14 @@ public:
 
 private:
 
-    /** @brief Use the platform's own caption layout while keeping one shared file browser. */
+    /**
+     * @brief Use the platform's own caption layout while keeping one shared file browser.
+     */
     void ConfigureWindowControls() {
         if (backend_ == BackendKind::WINDOWS) {
             auto toolbar = Find<ElementGroup>("toolbar");
-            auto close = std::make_shared<CaptionButton>(CaptionButton::Glyph::Close, "close", "Close");
+            auto close =
+                std::make_shared<CaptionButton>(CaptionButton::Glyph::CLOSE, "close", "Close");
             close->SetAttribute("id", "close");
             close->SetAttribute("align-self", "flex-start");
             toolbar->SetAttribute("padding-right", "0");
@@ -343,10 +418,14 @@ private:
         }
     }
 
-    /** @brief AppKit draws real window controls over the leading inset. */
+    /**
+     * @brief AppKit draws real window controls over the leading inset.
+     * @return True when AppKit supplies the title bar.
+     */
     bool UsesAppKitTitleBar() const noexcept {
         const auto& frame = options_.window_;
-        return backend_ == BackendKind::APPKIT && (frame.custom_title_bar_ || frame.extend_content_into_titlebar_) &&
+        return backend_ == BackendKind::APPKIT &&
+               (frame.custom_title_bar_ || frame.extend_content_into_titlebar_) &&
                !frame.borderless_ && !frame.layered_;
     }
 
@@ -358,8 +437,11 @@ private:
     void UpdateTitleBar(bool clientRequired, SkRect controls) {
         const bool nativeControls = UsesAppKitTitleBar();
         if (nativeControls) {
-            // The 11 pt sidebar inset leaves a gap after the native traffic lights.
-            const int inset = controls.isEmpty() ? 76 : static_cast<int>(std::ceil(controls.right()));
+            /*
+             * The 11 pt sidebar inset leaves a gap after the native traffic lights.
+             */
+            const int inset =
+                controls.isEmpty() ? 76 : static_cast<int>(std::ceil(controls.right()));
             Find<Element>("titlebar")->SetAttribute("padding-left", std::to_string(inset));
             Find<Element>("caption")->SetAttribute("font-size", "14");
         }
@@ -367,54 +449,79 @@ private:
             Find<CaptionButton>("close")->Update(dark_, false);
         } else if (backend_ == BackendKind::X11 || backend_ == BackendKind::WAYLAND) {
             const auto& theme = theme_->GetTheme();
-            auto close = Find<Button>("close");
-            close->SetAttribute("button-color", theme.Resolve("@color/hover").value_or("transparent"));
-            close->SetAttribute("hover-background", theme.Resolve("@color/pressed").value_or("transparent"));
+            auto        close = Find<Button>("close");
+            close->SetAttribute(
+                "button-color", theme.Resolve("@color/hover").value_or("transparent"));
+            close->SetAttribute(
+                "hover-background", theme.Resolve("@color/pressed").value_or("transparent"));
         }
         const bool embedded = backend_ == BackendKind::AUTOMATIC;
-        const bool visible = embedded || options_.window_.borderless_ ||
+        const bool visible  = embedded || options_.window_.borderless_ ||
                              options_.window_.layered_ || nativeControls || clientRequired;
         Find<Element>("titlebar")->SetVisible(visible);
         Find<Element>("sidebar-scroll")->SetAttribute("padding-top", visible ? "0" : "10");
-        Find<Element>("close")->SetVisible((embedded || clientRequired) && !nativeControls &&
-                                           options_.window_.closable_);
+        Find<Element>("close")->SetVisible(
+            (embedded || clientRequired) && !nativeControls && options_.window_.closable_);
     }
 
-    /** @brief Retrieve a named widget in the live browser. */
+    /**
+     * @brief Retrieve a named widget in the live browser.
+     * @param id Stable identifier for the target.
+     * @return Matching implementation, or null if unavailable.
+     */
     template <class T>
     std::shared_ptr<T> Find(std::string_view id) const {
         const auto root = root_.lock();
         return root ? std::dynamic_pointer_cast<T>(root->FindViewById(id)) : nullptr;
     }
 
-    /** @brief Return whether the dialog accepts multiple regular files. */
+    /**
+     * @brief Return whether the dialog accepts multiple regular files.
+     * @return True when multiple selections are allowed.
+     */
     bool Multi() const noexcept {
         return options_.mode_ == FilePickerMode::OPEN_FILES;
     }
 
-    /** @brief Return whether the dialog accepts directories only. */
+    /**
+     * @brief Return whether the dialog accepts directories only.
+     * @return True when only directories may be selected.
+     */
     bool Folders() const noexcept {
         return options_.mode_ == FilePickerMode::OPEN_DIRECTORY;
     }
 
-    /** @brief Return whether the dialog returns a save destination. */
+    /**
+     * @brief Return whether the dialog returns a save destination.
+     * @return True when choosing a destination for saving.
+     */
     bool Save() const noexcept {
         return options_.mode_ == FilePickerMode::SAVE_FILE;
     }
 
-    /** @brief Caption of the confirmation button before overwrite confirmation. */
+    /**
+     * @brief Caption of the confirmation button before overwrite confirmation.
+     * @return A borrowed view of the primary text.
+     */
     std::string_view PrimaryText() const noexcept {
         return Save() ? kSave : Folders() ? kChooseFolder : kOpen;
     }
 
-    /** @brief Return the currently selected filter, with no filter for directory mode. */
+    /**
+     * @brief Return the currently selected filter, with no filter for directory mode.
+     * @return File filter selected in the picker.
+     */
     const FilePickerFilter* Filter() const {
         const auto index = Find<ComboBox>("filter")->GetSelectedIndex();
         return !Folders() && index && *index < options_.filters_.size() ? &options_.filters_[*index]
                                                                         : nullptr;
     }
 
-    /** @brief Validate selected or typed paths against both filter layers. */
+    /**
+     * @brief Validate selected or typed paths against both filter layers.
+     * @param path File path or resource identifier.
+     * @return True when the requested capability is available.
+     */
     bool AllowsFile(const FS::path& path) const {
         if (!Detail::MatchesPickerExtensions(path, options_.extensions_)) {
             return false;
@@ -423,12 +530,21 @@ private:
         return !filter || Detail::MatchesPickerExtensions(path, filter->extensions_, true);
     }
 
-    /** @brief Apply the picker's built-in captions without altering real file names. */
+    /**
+     * @brief Apply the picker's built-in captions without altering real file names.
+     * @param english English.
+     * @return A borrowed view of the text.
+     */
     std::string_view Text(std::string_view english) const {
         return Translate(english, chinese_);
     }
 
-    /** @brief Apply theme-aware, reusable vector icons to buttons and path segments. */
+    /**
+     * @brief Apply theme-aware, reusable vector icons to buttons and path segments.
+     * @param button Button for icon.
+     * @param id Stable identifier for the target.
+     * @param paint Paint parameters for drawing.
+     */
     void SetIcon(Button& button, std::string_view id, std::string_view paint = "@color/muted") {
         const auto glyph = std::ranges::find_if(
             Detail::kPickerIcons, [id](const auto& entry) { return entry.first == id; });
@@ -443,10 +559,14 @@ private:
             std::string(glyph->second) + "'/></svg>"));
     }
 
-    /** @brief Set navigation glyphs and preserve the current bookmark action. */
+    /**
+     * @brief Set navigation glyphs and preserve the current bookmark action.
+     */
     void SetIcons() {
         for (const auto& [id, path] : Detail::kPickerIcons) {
-            if (id == "toggle-preview" || (id == "close" && backend_ == BackendKind::WINDOWS)) continue;
+            if (id == "toggle-preview" || (id == "close" && backend_ == BackendKind::WINDOWS)) {
+                continue;
+            }
             if (auto button = Find<Button>(id)) {
                 const bool inactive =
                     !button->IsEnabled() && std::ranges::find(kNavigation, id) != kNavigation.end();
@@ -456,20 +576,28 @@ private:
         UpdatePreviewButton(true);
     }
 
-    /** @brief The split-pane glyph also discloses the current action to assistive technology. */
+    /**
+     * @brief The split-pane glyph also discloses the current action to assistive technology.
+     * @param refresh Refresh.
+     */
     void UpdatePreviewButton(bool refresh = false) {
         const bool available = model_.Count() != 0;
-        const bool visible = show_preview_ && available;
-        const auto pane = Find<Element>("preview-pane");
-        const auto button = Find<Button>("toggle-preview");
-        if (!refresh && pane->IsVisible() == visible && button->IsEnabled() == available) return;
+        const bool visible   = show_preview_ && available;
+        const auto pane      = Find<Element>("preview-pane");
+        const auto button    = Find<Button>("toggle-preview");
+        if (!refresh && pane->IsVisible() == visible && button->IsEnabled() == available) {
+            return;
+        }
         pane->SetVisible(visible);
         button->SetEnabled(available);
         SetIcon(*button, "toggle-preview", visible ? "@color/mark" : "@color/glyph");
-        button->SetAttribute("accessibility-label", Text(visible ? "Hide preview" : "Show preview"));
+        button->SetAttribute(
+            "accessibility-label", Text(visible ? "Hide preview" : "Show preview"));
     }
 
-    /** @brief Give composite path and search fields one visible outer focus border. */
+    /**
+     * @brief Give composite path and search fields one visible outer focus border.
+     */
     void BindFieldFocus() {
         constexpr auto fields = std::to_array<std::pair<std::string_view, std::string_view>>({
             {"location",      "address"},
@@ -490,7 +618,11 @@ private:
         }
     }
 
-    /** @brief Change border ink without adding another outline around the editor. */
+    /**
+     * @brief Change border ink without adding another outline around the editor.
+     * @param frame Frame supplied for presentation.
+     * @param focused Whether the element has keyboard focus.
+     */
     void SetFieldFocus(std::string_view frame, bool focused) {
         if (focused || focused_field_frame_ == frame) {
             focused_field_frame_ = focused ? frame : std::string_view{};
@@ -504,12 +636,14 @@ private:
         }
     }
 
-    /** @brief Apply all static and accessible captions for the session language. */
+    /**
+     * @brief Apply all static and accessible captions for the session language.
+     */
     void ApplyCaptions() {
         constexpr auto labels = std::to_array<std::pair<std::string_view, std::string_view>>({
-            { "locations-label",                         "Favorites"},
+            { "locations-label",                        "Favorites"},
             {   "volumes-label",                        "Locations"},
-            {       "no-recent",               "No recent folders"},
+            {       "no-recent",                "No recent folders"},
             { "bookmarks-label",                        "Bookmarks"},
             {   "recent-toggle",                           "Recent"},
             {      "new-folder",                       "New folder"},
@@ -537,7 +671,7 @@ private:
                 {   "location",        "Folder path"},
                 {  "edit-path",      "Edit location"},
                 {"search-icon", "Search this folder"},
-                {"clear-query", "Clear search"},
+                {"clear-query",       "Clear search"},
                 {      "query", "Search this folder"},
                 {"folder-name",        "Folder name"},
                 {   "filename",          "File name"},
@@ -555,13 +689,18 @@ private:
         }
     }
 
-    /** @brief Switch between direct path entry and clickable path segments. */
+    /**
+     * @brief Switch between direct path entry and clickable path segments.
+     * @param editing Editing for location editing.
+     */
     void SetLocationEditing(bool editing) {
         location_editing_   = editing;
         const auto location = Find<TextField>("location");
         location->SetVisible(editing);
         Find<Element>("breadcrumbs")->SetVisible(!editing);
-        if (!editing) SetFieldFocus("address", false);
+        if (!editing) {
+            SetFieldFocus("address", false);
+        }
         if (editing) {
             if (const auto root = root_.lock()) {
                 root->Layout(SkSize::Make(root->GetBounds().width(), root->GetBounds().height()));
@@ -571,13 +710,17 @@ private:
         }
     }
 
-    /** @brief Discard a path draft on Escape or when a new directory is applied. */
+    /**
+     * @brief Discard a path draft on Escape or when a new directory is applied.
+     */
     void RestoreLocation() {
         static_cast<void>(Find<TextField>("location")->SetText(PickerPathText(model_.Directory())));
         SetLocationEditing(false);
     }
 
-    /** @brief Rebuild at most three trailing ancestors as clickable path segments. */
+    /**
+     * @brief Rebuild at most three trailing ancestors as clickable path segments.
+     */
     void RebuildBreadcrumbs() {
         const auto crumbs = Find<ElementGroup>("breadcrumbs");
         ClearChildren(*crumbs);
@@ -609,7 +752,9 @@ private:
                 SetIcon(*button, "folder");
             }
             if (index == 1) {
-                // Shorten the ancestors first. Keep the current folder readable at minimum width.
+                /*
+                 * Shorten the ancestors first. Keep the current folder readable at minimum width.
+                 */
                 button->SetAttribute("flex-shrink", "0");
                 button->SetAttribute("max-width", paths.size() == 1 ? "100%" : "50%");
                 button->SetAttribute("font-weight", "600");
@@ -619,8 +764,8 @@ private:
                     button->SetAttribute("max-width", "26%");
                     button->SetAttribute("flex-shrink", "0");
                 }
-                button->SetAttribute("text-color",
-                    theme_->GetTheme().Resolve("@color/muted").value_or("#808080"));
+                button->SetAttribute(
+                    "text-color", theme_->GetTheme().Resolve("@color/muted").value_or("#808080"));
             }
             button->SetOnClick([owner = weak_from_this(), path] {
                 if (const auto state = owner.lock()) {
@@ -635,27 +780,42 @@ private:
         }
     }
 
-    /** @brief Create a button bound to this picker palette. */
+    /**
+     * @brief Create a button bound to this picker palette.
+     * @param xml XML text containing the declaration.
+     * @return Shared button, or null if unavailable.
+     */
     std::shared_ptr<Button> MakeButton(std::string_view xml) const {
         std::string error;
         return std::dynamic_pointer_cast<Button>(
             BuildLayoutXml(xml, {.theme_session_ = theme_}, error));
     }
 
-    /** @brief Reset a generated list before populating it from the current model. */
+    /**
+     * @brief Reset a generated list before populating it from the current model.
+     * @param group Group.
+     */
     static void ClearChildren(ElementGroup& group) {
         while (!group.GetChildren().empty()) {
             static_cast<void>(group.RemoveChild(*group.GetChildren().back()));
         }
     }
 
-    /** @brief Discard the preceding read without blocking the UI thread. */
+    /**
+     * @brief Discard the preceding read without blocking the UI thread.
+     */
     void StopRead() {
         read_stop_.request_stop();
         read_ticket_.Cancel();
     }
 
-    /** @brief Open a directory without moving history on an unsuccessful read. */
+    /**
+     * @brief Open a directory without moving history on an unsuccessful read.
+     * @param path File path or resource identifier.
+     * @param history Command history for undo and redo.
+     * @param refresh Refresh.
+     * @param initial Initial.
+     */
     void Navigate(
         const FS::path&            path,
         std::optional<std::size_t> history = {},
@@ -697,7 +857,12 @@ private:
         ApplyDirectory({}, history, refresh);
     }
 
-    /** @brief Publish only the current request, keeping the directory on a failed read. */
+    /**
+     * @brief Publish only the current request, keeping the directory on a failed read.
+     * @param model Model supplying the row data.
+     * @param history Command history for undo and redo.
+     * @param refresh Refresh.
+     */
     void ApplyDirectory(
         Detail::FilePickerModel    model,
         std::optional<std::size_t> history,
@@ -747,7 +912,9 @@ private:
         RebuildPlaces();
     }
 
-    /** @brief Rebuild the virtual projection after filtering, sorting or reading a folder. */
+    /**
+     * @brief Rebuild the virtual projection after filtering, sorting or reading a folder.
+     */
     void Project() {
         const auto query = Find<TextField>("query")->GetText();
         Find<Element>("clear-query")->SetVisible(!query.empty());
@@ -777,7 +944,7 @@ private:
         }
         initial_name_ = false;
         ClearOverwrite();
-        auto list = Find<ListView>("entries");
+        auto       list  = Find<ListView>("entries");
         const auto owner = weak_from_this();
         static_cast<void>(list->SetItems(
             model_.Count(),
@@ -792,7 +959,7 @@ private:
             [owner](Element& view, std::size_t index) {
                 if (const auto state = owner.lock()) {
                     const auto& entry = state->model_.At(index);
-                    auto& row = static_cast<Detail::FilePickerRow&>(view);
+                    auto&       row   = static_cast<Detail::FilePickerRow&>(view);
                     row.Bind(
                         index,
                         entry,
@@ -804,28 +971,35 @@ private:
                     state->BindMiniature(row);
                 }
             }));
-        // The empty-state overlay keeps the list in the focus chain for parent navigation.
-        // Rebind the model before scrolling. A filtered projection may be shorter
-        // than the old viewport, even when it is scrolled all the way to the end.
+
+        /*
+         * The empty-state overlay keeps the list in the focus chain for parent navigation.
+         * Rebind the model before scrolling. A filtered projection may be shorter
+         * than the old viewport, even when it is scrolled all the way to the end.
+         */
         list->ScrollToIndex(cursor_.value_or(0));
         UpdatePreviewButton();
         auto empty = Find<Label>("empty");
         Find<Element>("empty-state")->SetVisible(model_.Count() == 0);
         if (!model_.Count()) {
             const bool searching = !query.empty();
-            empty_art_->SetSymbol(searching ? Detail::PickerSymbol::SEARCH : Detail::PickerSymbol::FOLDER);
+            empty_art_->SetSymbol(
+                searching ? Detail::PickerSymbol::SEARCH : Detail::PickerSymbol::FOLDER);
             empty->SetText(Text(searching ? kNoMatches : kEmptyDirectory));
         }
         UpdateHeader();
         UpdateSelection();
     }
 
-    /** Sort in place without clearing the user's selection, preview or save draft. */
+    /**
+     * @brief Sort in place without clearing the user's selection, preview or save draft.
+     * @param sort Requested column order.
+     */
     void Sort(PickerSort sort) {
         const auto* current = cursor_ ? &model_.At(*cursor_) : nullptr;
-        const auto* anchor = anchor_ ? &model_.At(*anchor_) : nullptr;
-        reverse_ = sort_ == sort && !reverse_;
-        sort_ = sort;
+        const auto* anchor  = anchor_ ? &model_.At(*anchor_) : nullptr;
+        reverse_            = sort_ == sort && !reverse_;
+        sort_               = sort;
         model_.Sort(sort_, reverse_);
         cursor_.reset();
         anchor_.reset();
@@ -837,20 +1011,25 @@ private:
             }
             if (entry == anchor) {
                 anchor_ = i;
-                anchor = nullptr;
+                anchor  = nullptr;
             }
         }
         last_clicked_.clear();
         ClearOverwrite();
         const auto list = Find<ListView>("entries");
-        if (cursor_) Reveal(*list, *cursor_);
-        else list->ScrollTo(0);
+        if (cursor_) {
+            Reveal(*list, *cursor_);
+        } else {
+            list->ScrollTo(0);
+        }
         RefreshRows();
         UpdateHeader();
         UpdateSelection();
     }
 
-    /** @brief Identify the active column and sort direction in the header. */
+    /**
+     * @brief Identify the active column and sort direction in the header.
+     */
     void UpdateHeader() {
         constexpr auto columns = std::to_array<std::pair<std::string_view, std::string_view>>({
             {"sort-name",     "Name"},
@@ -859,19 +1038,23 @@ private:
         });
         for (std::size_t index = 0; index < columns.size(); ++index) {
             const auto& [id, text] = columns[index];
-            const auto button = Find<Button>(id);
+            const auto button      = Find<Button>(id);
             button->SetText(Text(text));
             const bool sorted = index == static_cast<std::size_t>(sort_);
             button->SetAttribute("icon", sorted ? (reverse_ ? "down" : "up") : "none");
         }
     }
 
-    /** @brief Bind only realized rows after a selection, cursor, or palette update. */
+    /**
+     * @brief Bind only realized rows after a selection, cursor, or palette update.
+     */
     void RefreshRows() {
         static_cast<void>(Find<ListView>("entries")->RefreshItems(0, model_.Count()));
     }
 
-    /** @brief Update the status line and the action's descriptive selection count. */
+    /**
+     * @brief Update the status line and the action's descriptive selection count.
+     */
     void UpdateSelection() {
         auto count = std::to_string(model_.Count());
         count += chinese_ ? " 项" : model_.Count() == 1 ? " item" : " items";
@@ -909,16 +1092,27 @@ private:
         }
     }
 
-    /** @brief Cache at most 64 small rasters per snapshot, including failed lookups. */
+    /**
+     * @brief Cache at most 64 small rasters per snapshot, including failed lookups.
+     * @param name Name used for lookup.
+     * @param image Image available to the renderer.
+     */
     void RememberMiniature(FS::path name, sk_sp<SkImage> image) {
-        if (miniatures_.size() == 64) miniatures_.pop_back();
+        if (miniatures_.size() == 64) {
+            miniatures_.pop_back();
+        }
         miniatures_.emplace_front(std::move(name), std::move(image));
     }
 
-    /** @brief One outstanding read. On completion consult the current rows, never a stale queue. */
+    /**
+     * @brief One outstanding read. On completion consult the current rows, never a stale queue.
+     * @param row Zero-based row position.
+     */
     void BindMiniature(Detail::FilePickerRow& row) {
         const auto index = row.PendingThumbnail();
-        if (!index || *index >= model_.Count() || finished_) return;
+        if (!index || *index >= model_.Count() || finished_) {
+            return;
+        }
         const auto& name = model_.At(*index).filename_;
         for (const auto& [cached, image] : miniatures_) {
             if (cached == name) {
@@ -926,25 +1120,34 @@ private:
                 return;
             }
         }
-        if (miniature_busy_) return;
+        if (miniature_busy_) {
+            return;
+        }
         const auto path = model_.Directory() / name;
         if (!origin_) {
-            // Detached, synchronous content has no UI task runner to receive a reply.
+            /*
+             * Detached, synchronous content has no UI task runner to receive a reply.
+             */
             auto thumb = ReadPickerThumbnail(path, true);
             RememberMiniature(name, thumb.image_);
             row.SetThumbnail(std::move(thumb.image_));
             return;
         }
         auto* worker = GetFilePickerWorker();
-        if (!worker) return;
+        if (!worker) {
+            return;
+        }
         auto job = Common::PostTaskAndReplyWithResult<PickerThumbnail, PickerThumbnail>(
             worker->GetTaskRunner(),
             *origin_,
-            Common::OnceCallback<PickerThumbnail()>([path] { return ReadPickerThumbnail(path, true); }),
+            Common::OnceCallback<PickerThumbnail()>(
+                [path] { return ReadPickerThumbnail(path, true); }),
             Common::OnceCallback<void(PickerThumbnail)>(
                 [owner = weak_from_this(), name, snapshot = snapshot_](PickerThumbnail thumb) {
                     auto state = owner.lock();
-                    if (!state || state->finished_ || state->snapshot_ != snapshot) return;
+                    if (!state || state->finished_ || state->snapshot_ != snapshot) {
+                        return;
+                    }
                     state->miniature_busy_ = false;
                     state->RememberMiniature(name, std::move(thumb.image_));
                     if (const auto list = state->Find<ListView>("entries")) {
@@ -956,38 +1159,50 @@ private:
                     }
                 }));
         if (job) {
-            miniature_busy_ = true;
+            miniature_busy_   = true;
             miniature_ticket_ = std::move(job.GetValue());
         }
     }
 
-    /** @brief Publish a preview only while its selection still belongs to this session. */
+    /**
+     * @brief Publish a preview only while its selection still belongs to this session.
+     * @param path File path or resource identifier.
+     * @param thumbnail Thumbnail.
+     */
     void ShowThumbnail(const FS::path& path, PickerThumbnail thumbnail) {
         if (finished_ || path != preview_path_ || !thumbnail.image_) {
             return;
         }
-        const auto size  = thumbnail.dimensions_;
-        // Preserve the inspector's geometry when the asynchronous image arrives.
+        const auto size = thumbnail.dimensions_;
+
+        /*
+         * Preserve the inspector's geometry when the asynchronous image arrives.
+         */
         preview_art_->SetPhoto(std::move(thumbnail.image_));
         Find<Label>("dimensions-value")
             ->SetText(std::to_string(size.width()) + " × " + std::to_string(size.height()));
         Find<Element>("preview-dimensions")->SetVisible(true);
     }
 
-    /** @brief Resolve metadata immediately and decode an image after selection. */
+    /**
+     * @brief Resolve metadata immediately and decode an image after selection.
+     */
     void UpdatePreview() {
-        const auto path =
-            selection_.size() == 1 && Find<Element>("preview-pane")->IsVisible()
-                ? model_.Directory() / *selection_.begin() : FS::path{};
+        const auto path = selection_.size() == 1 && Find<Element>("preview-pane")->IsVisible()
+                              ? model_.Directory() / *selection_.begin()
+                              : FS::path{};
         if (path.empty()) {
             const bool multiple = selection_.size() > 1;
-            preview_art_->SetSymbol(multiple ? Detail::PickerSymbol::MULTIPLE
-                                             : Detail::PickerSymbol::BROWSE);
+            preview_art_->SetSymbol(
+                multiple ? Detail::PickerSymbol::MULTIPLE : Detail::PickerSymbol::BROWSE);
             const auto message = Find<Label>("preview-empty");
-            message->SetText(multiple ? Find<Label>("selection-summary")->GetText()
-                                      : Text("Select a file to see its details"));
+            message->SetText(
+                multiple ? Find<Label>("selection-summary")->GetText()
+                         : Text("Select a file to see its details"));
         }
-        if (path == preview_path_) return;
+        if (path == preview_path_) {
+            return;
+        }
         preview_path_         = path;
         const auto generation = ++preview_generation_;
         preview_ticket_.Cancel();
@@ -1042,8 +1257,12 @@ private:
         }
     }
 
-    /** @brief Apply selection to a projected row and preserve the footer name when browsing
-     * folders. */
+    /**
+     * @brief Apply selection to a projected row and preserve the footer name when browsing
+     * folders.
+     * @param index Zero-based position in the collection.
+     * @param action Action to perform.
+     */
     void Select(std::size_t index, SelectionAction action) {
         if (finished_ || reading_ || index >= model_.Count()) {
             return;
@@ -1085,7 +1304,12 @@ private:
         UpdateSelection();
     }
 
-    /** @brief Handle desktop range selection, toggling and double-click activation. */
+    /**
+     * @brief Handle desktop range selection, toggling and double-click activation.
+     * @param index Zero-based position in the collection.
+     * @param extend Whether to retain the current selection anchor.
+     * @param toggle Toggle.
+     */
     void Click(std::size_t index, bool extend, bool toggle) {
         if (finished_ || reading_ || index >= model_.Count()) {
             return;
@@ -1108,7 +1332,10 @@ private:
         Select(index, SelectionAction::REPLACE);
     }
 
-    /** @brief Open a folder or activate a regular file according to the current mode. */
+    /**
+     * @brief Open a folder or activate a regular file according to the current mode.
+     * @param index Zero-based position in the collection.
+     */
     void Activate(std::size_t index) {
         if (finished_ || reading_ || index >= model_.Count()) {
             return;
@@ -1129,6 +1356,9 @@ private:
         }
     }
 
+    /**
+     * @brief Remove the active file name filter.
+     */
     void ClearQuery() {
         const auto field = Find<TextField>("query");
         static_cast<void>(field->SetText({}));
@@ -1136,14 +1366,18 @@ private:
         static_cast<void>(field->RequestFocus());
     }
 
-    /** @brief Keep keyboard actions local to the list, with Escape available from any control. */
+    /**
+     * @brief Keep keyboard actions local to the list, with Escape available from any control.
+     * @param event Input or control event being dispatched.
+     */
     void Keyboard(ViewEvent& event) {
         const auto* command = std::get_if<TextCommand>(&event.GetValue());
         if (!command) {
             return;
         }
         const bool search = event.GetTarget().GetId() == "query";
-        if (auto* input = dynamic_cast<TextField*>(&event.GetTarget()); input && input->HasMarkedText()) {
+        if (auto* input = dynamic_cast<TextField*>(&event.GetTarget());
+            input && input->HasMarkedText()) {
             return;
         }
         if (*command == TextCommand::ESCAPE) {
@@ -1155,8 +1389,9 @@ private:
             } else if (location_editing_) {
                 RestoreLocation();
                 static_cast<void>(Find<Button>("edit-path")->RequestFocus());
-            } else if ((search || event.GetTarget().GetId() == "entries") &&
-                       !Find<TextField>("query")->GetText().empty()) {
+            } else if (
+                (search || event.GetTarget().GetId() == "entries") &&
+                !Find<TextField>("query")->GetText().empty()) {
                 ClearQuery();
             } else if (replace_) {
                 ClearOverwrite();
@@ -1166,14 +1401,18 @@ private:
             }
             return;
         }
-        if (reading_) return;
+        if (reading_) {
+            return;
+        }
         auto list = Find<ListView>("entries");
         if (&event.GetTarget() == list.get() && *command == TextCommand::LEFT) {
             event.PreventDefault();
             GoParent();
             return;
         }
-        if (model_.Count() == 0) return;
+        if (model_.Count() == 0) {
+            return;
+        }
         if (search && *command == TextCommand::DOWN) {
             event.PreventDefault();
             if (list->RequestFocus()) {
@@ -1182,7 +1421,9 @@ private:
             }
             return;
         }
-        if (&event.GetTarget() != list.get()) return;
+        if (&event.GetTarget() != list.get()) {
+            return;
+        }
         auto index = cursor_.value_or(0);
         switch (*command) {
         case TextCommand::UP:
@@ -1227,9 +1468,13 @@ private:
         Reveal(*list, index);
     }
 
-    /** Scroll only as far as necessary to see the active row. */
+    /**
+     * @brief Scroll only as far as necessary to see the active row.
+     * @param list List.
+     * @param index Zero-based position in the collection.
+     */
     static void Reveal(ListView& list, std::size_t index) {
-        const auto top = static_cast<double>(index) * Detail::kPickerRowHeight;
+        const auto top    = static_cast<double>(index) * Detail::kPickerRowHeight;
         const auto offset = list.GetScrollOffset();
         if (top < offset) {
             list.ScrollTo(top);
@@ -1238,7 +1483,11 @@ private:
         }
     }
 
-    /** @brief Translate a user-entered absolute or relative path into the current directory. */
+    /**
+     * @brief Translate a user-entered absolute or relative path into the current directory.
+     * @param text Text supplied by the caller.
+     * @return Native path resolved against the current directory.
+     */
     FS::path ResolvePath(std::string_view text) const {
         if (text.empty() || text.find('\0') != std::string_view::npos) {
             return {};
@@ -1247,14 +1496,20 @@ private:
         if (path.is_absolute()) {
             return path;
         }
-        // Drive-relative Windows names are ambiguous outside the process's per-drive CWD.
+
+        /*
+         * Drive-relative Windows names are ambiguous outside the process's per-drive CWD.
+         */
         if (path.empty() || path.has_root_name()) {
             return {};
         }
         return model_.Directory() / path;
     }
 
-    /** @brief Verify that the caller can use the selected path in this picker mode. */
+    /**
+     * @brief Verify that the caller can use the selected path in this picker mode.
+     * @param immediateFile Immediate file.
+     */
     void Confirm(bool immediateFile = false) {
         namespace fs = std::filesystem;
         if (reading_ || model_.Directory().empty()) {
@@ -1321,7 +1576,10 @@ private:
         Complete(std::vector<fs::path>{std::move(path)});
     }
 
-    /** @brief Validate a save destination and require deliberate confirmation before replacing. */
+    /**
+     * @brief Validate a save destination and require deliberate confirmation before replacing.
+     * @param path File path or resource identifier.
+     */
     void ConfirmSave(FS::path path) {
         const auto leaf = path.filename();
         if (!Detail::IsPickerLeaf(leaf)) {
@@ -1377,14 +1635,18 @@ private:
                 return;
             }
         } else if (FS::is_symlink(FS::symlink_status(path, error))) {
-            // A dangling symbolic link must not be presented as an unused destination.
+            /*
+             * A dangling symbolic link must not be presented as an unused destination.
+             */
             Status(kFileRequired, true);
             return;
         }
         Complete(std::vector<FS::path>{std::move(path)});
     }
 
-    /** @brief Clear the second-step overwrite prompt after any unrelated change. */
+    /**
+     * @brief Clear the second-step overwrite prompt after any unrelated change.
+     */
     void ClearOverwrite() {
         if (replace_) {
             replace_.reset();
@@ -1392,16 +1654,25 @@ private:
         }
     }
 
-    /** @brief Publish a status or recoverable filesystem error. */
+    /**
+     * @brief Publish a status or recoverable filesystem error.
+     * @param text Text supplied by the caller.
+     * @param needsAttention Needs attention.
+     */
     void Status(std::string_view text, bool needsAttention = false) {
         status_needs_attention_ = needsAttention;
         Find<Label>("status")->SetText(Text(text));
-        // Keep recoverable errors readable even at the minimum dialog width.
+
+        /*
+         * Keep recoverable errors readable even at the minimum dialog width.
+         */
         Find<Element>("hidden")->SetVisible(!needsAttention);
         ApplyStatusTone();
     }
 
-    /** @brief Distinguish a recoverable error or overwrite prompt from item counts. */
+    /**
+     * @brief Distinguish a recoverable error or overwrite prompt from item counts.
+     */
     void ApplyStatusTone() {
         const auto paint =
             theme_->GetTheme().Resolve(status_needs_attention_ ? "@color/error" : "@color/muted");
@@ -1410,14 +1681,19 @@ private:
         }
     }
 
-    /** @brief Open or dismiss the inline new-folder form. */
+    /**
+     * @brief Open or dismiss the inline new-folder form.
+     * @param show Show.
+     */
     void ShowFolderForm(bool show) {
         folder_form_ = show;
         Find<Element>("folder-form")->SetVisible(show);
         auto field = Find<TextField>("folder-name");
         static_cast<void>(field->SetText({}));
         if (show) {
-            // Lay out the previously hidden field before requesting focus.
+            /*
+             * Lay out the previously hidden field before requesting focus.
+             */
             if (const auto root = root_.lock()) {
                 root->Layout(SkSize::Make(root->GetBounds().width(), root->GetBounds().height()));
             }
@@ -1425,7 +1701,9 @@ private:
         }
     }
 
-    /** @brief Explicitly create a single child folder under the visible directory. */
+    /**
+     * @brief Explicitly create a single child folder under the visible directory.
+     */
     void CreateFolder() {
         const auto name = Find<TextField>("folder-name")->GetText();
         const auto leaf = PickerPath(name);
@@ -1447,14 +1725,18 @@ private:
         static_cast<void>(Navigate(path));
     }
 
-    /** @brief Navigate up one directory without manufacturing a parent above the root. */
+    /**
+     * @brief Navigate up one directory without manufacturing a parent above the root.
+     */
     void GoParent() {
         if (model_.Directory().has_relative_path()) {
             static_cast<void>(Navigate(model_.Directory().parent_path()));
         }
     }
 
-    /** @brief Populate common places from available system folders and visible volume roots. */
+    /**
+     * @brief Populate common places from available system folders and visible volume roots.
+     */
     void RebuildLocations() {
         shortcuts_.clear();
         ClearChildren(*Find<ElementGroup>("locations"));
@@ -1494,7 +1776,13 @@ private:
         Find<Element>("volumes-section")->SetVisible(count > 0);
     }
 
-    /** @brief Add a directory shortcut without probing filesystems from the UI thread. */
+    /**
+     * @brief Add a directory shortcut without probing filesystems from the UI thread.
+     * @param group Group.
+     * @param path File path or resource identifier.
+     * @param label Label.
+     * @param icon Icon.
+     */
     void AddPlace(
         std::string_view group,
         const FS::path&  path,
@@ -1520,7 +1808,9 @@ private:
         Find<ElementGroup>(group)->AddChild(button);
     }
 
-    /** @brief Highlight only the closest visible ancestor, even with nested bookmarks. */
+    /**
+     * @brief Highlight only the closest visible ancestor, even with nested bookmarks.
+     */
     void UpdateShortcutSelection() {
         const auto& directory = model_.Directory();
         const bool  recent    = Find<Element>("recent")->IsVisible();
@@ -1546,20 +1836,24 @@ private:
             item.active_ = active;
             if (const auto button = item.button_.lock()) {
                 SetIcon(*button, item.icon_, active ? "@color/mark" : "@color/glyph");
-                button->SetAttribute("button-color", active
-                    ? theme.Resolve("@color/place").value_or("#252525") : "transparent");
-                button->SetAttribute("text-color",
+                button->SetAttribute(
+                    "button-color",
+                    active ? theme.Resolve("@color/place").value_or("#252525") : "transparent");
+                button->SetAttribute(
+                    "text-color",
                     theme.Resolve(active ? "@color/mark" : "@color/ink").value_or("#808080"));
                 button->SetAttribute("font-weight", active ? "600" : "400");
             }
         }
     }
 
-    /** @brief Keep the existing shortcut buttons when navigation only changes the selection. */
+    /**
+     * @brief Keep the existing shortcut buttons when navigation only changes the selection.
+     */
     void RebuildPlaces() {
         const auto show = [&](std::string_view id, const auto& paths) {
             const auto matches = [id](const Shortcut& item) { return item.group_ == id; };
-            auto items = shortcuts_ | std::views::filter(matches);
+            auto       items   = shortcuts_ | std::views::filter(matches);
             if (std::ranges::equal(items, paths, {}, &Shortcut::path_)) {
                 return;
             }
@@ -1572,8 +1866,8 @@ private:
         show("bookmarks", places_->bookmarks_);
         show("recent", places_->recent_);
         UpdateShortcutSelection();
-        Find<Element>("no-recent")->SetVisible(
-            places_->recent_.empty() && Find<Element>("recent")->IsVisible());
+        Find<Element>("no-recent")
+            ->SetVisible(places_->recent_.empty() && Find<Element>("recent")->IsVisible());
         const bool empty = places_->bookmarks_.empty();
         Find<Element>("bookmarks-label")->SetVisible(!empty);
         auto bookmark = Find<Button>("bookmark");
@@ -1587,13 +1881,19 @@ private:
         bookmark->SetText(empty ? Text("Pin this folder") : "");
         const bool exists =
             std::ranges::find(places_->bookmarks_, model_.Directory()) != places_->bookmarks_.end();
-        SetIcon(*bookmark, empty ? "star" : exists ? "minus" : "plus",
-                empty ? "@color/mark" : "@color/muted");
+        SetIcon(
+            *bookmark,
+            empty    ? "star"
+            : exists ? "minus"
+                     : "plus",
+            empty ? "@color/mark" : "@color/muted");
         bookmark->SetAttribute(
             "accessibility-label", Text(exists ? "Remove bookmark" : "Bookmark this folder"));
     }
 
-    /** @brief Toggle the current folder as a bookmark. */
+    /**
+     * @brief Toggle the current folder as a bookmark.
+     */
     void ToggleBookmark() {
         if (model_.Directory().empty()) {
             return;
@@ -1604,7 +1904,10 @@ private:
         RebuildPlaces();
     }
 
-    /** @brief Run a completed result once and update recent destinations. */
+    /**
+     * @brief Run a completed result once and update recent destinations.
+     * @param result Receives the result of the operation.
+     */
     void Complete(FilePickerWindow::Result result) {
         if (finished_) {
             return;
@@ -1626,14 +1929,21 @@ private:
         }
     }
 
-    /** @brief Apply an XML action raised by the browser's controls. */
+    /**
+     * @brief Apply an XML action raised by the browser's controls.
+     * @param action Action to perform.
+     * @param event Input or control event being dispatched.
+     */
     void Handle(std::string_view action, ViewEvent& event) {
         if (finished_) {
             return;
         }
         if (event.GetType() == kKeys) {
-            // An IME confirmation belongs to the editor, never to a file or folder action.
-            if (auto* input = dynamic_cast<TextField*>(&event.GetTarget()); input && input->HasMarkedText()) {
+            /*
+             * An IME confirmation belongs to the editor, never to a file or folder action.
+             */
+            if (auto* input = dynamic_cast<TextField*>(&event.GetTarget());
+                input && input->HasMarkedText()) {
                 return;
             }
             const auto command = std::get_if<TextCommand>(&event.GetValue());
@@ -1695,93 +2005,252 @@ private:
         }
     }
 
-    /** @brief Caller-supplied launch configuration. */
+    /**
+     * @brief Caller-supplied launch configuration.
+     */
     FilePickerOptions options_;
-    /** @brief Handler retained until dismissal. */
+
+    /**
+     * @brief Handler retained until dismissal.
+     */
     FilePickerWindow::Completion completed_;
-    /** @brief Bookmarks and recent destinations. */
+
+    /**
+     * @brief Bookmarks and recent destinations.
+     */
     std::shared_ptr<FilePickerPlaces> places_;
-    /** @brief Sidebar buttons use static icon and group identifiers from the picker layout. */
+
+    /**
+     * @brief Sidebar buttons use static icon and group identifiers from the picker layout.
+     */
     struct Shortcut {
+        /**
+         * @brief Weak reference to the button so the file picker window does not extend its
+         * lifetime.
+         */
         std::weak_ptr<Button> button_;
-        FS::path              path_;
-        std::string_view      icon_;
-        std::string_view      group_;
-        bool                  active_ = false;
+
+        /**
+         * @brief Path retained for subsequent lookup or drawing.
+         */
+        FS::path path_;
+
+        /**
+         * @brief Icon drawn next to the corresponding label.
+         */
+        std::string_view icon_;
+
+        /**
+         * @brief Container for related navigation controls.
+         */
+        std::string_view group_;
+
+        /**
+         * @brief Whether this entry represents the current directory.
+         */
+        bool active_ = false;
     };
+
+    /**
+     * @brief Navigation entries for commonly used folders.
+     */
     std::vector<Shortcut> shortcuts_;
-    /** @brief Native UI sequence receiving filesystem snapshots. */
+
+    /**
+     * @brief Native UI sequence receiving filesystem snapshots.
+     */
     std::optional<Common::SequencedTaskRunner> origin_;
-    /** @brief Platform responsible for caption input, or automatic for embedded previews. */
+
+    /**
+     * @brief Platform responsible for caption input, or automatic for embedded previews.
+     */
     BackendKind backend_;
-    /** @brief Cancellation signal shared across the scan and its UI reply. */
+
+    /**
+     * @brief Cancellation signal shared across the scan and its UI reply.
+     */
     std::stop_source read_stop_;
-    /** @brief Ticket for discarding a read before the worker claims it. */
+
+    /**
+     * @brief Ticket for discarding a read before the worker claims it.
+     */
     Common::TaskTicket read_ticket_;
-    /** @brief Whether a pending read owns the next directory update. */
+
+    /**
+     * @brief Whether a pending read owns the next directory update.
+     */
     bool reading_ = false;
-    /** @brief True when displaying Simplified Chinese captions. */
+
+    /**
+     * @brief True when displaying Simplified Chinese captions.
+     */
     bool chinese_ = false;
+
+    /**
+     * @brief True when the dark appearance palette is in use.
+     */
     bool dark_ = false;
-    /** @brief Whether the editable path field is displayed instead of breadcrumbs. */
+
+    /**
+     * @brief Whether the editable path field is displayed instead of breadcrumbs.
+     */
     bool location_editing_ = false;
-    /** @brief Frame whose embedded text field owns keyboard focus. */
+
+    /**
+     * @brief Frame whose embedded text field owns keyboard focus.
+     */
     std::string_view focused_field_frame_;
-    /** @brief True when the status line shows a recovery or confirmation message. */
+
+    /**
+     * @brief True when the status line shows a recovery or confirmation message.
+     */
     bool status_needs_attention_ = false;
-    /** Preserve the requested inspector state while a filter temporarily hides all rows. */
+
+    /**
+     * @brief Preserve the requested inspector state while a filter temporarily hides all rows.
+     */
     bool show_preview_ = true;
+
+    /**
+     * @brief Shared caption art retained while the file picker window needs it.
+     */
     std::shared_ptr<Detail::PickerArt> caption_art_ = std::make_shared<Detail::PickerArt>();
+
+    /**
+     * @brief Shared preview art retained while the file picker window needs it.
+     */
     std::shared_ptr<Detail::PickerArt> preview_art_ = std::make_shared<Detail::PickerArt>();
+
+    /**
+     * @brief Shared empty art retained while the file picker window needs it.
+     */
     std::shared_ptr<Detail::PickerArt> empty_art_ = std::make_shared<Detail::PickerArt>();
-    /** @brief Last file whose preview was requested. */
+
+    /**
+     * @brief Last file whose preview was requested.
+     */
     FS::path preview_path_;
-    /** @brief Only the UI sequence touches the current folder's thumbnail cache. */
+
+    /**
+     * @brief Only the UI sequence touches the current folder's thumbnail cache.
+     */
     std::deque<std::pair<FS::path, sk_sp<SkImage>>> miniatures_;
+
+    /**
+     * @brief Request identity used to discard obsolete thumbnails.
+     */
     Common::TaskTicket miniature_ticket_;
+
+    /**
+     * @brief Directory contents retained for asynchronous operations.
+     */
     std::uint64_t snapshot_ = 0;
+
+    /**
+     * @brief Whether a thumbnail request is in flight.
+     */
     bool miniature_busy_ = false;
-    /** @brief Allows a replaced preview request to be discarded before decoding. */
+
+    /**
+     * @brief Allows a replaced preview request to be discarded before decoding.
+     */
     Common::TaskTicket preview_ticket_;
-    /** @brief Version of the currently selected thumbnail, including repeated selections. */
+
+    /**
+     * @brief Version of the currently selected thumbnail, including repeated selections.
+     */
     std::uint64_t preview_generation_ = 0;
-    /** @brief Theme session shared by the root and shortcut buttons. */
+
+    /**
+     * @brief Theme session shared by the root and shortcut buttons.
+     */
     std::shared_ptr<ThemeSession> theme_;
-    /** @brief Attached content, held weakly to avoid a callback cycle. */
+
+    /**
+     * @brief Attached content, held weakly to avoid a callback cycle.
+     */
     std::weak_ptr<ElementGroup> root_;
-    /** @brief Current directory data and its visible rows. */
+
+    /**
+     * @brief Current directory data and its visible rows.
+     */
     Detail::FilePickerModel model_;
-    /** @brief Successful navigation history. */
+
+    /**
+     * @brief Successful navigation history.
+     */
     std::vector<FS::path> history_;
-    /** @brief Active position in the history. */
+
+    /**
+     * @brief Active position in the history.
+     */
     std::size_t history_index_ = 0;
-    /** @brief Selected filenames relative to the current directory. */
+
+    /**
+     * @brief Selected filenames relative to the current directory.
+     */
     std::set<FS::path> selection_;
-    /** @brief Keyboard cursor within the projection. */
+
+    /**
+     * @brief Keyboard cursor within the projection.
+     */
     std::optional<std::size_t> cursor_;
-    /** @brief Starting row for contiguous multi-selection. */
+
+    /**
+     * @brief Starting row for contiguous multi-selection.
+     */
     std::optional<std::size_t> anchor_;
-    /** @brief Candidate awaiting the second overwrite confirmation. */
+
+    /**
+     * @brief Candidate awaiting the second overwrite confirmation.
+     */
     std::optional<FS::path> replace_;
-    /** @brief Name used to recognize consecutive clicks. */
+
+    /**
+     * @brief Name used to recognize consecutive clicks.
+     */
     FS::path last_clicked_;
-    /** @brief Previous primary click time. */
+
+    /**
+     * @brief Previous primary click time.
+     */
     Window::Clock::time_point click_time_{};
-    /** @brief Active details column. */
+
+    /**
+     * @brief Active details column.
+     */
     PickerSort sort_ = PickerSort::NAME;
-    /** @brief Whether the active column sorts in descending order. */
+
+    /**
+     * @brief Whether the active column sorts in descending order.
+     */
     bool reverse_ = false;
-    /** @brief Whether the inline create-folder form is open. */
+
+    /**
+     * @brief Whether the inline create-folder form is open.
+     */
     bool folder_form_ = false;
-    /** @brief Preserve an initial filename through the first projection update. */
+
+    /**
+     * @brief Preserve an initial filename through the first projection update.
+     */
     bool initial_name_ = true;
-    /** @brief Prevent more than one completion from the same dialog. */
+
+    /**
+     * @brief Prevent more than one completion from the same dialog.
+     */
     bool finished_ = false;
 };
 
 }
 
-/** @brief Build standalone browser content with a callable completion. */
+/**
+ * @brief Build standalone browser content with a callable completion.
+ * @param options Configuration for this request.
+ * @param completed Completion handler for the request.
+ * @param appearance Active system or application appearance.
+ * @return Shared element group, or null if unavailable.
+ */
 std::shared_ptr<ElementGroup> FilePickerWindow::CreateContent(
     FilePickerOptions options,
     Completion        completed,
@@ -1790,10 +2259,18 @@ std::shared_ptr<ElementGroup> FilePickerWindow::CreateContent(
         ->Build();
 }
 
-/** @brief Use the shared dialog lifecycle to restore owner input before forwarding the result. */
+/**
+ * @brief Use the shared dialog lifecycle to restore owner input before forwarding the result.
+ * @param app Application responsible for dispatching window events.
+ * @param options Configuration for this request.
+ * @param completed Completion handler for the request.
+ * @return Shared window, or null if unavailable.
+ */
 std::shared_ptr<Window>
 FilePickerWindow::Open(Application& app, FilePickerOptions options, Completion completed) {
-    // Explicit frameless, layered and utility windows keep their own decoration policy.
+    /*
+     * Explicit frameless, layered and utility windows keep their own decoration policy.
+     */
     auto& frame = options.window_;
     if (frame.borderless_ || frame.layered_ || frame.tool_window_ || frame.hide_titlebar_buttons_) {
         frame.custom_title_bar_ = false;
@@ -1809,12 +2286,14 @@ FilePickerWindow::Open(Application& app, FilePickerOptions options, Completion c
     }
     windowOptions.title_ = WindowTitle(options, UsesChinese(options));
     if (app.GetBackend() == BackendKind::WINDOWS) {
-        // Retain a draggable title while the action row provides Cancel.
+        /*
+         * Retain a draggable title while the action row provides Cancel.
+         */
         options.window_.borderless_ = true;
     }
-    auto       result    = std::make_shared<Result>();
-    auto       native    = std::make_shared<std::weak_ptr<Window>>();
-    const auto state     = std::make_shared<FilePickerContent>(
+    auto       result = std::make_shared<Result>();
+    auto       native = std::make_shared<std::weak_ptr<Window>>();
+    const auto state  = std::make_shared<FilePickerContent>(
         std::move(options),
         [result, native](Result selected) {
             if (const auto window = native->lock(); window && !window->IsClosed()) {
@@ -1837,23 +2316,34 @@ FilePickerWindow::Open(Application& app, FilePickerOptions options, Completion c
         });
     if (window) {
         *native = window;
-        window->SetAppearanceCallback([owner = std::weak_ptr(state), native](WindowAppearance appearance) {
-            const auto host = native->lock();
-            if (const auto model = owner.lock(); model && host) {
-                model->SetAppearance(
-                    appearance,
-                    host->GetBackdropState().effective_ != WindowBackdrop::NONE,
-                    host->GetTitleBarButtonsBounds());
-            }
-        });
+        window->SetAppearanceCallback(
+            [owner = std::weak_ptr(state), native](WindowAppearance appearance) {
+                const auto host = native->lock();
+                if (const auto model = owner.lock(); model && host) {
+                    model->SetAppearance(
+                        appearance,
+                        host->GetBackdropState().effective_ != WindowBackdrop::NONE,
+                        host->GetTitleBarButtonsBounds());
+                }
+            });
         const auto metrics = window->GetMetrics();
-        content->Layout(SkSize::Make(
-            metrics.pixel_width_ > 0 ? metrics.GetLogicalWidth() : windowOptions.width_,
-            metrics.pixel_height_ > 0 ? metrics.GetLogicalHeight() : windowOptions.height_));
+        content->Layout(
+            SkSize::Make(
+                metrics.pixel_width_ > 0 ? metrics.GetLogicalWidth() : windowOptions.width_,
+                metrics.pixel_height_ > 0 ? metrics.GetLogicalHeight() : windowOptions.height_));
     }
     return window;
 }
 
+/**
+ * @brief Open a modal picker that accepts one or more files of the specified types.
+ * @param app Application owning the parent window.
+ * @param owner Parent window whose input is blocked while the picker is open.
+ * @param extensions Accepted suffixes. An empty list accepts any file type.
+ * @param completed Called once on confirmation, cancel, Escape or window close.
+ * @param directory Optional starting directory. Empty uses the working directory.
+ * @return Open dialog, or null when the modal could not be opened.
+ */
 std::shared_ptr<Window> FilePickerWindow::OpenFiles(
     Application&             app,
     std::shared_ptr<Window>  owner,

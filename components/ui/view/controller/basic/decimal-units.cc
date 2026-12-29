@@ -84,7 +84,10 @@ std::optional<std::int64_t> ToDecimalUnits(double number, unsigned decimals) noe
     if (!std::isfinite(number) || std::abs(number) > kDecimalUnitLimit) {
         return {};
     }
-    // Values smaller than a quarter unit round to zero without printing a long subnormal string.
+
+    /*
+     * Values smaller than a quarter unit round to zero without printing a long subnormal string.
+     */
     if (std::abs(number) < 0.25 / static_cast<double>(GetDecimalScale(decimals))) {
         return 0;
     }

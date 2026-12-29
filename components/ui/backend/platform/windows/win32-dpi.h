@@ -2,14 +2,24 @@
  * @file win32-dpi.h
  * @brief Resolve a Win32 client extent without mixing two DPI generations.
  */
-#pragma once
+
+#ifndef XOS_UI_BACKEND_PLATFORM_WINDOWS_WIN32_DPI_H
+#define XOS_UI_BACKEND_PLATFORM_WINDOWS_WIN32_DPI_H
 
 #include "../../window-metrics.h"
 
 namespace XOS::UI::Detail {
 
-// The notification owns the proposed geometry during synchronous SetWindowPos.
-// A failed DPI query must not turn a valid scaled window back into a 96 DPI one.
+/**
+ * @brief The notification owns the proposed geometry during synchronous SetWindowPos.
+ * A failed DPI query must not turn a valid scaled window back into a 96 DPI one.
+ * @param current Current item identity, if available.
+ * @param width Horizontal extent in the target coordinate space.
+ * @param height Vertical extent in the target coordinate space.
+ * @param windowDpi Window dpi.
+ * @param notifiedDpi Notified dpi.
+ * @return Current client dimensions and display scale.
+ */
 inline WindowMetrics Win32ClientMetrics(
     WindowMetrics current,
     int           width,
@@ -25,3 +35,5 @@ inline WindowMetrics Win32ClientMetrics(
 }
 
 }
+
+#endif  // XOS_UI_BACKEND_PLATFORM_WINDOWS_WIN32_DPI_H

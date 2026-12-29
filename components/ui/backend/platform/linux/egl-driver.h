@@ -42,8 +42,11 @@ public:
 
     /**
      * @brief Exact loader location for clients sharing this EGL provider, empty for system EGL.
+     * @return Filesystem directory used for library lookup.
      */
-    [[nodiscard]] const std::filesystem::path& LibraryDirectory() const noexcept { return directory_; }
+    [[nodiscard]] const std::filesystem::path& LibraryDirectory() const noexcept {
+        return directory_;
+    }
 
     /**
      * @brief Load the EGL runtime deployed in the executable's angle subdirectory.
@@ -65,7 +68,11 @@ public:
      */
     decltype(&eglGetProcAddress) get_proc_address_ = nullptr;
 
-    /** @brief Query the initialized display through its own EGL implementation. */
+    /**
+     * @brief Query the initialized display through its own EGL implementation.
+     * @param display Native display connection.
+     * @return Extension string reported by the native implementation.
+     */
     [[nodiscard]] const char* Extensions(EGLDisplay display) const noexcept {
         return query_string_ ? query_string_(display, EGL_EXTENSIONS) : nullptr;
     }
@@ -120,7 +127,9 @@ public:
      */
     decltype(&eglSwapBuffers) swap_buffers_ = nullptr;
 
-    /** Physical dimensions of the actual window framebuffer. */
+    /**
+     * @brief Physical dimensions of the actual window framebuffer.
+     */
     decltype(&eglQuerySurface) query_surface_ = nullptr;
 
     /**

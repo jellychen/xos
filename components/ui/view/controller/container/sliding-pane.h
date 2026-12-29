@@ -6,7 +6,7 @@
 #ifndef XOS_UI_VIEW_CONTROLLER_CONTAINER_SLIDING_PANE_H
 #define XOS_UI_VIEW_CONTROLLER_CONTAINER_SLIDING_PANE_H
 
-#include "view/base/element-group.h"
+#include "../../base/element-group.h"
 #include <functional>
 
 namespace XOS::UI {
@@ -55,7 +55,10 @@ public:
      */
     void SetOnPresentationChanged(std::function<void(bool)> callback);
 
-    /** @brief Whether this viewport is currently transitioning. */
+    /**
+     * @brief Whether this viewport is currently transitioning.
+     * @return True when the sliding pane is animating.
+     */
     [[nodiscard]] bool IsAnimating() const noexcept {
         return track_ != 0;
     }
@@ -77,20 +80,36 @@ private:
      * @brief Full and currently displayed widths in logical points.
      */
     const int width_;
-    float     extent_ = -1;
+
+    /**
+     * @brief Extent used by the sliding pane.
+     */
+    float extent_ = -1;
 
     /**
      * @brief User intent is independent from selection availability.
      */
     bool expanded_;
+
+    /**
+     * @brief Whether available is active for the sliding pane.
+     */
     bool available_ = true;
 
     /**
      * @brief One timeline on the parent and optional geometry and visibility observers.
      */
-    AnimationId                track_ = 0;
+    AnimationId track_ = 0;
+
+    /**
+     * @brief Callback used by the sliding pane to handle on extent.
+     */
     std::function<void(float)> on_extent_;
-    std::function<void(bool)>  on_present_;
+
+    /**
+     * @brief Callback used by the sliding pane to handle on present.
+     */
+    std::function<void(bool)> on_present_;
 };
 
 }  // namespace XOS::UI

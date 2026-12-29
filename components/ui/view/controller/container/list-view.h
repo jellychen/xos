@@ -6,9 +6,9 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_CONTAINER_LIST_VIEW_H
 #define NXR_UI_VIEW_CONTROLLER_CONTAINER_LIST_VIEW_H
 
-#include "view/base/element-group.h"
+#include "../../base/element-group.h"
 #include "list-row-heights.h"
-#include "view/model/data-model.h"
+#include "../../model/data-model.h"
 #include "scroll-motion.h"
 
 #include <span>
@@ -97,8 +97,10 @@ public:
      */
     bool SetRowHeight(float height);
 
-    /** @brief Logical width reserved for an active or stable scrollbar gutter. */
-    static constexpr float kScrollbarGutterWidth = 12;
+    /**
+     * @brief Logical width reserved for an active or stable scrollbar gutter.
+     */
+    static constexpr float scrollbar_gutter_width_ = 12;
 
     /**
      * @brief Replace the virtual model and row callbacks.
@@ -109,13 +111,57 @@ public:
      */
     bool SetItems(std::size_t count, CreateRow create, BindRow bind);
 
-    /** Bind a stable-ID model. Default rows are labels. Custom rows may use the existing factory pair. */
+    /**
+     * @brief Bind a stable-ID model. Default rows are labels. Custom rows may use the existing
+     * factory pair.
+     * @param data Data supplied by the caller.
+     * @param create Create for data model.
+     * @param bind Bind for data model.
+     * @return True if the change to data model was accepted.
+     */
     bool SetDataModel(std::shared_ptr<DataModel> data, CreateRow create = {}, BindRow bind = {});
+
+    /**
+     * @brief Read the data model.
+     * @return Shared data model, or null if unavailable.
+     */
     [[nodiscard]] std::shared_ptr<DataModel> GetDataModel() const noexcept;
+
+    /**
+     * @brief Update the drag drop.
+     * @param group Group for drag drop.
+     * @return True if the change to drag drop was accepted.
+     */
     bool SetDragDrop(std::shared_ptr<DragDrop> group);
-    void SetMultiSelect(bool enabled) noexcept { multi_select_ = enabled; }
-    [[nodiscard]] bool IsMultiSelect() const noexcept { return multi_select_; }
+
+    /**
+     * @brief Update the multi select.
+     * @param enabled Multi select to apply.
+     */
+    void SetMultiSelect(bool enabled) noexcept {
+        multi_select_ = enabled;
+    }
+
+    /**
+     * @brief Check whether the list view is multi select.
+     * @return True when the list view is multi select.
+     */
+    [[nodiscard]] bool IsMultiSelect() const noexcept {
+        return multi_select_;
+    }
+
+    /**
+     * @brief Locate a row using the current scroll offset and row heights.
+     * @param point Position to test in the target coordinate space.
+     * @return The matching position, or no value if unavailable.
+     */
     [[nodiscard]] std::optional<std::size_t> RowAt(SkPoint point) const noexcept;
+
+    /**
+     * @brief Return the view currently bound to the requested logical row.
+     * @param index Zero-based position in the collection.
+     * @return Realized row view, or null for a row outside the retained range.
+     */
     [[nodiscard]] std::shared_ptr<Element> GetRealizedRow(std::size_t index) const noexcept;
 
     /**
@@ -128,7 +174,8 @@ public:
      * @return True if the model is uniform and no row callback is running.
      */
     bool SetUniformItemCount(
-        std::size_t count, std::size_t dropped = 0,
+        std::size_t        count,
+        std::size_t        dropped = 0,
         RetainedRowBinding binding = RetainedRowBinding::REBIND);
 
     /**
@@ -177,8 +224,9 @@ public:
      *          Prefix removal cannot run during a row binder or factory callback.
      */
     bool UpdateSizedItems(
-        std::span<const float> heights, std::size_t dropped = 0,
-        RetainedRowBinding binding = RetainedRowBinding::REBIND);
+        std::span<const float> heights,
+        std::size_t            dropped = 0,
+        RetainedRowBinding     binding = RetainedRowBinding::REBIND);
 
     /**
      * @brief Grow or advance an intrinsic-height list without measuring offscreen additions.
@@ -189,7 +237,8 @@ public:
      * @see UpdateSizedItems for data ordering and anchor behavior.
      */
     bool UpdateMeasuredItems(
-        std::size_t appended, std::size_t dropped = 0,
+        std::size_t        appended,
+        std::size_t        dropped = 0,
         RetainedRowBinding binding = RetainedRowBinding::REBIND);
 
     /**
@@ -281,33 +330,148 @@ public:
     std::shared_ptr<Element> RemoveChild(const Element& child) override;
 
 private:
+
     friend class ConsoleView;
     friend class TreeView;
     friend class GridView;
+
+    /**
+     * @brief Exclusively owned grid released with the list view.
+     */
     std::unique_ptr<Detail::GridLayout> grid_;
     friend class Detail::TreeRow;
     struct DataBinding;
+
+    /**
+     * @brief Shared binding retained while the list view needs it.
+     */
     std::shared_ptr<DataBinding> binding_;
+
+    /**
+     * @brief Foreground color applied to normal row content.
+     */
     SkColor row_ink_ = 0xFF20242D;
+
+    /**
+     * @brief Fill used to indicate a selected row.
+     */
     SkColor row_selection_ = 0xFFDFE9FA;
+
+    /**
+     * @brief Fill used for pointer feedback over a row.
+     */
     SkColor row_hover_ = 0xFFF0F2F6;
+
+    /**
+     * @brief Whether the control permits selecting several rows at once.
+     */
     bool multi_select_ = false;
+
+    /**
+     * @brief Detach observers and retire the active row source.
+     */
     void UnbindData();
+
+    /**
+     * @brief Reconcile the realized range and selection with a model notification.
+     * @param change Description of the committed model change.
+     */
     void ApplyDataChange(const DataModel::Change& change);
+
+    /**
+     * @brief Rebind visible rows after their underlying data changes.
+     */
     void RefreshBoundRows();
+
+    /**
+     * @brief Refresh selection feedback on realized rows.
+     */
     void UpdateRowSelection();
+
+    /**
+     * @brief Resume model notifications after a deferred reconciliation.
+     * @param timestamp Frame timestamp supplied by the host.
+     * @return True if the operation succeeds.
+     */
     bool ResumeBinding(Window::Clock::time_point timestamp);
+
+    /**
+     * @brief Retire pending drag feedback and the active row transfer.
+     */
     void CancelRowDrag();
+
+    /**
+     * @brief Synchronize a recycled row with its selection state.
+     * @param row Zero-based row position.
+     */
     void StyleBoundRow(Element& row) const;
+
+    /**
+     * @brief Forward activation to the row identified by its model position.
+     * @param index Zero-based position in the collection.
+     */
     void ActivateItem(std::size_t index);
+
+    /**
+     * @brief Translate pointer input into row selection and activation.
+     * @param event Input or control event being dispatched.
+     * @return True if the event was handled.
+     */
     bool HandleRowPointer(const PointerEvent& event);
+
+    /**
+     * @brief Read the paint border.
+     * @return The current paint border.
+     */
     Detail::PaintBorderStyle GetPaintBorder() const noexcept override;
-    bool AcceptsFocus() const noexcept override { return binding_ != nullptr; }
+
+    /**
+     * @brief Check whether the control can receive keyboard focus.
+     * @return True if the control is eligible for keyboard focus.
+     */
+    bool AcceptsFocus() const noexcept override {
+        return binding_ != nullptr;
+    }
+
+    /**
+     * @brief Route text editing commands from the native input system.
+     * @param event Input or control event being dispatched.
+     * @return True if the input was consumed.
+     */
     bool OnTextInput(const TextInputEvent& event) override;
+
+    /**
+     * @brief Update keyboard interaction and appearance after a focus change.
+     * @param focused Whether the element has keyboard focus.
+     */
     void OnFocusChanged(bool focused) override;
+
+    /**
+     * @brief Position the insertion marker without modifying the model.
+     * @param point Position to test in the target coordinate space.
+     */
     void PreviewDrop(std::optional<SkPoint> point);
+
+    /**
+     * @brief Find the insertion boundary for a row drop.
+     * @param point Position to test in the target coordinate space.
+     * @return Insertion boundary in display order.
+     */
     std::size_t InsertionIndex(SkPoint point) const noexcept;
+
+    /**
+     * @brief Move the current row and optionally extend the selected range.
+     * @param index Zero-based position in the collection.
+     * @param forward True to search toward increasing indices.
+     * @param extend Whether to retain the current selection anchor.
+     * @return True if the operation succeeds.
+     */
     bool MoveSelectionTo(std::size_t index, bool forward, bool extend);
+
+    /**
+     * @brief Scroll the requested row into the visible range.
+     * @param index Zero-based position in the collection.
+     */
     void RevealIndex(std::size_t index);
 
     /**
@@ -401,6 +565,7 @@ private:
     /**
      * @brief Publish a validated model and reconcile it when callbacks permit.
      * @param model Model to retain, or empty to clear the list.
+     * @param binding Binding for model.
      */
     void SetModel(std::shared_ptr<Model> model, std::shared_ptr<DataBinding> binding = {});
 
@@ -416,7 +581,7 @@ private:
         std::size_t                           appended,
         std::size_t                           dropped,
         std::optional<std::span<const float>> heights,
-        RetainedRowBinding                   binding);
+        RetainedRowBinding                    binding);
 
     /**
      * @brief Look up a row boundary or the end of the list.
@@ -505,13 +670,12 @@ private:
      * @brief Realized views ordered by their logical model indices.
      */
     using RealizedRows = std::map<std::size_t, std::shared_ptr<Element>>;
-    using RowIndices = std::unordered_map<const Element*, std::size_t>;
+    using RowIndices   = std::unordered_map<const Element*, std::size_t>;
 
-    // Keep both map nodes with the detached row. Their allocators stay with the same list.
-    struct RecycledRow {
-        RealizedRows::node_type row_;
-        RowIndices::node_type index_;
-    };
+    /**
+     * @brief Keep both map nodes with the detached row. Their allocators stay with the same list.
+     */
+    struct RecycledRow;
 
     /**
      * @brief Detach a row and retain it for reuse if no input session references it.
@@ -620,7 +784,9 @@ private:
      */
     bool show_scrollbar_ = true;
 
-    /** @brief Preserve the right gutter even when the rows fit inside the viewport. */
+    /**
+     * @brief Preserve the right gutter even when the rows fit inside the viewport.
+     */
     bool stable_scrollbar_gutter_ = false;
 
     /**
@@ -641,4 +807,5 @@ private:
 
 }
 
+#include "recycled-row.h"
 #endif

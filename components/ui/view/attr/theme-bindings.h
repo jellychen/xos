@@ -33,8 +33,8 @@ public:
      */
     void Add(
         const std::shared_ptr<Element>& view,
-        std::string_view property,
-        std::string_view resource,
+        std::string_view                property,
+        std::string_view                resource,
         std::optional<std::string_view> applied = {});
 
     /**

@@ -8,9 +8,9 @@
 
 #include "x11-display-scale.h"
 
-#include "backend/platform/desktop-backend.h"
-#include "backend/platform/linux/desktop-egl-displays.h"
-#include "backend/platform/linux/linux-appearance.h"
+#include "../../desktop-backend.h"
+#include "../desktop-egl-displays.h"
+#include "../linux-appearance.h"
 
 #include <EGL/egl.h>
 #include <xcb/xcb.h>
@@ -71,8 +71,8 @@ public:
      * @param height Window height in pixels.
      * @return Borrowed output valid until display reconfiguration, or null when unknown.
      */
-    [[nodiscard]] const Screen* GetWindowOutput(
-        xcb_window_t window, int width, int height) const noexcept;
+    [[nodiscard]] const Screen* GetWindowOutput(xcb_window_t window, int width, int height)
+        const noexcept;
 
     /**
      * @brief Intern an X11 property or protocol atom.
@@ -139,7 +139,9 @@ public:
      */
     bool has_present_ = false;
 
-    /** @brief The server negotiated SYNC counters for window-manager resize requests. */
+    /**
+     * @brief The server negotiated SYNC counters for window-manager resize requests.
+     */
     bool has_sync_ = false;
 
     /**
@@ -194,7 +196,9 @@ private:
      */
     X11DisplayScale display_scale_;
 
-    /** @brief Stable protocol IDs for this display, keyed by static protocol names. */
+    /**
+     * @brief Stable protocol IDs for this display, keyed by static protocol names.
+     */
     std::map<std::string_view, xcb_atom_t> atoms_;
 
     /**

@@ -26,6 +26,7 @@ namespace XOS::UI::Detail {
  */
 class X11FileDrop final {
 public:
+
     /**
      * @brief Announce Xdnd support and prepare the protocol atoms.
      * @param connection Borrowed XCB connection.
@@ -43,12 +44,80 @@ public:
     bool Dispatch(Window& window, const XEvent& event);
 
 private:
+
     /**
      * @brief Index of each atom interned in one X11 request batch.
      */
     enum AtomIndex {
-        AWARE, ENTER, POSITION, STATUS, LEAVE, DROP, FINISHED, TYPE_LIST, ACTION_COPY,
-        SELECTION, URI_LIST, PROPERTY, INCREMENTAL, COUNT
+        /**
+         * @brief X11 atom for aware negotiation.
+         */
+        AWARE,
+
+        /**
+         * @brief X11 atom for enter negotiation.
+         */
+        ENTER,
+
+        /**
+         * @brief X11 atom for position negotiation.
+         */
+        POSITION,
+
+        /**
+         * @brief X11 atom for status negotiation.
+         */
+        STATUS,
+
+        /**
+         * @brief X11 atom for leave negotiation.
+         */
+        LEAVE,
+
+        /**
+         * @brief X11 atom for drop negotiation.
+         */
+        DROP,
+
+        /**
+         * @brief X11 atom for finished negotiation.
+         */
+        FINISHED,
+
+        /**
+         * @brief X11 atom for type list negotiation.
+         */
+        TYPE_LIST,
+
+        /**
+         * @brief X11 atom for action copy negotiation.
+         */
+        ACTION_COPY,
+
+        /**
+         * @brief The selected identities changed.
+         */
+        SELECTION,
+
+        /**
+         * @brief X11 atom for uri list negotiation.
+         */
+        URI_LIST,
+
+        /**
+         * @brief X11 atom for property negotiation.
+         */
+        PROPERTY,
+
+        /**
+         * @brief X11 atom for incremental negotiation.
+         */
+        INCREMENTAL,
+
+        /**
+         * @brief X11 atom for count negotiation.
+         */
+        COUNT
     };
 
     /**
@@ -134,7 +203,8 @@ private:
      * @param flags Copy acceptance and status flags.
      * @param action Negotiated action atom, or zero.
      */
-    void Reply(xcb_atom_t message, xcb_window_t destination, unsigned flags, xcb_atom_t action) noexcept;
+    void
+    Reply(xcb_atom_t message, xcb_window_t destination, unsigned flags, xcb_atom_t action) noexcept;
 
     /**
      * @brief Borrowed live display connection.

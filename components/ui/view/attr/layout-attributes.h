@@ -35,16 +35,30 @@ ApplyLayoutSize(YGNodeRef node, std::string_view width, std::string_view height)
 [[nodiscard]] bool
 ApplyLayoutAttribute(YGNodeRef node, std::string_view name, std::string_view value) noexcept;
 
-/** @brief Parse each property once and install the batch only if all writes are valid. */
+/**
+ * @brief Parse each property once and install the batch only if all writes are valid.
+ * @param node Node being processed in the hierarchy.
+ * @param attributes Attributes.
+ * @param rejected Rejected.
+ * @return True if the operation succeeds.
+ */
 [[nodiscard]] bool ApplyLayoutBatch(
-    YGNodeRef node,
+    YGNodeRef                                                      node,
     std::span<const std::pair<std::string_view, std::string_view>> attributes,
-    std::size_t* rejected = nullptr);
+    std::size_t*                                                   rejected = nullptr);
 
-/** @brief Expected layout syntax for diagnostics. Empty for unknown properties. */
+/**
+ * @brief Expected layout syntax for diagnostics. Empty for unknown properties.
+ * @param name Name used for lookup.
+ * @return A borrowed view of the layout hint.
+ */
 [[nodiscard]] std::string_view LayoutHint(std::string_view name) noexcept;
 
-/** Shared diagnostics for direct updates and declarative construction. */
+/**
+ * @brief Shared diagnostics for direct updates and declarative construction.
+ * @param name Attribute name from the layout declaration.
+ * @return A borrowed view of the attribute hint.
+ */
 [[nodiscard]] std::string_view AttributeHint(std::string_view name) noexcept;
 
 }

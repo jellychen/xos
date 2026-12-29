@@ -7,7 +7,7 @@
 #define NXR_UI_VIEW_X_FILE_PICKER_WINDOW_H
 
 #include "file-picker-options.h"
-#include "backend/window-appearance.h"
+#include "../../backend/window-appearance.h"
 
 #include <functional>
 #include <optional>
@@ -17,14 +17,20 @@ namespace XOS::UI {
 class Application;
 class ElementGroup;
 
-/** @brief Reusable file-selection dialog for desktop applications. */
+/**
+ * @brief Reusable file-selection dialog for desktop applications.
+ */
 class FilePickerWindow final {
 public:
 
-    /** @brief Selected absolute paths, or no value for cancellation or window dismissal. */
+    /**
+     * @brief Selected absolute paths, or no value for cancellation or window dismissal.
+     */
     using Result = std::optional<std::vector<std::filesystem::path>>;
 
-    /** @brief Receives the result once after the owner becomes interactive again. */
+    /**
+     * @brief Receives the result once after the owner becomes interactive again.
+     */
     using Completion = std::function<void(Result)>;
 
     /**

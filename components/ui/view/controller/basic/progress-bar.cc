@@ -4,9 +4,9 @@
  */
 
 #include "progress-bar.h"
-#include "renderer/control-relief.h"
+#include "../../../renderer/control-relief.h"
 
-#include "view/attr/attributes.h"
+#include "../../attr/attributes.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -48,7 +48,9 @@ ProgressBar::ProgressBar() : Element(true, false) {
 bool ProgressBar::SetAttribute(std::string_view name, std::string_view value) {
     if (name == "raised") {
         const auto enabled = Detail::ParseBoolean(value);
-        if (!enabled) return false;
+        if (!enabled) {
+            return false;
+        }
         if (*enabled != relief_) {
             relief_ = *enabled;
             InvalidateAppearance();
@@ -77,7 +79,9 @@ bool ProgressBar::SetAttribute(std::string_view name, std::string_view value) {
     if (name == kProgressColorAttribute || name == kTrackColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
             auto& current = name == kProgressColorAttribute ? progress_ : track_;
-            if (current == *color) return true;
+            if (current == *color) {
+                return true;
+            }
             current = *color;
             Invalidate();
             return true;
@@ -141,7 +145,7 @@ void ProgressBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     paint.setAntiAlias(true);
     const auto height = std::min(track_height_, bounds.height());
     const auto top    = bounds.centerY() - height / 2;
-    const auto track = SkRRect::MakeRectXY(
+    const auto track  = SkRRect::MakeRectXY(
         SkRect::MakeXYWH(bounds.left(), top, bounds.width(), height), height / 2, height / 2);
     const bool completelyFilled = value_ == 1 && SkColorGetA(progress_) == 255;
     paint.setColor(completelyFilled ? progress_ : track_);
@@ -149,22 +153,30 @@ void ProgressBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     if (value_ > 0 && !completelyFilled) {
         paint.setColor(progress_);
         const auto filled = bounds.width() * value_;
-        const auto start = GetWritingDirection() == YGDirectionRTL ? bounds.right() - filled
-                                                                  : bounds.left();
+        const auto start =
+            GetWritingDirection() == YGDirectionRTL ? bounds.right() - filled : bounds.left();
         SkAutoCanvasRestore restore(&canvas, true);
-        const auto fill = SkRect::MakeXYWH(start, top, filled, height);
+        const auto          fill = SkRect::MakeXYWH(start, top, filled, height);
         if (HasRelief()) {
-            // Grow the end cap continuously, including fractions shorter than
-            // one track diameter. Keep very short fills inside the track.
-            if (filled < height) canvas.clipRRect(track, true);
+            /*
+             * Grow the end cap continuously, including fractions shorter than
+             * one track diameter. Keep very short fills inside the track.
+             */
+            if (filled < height) {
+                canvas.clipRRect(track, true);
+            }
             canvas.drawRoundRect(fill, std::min(filled, height) * .5f, height * .5f, paint);
         } else {
-            // Even a sub-pixel fraction stays inside the original track.
+            /*
+             * Even a sub-pixel fraction stays inside the original track.
+             */
             canvas.clipRect(fill, true);
             canvas.drawRRect(track, paint);
         }
     }
-    if (HasRelief() && IsEnabled() && height >= 8) Detail::ControlRelief(canvas, track, true);
+    if (HasRelief() && IsEnabled() && height >= 8) {
+        Detail::ControlRelief(canvas, track, true);
+    }
 }
 
 /**

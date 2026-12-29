@@ -5,7 +5,7 @@
 
 #include "split-view.h"
 
-#include "view/attr/attributes.h"
+#include "../../attr/attributes.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -279,8 +279,8 @@ CursorKind SplitView::GetDefaultCursorKind() const noexcept {
  * @return Preferred native cursor, or AUTO outside the interactive area.
  */
 CursorKind SplitView::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
-    const auto cursor = orientation_ == Orientation::HORIZONTAL ? CursorKind::COL_RESIZE
-                                                                : CursorKind::ROW_RESIZE;
+    const auto cursor =
+        orientation_ == Orientation::HORIZONTAL ? CursorKind::COL_RESIZE : CursorKind::ROW_RESIZE;
     if (captured) {
         return dragging_ ? cursor : CursorKind::AUTO;
     }

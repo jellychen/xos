@@ -58,10 +58,17 @@ public:
      */
     [[nodiscard]] std::size_t GetResidentTextureCount() const noexcept;
 
-    /** Nominal RGBA backing bytes, excluding driver padding and external snapshots. */
+    /**
+     * @brief Nominal RGBA backing bytes, excluding driver padding and external snapshots.
+     * @return The current backing bytes.
+     */
     [[nodiscard]] std::size_t GetBackingBytes() const noexcept;
 
-    /** Drop cached content without invalidating the displayed pixels or disabling future caching. */
+    /**
+     * @brief Drop cached content without invalidating the displayed pixels or disabling future
+     * caching.
+     * @return Byte count removed from the resident cache.
+     */
     std::size_t ReleaseBacking() noexcept {
         if (drawing_) {
             release_pending_ = true;
@@ -88,6 +95,9 @@ private:
          */
         TileDamage damage_;
 
+        /**
+         * @brief Frame in which this tile last intersected the viewport.
+         */
         std::uint64_t last_visible_ = 0;
     };
 
@@ -95,11 +105,33 @@ private:
      * @brief Maximum number of images retained in one physical tile grid.
      */
     static constexpr int max_tiles_ = 256;
+
+    /**
+     * @brief Frame counter used for tile residency decisions.
+     */
     std::uint64_t frame_ = 0;
 
-    /** Make space for newly visible cells without discarding the current viewport. */
+    /**
+     * @brief Make space for newly visible cells without discarding the current viewport.
+     * @param visible Whether the target should be displayed.
+     * @param columns Column definitions in display order.
+     */
     void RecycleOffscreen(int visible, int columns);
-    void ReuseVisibleBackings(SkIRect range, SkISize size, int edge, int columns, std::size_t count);
+
+    /**
+     * @brief Transfer compatible resident images to the new visible tile range.
+     * @param range Range.
+     * @param size Requested dimensions.
+     * @param edge Edge.
+     * @param columns Column definitions in display order.
+     * @param count Number of entries in the range.
+     */
+    void
+    ReuseVisibleBackings(SkIRect range, SkISize size, int edge, int columns, std::size_t count);
+
+    /**
+     * @brief Release the tile grid while retaining reusable rendering resources.
+     */
     void DiscardGrid() noexcept;
 
     /**
@@ -190,6 +222,10 @@ private:
      * @brief Protects an active update if a paint callback draws the same cache again.
      */
     bool drawing_ = false;
+
+    /**
+     * @brief Whether backing storage must be retired after outstanding use.
+     */
     bool release_pending_ = false;
 
     /**
@@ -201,7 +237,10 @@ private:
      * @brief True after a subsequent paint matches the prepared content revision.
      */
     bool reused_recording_ = false;
-    // A single CPU pass filled every cell without retaining a picture.
+
+    /**
+     * @brief Content version represented by the rasterized pixels.
+     */
     bool raster_revision_ = false;
 
     /**

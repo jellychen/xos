@@ -26,7 +26,7 @@ public:
     /**
      * @brief Largest encoded document accepted from either memory or disk.
      */
-    static constexpr std::size_t kMaxEncodedBytes = 32 * 1024 * 1024;
+    static constexpr std::size_t max_encoded_bytes_ = 32 * 1024 * 1024;
 
     /**
      * @brief Read complete frame metadata from owned GIF data.

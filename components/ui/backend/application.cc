@@ -118,16 +118,16 @@ std::shared_ptr<Window> Application::OpenWindow(const WindowOptions& options) {
                minimum <= kMaxLogicalSize && maximum >= 0 && maximum <= kMaxLogicalSize &&
                (!maximum || minimum <= maximum);
     };
-    if ((options.anchor_ && (options.popup_placement_ || static_cast<unsigned>(*options.anchor_) > 8)) ||
+    if ((options.anchor_ &&
+         (options.popup_placement_ || static_cast<unsigned>(*options.anchor_) > 8)) ||
         (!options.focusable_ && options.modal_) ||
-        (options.popup_placement_ &&
-         (!options.owner_ || !options.borderless_ || options.modal_ ||
-          !options.owner_->SupportsNativeToolPopup() ||
-          !options.popup_placement_->anchor_.isFinite() ||
-          options.popup_placement_->anchor_.isEmpty() ||
-          options.popup_placement_->size_.isEmpty() ||
-          !std::isfinite(options.popup_placement_->size_.width()) ||
-          !std::isfinite(options.popup_placement_->size_.height()))) ||
+        (options.popup_placement_ && (!options.owner_ || !options.borderless_ || options.modal_ ||
+                                      !options.owner_->SupportsNativeToolPopup() ||
+                                      !options.popup_placement_->anchor_.isFinite() ||
+                                      options.popup_placement_->anchor_.isEmpty() ||
+                                      options.popup_placement_->size_.isEmpty() ||
+                                      !std::isfinite(options.popup_placement_->size_.width()) ||
+                                      !std::isfinite(options.popup_placement_->size_.height()))) ||
         !validAxis(options.width_, options.min_width_, options.max_width_) ||
         !validAxis(options.height_, options.min_height_, options.max_height_) ||
         (options.owner_ &&
@@ -154,8 +154,8 @@ std::shared_ptr<Window> Application::OpenWindow(const WindowOptions& options) {
      * change can briefly publish an independent taskbar item during startup.
      */
     normalized.SetRole(options.GetRole());
-    if (normalized.tool_window_ && !options.modal_ && options.focusable_ &&
-        !options.anchor_ && !normalized.owner_ && GetBackend() == BackendKind::WAYLAND) {
+    if (normalized.tool_window_ && !options.modal_ && options.focusable_ && !options.anchor_ &&
+        !normalized.owner_ && GetBackend() == BackendKind::WAYLAND) {
         /*
          * Prefer a transient when possible. Standalone tools can still use a
          * regular xdg_toplevel when the compositor has no task-list control.
@@ -213,7 +213,9 @@ Application::TimerId Application::StartTimer(
     std::chrono::milliseconds interval,
     bool                      repeating,
     std::function<void()>     callback) {
-    // Keep deadline arithmetic representable across steady-clock implementations.
+    /*
+     * Keep deadline arithmetic representable across steady-clock implementations.
+     */
     if (!callback || interval <= std::chrono::milliseconds::zero() ||
         interval > std::chrono::hours(24 * 365)) {
         return 0;
@@ -323,7 +325,9 @@ void Application::DispatchWork() {
     const bool                   outerDispatch = std::exchange(dispatching_, true);
     const XOS::Common::ScopeExit resume([&]() noexcept { dispatching_ = outerDispatch; });
 
-    // Bound the batch so busy receivers yield to timers and frames.
+    /*
+     * Bound the batch so busy receivers yield to timers and frames.
+     */
     constexpr std::size_t kMessageBatchSize = 64;
     const auto            messageCount      = std::min(window_messages_.size(), kMessageBatchSize);
     for (std::size_t index = 0; index < messageCount && !quit_ && !window_messages_.empty();
@@ -355,7 +359,9 @@ void Application::DispatchWork() {
         if (timer->second.repeat_ == std::chrono::milliseconds::zero()) {
             timers_.erase(timer);
         } else {
-            // Skip elapsed intervals after a slow dispatch instead of replaying them.
+            /*
+             * Skip elapsed intervals after a slow dispatch instead of replaying them.
+             */
             timer->second.due_ = Window::Clock::now() + timer->second.repeat_;
         }
         (*callback)();
@@ -387,21 +393,27 @@ void Application::DispatchWork() {
         return;
     }
 
-    // A nested native pump can observe closure while a frame still borrows its drawable.
-    // Closing an owner can destroy its native children, so defer that branch as well.
+    /*
+     * A nested native pump can observe closure while a frame still borrows its drawable.
+     * Closing an owner can destroy its native children, so defer that branch as well.
+     */
     std::vector<const Window*> paintingBranch;
     for (const auto& window : windows_) {
         if (window->rendering_ && window->IsClosed()) {
-            // GetOwner only exposes live owners. The native handles survive until Release.
+            /*
+             * GetOwner only exposes live owners. The native handles survive until Release.
+             */
             for (auto current = window; current && current->IsClosed();
-                 current = current->owner_.lock()) {
+                 current      = current->owner_.lock()) {
                 paintingBranch.push_back(current.get());
             }
         }
     }
     retirement_pending_ = !paintingBranch.empty();
 
-    // Remove each retired entry before native teardown can synchronously dispatch messages.
+    /*
+     * Remove each retired entry before native teardown can synchronously dispatch messages.
+     */
     auto closed = std::stable_partition(windows_.begin(), windows_.end(), [&](const auto& window) {
         return !window->IsClosed() ||
                std::find(paintingBranch.begin(), paintingBranch.end(), window.get()) !=
@@ -414,7 +426,10 @@ void Application::DispatchWork() {
         dispatch_windows_.reset();
         windows_.erase(closed, windows_.end());
     }
-    // Native ownership references are created in opening order, so release dependents first.
+
+    /*
+     * Native ownership references are created in opening order, so release dependents first.
+     */
     for (auto it = retired.rbegin(); it != retired.rend(); ++it) {
         if ((*it)->close_completion_) {
             completions.push_back(std::exchange((*it)->close_completion_, {}));
@@ -424,7 +439,10 @@ void Application::DispatchWork() {
     if (!retired.empty()) {
         UpdateModalWindows();
     }
-    // Results can open another modal after all owner input has been restored.
+
+    /*
+     * Results can open another modal after all owner input has been restored.
+     */
     std::exception_ptr completionError;
     for (const auto& complete : completions) {
         try {
@@ -480,7 +498,10 @@ std::chrono::milliseconds Application::GetWait(std::chrono::milliseconds limit) 
     auto wait = std::clamp(limit, milliseconds::zero(), duration_cast<milliseconds>(hours(1)));
     if (const auto due = GetWorkDeadline()) {
         const auto now = Window::Clock::now();
-        // A default-constructed deadline denotes work ready now.
+
+        /*
+         * A default-constructed deadline denotes work ready now.
+         */
         if (*due <= now) {
             return milliseconds::zero();
         }

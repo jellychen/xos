@@ -67,7 +67,7 @@ public:
         std::span<const std::size_t>            runEnds,
         const skia::textlayout::ParagraphStyle& style,
         bool                                    independent = false,
-        Common::StopToken                         stop = {});
+        Common::StopToken                       stop        = {});
 
     /**
      * @brief Retain whole blocks contained in the unchanged prefix and suffix of an edit.

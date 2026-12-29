@@ -55,14 +55,14 @@ local views = {
     dialog = {{x .. "dialog"}},
     divider = {{basic .. "divider"}},
     double_spin_box = {{basic .. "double-spin-box"}, {"spin_box"}},
-    file_picker = {{x .. "file-picker-window", x .. "file-picker-options",
+    file_picker = {{x .. "file-picker-window", x .. "file-picker-options", x .. "file-picker-filter", x .. "file-picker-places",
         x .. "file-picker-model", x .. "file-picker-art", x .. "file-picker-row", x .. "file-picker-design"},
         {"button", "check_box", "combo_box", "dialog", "image", "list_view", "scroll_view", "svg", "text_field"}},
     gif = {{basic .. "gif"}},
     image = {{basic .. "image"}},
     label = {{basic .. "label"}},
     grid_view = {{container .. "grid-view"}, {"list_view", "label"}},
-    list_view = {{container .. "list-model", container .. "list-view", container .. "list-view-accessibility"}, {"scroll_bar"}},
+    list_view = {{container .. "list-model", container .. "list-view", container .. "list-view-accessibility", container .. "recycled-row"}, {"scroll_bar"}},
     lottie = {{extension .. "lottie", extension .. "lottie-animation"}},
     markdown_editor = {{extension .. "markdown-editor"}, {"markdown_view", "sublime_editor"}},
     markdown_view = {{extension .. "markdown-view", extension .. "markdown-parser"}, {"rich_text"}},
@@ -91,15 +91,15 @@ local views = {
         extension .. "cpp-syntax"}, {"text_field"}},
     svg = {{basic .. "svg"}},
     switch = {{basic .. "switch"}, {"check_box"}},
-    table_view = {{container .. "table-view", container .. "table-paint", container .. "table-input",
+    table_view = {{container .. "table-view", container .. "table-cell", container .. "table-viewport", container .. "table-sort", container .. "table-paint", container .. "table-input",
         container .. "table-edit"}, {"label", "text_field", "scroll_bar"}},
     tab_page = {{container .. "tab-page"}},
     tab_view = {{container .. "tab-view"}, {"button", "tab_page"}},
     toast = {{x .. "toast", x .. "toast-art"}, {"button", "svg", "progress_bar"}},
-    text_field = {{basic .. "text-field", basic .. "text-block-layout", basic .. "text-block-preedit",
+    text_field = {{basic .. "text-field", basic .. "text-edit-state", basic .. "text-block-layout", basic .. "text-block-preedit",
         basic .. "text-word-navigation"}, {"scroll_bar"}},
     tree_table_view = {{container .. "tree-table-view"}, {"table_view", "tree_view"}},
-    tree_view = {{container .. "tree-view", container .. "tree-model", container .. "tree-visibility",
+    tree_view = {{container .. "tree-view", container .. "tree-model", container .. "tree-visibility", container .. "tree-disclosure",
         container .. "tree-transaction", container .. "tree-selection"}, {"label", "list_view"}},
     video_view = {{basic .. "video-view", basic .. "video-playback-status"}},
     web_view = {{extension .. "web", extension .. "web-navigation-delegate"}},
@@ -180,7 +180,7 @@ rule("xos.ui.sdk")
         end
         local syslinks = interface(target, "syslinks")
         local frameworks = interface(target, "frameworks")
-        for _, name in ipairs({"flexbox-layouter", "clipboard"}) do
+        for _, name in ipairs({"flexbox-layouter", "clipboard", "rof", "zlib"}) do
             local dep = target:dep(name)
             if dep then
                 table.insert(archives, path.filename(dep:targetfile()))
@@ -239,6 +239,10 @@ target("ui")
         end
     end
     add_deps("common")
+    if XOS_BUILD_UI_ROF then
+        add_deps("rof")
+        add_defines("XOS_UI_HAS_ROF", {public = true})
+    end
     add_deps("flexbox-layouter", {public = true})
     if enabled.nerion_view then
         add_deps("nerion", {public = true})
@@ -329,10 +333,10 @@ target("ui")
         add_defines(flag, {public = true})
     end
 
-    add_files("backend/*.cc", "builder/*.cc|rich-text-xml.cc", "builder/xml/*.cc", "intl/*.cc", "view/animation/*.cc",
+    add_files("assets/*.cc", "backend/*.cc", "builder/*.cc|rich-text-xml.cc", "builder/xml/*.cc", "intl/*.cc", "view/animation/*.cc",
         "view/attr/*.cc", "view/model/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/base/*.cc",
         "view/controller/container/sliding-pane.cc")
-    add_headerfiles("(ui.h)", "(backend/*.h)", "(builder/*.h)", "(intl/*.h)", "(view/animation/*.h)",
+    add_headerfiles("(ui.h)", "(assets/*.h)", "(backend/*.h)", "(builder/*.h)", "(intl/*.h)", "(view/animation/*.h)",
         "(view/attr/*.h)", "(view/model/*.h)", "(renderer/*.h)", "(renderer/text/*.h)", "(renderer/tile/*.h)", "(view/views.h)", "(view/base/*.h)",
         "(view/controller/container/sliding-pane.h)",
         {prefixdir = "ui"})
@@ -350,7 +354,8 @@ target("ui")
     end
     if enabled.tool_bar or enabled.menu_bar then
         add_files("view/controller/basic/command-bar.cc")
-        add_headerfiles("(view/controller/basic/command-bar.h)", {prefixdir = "ui"})
+        add_headerfiles("(view/controller/basic/command-bar.h)", "(view/controller/basic/tool-bar.h)",
+            "(view/controller/basic/menu-bar.h)", {prefixdir = "ui"})
     end
     if enabled.segmented_control or enabled.breadcrumb then
         add_headerfiles("(view/controller/basic/choice-items.h)", {prefixdir = "ui"})

@@ -32,7 +32,15 @@ public:
      * @param descriptors Borrowed native descriptors, kept at stable addresses until dispatch.
      */
     explicit LinuxEventPoll(std::span<pollfd> descriptors);
-    LinuxEventPoll(const LinuxEventPoll&)            = delete;
+
+    /**
+     * @brief Prevent copying of the linux event poll instance.
+     */
+    LinuxEventPoll(const LinuxEventPoll&) = delete;
+
+    /**
+     * @brief Disallow assignment to preserve instance identity.
+     */
     LinuxEventPoll& operator=(const LinuxEventPoll&) = delete;
 
     /**

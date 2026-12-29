@@ -5,9 +5,9 @@
 
 #include "canvas.h"
 
-#include "view/attr/attributes.h"
+#include "../../attr/attributes.h"
 #include "common/functional/scope-exit.h"
-#include "renderer/paint-device-transform.h"
+#include "../../../renderer/paint-device-transform.h"
 
 #include "include/core/SkCanvas.h"
 
@@ -152,7 +152,10 @@ void CanvasView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
             Detail::PaintDeviceTransform::Get(canvas));
         active_metrics_ = &metrics;
         const Common::ScopeExit finish([this]() noexcept { active_metrics_ = nullptr; });
-        // Element::PaintContents already isolates callback state and clips to the local outline.
+
+        /*
+         * Element::PaintContents already isolates callback state and clips to the local outline.
+         */
         (*handler)(canvas, bounds);
         return;
     }
@@ -190,7 +193,9 @@ void CanvasView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     }
     layer_.Paint(canvas, bounds);
     if (!cache_enabled_) {
-        // A callback can change modes while using the old surface.
+        /*
+         * A callback can change modes while using the old surface.
+         */
         layer_.Reset();
     }
 }

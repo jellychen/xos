@@ -7,7 +7,7 @@
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_CALENDAR_H
 
 #include "civil-date.h"
-#include "view/base/element-group.h"
+#include "../../base/element-group.h"
 
 #include <array>
 #include <map>
@@ -164,6 +164,10 @@ private:
      * @return True for input owned by the calendar.
      */
     bool OnPointer(const PointerEvent& event) override;
+
+    /**
+     * @brief Clear transient hover feedback when the pointer leaves.
+     */
     void OnPointerLeave() noexcept override;
 
     /**
@@ -335,6 +339,10 @@ private:
      * @brief Pressed cell or navigation identity until release or cancellation.
      */
     std::optional<int> pressed_;
+
+    /**
+     * @brief Optional hover action used by the calendar when supplied.
+     */
     std::optional<int> hover_action_;
 
     /**

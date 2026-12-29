@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_X_MESSAGE_BOX_OPTIONS_H
 #define NXR_UI_VIEW_X_MESSAGE_BOX_OPTIONS_H
 
-#include "backend/window-options.h"
+#include "../../backend/window-options.h"
 
 #include <cstddef>
 #include <optional>
@@ -23,8 +23,12 @@ struct MessageBoxOptions {
     /**
      * @brief Compact default window dimensions, caption and required modal owner.
      */
-    WindowOptions window_{.title_ = "Message", .width_ = 364, .height_ = 112,
-                          .min_width_ = 280, .min_height_ = 100};
+    WindowOptions window_{
+        .title_      = "Message",
+        .width_      = 364,
+        .height_     = 112,
+        .min_width_  = 280,
+        .min_height_ = 100};
 
     /**
      * @brief Plain UTF-8 body text, which folds to the available width and can scroll.

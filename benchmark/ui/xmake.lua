@@ -274,7 +274,7 @@ if all_views then
             add_cxxflags("/utf-8", {tools = {"cl", "clang_cl"}})
         end
         add_deps("ui")
-        add_files("tests/ui-tests.cc", "tests/dense-paint-benchmark.cc", "tests/list-height-benchmark.cc",
+        add_files("tests/ui-tests.cc", "tests/asset-tests.cc", "tests/dense-paint-benchmark.cc", "tests/list-height-benchmark.cc",
             "tests/large-editor-native.cc", "tests/native-web-view.cc", "tests/gif-view-tests.cc",
             "tests/tree-view-tests.cc", "tests/charts-tests.cc")
         add_defines('NXR_UI_MARKDOWN_SAMPLE_DIRECTORY="' ..

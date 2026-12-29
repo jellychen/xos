@@ -7,7 +7,7 @@
 #define NXR_UI_VIEW_CONTROLLER_BASIC_BUTTON_H
 
 #include "label.h"
-#include "renderer/control-glyph.h"
+#include "../../../renderer/control-glyph.h"
 
 #include <optional>
 
@@ -22,8 +22,22 @@ class Command;
  */
 class Button : public Label {
 public:
-    void SetBorderless(bool enabled = true) { SetContentOnly(enabled); }
-    [[nodiscard]] bool IsBorderless() const noexcept { return IsContentOnly(); }
+
+    /**
+     * @brief Toggle icon and text presentation without a persistent button outline.
+     * @param enabled Borderless to apply.
+     */
+    void SetBorderless(bool enabled = true) {
+        SetContentOnly(enabled);
+    }
+
+    /**
+     * @brief Check whether the button is borderless.
+     * @return True when the button is borderless.
+     */
+    [[nodiscard]] bool IsBorderless() const noexcept {
+        return IsContentOnly();
+    }
 
     /**
      * @brief Create a button with a desktop default style.
@@ -45,8 +59,17 @@ public:
      */
     void SetOnClick(std::function<void()> callback);
 
-    /** Share the title, enabled and checked states of one application command. */
+    /**
+     * @brief Share the title, enabled and checked states of one application command.
+     * @param command Command associated with this action.
+     * @return True if the change to command was accepted.
+     */
     bool SetCommand(std::shared_ptr<Command> command);
+
+    /**
+     * @brief Read the command.
+     * @return Shared command, or null if unavailable.
+     */
     [[nodiscard]] std::shared_ptr<Command> GetCommand() const noexcept;
 
     /**
@@ -61,13 +84,24 @@ public:
      */
     void SetIcon(sk_sp<SkImage> icon);
 
-    /** Set a fixed icon size in logical pixels, or restore automatic sizing with std::nullopt. */
+    /**
+     * @brief Set a fixed icon size in logical pixels, or restore automatic sizing with
+     * std::nullopt.
+     * @param size Icon size to apply.
+     * @return True if the change to icon size was accepted.
+     */
     bool SetIconSize(std::optional<float> size) noexcept;
 
-    /** Resolved size before clipping to the available content area. */
+    /**
+     * @brief Resolved size before clipping to the available content area.
+     * @return The current icon size.
+     */
     [[nodiscard]] float GetIconSize() const noexcept;
 
-    /** @brief Paint a detached icon element inside the button without giving it input focus. */
+    /**
+     * @brief Paint a detached icon element inside the button without giving it input focus.
+     * @param icon Icon for icon view.
+     */
     void SetIconView(std::unique_ptr<Element> icon);
 
     /**
@@ -143,11 +177,14 @@ protected:
     bool OnTextInput(const TextInputEvent& event) override;
 
     /**
-     * @brief Perform a semantic button activation.
+     * @brief Let compact controls retain an accessible title while drawing only an icon.
+     * @param command Command associated with this action.
      */
-    /** Let compact controls retain an accessible title while drawing only an icon. */
     virtual void UpdateCommandTitle(const Command& command);
 
+    /**
+     * @brief Invoke the installed semantic action.
+     */
     virtual void Activate();
 
     /**
@@ -180,20 +217,46 @@ protected:
      */
     [[nodiscard]] bool IsArmed() const noexcept;
 
-    [[nodiscard]] std::optional<SkColor> ResolveTransitionFill(ElementStates state) const noexcept override;
+    /**
+     * @brief Sample the active fill transition for the current frame.
+     * @param state State to apply.
+     * @return The matching value, or no value if unavailable.
+     */
+    [[nodiscard]] std::optional<SkColor> ResolveTransitionFill(
+        ElementStates state) const noexcept override;
 
 private:
+
     struct CommandLink;
+
+    /**
+     * @brief Link to the command and its change subscription.
+     */
     std::shared_ptr<CommandLink> command_;
+
+    /**
+     * @brief Refresh this control from its associated command.
+     */
     void SyncCommand();
+
+    /**
+     * @brief Whether the caller supplied a custom focus outline.
+     */
     bool explicit_focus_color_ = false;
-    Detail::ControlGlyph glyph_ = Detail::ControlGlyph::None;
+
+    /**
+     * @brief Built-in vector symbol drawn alongside the title.
+     */
+    Detail::ControlGlyph glyph_ = Detail::ControlGlyph::NONE;
 
     /**
      * @brief Owned Skia icon view hosted in the button's content rectangle.
      */
     std::unique_ptr<Element> icon_;
-    // Leave multicolour assets untouched unless the caller requests a tint.
+
+    /**
+     * @brief Optional color override for the icon.
+     */
     std::optional<SkColor> icon_color_;
 
     /**

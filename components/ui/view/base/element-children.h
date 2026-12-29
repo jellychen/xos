@@ -37,7 +37,9 @@ struct ElementChildren {
      */
     std::shared_ptr<const std::vector<std::size_t>> frame_indices_;
 
-    /** @brief Fractional parent origin used when snapping the current child bounds. */
+    /**
+     * @brief Fractional parent origin used when snapping the current child bounds.
+     */
     SkPoint layout_remainder_{0, 0};
 };
 

@@ -22,7 +22,11 @@ namespace XOS::UI::Detail {
 namespace {
 
 #if defined(_WIN32)
-/** @brief Resolve the shell's redirected path without probing the destination. */
+/**
+ * @brief Resolve the shell's redirected path without probing the destination.
+ * @param id Stable identifier for the target.
+ * @return Native path for the selected system directory.
+ */
 std::filesystem::path KnownDirectory(REFKNOWNFOLDERID id) {
     PWSTR      value  = nullptr;
     const auto status = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &value);
@@ -31,7 +35,11 @@ std::filesystem::path KnownDirectory(REFKNOWNFOLDERID id) {
 }
 #endif
 
-/** @brief Fold ASCII for extension comparisons and preserve UTF-8 text bytes. */
+/**
+ * @brief Fold ASCII for extension comparisons and preserve UTF-8 text bytes.
+ * @param text Text supplied by the caller.
+ * @return Normalized string for case-insensitive comparison.
+ */
 std::string Fold(std::string_view text) {
     std::string key(text);
     for (auto& value : key) {
@@ -42,7 +50,12 @@ std::string Fold(std::string_view text) {
     return key;
 }
 
-/** @brief Compile suffixes once when projecting a directory. */
+/**
+ * @brief Compile suffixes once when projecting a directory.
+ * @param suffixes Accepted file name suffixes.
+ * @param allowWildcard Whether a wildcard accepts every file type.
+ * @return The matching value, or no value if unavailable.
+ */
 std::optional<std::vector<std::string>> CompileSuffixes(
     std::span<const std::string> suffixes,
     bool                         allowWildcard) {
@@ -70,7 +83,12 @@ std::optional<std::vector<std::string>> CompileSuffixes(
     return result;
 }
 
-/** @brief Test a folded filename against a compiled suffix set. */
+/**
+ * @brief Test a folded filename against a compiled suffix set.
+ * @param key Lookup key.
+ * @param suffixes Accepted file name suffixes.
+ * @return True if the operation succeeds.
+ */
 bool MatchesSuffix(std::string_view key, const std::optional<std::vector<std::string>>& suffixes) {
     return !suffixes || std::ranges::any_of(
                             *suffixes, [&](const auto& suffix) { return key.ends_with(suffix); });
@@ -78,7 +96,11 @@ bool MatchesSuffix(std::string_view key, const std::optional<std::vector<std::st
 
 }
 
-/** @brief Copy a native path as UTF-8. */
+/**
+ * @brief Copy a native path as UTF-8.
+ * @param path File path or resource identifier.
+ * @return Display text for the native file path.
+ */
 std::string PickerPathText(const std::filesystem::path& path) {
     try {
         const auto text = path.u8string();
@@ -88,7 +110,11 @@ std::string PickerPathText(const std::filesystem::path& path) {
     }
 }
 
-/** @brief Construct a native path from UTF-8. */
+/**
+ * @brief Construct a native path from UTF-8.
+ * @param text Text supplied by the caller.
+ * @return Native path for the supplied text.
+ */
 std::filesystem::path PickerPath(std::string_view text) {
     try {
         return std::filesystem::path(std::u8string(text.begin(), text.end()));
@@ -97,6 +123,11 @@ std::filesystem::path PickerPath(std::string_view text) {
     }
 }
 
+/**
+ * @brief Returns the display format of an image supported by file previews.
+ * @param path File path or resource identifier.
+ * @return A borrowed view of the picker image kind.
+ */
 std::string_view PickerImageKind(const std::filesystem::path& path) {
     const auto extension = Fold(PickerPathText(path.extension()));
     if (extension == ".jpg" || extension == ".jpeg") {
@@ -117,7 +148,11 @@ std::string_view PickerImageKind(const std::filesystem::path& path) {
     return {};
 }
 
-/** @brief Validate a leaf before creating a folder or returning a save destination. */
+/**
+ * @brief Validate a leaf before creating a folder or returning a save destination.
+ * @param leaf Leaf.
+ * @return True for a valid file name without directory components.
+ */
 bool IsPickerLeaf(const std::filesystem::path& leaf) {
     if (leaf.empty() || leaf != leaf.filename() || leaf == "." || leaf == "..") {
         return false;
@@ -151,7 +186,13 @@ bool IsPickerLeaf(const std::filesystem::path& leaf) {
     return true;
 }
 
-/** @brief Match normalized suffixes, including multi-part extensions. */
+/**
+ * @brief Match normalized suffixes, including multi-part extensions.
+ * @param path File path or resource identifier.
+ * @param suffixes Accepted file name suffixes.
+ * @param allowWildcard Whether a wildcard accepts every file type.
+ * @return True if the operation succeeds.
+ */
 bool MatchesPickerExtensions(
     const std::filesystem::path& path,
     std::span<const std::string> suffixes,
@@ -163,7 +204,10 @@ bool MatchesPickerExtensions(
         Fold(PickerPathText(path.filename())), CompileSuffixes(suffixes, allowWildcard));
 }
 
-/** @brief Use the native Windows profile or the POSIX home environment variable. */
+/**
+ * @brief Use the native Windows profile or the POSIX home environment variable.
+ * @return Initial home directory for the file chooser.
+ */
 std::filesystem::path PickerHome() {
 #if defined(_WIN32)
     if (auto home = KnownDirectory(FOLDERID_Profile); !home.empty()) {
@@ -184,7 +228,10 @@ std::filesystem::path PickerHome() {
     return {};
 }
 
-/** @brief Use Windows Known Folders and Linux user-dir settings, with home-relative fallbacks. */
+/**
+ * @brief Use Windows Known Folders and Linux user-dir settings, with home-relative fallbacks.
+ * @return Named places available for navigation.
+ */
 std::vector<std::pair<std::string_view, std::filesystem::path>> PickerUserDirectories() {
     const auto           home = PickerHome();
     constexpr std::array names{"Desktop", "Documents", "Downloads"};
@@ -214,7 +261,12 @@ std::vector<std::pair<std::string_view, std::filesystem::path>> PickerUserDirect
     return directories;
 }
 
-/** @brief Read file metadata and publish only a successfully enumerated folder. */
+/**
+ * @brief Read file metadata and publish only a successfully enumerated folder.
+ * @param path File path or resource identifier.
+ * @param stop Stop.
+ * @return Filesystem error, or a clear error code on success.
+ */
 std::error_code FilePickerModel::Read(const std::filesystem::path& path, std::stop_token stop) {
     namespace fs = std::filesystem;
     std::error_code error;
@@ -268,7 +320,16 @@ std::error_code FilePickerModel::Read(const std::filesystem::path& path, std::st
     return error;
 }
 
-/** @brief Apply filename search, hidden settings and a directory-first sort. */
+/**
+ * @brief Apply filename search, hidden settings and a directory-first sort.
+ * @param query Query.
+ * @param hidden Hidden.
+ * @param directoriesOnly Directories only.
+ * @param filter Filter.
+ * @param allowed Allowed.
+ * @param sort Requested column order.
+ * @param reverse Whether to traverse in reverse order.
+ */
 void FilePickerModel::Project(
     std::string_view             query,
     bool                         hidden,
@@ -293,6 +354,11 @@ void FilePickerModel::Project(
     Sort(sort, reverse);
 }
 
+/**
+ * @brief Sort only the existing projection. The underlying entries retain their addresses.
+ * @param sort Requested column order.
+ * @param reverse Whether to traverse in reverse order.
+ */
 void FilePickerModel::Sort(PickerSort sort, bool reverse) {
     std::ranges::sort(visible_, [&](auto lhs, auto rhs) {
         const auto& a = entries_[lhs];
@@ -313,6 +379,11 @@ void FilePickerModel::Sort(PickerSort sort, bool reverse) {
     });
 }
 
+/**
+ * @brief Return metadata for the supplied native leaf in this snapshot.
+ * @param filename Filename.
+ * @return Matching entry, or null if absent.
+ */
 const PickerEntry* FilePickerModel::Find(const std::filesystem::path& filename) const {
     const auto entry = std::ranges::find(entries_, filename, &PickerEntry::filename_);
     return entry == entries_.end() ? nullptr : &*entry;

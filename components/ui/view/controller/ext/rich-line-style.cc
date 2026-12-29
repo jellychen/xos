@@ -7,8 +7,8 @@
 #include "rich-strings.h"
 
 #include "common/types/value.h"
-#include "backend/system-fonts.h"
-#include "renderer/control-glyph.h"
+#include "../../../backend/system-fonts.h"
+#include "../../../renderer/control-glyph.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkFont.h"
@@ -164,10 +164,12 @@ void PaintRichLineMarker(
         canvas.drawRoundRect(
             SkRect::MakeXYWH(marker - 5.f, baseline - 12.f, 10.f, 10.f), 2.f, 2.f, paint);
         if (line.list_ == RichListMarker::CHECKED) {
-            const auto ink = paint.getColor();
+            const auto ink       = paint.getColor();
             const auto luminance = 3 * SkColorGetR(ink) + 6 * SkColorGetG(ink) + SkColorGetB(ink);
-            DrawControlCheck(canvas, {marker, baseline - 7.f},
-                             luminance >= 1350 ? SK_ColorBLACK : SK_ColorWHITE);
+            DrawControlCheck(
+                canvas,
+                {marker, baseline - 7.f},
+                luminance >= 1350 ? SK_ColorBLACK : SK_ColorWHITE);
         }
         break;
     }

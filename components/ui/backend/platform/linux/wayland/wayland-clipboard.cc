@@ -7,9 +7,9 @@
 
 #include "wayland-window.h"
 #include "xdg-shell.h"
-#include "backend/platform/linux/file-uri-list.h"
+#include "../file-uri-list.h"
 
-#include "backend/unicode.h"
+#include "../../../unicode.h"
 
 #include <algorithm>
 #include <array>
@@ -93,7 +93,9 @@ ssize_t WritePipe(int fd, const char* bytes, std::size_t size) noexcept {
     const int  error          = errno;
     if (result < 0 && error == EPIPE && !alreadyPending && sigpending(&pending) == 0 &&
         sigismember(&pending, SIGPIPE) == 1) {
-        // Consume only the signal created by this specific failed pipe write.
+        /*
+         * Consume only the signal created by this specific failed pipe write.
+         */
         int signalNumber = 0;
         sigwait(&signals, &signalNumber);
     }
@@ -371,15 +373,20 @@ void WaylandClipboard::BindSeat() {
                     }
                 };
                 value.source_actions = [](void*, wl_data_offer*, std::uint32_t) {};
-                value.action = [](void* data, wl_data_offer* offer, std::uint32_t action) {
+                value.action         = [](void* data, wl_data_offer* offer, std::uint32_t action) {
                     static_cast<WaylandClipboard*>(data)->offers_.at(offer).action_ = action;
                 };
                 return value;
             }();
             wl_data_offer_add_listener(offer, &kOfferListener, data);
         };
-        listener.enter = [](void* data, wl_data_device*, std::uint32_t serial,
-                            wl_surface* surface, wl_fixed_t x, wl_fixed_t y, wl_data_offer* offer) {
+        listener.enter = [](void* data,
+                            wl_data_device*,
+                            std::uint32_t  serial,
+                            wl_surface*    surface,
+                            wl_fixed_t     x,
+                            wl_fixed_t     y,
+                            wl_data_offer* offer) {
             auto& self = *static_cast<WaylandClipboard*>(data);
             self.DestroyOffer(std::exchange(self.drag_, offer));
             self.drag_window_.reset();
@@ -390,7 +397,8 @@ void WaylandClipboard::BindSeat() {
                     self.drag_window_ = window->weak_from_this();
                 }
             }
-            if (offer && wl_data_offer_get_version(offer) >= WL_DATA_OFFER_SET_ACTIONS_SINCE_VERSION) {
+            if (offer &&
+                wl_data_offer_get_version(offer) >= WL_DATA_OFFER_SET_ACTIONS_SINCE_VERSION) {
                 const auto action = self.local_handler_ ? WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE
                                                         : WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
                 wl_data_offer_set_actions(offer, action, action);
@@ -405,11 +413,14 @@ void WaylandClipboard::BindSeat() {
                 self.local_handler_(Window::SurfaceDragPhase::PREVIEW, {}, {});
             }
         };
-        listener.motion = [](void* data, wl_data_device*, std::uint32_t, wl_fixed_t x, wl_fixed_t y) {
-            static_cast<WaylandClipboard*>(data)->MoveDrag(
-                SkPoint::Make(wl_fixed_to_double(x), wl_fixed_to_double(y)));
+        listener.motion =
+            [](void* data, wl_data_device*, std::uint32_t, wl_fixed_t x, wl_fixed_t y) {
+                static_cast<WaylandClipboard*>(data)->MoveDrag(
+                    SkPoint::Make(wl_fixed_to_double(x), wl_fixed_to_double(y)));
+            };
+        listener.drop = [](void* data, wl_data_device*) {
+            static_cast<WaylandClipboard*>(data)->DropFiles();
         };
-        listener.drop = [](void* data, wl_data_device*) { static_cast<WaylandClipboard*>(data)->DropFiles(); };
         listener.selection = [](void* data, wl_data_device*, wl_data_offer* offer) {
             auto& self = *static_cast<WaylandClipboard*>(data);
             if (offer != self.selection_) {
@@ -439,9 +450,9 @@ void WaylandClipboard::MoveDrag(SkPoint position) {
         return;
     }
     const auto window = drag_window_.lock();
-    const auto found = offers_.find(drag_);
-    const bool accepts = found != offers_.end() && found->second.files_ && window &&
-                         window->CanDropFiles(position);
+    const auto found  = offers_.find(drag_);
+    const bool accepts =
+        found != offers_.end() && found->second.files_ && window && window->CanDropFiles(position);
     if (drag_accepted_ != accepts) {
         wl_data_offer_accept(drag_, drag_serial_, accepts ? "text/uri-list" : nullptr);
         drag_accepted_ = accepts;
@@ -452,8 +463,9 @@ void WaylandClipboard::MoveDrag(SkPoint position) {
  * @brief Retain an accepted drag offer until the file list pipe completes.
  */
 void WaylandClipboard::DropFiles() {
-    auto* offer = std::exchange(drag_, nullptr);
+    auto*      offer = std::exchange(drag_, nullptr);
     const auto found = offers_.find(offer);
+
     /*
      * The payload stays in process. Only acknowledge a negotiated move.
      * The source's drop_performed event completes the client transaction.
@@ -473,9 +485,9 @@ void WaylandClipboard::DropFiles() {
         return;
     }
     Transfer transfer;
-    transfer.drop_ = offer;
+    transfer.drop_        = offer;
     transfer.drop_window_ = window;
-    transfer.drop_point_ = drag_point_;
+    transfer.drop_point_  = drag_point_;
     if (!BeginRead(offer, "text/uri-list", std::move(transfer))) {
         DestroyOffer(offer);
     }
@@ -510,7 +522,7 @@ void WaylandClipboard::Reset(bool notify) {
         wl_data_offer_destroy(offer);
     }
     offers_.clear();
-    drag_      = nullptr;
+    drag_ = nullptr;
     drag_window_.reset();
     drag_accepted_.reset();
     selection_ = nullptr;
@@ -557,8 +569,8 @@ void WaylandClipboard::Finish(int descriptor, bool success) {
     close(descriptor);
     auto& transfer = node.mapped();
     if (auto* offer = transfer.drop_) {
-        const auto window = transfer.drop_window_.lock();
-        bool accepted = false;
+        const auto window   = transfer.drop_window_.lock();
+        bool       accepted = false;
         if (success && window && window->CanDropFiles(transfer.drop_point_)) {
             try {
                 accepted = window->DispatchFileDrop(

@@ -9,7 +9,7 @@ XCOM 是进程内的原生组件运行时，提供 XPCOM 风格的接口查询�
 | 直接创建一个本地对象，传入构造参数 | [`Make<Impl, Interface>(args...)`](#实现和注册组件) |
 | 编译动态库，自动生成类厂和统一入口 | [`MakeClass` 和 `XCOM_EXPORT_MODULE`](#自动生成类厂) |
 | 给定文件路径，直接得到接口指针 | [`Load<Counter>(path)`](#一行代码加载插件) |
-| 打开一个插件后反复创建对象、查看类厂或切换插件 | [`Loader`](#按路径加载一个插件) |
+| 打开一个插件后反复创建对象、取共享服务或切换插件 | [`Loader`](#按路径加载一个插件) |
 | 管理多个插件，按名字取共享对象 | [`Registry` 和 `GetService`](#使用注册表和共享服务) |
 | 切换接口、复制对象引用、跨线程发布 | [`XComPtr`](#管理接口的生命周期) 和 [`AtomicXComPtr`](#跨线程使用) |
 | 生成 UUID、读取 IID、校验头文件 | [`xcom_idl`](#声明接口和-uuid) |
@@ -126,7 +126,7 @@ if (status != XCOM_OK) {
 
 ## 按路径加载一个插件
 
-每个 `XOS::Xcom::Loader` 管理一个动态库，类厂只在该实例内可见。要统一管理多个插件、缓存服务或注册静态插件时，可使用 `Registry`。在上面生成的计数器项目中，将示例里的 `XcomStarter` 换成 `component-ids.h` 中的实际命名空间。
+每个 `XOS::Xcom::Loader` 管理一个动态库，拥有独立的类厂和服务缓存。要统一管理多个插件或注册静态插件时，可使用 `Registry`。在上面生成的计数器项目中，将示例里的 `XcomStarter` 换成 `component-ids.h` 中的实际命名空间。
 
 ```cpp
 #include "component-ids.h"
@@ -164,9 +164,22 @@ XComStatus RunCounter(const std::filesystem::path& path) {
 
 单类插件可直接写 `auto counter = loader.CreateInstance<Counter>();`、`loader.CreateInstance(counter)` 和 `loader.GetFactory()`。多类插件则用 `loader.CreateInstance<Counter>(kCounterClassId)` 或传入契约名 `kCounterContract`。返回指针的简写在失败时得到空指针。
 
+要在多次调用之间共享计数器，在 `Load` 成功后用 `GetService`。单类插件可以省略键。需要检查错误码时，使用 `loader.GetService(kCounterClassId, counter)`。
+
+```cpp
+auto service = loader.GetService<Counter>();
+auto alias = loader.GetService<Counter>(kCounterContract);
+if (SameObject(service, alias)) {
+    static_cast<void>(service->Add(1));
+    std::printf("Counter = %u\n", static_cast<unsigned>(alias->Add(2)));
+}
+```
+
+首次使用时输出 `Counter = 3`。同一个类的 CID 和契约名共享一个服务实例。`SameObject` 通过 `Supports` 比较两个接口的对象身份，任一指针为空或查询失败时返回 `false`。加载失败会保留原服务。成功重新加载后，即使路径相同，也会重新建立缓存。重新加载或卸载前已取得的接口仍然有效。
+
 需要枚举时，用 `GetModuleId()` 读取模块 UUID，用 `GetClasses(classes)` 将类 UUID 和契约名复制到 `std::vector<ClassInfo>`。每条记录的 `id_` 和 `contracts_` 在卸载后仍然有效。
 
-可以在加载前调用 `Loader::IsSupported()` 检查目标能力。缺少原生加载器时，`Load`、`GetClasses` 和带输出参数的 `CreateInstance` 都返回 `XCOM_UNSUPPORTED`。支持加载但未挂载插件时，后两者返回 `XCOM_NOT_FOUND`。
+可以在加载前调用 `Loader::IsSupported()` 检查目标能力。缺少原生加载器时，`Load`、`GetClasses` 和带输出参数的 `CreateInstance`、`GetService` 都返回 `XCOM_UNSUPPORTED`。支持加载但未挂载插件时，这三种查询返回 `XCOM_NOT_FOUND`。
 
 ### 取得入口与类厂地址
 
@@ -206,7 +219,7 @@ if (factory) {
 | 创建、查询或注册时的返回值 | 排查方法 |
 | --- | --- |
 | `XCOM_NOT_FOUND` | 用 `GetClasses` 或 `GetModuleClasses` 核对 CID 和区分大小写的契约名，并确认模块还在注册表中 |
-| `XCOM_AMBIGUOUS_CLASS` | 插件提供多个类。向 `Load` 或 `CreateInstance` 传入 CID 或契约名 |
+| `XCOM_AMBIGUOUS_CLASS` | 插件提供多个类。向 `Load`、`CreateInstance` 或 `GetService` 传入 CID 或契约名 |
 | `XCOM_NO_INTERFACE` | 目标类没有该 IID。检查 `MakeClass` 的接口列表。可选功能可以跳过 |
 | `XCOM_ABI_MISMATCH` | 已取得该 IID，但缺少所需方法或签名不符。核对双方的 `.xcom` 和生成文件，重新构建 |
 | `XCOM_FACTORY_FAILED` | 检查组件构造过程和自定义类厂的错误处理 |
@@ -345,16 +358,21 @@ if(TARGET XCOM::idl)
 endif()
 ```
 
-也可以直接使用 `add_subdirectory(/path/to/pet/components/xcom xcom-build)` 替换 `find_package`。源码构建和安装包使用相同的 `XCOM::runtime` 和 `XCOM::sdk` 目标。
+也可以直接使用 `add_subdirectory(/path/to/xos/components/xcom xcom-build)` 替换 `find_package`。源码构建和安装包使用相同的 `XCOM::runtime` 和 `XCOM::sdk` 目标。
 
-外部 xmake 工程可在定义宿主目标前加入 `includes("/path/to/pet/components/xcom/xmake.lua")`，再使用 `add_deps("xcom")`。只构建插件的工程加入 `includes("/path/to/pet/components/xcom/sdk.lua")`，使用 C++20 的 `shared` 目标并依赖 `xcom_sdk`。
+外部 xmake 工程可在定义宿主目标前加入 `includes("/path/to/xos/components/xcom/xmake.lua")`，再使用 `add_deps("xcom")`。只构建插件的工程加入 `includes("/path/to/xos/components/xcom/sdk.lua")`，使用 C++20 的 `shared` 目标并依赖 `xcom_sdk`。
 
 ### 从源码打包 SDK
 
 ```sh
 xmake f --xcom_only=y -m release
-xmake build xcom xcom_idl xcom_inspect
-xmake install -o ./dist/xcom-sdk xcom xcom_sdk dll xcom_idl xcom_inspect
+xmake build xcom_idl
+xmake build xcom_inspect
+xmake install -o ./dist/xcom-sdk xcom
+xmake install -o ./dist/xcom-sdk xcom_sdk
+xmake install -o ./dist/xcom-sdk dll
+xmake install -o ./dist/xcom-sdk xcom_idl
+xmake install -o ./dist/xcom-sdk xcom_inspect
 ```
 
 安装目录包含头文件、宿主库、原生工具和项目模板，可整体复制给外部项目。构建原生工具时使用仓库约定的 `common/json/nlohmann/json.hpp` 本地头文件，CI 会恢复并校验 3.12.0 版本。[nlohmann/json 发布页](https://github.com/nlohmann/json/releases/tag/v3.12.0)
@@ -372,7 +390,9 @@ cmake --install out/xcom --config Release --prefix "$PWD/dist/xcom-sdk"
 ```sh
 xmake f --xcom_only=y -m release -p android -a arm64-v8a --ndk="$ANDROID_NDK_HOME" --ndk_sdkver=21
 xmake build xcom
-xmake install -o ./dist/xcom-android-arm64 xcom xcom_sdk dll
+xmake install -o ./dist/xcom-android-arm64 xcom
+xmake install -o ./dist/xcom-android-arm64 xcom_sdk
+xmake install -o ./dist/xcom-android-arm64 dll
 ./dist/xcom-sdk/bin/xcom_idl init android-demo --sdk ./dist/xcom-android-arm64
 xmake f -P android-demo -p android -a arm64-v8a --ndk="$ANDROID_NDK_HOME" --ndk_sdkver=21
 xmake build -P android-demo host
@@ -597,7 +617,7 @@ if (auto reader = counter.As<Demo::Reader>()) {
 
 ## 使用注册表和共享服务
 
-需要同时注册多个模块，或需要一个按类缓存的服务时，使用 `Registry`。每个独立的 `Registry` 拥有自己的类和服务。需要共用同一份注册信息时，可把注册表引用传给各使用方，或在同一运行时中使用 `Registry::Global()`。
+需要同时注册多个模块或接入静态插件时，使用 `Registry`。每个独立的 `Registry` 拥有自己的类和服务。需要共用同一份注册信息时，可把注册表引用传给各使用方，或在同一运行时中使用 `Registry::Global()`。
 
 下面的代码适用于原始计数器项目。在返回 `XComStatus` 的函数里执行，`pluginPath` 为动态库路径。引入 `XOS::Xcom` 和 `component-ids.h` 中的项目命名空间。
 
@@ -764,7 +784,8 @@ python3 benchmark/run-clean.py --xcom_only=y -m release -y -- python3 benchmark/
 
 ```sh
 xmake f --xcom_only=y -m release
-xmake build xcom_benchmark xcom_fixture
+xmake build xcom_benchmark
+xmake build xcom_fixture
 xmake run xcom_benchmark
 xmake run xcom_benchmark /path/to/libxcom_fixture.dylib
 ```

@@ -33,7 +33,7 @@ extern const wl_interface kInterface;
     wl_seat*      seat,
     std::uint32_t serial,
     void (**listener)(void),
-    void*         data);
+    void* data);
 
 /**
  * @brief Ask the compositor to activate a surface with its issued token.

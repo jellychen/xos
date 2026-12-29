@@ -26,6 +26,11 @@ struct MarkdownPreviewJob {
     std::string source_;
 
     /**
+     * @brief Resource base captured with the source for worker-side image decoding.
+     */
+    std::filesystem::path asset_directory_;
+
+    /**
      * @brief Snapshot of the preview's palette and styles.
      */
     MarkdownStyle style_;

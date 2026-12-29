@@ -8,8 +8,8 @@
 
 #include "text-block-preedit.h"
 
-#include "renderer/text/text-paragraph.h"
-#include "view/controller/container/list-row-heights.h"
+#include "../../../renderer/text/text-paragraph.h"
+#include "../container/list-row-heights.h"
 
 #include "modules/skparagraph/include/ParagraphStyle.h"
 
@@ -126,7 +126,7 @@ public:
         std::u16string_view                     text,
         float                                   width,
         const skia::textlayout::ParagraphStyle& style,
-        bool                                    hardLines = false,
+        bool                                    hardLines      = false,
         bool                                    chunkLongLines = false);
 
     /**

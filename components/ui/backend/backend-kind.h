@@ -16,10 +16,12 @@ enum class BackendKind {
      * @brief Select the host backend, preferring Wayland in a Wayland session.
      */
     AUTOMATIC,
+
     /**
      * @brief Use AppKit on macOS.
      */
     APPKIT,
+
     /**
      * @brief Use Win32 on Windows.
      */
@@ -36,6 +38,7 @@ enum class BackendKind {
      * @brief Use XCB to connect to an X11 server on Linux.
      */
     X11,
+
     /**
      * @brief Use the Wayland compositor directly on Linux.
      */

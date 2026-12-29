@@ -18,10 +18,12 @@ enum class WebNavigationPhase {
      * @brief The native browser started loading a document.
      */
     STARTED,
+
     /**
      * @brief The browser completed navigation.
      */
     FINISHED,
+
     /**
      * @brief Navigation stopped with a native error.
      */

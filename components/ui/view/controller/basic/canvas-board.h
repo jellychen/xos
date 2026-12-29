@@ -6,8 +6,8 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_CANVAS_BOARD_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_CANVAS_BOARD_H
 
-#include "renderer/canvas-layer.h"
-#include "view/base/element.h"
+#include "../../../renderer/canvas-layer.h"
+#include "../../base/element.h"
 
 #include "include/core/SkPicture.h"
 

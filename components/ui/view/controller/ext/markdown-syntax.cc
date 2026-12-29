@@ -417,9 +417,24 @@ private:
      * @brief Operations deferred until the document reference map is complete.
      */
     enum class Action {
+        /**
+         * @brief Enter action for the markdown syntax.
+         */
         ENTER,
+
+        /**
+         * @brief Leave action for the markdown syntax.
+         */
         LEAVE,
+
+        /**
+         * @brief Inline action for the markdown syntax.
+         */
         INLINE,
+
+        /**
+         * @brief Code action for the markdown syntax.
+         */
         CODE
     };
 
@@ -802,7 +817,9 @@ private:
             const auto  line = lines.front();
             std::size_t used = 1;
             if (TrimLeft(line).empty()) {
-                // Blank lines separate blocks but are represented by native paragraph spacing.
+                /*
+                 * Blank lines separate blocks but are represented by native paragraph spacing.
+                 */
             } else if (const auto fence = Fence(line); !fence.empty()) {
                 used = ReadCode(lines, fence);
             } else if (const auto heading = Heading(line)) {
@@ -870,7 +887,9 @@ void ParseMarkdownSyntax(
         return;
     }
 
-    // Normalize NUL before recognizing syntax, including inside code and destinations.
+    /*
+     * Normalize NUL before recognizing syntax, including inside code and destinations.
+     */
     std::string normalized;
     normalized.reserve(source.size());
     for (const char byte : source) {

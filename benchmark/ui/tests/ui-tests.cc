@@ -160,6 +160,9 @@ int RunNativeWebViewChecks(int argc, char** argv);
  */
 bool CheckGifView(SkCanvas* destination);
 
+/** @brief Exercise local and archived UI resources through the same component APIs. */
+bool CheckAssets();
+
 /**
  * @brief Verify chart data, hit testing and painting on the active renderer.
  * @param destination Optional GPU surface provider.
@@ -7565,7 +7568,7 @@ void CheckCaptionLayout() {
     controls.Attach(row);
     const auto slot = row->FindViewById("frame-controls");
     const auto tool = row->FindViewById("tool");
-    const auto zoom = controls.GetButton(CaptionButton::Glyph::Zoom);
+    const auto zoom = controls.GetButton(CaptionButton::Glyph::ZOOM);
     row->Layout({320, 48});
     Require(slot && tool && zoom && slot->GetBounds().width() == 100 &&
             slot->GetBounds().left() - tool->GetBounds().right() == 8 &&
@@ -7573,7 +7576,7 @@ void CheckCaptionLayout() {
             "match the gap and center line across the tool and caption groups");
     using Glyph = CaptionButton::Glyph;
     float x = 0;
-    for (auto glyph : {Glyph::Minimize, Glyph::Zoom, Glyph::Close}) {
+    for (auto glyph : {Glyph::MINIMIZE, Glyph::ZOOM, Glyph::CLOSE}) {
         auto button = controls.GetButton(glyph);
         Require(button && button->GetBounds() == SkRect::MakeXYWH(x, 0, 28, 28) &&
                 button->GetIconSize() == 11, "apply shared target and glyph geometry");
@@ -7591,7 +7594,7 @@ void CheckCaptionLayout() {
             !controls.SetLayout({40, 0}) && !controls.SetLayout({28, 28, 8, 40}),
             "reject invalid dimensions without disturbing the last valid layout");
     row->Layout({320, 48});
-    Require(controls.GetButton(Glyph::Zoom) == zoom && zoom->GetIconSize() == 12 &&
+    Require(controls.GetButton(Glyph::ZOOM) == zoom && zoom->GetIconSize() == 12 &&
             zoom->GetBounds() == SkRect::MakeXYWH(44, 0, 40, 32) &&
             slot->GetBounds().width() == 128 && slot->GetBounds().centerY() == tool->GetBounds().centerY(),
             "reflow a live strip while preserving button identity");
@@ -7603,19 +7606,19 @@ void CheckCaptionLayout() {
     Require(other.SetLayout({.width_ = 36, .height_ = 43, .icon_offset_y_ = 2.5f}),
             "align caption artwork independently of the top edge");
     strip->Layout({108, 43});
-    for (auto glyph : {Glyph::Minimize, Glyph::Zoom, Glyph::Close}) {
+    for (auto glyph : {Glyph::MINIMIZE, Glyph::ZOOM, Glyph::CLOSE}) {
         const auto button = other.GetButton(glyph);
         button->SetStatePreview(ElementState::HOVER);
         surface->getCanvas()->clear(SK_ColorTRANSPARENT);
         strip->Paint(*surface->getCanvas());
-        const int left = glyph == Glyph::Minimize ? 0 : glyph == Glyph::Zoom ? 36 : 72;
+        const int left = glyph == Glyph::MINIMIZE ? 0 : glyph == Glyph::ZOOM ? 36 : 72;
         const auto first = pixels.getColor(left, 0);
         Require(SkColorGetA(first) && pixels.getColor(left + 35, 0) == first &&
                 pixels.getColor(left + 35, 42) == first && !SkColorGetA(pixels.getColor(left + 36, 0)),
                 "fill the exact caption cell from its top edge without painting its neighbor");
-        if (glyph == Glyph::Close) {
+        if (glyph == Glyph::CLOSE) {
             Require(first == 0xffe81123, "close hover reaches the top right corner");
-        } else if (glyph == Glyph::Minimize) {
+        } else if (glyph == Glyph::MINIMIZE) {
             Require(SkColorGetA(pixels.getColor(18, 24)) == 255 && pixels.getColor(18, 21) == first,
                     "offset only the glyph on the shared toolbar center line");
         }
@@ -7644,7 +7647,7 @@ void CheckCaptionArtwork() {
         const auto side = int(std::round(8.8f * scale));
         const auto x = int(std::round(23 * scale + .25f - side * .5f));
         const auto y = int(std::round(17 * scale + .75f - side * .5f));
-        for (auto glyph : {Glyph::Minimize, Glyph::Zoom, Glyph::Close}) {
+        for (auto glyph : {Glyph::MINIMIZE, Glyph::ZOOM, Glyph::CLOSE}) {
             CaptionButton button(glyph, "none", "Test");
             button.Layout({46, 34});
             for (bool dark : {false, true}) {
@@ -7663,7 +7666,7 @@ void CheckCaptionArtwork() {
                             }
                         }
                     }
-                    const auto height = glyph == Glyph::Minimize ? int(std::round(scale)) : side;
+                    const auto height = glyph == Glyph::MINIMIZE ? int(std::round(scale)) : side;
                     Require(ink == SkIRect::MakeXYWH(x, y + (side - height + 1) / 2, side, height),
                             "all caption symbols share the same physical footprint and center");
                 }
@@ -7673,7 +7676,7 @@ void CheckCaptionArtwork() {
                 SkPixmap pixels;
                 Require(surface->peekPixels(&pixels), "read caption hover fill");
                 const auto fill = pixels.getColor(4, 4);
-                Require(glyph == Glyph::Close ? fill == 0xffe81123 : SkColorGetA(fill) > 0,
+                Require(glyph == Glyph::CLOSE ? fill == 0xffe81123 : SkColorGetA(fill) > 0,
                         "highlight the full caption target and reserve red for close");
             }
         }
@@ -11160,8 +11163,8 @@ void CheckColorPicker() {
                     host->OnTextInput(MakeTextCommand(TextCommand::SELECT_ALL)) &&
                     host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"#11223344"}) &&
                     changes == std::vector<SkColor>{0x44112233} && click("reset") &&
-                    changes.back() == ColorPickerWindow::kDefaultColor && click("apply") &&
-                    applied == ColorPickerWindow::kDefaultColor,
+                    changes.back() == ColorPickerWindow::default_color_ && click("apply") &&
+                    applied == ColorPickerWindow::default_color_,
                 "reset and apply the default without previewing the initial value");
     }
     std::vector<SkColor>                preview;
@@ -13954,6 +13957,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckCanvasMetrics();
     XOS::UI::Require(XOS::UI::CheckCharts(nullptr), "paint and pick raster charts");
     XOS::UI::CheckChartsInteraction();
+    XOS::UI::Require(XOS::UI::CheckAssets(), "resolve named and default UI resources");
     XOS::UI::Require(XOS::UI::CheckGifView(nullptr), "decode local and in-memory GIF frames");
     XOS::UI::CheckButtonHoverFromBaseFill();
     XOS::UI::CheckTiledFocusAppearance();

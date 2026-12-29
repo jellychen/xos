@@ -22,8 +22,11 @@ std::unique_ptr<TreeModel> TreeModel::Create(std::span<const TreeNode> nodes) {
     auto       model = std::make_unique<TreeModel>();
     const auto size  = static_cast<std::uint32_t>(nodes.size());
     model->entries_.reserve(size);
-    // Dense IDs need neither a hash table nor a heap node per row. A sparse
-    // snapshot still validates every ID and uses the normal lookup index.
+
+    /*
+     * Dense IDs need neither a hash table nor a heap node per row. A sparse
+     * snapshot still validates every ID and uses the normal lookup index.
+     */
     for (std::uint32_t i = 0; i < size; ++i) {
         if (nodes[i].id_ < nodes.front().id_ || nodes[i].id_ - nodes.front().id_ != i) {
             model->consecutive_ids_ = false;
@@ -158,8 +161,11 @@ std::optional<std::size_t> TreeModel::Reveal(
     if (Rank(index)) {
         return std::nullopt;
     }
-    // Short ancestor chains use indexed range updates. Beyond the break-even point,
-    // rebuilding the counts once avoids depth multiplied by tree-index height.
+
+    /*
+     * Short ancestor chains use indexed range updates. Beyond the break-even point,
+     * rebuilding the counts once avoids depth multiplied by tree-index height.
+     */
     std::array<std::uint32_t, 128> collapsed;
     std::size_t                    count     = 0;
     auto                           outermost = no_node_;

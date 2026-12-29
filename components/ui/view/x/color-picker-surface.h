@@ -6,9 +6,9 @@
 #ifndef NXR_UI_VIEW_X_COLOR_PICKER_SURFACE_H
 #define NXR_UI_VIEW_X_COLOR_PICKER_SURFACE_H
 
-#include "backend/accessibility-node.h"
-#include "backend/window-appearance.h"
-#include "view/base/element.h"
+#include "../../backend/accessibility-node.h"
+#include "../../backend/window-appearance.h"
+#include "../base/element.h"
 
 #include "include/core/SkShader.h"
 
@@ -30,14 +30,17 @@ public:
          * @brief Saturation on X and brightness decreasing down Y.
          */
         PLANE,
+
         /**
          * @brief Hue increasing from left to right.
          */
         HUE,
+
         /**
          * @brief Opacity increasing from left to right.
          */
         OPACITY,
+
         /**
          * @brief Read-only preview of the composed color.
          */
@@ -77,9 +80,23 @@ public:
 
 private:
 
-    /** Expose the one-dimensional channels as adjustable native ranges. */
+    /**
+     * @brief Expose the one-dimensional channels as adjustable native ranges.
+     * @return Role reported to the native accessibility bridge.
+     */
     AccessibilityRole GetAccessibilityRole() const noexcept override;
+
+    /**
+     * @brief Populate the semantic description consumed by the platform accessibility bridge.
+     * @param node Node being processed in the hierarchy.
+     */
     void DescribeAccessibility(AccessibilityNode& node) const override;
+
+    /**
+     * @brief Apply a value change requested by assistive technology.
+     * @param value Accessible range value to apply.
+     * @return True if the change to accessible range value was accepted.
+     */
     bool SetAccessibleRangeValue(double value) override;
 
     /**
@@ -185,10 +202,14 @@ private:
      */
     WindowAppearance appearance_;
 
-    /** Unit-space color ramp, shared by all marker positions for this hue or RGB. */
+    /**
+     * @brief Unit-space color ramp, shared by all marker positions for this hue or RGB.
+     */
     sk_sp<SkShader> ramp_;
 
-    /** Do not re-sample a grabbed marker on a stationary release. */
+    /**
+     * @brief Do not re-sample a grabbed marker on a stationary release.
+     */
     SkPoint last_pointer_ = SkPoint::Make(0, 0);
 
     /**

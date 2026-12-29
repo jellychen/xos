@@ -42,33 +42,56 @@ bool IsUtf16Boundary(std::u16string_view text, std::size_t offset) noexcept {
            (offset == text.size() || text[offset] < 0xdc00 || text[offset] > 0xdfff);
 }
 
+/**
+ * @brief Compare a UTF-8 update with committed UTF-16 without allocating a converted document.
+ * @param current Current item identity, if available.
+ * @param utf8 Utf8.
+ * @return True if both inputs represent the same text.
+ */
 bool EqualsUtf8(std::u16string_view current, std::string_view utf8) noexcept {
-    if (current.size() > utf8.size() || utf8.size() > INT_MAX) return false;
-    std::size_t byte = 0;
-    const auto match = [&](unsigned value) {
+    if (current.size() > utf8.size() || utf8.size() > INT_MAX) {
+        return false;
+    }
+    std::size_t byte  = 0;
+    const auto  match = [&](unsigned value) {
         return byte < utf8.size() && static_cast<unsigned char>(utf8[byte++]) == value;
     };
-    // Compare the canonical encoding. Overlong sequences and isolated surrogates never match.
+
+    /*
+     * Compare the canonical encoding. Overlong sequences and isolated surrogates never match.
+     */
     for (std::size_t i = 0; i < current.size(); ++i) {
         unsigned c = current[i];
         if (c < 0x80) {
-            if (!match(c)) return false;
+            if (!match(c)) {
+                return false;
+            }
             continue;
         }
         if (c < 0x800) {
-            if (!match(0xc0 | (c >> 6))) return false;
+            if (!match(0xc0 | (c >> 6))) {
+                return false;
+            }
         } else {
             if (c >= 0xd800 && c <= 0xdfff) {
-                if (c >= 0xdc00 || ++i == current.size() ||
-                    current[i] < 0xdc00 || current[i] > 0xdfff) return false;
+                if (c >= 0xdc00 || ++i == current.size() || current[i] < 0xdc00 ||
+                    current[i] > 0xdfff) {
+                    return false;
+                }
                 c = 0x10000 + ((c - 0xd800) << 10) + current[i] - 0xdc00;
-                if (!match(0xf0 | (c >> 18)) || !match(0x80 | ((c >> 12) & 63))) return false;
+                if (!match(0xf0 | (c >> 18)) || !match(0x80 | ((c >> 12) & 63))) {
+                    return false;
+                }
             } else if (!match(0xe0 | (c >> 12))) {
                 return false;
             }
-            if (!match(0x80 | ((c >> 6) & 63))) return false;
+            if (!match(0x80 | ((c >> 6) & 63))) {
+                return false;
+            }
         }
-        if (!match(0x80 | (c & 63))) return false;
+        if (!match(0x80 | (c & 63))) {
+            return false;
+        }
     }
     return byte == utf8.size();
 }

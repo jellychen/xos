@@ -6,8 +6,8 @@
 #ifndef NXR_UI_VIEW_X_COLOR_PICKER_WINDOW_H
 #define NXR_UI_VIEW_X_COLOR_PICKER_WINDOW_H
 
-#include "backend/window-appearance.h"
-#include "backend/window-options.h"
+#include "../../backend/window-appearance.h"
+#include "../../backend/window-options.h"
 
 #include "include/core/SkColor.h"
 #include "include/core/SkSize.h"
@@ -39,12 +39,21 @@ public:
      */
     using Completion = std::function<void(std::optional<SkColor>)>;
 
-    /** Opaque blue for a fresh picker. A supplied color always wins, including ARGB zero. */
-    static constexpr SkColor kDefaultColor = 0xFF2865E6;
+    /**
+     * @brief Opaque blue for a fresh picker. A supplied color always wins, including ARGB zero.
+     */
+    static constexpr SkColor default_color_ = 0xFF2865E6;
 
-    /** Open with the default color and an optional live preview. */
-    [[nodiscard]] static std::shared_ptr<Window> Open(
-        Application& app, WindowOptions options, Completion completed, Preview preview = {});
+    /**
+     * @brief Open with the default color and an optional live preview.
+     * @param app Application responsible for dispatching window events.
+     * @param options Configuration for this request.
+     * @param completed Completion handler for the request.
+     * @param preview Preview handler for intermediate changes.
+     * @return Shared window, or null if unavailable.
+     */
+    [[nodiscard]] static std::shared_ptr<Window>
+    Open(Application& app, WindowOptions options, Completion completed, Preview preview = {});
 
     /**
      * @brief Open an activating, owner-modal tool window with a client-painted, draggable heading.
@@ -60,13 +69,19 @@ public:
     [[nodiscard]] static std::shared_ptr<Window> Open(
         Application&  app,
         WindowOptions options,
-        SkColor       initial   = kDefaultColor,
+        SkColor       initial   = default_color_,
         Completion    completed = {},
         Preview       preview   = {});
 
-    /** Embed a fresh picker with an application callback. */
-    [[nodiscard]] static std::shared_ptr<ElementGroup> CreateContent(
-        Completion completed, Preview preview = {}, WindowAppearance appearance = {});
+    /**
+     * @brief Embed a fresh picker with an application callback.
+     * @param completed Completion handler for the request.
+     * @param preview Preview handler for intermediate changes.
+     * @param appearance Active system or application appearance.
+     * @return Shared element group, or null if unavailable.
+     */
+    [[nodiscard]] static std::shared_ptr<ElementGroup>
+    CreateContent(Completion completed, Preview preview = {}, WindowAppearance appearance = {});
 
     /**
      * @brief Build the picker for use inside another view tree.
@@ -77,7 +92,7 @@ public:
      * @return Detached content, or null if construction fails.
      */
     [[nodiscard]] static std::shared_ptr<ElementGroup> CreateContent(
-        SkColor          initial    = kDefaultColor,
+        SkColor          initial    = default_color_,
         Completion       completed  = {},
         Preview          preview    = {},
         WindowAppearance appearance = {});

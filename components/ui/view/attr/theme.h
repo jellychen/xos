@@ -26,6 +26,7 @@ public:
 
     /**
      * @brief Compare resource and style definitions for a redundant theme switch.
+     * @return True when both values compare equal.
      */
     bool operator==(const Theme&) const = default;
 
@@ -76,6 +77,7 @@ private:
     struct Style {
         /**
          * @brief Compare inherited style definitions and their property values.
+         * @return True when both values compare equal.
          */
         bool operator==(const Style&) const = default;
 

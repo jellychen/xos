@@ -246,7 +246,6 @@ std::size_t ReadDelimited(std::u16string_view text, std::size_t start, std::u16s
  * @return Syntax role, or no value for a plain identifier.
  */
 std::optional<CppToken> ClassifyWord(std::u16string_view word, bool followedByParen) noexcept {
-
     if (std::ranges::binary_search(kTypes, word)) {
         return CppToken::TYPE;
     }
@@ -333,7 +332,9 @@ bool UpdateCppContinuations(
     const auto end   = std::ranges::lower_bound(spans, oldEnd, {}, &CppContinuation::first_);
     if ((begin != spans.begin() && std::prev(begin)->last_ > first) ||
         (end != spans.begin() && std::prev(end)->last_ > oldEnd)) {
-        // Restarting or resuming in the middle of a token needs the full lexical context.
+        /*
+         * Restarting or resuming in the middle of a token needs the full lexical context.
+         */
         return false;
     }
 
@@ -409,7 +410,7 @@ void VisitCppTokens(
             IsDigit(ch) || (ch == u'.' && start + 1 < text.size() && IsDigit(text[start + 1]))) {
             auto next = start + 1;
             while (next < text.size()) {
-                const auto c = text[next];
+                const auto c        = text[next];
                 const bool exponent = (c == u'+' || c == u'-') &&
                                       std::u16string_view(kExponentMarkers).find(text[next - 1]) !=
                                           std::u16string_view::npos;

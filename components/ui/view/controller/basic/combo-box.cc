@@ -4,13 +4,13 @@
  */
 
 #include "combo-box.h"
-#include "renderer/control-relief.h"
+#include "../../../renderer/control-relief.h"
 
-#include "view/attr/attributes.h"
-#include "renderer/control-glyph.h"
-#include "view/base/element-group.h"
-#include "view/controller/container/list-view.h"
-#include "view/x/popup.h"
+#include "../../attr/attributes.h"
+#include "../../../renderer/control-glyph.h"
+#include "../../base/element-group.h"
+#include "../container/list-view.h"
+#include "../../x/popup.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -27,35 +27,35 @@ namespace {
 /**
  * @brief Declarative property names.
  */
-constexpr char kIconPositionAttribute[]        = "icon-position";
-constexpr char kItemsAttribute[]               = "items";
-constexpr char kSelectedIndexAttribute[]       = "selected-index";
-constexpr char kPlaceholderAttribute[]         = "placeholder";
-constexpr char kPopupRowHeightAttribute[]      = "popup-row-height";
-constexpr char kPopupGapAttribute[]            = "popup-gap";
-constexpr char kPopupAnimationAttribute[]      = "popup-animation";
-constexpr char kPopupWidthAttribute[]          = "popup-width";
-constexpr char kPopupMaxHeightAttribute[]      = "popup-max-height";
-constexpr char kIndicatorColorAttribute[]      = "indicator-color";
-constexpr char kSvgIconAttribute[]             = "svg-icon";
-constexpr char kSvgIconSrcAttribute[]          = "svg-icon-src";
-constexpr char kIconSrcAttribute[]             = "icon-src";
-constexpr char kPopupBackgroundAttribute[]     = "popup-background";
-constexpr char kPopupTextColorAttribute[]      = "popup-text-color";
-constexpr char kPopupHighlightAttribute[]      = "popup-highlight";
-constexpr char kPopupBorderColorAttribute[]    = "popup-border-color";
-constexpr char kPopupHoverColorAttribute[]     = "popup-hover-color";
-constexpr char kPopupCheckColorAttribute[]     = "popup-check-color";
-constexpr char kEnabledAttribute[]             = "enabled";
-constexpr char kMinHeightAttribute[]           = "min-height";
-constexpr char kFlexGrowAttribute[]            = "flex-grow";
-constexpr char kScrollbarAttribute[] = "scrollbar";
+constexpr char kIconPositionAttribute[]     = "icon-position";
+constexpr char kItemsAttribute[]            = "items";
+constexpr char kSelectedIndexAttribute[]    = "selected-index";
+constexpr char kPlaceholderAttribute[]      = "placeholder";
+constexpr char kPopupRowHeightAttribute[]   = "popup-row-height";
+constexpr char kPopupGapAttribute[]         = "popup-gap";
+constexpr char kPopupAnimationAttribute[]   = "popup-animation";
+constexpr char kPopupWidthAttribute[]       = "popup-width";
+constexpr char kPopupMaxHeightAttribute[]   = "popup-max-height";
+constexpr char kIndicatorColorAttribute[]   = "indicator-color";
+constexpr char kSvgIconAttribute[]          = "svg-icon";
+constexpr char kSvgIconSrcAttribute[]       = "svg-icon-src";
+constexpr char kIconSrcAttribute[]          = "icon-src";
+constexpr char kPopupBackgroundAttribute[]  = "popup-background";
+constexpr char kPopupTextColorAttribute[]   = "popup-text-color";
+constexpr char kPopupHighlightAttribute[]   = "popup-highlight";
+constexpr char kPopupBorderColorAttribute[] = "popup-border-color";
+constexpr char kPopupHoverColorAttribute[]  = "popup-hover-color";
+constexpr char kPopupCheckColorAttribute[]  = "popup-check-color";
+constexpr char kEnabledAttribute[]          = "enabled";
+constexpr char kMinHeightAttribute[]        = "min-height";
+constexpr char kFlexGrowAttribute[]         = "flex-grow";
+constexpr char kScrollbarAttribute[]        = "scrollbar";
 
 /**
  * @brief Text, formats and tokens used by this implementation.
  */
-constexpr char kTrailing[]    = "trailing";
-constexpr char kHidden[] = "false";
+constexpr char kTrailing[] = "trailing";
+constexpr char kHidden[]   = "false";
 
 /**
  * @brief Event names used to route actions through the view tree.
@@ -96,7 +96,10 @@ public:
             YGNodeStyleSetPadding(node, YGEdgeVertical, 0);
         });
         SetCornerRadius(6);
-        // Drive the artwork weights without filling the full hit rectangle.
+
+        /*
+         * Drive the artwork weights without filling the full hit rectangle.
+         */
         SetStateStyle(ElementState::HOVER, {.background_ = SK_ColorTRANSPARENT});
         SetStateStyle(ElementState::PRESSED, {.background_ = SK_ColorTRANSPARENT});
         if (animate) {
@@ -124,7 +127,7 @@ public:
         bool             active) {
         SetText(text);
         SetTextColor(ink);
-        hover_ = hover;
+        hover_           = hover;
         highlight_color_ = highlight;
         check_color_     = check;
         selected_        = selected;
@@ -140,12 +143,14 @@ protected:
      * @param bounds Row bounds including its click area.
      */
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
-        const bool rtl = GetWritingDirection() == YGDirectionRTL;
+        const bool  rtl   = GetWritingDirection() == YGDirectionRTL;
         const float hover = GetStateWeight(ElementState::HOVER);
-        if (active_) Detail::DrawMenuHighlight(canvas, bounds, highlight_color_, 1);
+        if (active_) {
+            Detail::DrawMenuHighlight(canvas, bounds, highlight_color_, 1);
+        }
         Detail::DrawMenuHighlight(canvas, bounds, hover_, IsArmed() ? 1.f : hover);
-        Detail::DrawMenuHighlight(canvas, bounds, SkColorSetA(check_color_, 44),
-                                  GetStateWeight(ElementState::PRESSED));
+        Detail::DrawMenuHighlight(
+            canvas, bounds, SkColorSetA(check_color_, 44), GetStateWeight(ElementState::PRESSED));
         if (selected_) {
             const float x = rtl ? bounds.right() - 10 : bounds.left() + 10;
             Detail::DrawControlCheck(canvas, {x, bounds.centerY()}, check_color_);
@@ -280,7 +285,8 @@ bool ComboBox::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name == "icon" || name == kSvgIconAttribute || name == kSvgIconSrcAttribute || name == kIconSrcAttribute) {
+    if (name == "icon" || name == kSvgIconAttribute || name == kSvgIconSrcAttribute ||
+        name == kIconSrcAttribute) {
         if (!Button::SetAttribute(name, value)) {
             return false;
         }
@@ -343,8 +349,13 @@ bool ComboBox::SetItems(std::vector<std::string> items) {
     if (items.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) {
         return false;
     }
-    // Rebinding the current model must not interrupt a keyboard preview.
-    if (items_ == items) return true;
+
+    /*
+     * Rebinding the current model must not interrupt a keyboard preview.
+     */
+    if (items_ == items) {
+        return true;
+    }
     CloseOptions();
     items_ = std::move(items);
     if (selected_ && *selected_ >= items_.size()) {
@@ -394,7 +405,10 @@ bool ComboBox::SetSelectedIndex(std::optional<std::size_t> index) {
                     list->RefreshItem(*index);
                 }
             }
-            // Highlight already rebound the old active row when it moved to a new selection.
+
+            /*
+             * Highlight already rebound the old active row when it moved to a new selection.
+             */
             if (previous && (!index || *previous != active)) {
                 list->RefreshItem(*previous);
             }
@@ -524,7 +538,9 @@ bool ComboBox::OpenOptions() {
         },
         [owner, source](std::size_t index) {
             if (auto combo = owner.lock()) {
-                if (auto popup = source.lock()) static_cast<ComboBox&>(*combo).Choose(*popup, index);
+                if (auto popup = source.lock()) {
+                    static_cast<ComboBox&>(*combo).Choose(*popup, index);
+                }
             }
         });
     if (!panel->AddChild(list) ||
@@ -588,16 +604,30 @@ bool ComboBox::IsOpen() const noexcept {
     return !list_.expired() && Popup::IsOpen(*this);
 }
 
+/**
+ * @brief Populate the semantic description consumed by the platform accessibility bridge.
+ * @param node Node being processed in the hierarchy.
+ */
 void ComboBox::DescribeAccessibility(AccessibilityNode& node) const {
-    node.name_ = placeholder_.empty() ? GetText() : placeholder_;
+    node.name_     = placeholder_.empty() ? GetText() : placeholder_;
     node.expanded_ = IsOpen();
-    if (node.query_ == AccessibilityQuery::FULL)
+    if (node.query_ == AccessibilityQuery::FULL) {
         node.value_ = selected_ ? items_[*selected_] : std::string{};
+    }
 }
 
+/**
+ * @brief Update the accessible expanded.
+ * @param expanded Expanded for accessible expanded.
+ * @return True if the change to accessible expanded was accepted.
+ */
 bool ComboBox::SetAccessibleExpanded(bool expanded) {
-    if (expanded == IsOpen()) return true;
-    if (expanded && items_.empty()) return false;
+    if (expanded == IsOpen()) {
+        return true;
+    }
+    if (expanded && items_.empty()) {
+        return false;
+    }
     Activate();
     return expanded == IsOpen();
 }
@@ -674,20 +704,23 @@ void ComboBox::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
             GetWritingDirection() == YGDirectionRTL ? bounds.left() + 12 : bounds.right() - 12;
         const auto color = IsEnabled() ? indicator_ : SkColorSetA(indicator_, 130);
         if (HasRelief() && bounds.height() >= 21 && bounds.width() >= 26) {
-            const auto y = bounds.centerY();
+            const auto  y = bounds.centerY();
             const float r = std::min(9.f, bounds.height() * .5f - 2);
-            const auto chip = SkRRect::MakeRectXY(SkRect::MakeLTRB(x-r, y-r, x+r, y+r), 4, 4);
+            const auto  chip =
+                SkRRect::MakeRectXY(SkRect::MakeLTRB(x - r, y - r, x + r, y + r), 4, 4);
             SkPaint paint;
             paint.setAntiAlias(true);
             paint.setColor(IsEnabled() ? color : 0x887D828B);
             canvas.drawRRect(chip, paint);
-            if (IsEnabled()) Detail::ControlRelief(canvas, chip, IsArmed() || IsOpen());
+            if (IsEnabled()) {
+                Detail::ControlRelief(canvas, chip, IsArmed() || IsOpen());
+            }
             paint.setStrokeCap(SkPaint::kRound_Cap);
             paint.setStrokeWidth(1.4f);
             paint.setColor(SK_ColorWHITE);
             for (float dir : {-1.f, 1.f}) {
-                canvas.drawLine(x-2.6f, y+dir*1.8f, x, y+dir*4.2f, paint);
-                canvas.drawLine(x, y+dir*4.2f, x+2.6f, y+dir*1.8f, paint);
+                canvas.drawLine(x - 2.6f, y + dir * 1.8f, x, y + dir * 4.2f, paint);
+                canvas.drawLine(x, y + dir * 4.2f, x + 2.6f, y + dir * 1.8f, paint);
             }
             return;
         }

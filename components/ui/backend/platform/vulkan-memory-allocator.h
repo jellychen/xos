@@ -2,6 +2,7 @@
  * @file vulkan-memory-allocator.h
  * @brief Device memory for Ganesh versions that require a client allocator.
  */
+
 #ifndef NXR_UI_VULKAN_MEMORY_ALLOCATOR_H
 #define NXR_UI_VULKAN_MEMORY_ALLOCATOR_H
 
@@ -14,30 +15,49 @@
 
 namespace XOS::UI::Detail {
 
-/** Use the swap chain's Vulkan 1.1 device and loader. Ganesh caches the resources. */
+/**
+ * @brief Use the swap chain's Vulkan 1.1 device and loader. Ganesh caches the resources.
+ */
 class VulkanMemoryAllocator final : public skgpu::VulkanMemoryAllocator {
     using Handle = skgpu::VulkanBackendMemory;
 
+    /**
+     * @brief Vulkan allocation metadata retained until memory is unmapped and freed.
+     */
     struct Allocation {
+        /**
+         * @brief Allocation metadata shared with Skia.
+         */
         skgpu::VulkanAlloc info_{};
-        void*              persistent_ = nullptr;
+
+        /**
+         * @brief Persistent used by the vulkan memory allocator.
+         */
+        void* persistent_ = nullptr;
     };
 
 public:
+
+    /**
+     * @brief Create an allocator for the selected Vulkan device.
+     * @param context Context for the current operation.
+     * @return Shared allocator for the selected device.
+     */
     static sk_sp<VulkanMemoryAllocator> Make(const skgpu::VulkanBackendContext& context) {
-        auto allocator = sk_make_sp<VulkanMemoryAllocator>();
+        auto allocator     = sk_make_sp<VulkanMemoryAllocator>();
         allocator->device_ = context.fDevice;
-        const auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
-            context.fGetProc("vkGetPhysicalDeviceMemoryProperties", context.fInstance, VK_NULL_HANDLE));
+        const auto properties =
+            reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(context.fGetProc(
+                "vkGetPhysicalDeviceMemoryProperties", context.fInstance, VK_NULL_HANDLE));
         if (!properties) {
             return nullptr;
         }
         properties(context.fPhysicalDevice, &allocator->memory_);
-#define NXR_LOAD_MEMORY_PROC(member, name)                                                     \
-    allocator->member = reinterpret_cast<PFN_vk##name>(                                        \
-        context.fGetProc("vk" #name, VK_NULL_HANDLE, context.fDevice));                          \
-    if (!allocator->member) {                                                                  \
-        return nullptr;                                                                        \
+#define NXR_LOAD_MEMORY_PROC(member, name)                              \
+    allocator->member = reinterpret_cast<PFN_vk##name>(                 \
+        context.fGetProc("vk" #name, VK_NULL_HANDLE, context.fDevice)); \
+    if (!allocator->member) {                                           \
+        return nullptr;                                                 \
     }
         NXR_LOAD_MEMORY_PROC(image_requirements_, GetImageMemoryRequirements)
         NXR_LOAD_MEMORY_PROC(buffer_requirements_, GetBufferMemoryRequirements)
@@ -55,8 +75,8 @@ public:
         return Allocate(requirements, image, VK_NULL_HANDLE, BufferUsage::kGpuOnly, flags, out);
     }
 
-    VkResult allocateBufferMemory(
-        VkBuffer buffer, BufferUsage usage, uint32_t flags, Handle* out) override {
+    VkResult allocateBufferMemory(VkBuffer buffer, BufferUsage usage, uint32_t flags, Handle* out)
+        override {
         VkMemoryRequirements requirements{};
         buffer_requirements_(device_, buffer, &requirements);
         return Allocate(requirements, VK_NULL_HANDLE, buffer, usage, flags, out);
@@ -97,18 +117,37 @@ public:
     }
 
 private:
-    VkResult Allocate(const VkMemoryRequirements& requirements, VkImage image, VkBuffer buffer,
-                      BufferUsage usage, uint32_t flags, Handle* out) {
+
+    /**
+     * @brief Reserve device memory compatible with the Vulkan requirements.
+     * @param requirements Requirements.
+     * @param image Image available to the renderer.
+     * @param buffer Buffer.
+     * @param usage Usage.
+     * @param flags Options combined as a bit mask.
+     * @param out Receives the requested result on success.
+     * @return Vulkan allocation status.
+     */
+    VkResult Allocate(
+        const VkMemoryRequirements& requirements,
+        VkImage                     image,
+        VkBuffer                    buffer,
+        BufferUsage                 usage,
+        uint32_t                    flags,
+        Handle*                     out) {
         *out = 0;
         if (flags & kProtected_AllocationPropertyFlag) {
             return VK_ERROR_FEATURE_NOT_PRESENT;
         }
-        // Coherent host storage needs no explicit flush or invalidation.
-        const bool host = usage != BufferUsage::kGpuOnly;
-        const VkMemoryPropertyFlags required = host
-            ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-            : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-        const bool lazy = image && (flags & kLazyAllocation_AllocationPropertyFlag);
+
+        /*
+         * Coherent host storage needs no explicit flush or invalidation.
+         */
+        const bool                  host = usage != BufferUsage::kGpuOnly;
+        const VkMemoryPropertyFlags required =
+            host ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                 : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        const bool            lazy      = image && (flags & kLazyAllocation_AllocationPropertyFlag);
         VkMemoryPropertyFlags preferred = 0;
         if (lazy) {
             preferred = VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
@@ -121,7 +160,8 @@ private:
         for (uint32_t i = 0; i < memory_.memoryTypeCount; ++i) {
             const auto properties = memory_.memoryTypes[i].propertyFlags;
             if (!(requirements.memoryTypeBits & (uint32_t{1} << i)) ||
-                (properties & required) != required || (properties & VK_MEMORY_PROPERTY_PROTECTED_BIT) ||
+                (properties & required) != required ||
+                (properties & VK_MEMORY_PROPERTY_PROTECTED_BIT) ||
                 (!lazy && (properties & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT))) {
                 continue;
             }
@@ -144,8 +184,8 @@ private:
             VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, image, buffer};
         const VkMemoryAllocateInfo request{
             VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &dedicated, requirements.size, type};
-        auto& info = allocation->info_;
-        auto result = allocate_(device_, &request, nullptr, &info.fMemory);
+        auto& info   = allocation->info_;
+        auto  result = allocate_(device_, &request, nullptr, &info.fMemory);
         if (result != VK_SUCCESS) {
             return result;
         }
@@ -165,19 +205,54 @@ private:
         }
         bytes_.fetch_add(info.fSize, std::memory_order_relaxed);
         info.fBackendMemory = reinterpret_cast<Handle>(allocation.get());
-        *out = reinterpret_cast<Handle>(allocation.release());
+        *out                = reinterpret_cast<Handle>(allocation.release());
         return VK_SUCCESS;
     }
 
-    VkDevice                          device_{};
-    VkPhysicalDeviceMemoryProperties  memory_{};
-    PFN_vkGetImageMemoryRequirements  image_requirements_{};
+    /**
+     * @brief Logical device associated with the native resources.
+     */
+    VkDevice device_{};
+
+    /**
+     * @brief Vulkan memory handle or device memory properties for allocation.
+     */
+    VkPhysicalDeviceMemoryProperties memory_{};
+
+    /**
+     * @brief Device query for image alignment and memory types.
+     */
+    PFN_vkGetImageMemoryRequirements image_requirements_{};
+
+    /**
+     * @brief Device query for buffer alignment and memory types.
+     */
     PFN_vkGetBufferMemoryRequirements buffer_requirements_{};
-    PFN_vkAllocateMemory              allocate_{};
-    PFN_vkFreeMemory                  free_{};
-    PFN_vkMapMemory                   map_{};
-    PFN_vkUnmapMemory                 unmap_{};
-    std::atomic<uint64_t>             bytes_{};
+
+    /**
+     * @brief Vulkan device memory allocation function.
+     */
+    PFN_vkAllocateMemory allocate_{};
+
+    /**
+     * @brief Vulkan device memory release function.
+     */
+    PFN_vkFreeMemory free_{};
+
+    /**
+     * @brief Function exposing host-visible device memory.
+     */
+    PFN_vkMapMemory map_{};
+
+    /**
+     * @brief Function ending host access to mapped device memory.
+     */
+    PFN_vkUnmapMemory unmap_{};
+
+    /**
+     * @brief Size of the allocation in bytes.
+     */
+    std::atomic<uint64_t> bytes_{};
 };
 
 }  // namespace XOS::UI::Detail

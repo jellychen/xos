@@ -49,9 +49,12 @@ namespace Detail {
  * @param beside True to place a cascading submenu on a horizontal edge.
  * @return Placed rectangle or no value when the anchor is invisible or no space remains.
  */
-[[nodiscard]] std::optional<SkRect>
-PlaceToolPopup(SkRect anchor, SkSize size, SkRect workArea, bool alignRight, bool beside = false)
-    noexcept;
+[[nodiscard]] std::optional<SkRect> PlaceToolPopup(
+    SkRect anchor,
+    SkSize size,
+    SkRect workArea,
+    bool   alignRight,
+    bool   beside = false) noexcept;
 
 }
 }

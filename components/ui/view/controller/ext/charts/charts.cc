@@ -6,7 +6,7 @@
 #include "charts.h"
 
 #include "chart-plot.h"
-#include "view/attr/attributes.h"
+#include "../../../attr/attributes.h"
 
 #include <algorithm>
 #include <cmath>
@@ -48,6 +48,9 @@ Charts::~Charts() = default;
 
 /**
  * @brief Updates one legend entry and emits the matching DOM event.
+ * @param index Zero-based position in the collection.
+ * @param visible Whether the target should be displayed.
+ * @return True if the change to legend visible was accepted.
  */
 bool Charts::SetLegendVisible(std::size_t index, bool visible) {
     if (index >= visible_.size()) {
@@ -65,6 +68,9 @@ bool Charts::SetLegendVisible(std::size_t index, bool visible) {
 
 /**
  * @brief Changes the x viewport as a fraction of the complete domain.
+ * @param first First entry in the range.
+ * @param end End for x window.
+ * @return True if the change to x window was accepted.
  */
 bool Charts::SetXWindow(double first, double end) {
     if (!(first >= 0 && end <= 1 && end - first >= kMinWindow) ||
@@ -85,6 +91,8 @@ bool Charts::SetXWindow(double first, double end) {
 
 /**
  * @brief Finds the same mark that the corresponding paint pass would display.
+ * @param position Location within the target.
+ * @return The matching value, or no value if unavailable.
  */
 std::optional<ChartItem> Charts::Pick(SkPoint position) {
     const auto bounds = GetBounds();
@@ -204,6 +212,9 @@ void Charts::ResetZoom() {
 
 /**
  * @brief Resolves theme colors, title and behavior from view attributes.
+ * @param name Attribute name from the layout declaration.
+ * @param value New property value.
+ * @return True if the property was recognized and accepted.
  */
 bool Charts::SetAttribute(std::string_view name, std::string_view value) {
     if (name == kTitle || name == kEmptyText) {
@@ -269,6 +280,7 @@ bool Charts::SetAttribute(std::string_view name, std::string_view value) {
 
 /**
  * @brief Exposes one chart summary to the native accessibility tree.
+ * @return Role reported to the native accessibility bridge.
  */
 AccessibilityRole Charts::GetAccessibilityRole() const noexcept {
     return AccessibilityRole::LABEL;
@@ -276,6 +288,7 @@ AccessibilityRole Charts::GetAccessibilityRole() const noexcept {
 
 /**
  * @brief Supplies a textual alternative without enumerating large data series.
+ * @param node Node being processed in the hierarchy.
  */
 void Charts::DescribeAccessibility(AccessibilityNode& node) const {
     Element::DescribeAccessibility(node);
@@ -295,6 +308,7 @@ void Charts::InvalidatePlot() noexcept {
 
 /**
  * @brief Builds a new cache only for a different logical size or modified chart.
+ * @param bounds Rectangle delimiting the operation.
  */
 void Charts::EnsurePlot(const SkRect& bounds) {
     if (!bounds.isEmpty() && (!plot_ || !plot_->Matches(bounds))) {
@@ -312,6 +326,8 @@ void Charts::EnsurePlot(const SkRect& bounds) {
 
 /**
  * @brief Replays static chart contents and the active tooltip.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param bounds Rectangle delimiting the operation.
  */
 void Charts::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     EnsurePlot(bounds);
@@ -322,6 +338,8 @@ void Charts::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
 
 /**
  * @brief Handles a primary gesture or one wheel sample in local pixels.
+ * @param event Input or control event being dispatched.
+ * @return True if the control handled the pointer event.
  */
 bool Charts::OnPointer(const PointerEvent& event) {
     if (event.type_ == PointerEvent::Type::CANCEL) {

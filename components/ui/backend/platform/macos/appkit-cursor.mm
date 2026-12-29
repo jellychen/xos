@@ -71,7 +71,7 @@ NSCursor* SystemCursor(CursorKind shape) {
     case CursorKind::NWSE_RESIZE:
     case CursorKind::EW_RESIZE:
     case CursorKind::COL_RESIZE:    return NSCursor.resizeLeftRightCursor;
-    default:                         return NSCursor.arrowCursor;
+    default:                        return NSCursor.arrowCursor;
     }
 #pragma clang diagnostic pop
 }

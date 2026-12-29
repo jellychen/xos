@@ -7,14 +7,14 @@
 
 #include "list-view.h"
 #include "tree-model.h"
-#include "view/model/data-model.h"
+#include "../../model/data-model.h"
 #include "tree-selection.h"
 #include "tree-transaction.h"
-#include "view/attr/attributes.h"
+#include "../../attr/attributes.h"
 #include "common/functional/scope-exit.h"
-#include "renderer/image-asset.h"
-#include "renderer/text/text-layout.h"
-#include "view/controller/basic/label.h"
+#include "../../../renderer/image-asset.h"
+#include "../../../renderer/text/text-layout.h"
+#include "../basic/label.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -28,14 +28,41 @@
 #include <utility>
 
 namespace XOS::UI {
+/**
+ * @brief Keeps tree selection and model identities synchronized during changes.
+ */
 struct TreeView::SelectionBinding {
+    /**
+     * @brief Shared data retained while the tree view needs it.
+     */
     std::shared_ptr<DataModel> data_;
-    Observation                changes_;
-    bool                       syncing_            = false;
-    bool                       projecting_         = false;
-    bool                       membership_changed_ = false;
+
+    /**
+     * @brief Subscription to changes in the underlying hierarchy.
+     */
+    Observation changes_;
+
+    /**
+     * @brief Guards against recursive propagation between selection models.
+     */
+    bool syncing_ = false;
+
+    /**
+     * @brief Whether a visible row projection is being rebuilt.
+     */
+    bool projecting_ = false;
+
+    /**
+     * @brief Whether the selected identity set needs to be synchronized.
+     */
+    bool membership_changed_ = false;
 };
 
+/**
+ * @brief Share visible selection by stable ID without replacing this tree's hierarchy.
+ * @param data Data supplied by the caller.
+ * @return True if the operation succeeds.
+ */
 bool TreeView::BindSelection(std::shared_ptr<DataModel> data) {
     if (reading_model_) {
         return false;
@@ -65,6 +92,9 @@ bool TreeView::BindSelection(std::shared_ptr<DataModel> data) {
     return true;
 }
 
+/**
+ * @brief Project the model selection onto visible tree rows.
+ */
 void TreeView::PullSelection() {
     const auto link = binding_;
     if (!link || link->syncing_ || reading_model_ || !model_) {
@@ -116,7 +146,10 @@ void TreeView::PullSelection() {
         NotifySelection(previous, changed);
         return;
     }
-    // Project the smaller set. A small outline must never enumerate a million selected rows.
+
+    /*
+     * Project the smaller set. A small outline must never enumerate a million selected rows.
+     */
     std::vector<RowId> ids;
     if (selection.Count() <= GetVisibleCount()) {
         selection.Visit([&](RowId id) {
@@ -139,6 +172,11 @@ void TreeView::PullSelection() {
     SetSelectedNodes(ids);
 }
 
+/**
+ * @brief Reconcile visible rows after hierarchy changes.
+ * @param previous State before the update.
+ * @param changed Whether the previous state changed.
+ */
 void TreeView::SyncProjection(std::optional<RowId> previous, bool changed) {
     const auto link = binding_;
     if (!link || link->syncing_) {
@@ -154,6 +192,9 @@ void TreeView::SyncProjection(std::optional<RowId> previous, bool changed) {
     NotifySelection(previous, link->membership_changed_);
 }
 
+/**
+ * @brief Publish the tree selection back to the model.
+ */
 void TreeView::PushSelection() {
     const auto link = binding_;
     if (!link || link->syncing_) {
@@ -174,14 +215,16 @@ void TreeView::PushSelection() {
         const auto base = model_->Get(0).id_;
         const auto last = model_->Get(static_cast<std::uint32_t>(model_->Size() - 1)).id_;
         if (selection.CoversDomain(base, last)) {
-            // Split only spans that contain hidden or disabled nodes. A whole
-            // visible subtree remains one interval regardless of its size.
+            /*
+             * Split only spans that contain hidden or disabled nodes. A whole
+             * visible subtree remains one interval regardless of its size.
+             */
             SelectionModel::Ranges ranges;
             const auto             append = [&](auto&         self,
-                                                std::uint32_t begin,
-                                                std::uint32_t end,
-                                                std::size_t   left,
-                                                std::size_t   right) -> void {
+                                    std::uint32_t begin,
+                                    std::uint32_t end,
+                                    std::size_t   left,
+                                    std::size_t   right) -> void {
                 if (left == right) {
                     return;
                 }
@@ -217,7 +260,9 @@ void TreeView::PushSelection() {
         }
         return true;
     });
-    if (selection_ && link->data_->IndexOf(*selection_)) ids.push_back(*selection_);
+    if (selection_ && link->data_->IndexOf(*selection_)) {
+        ids.push_back(*selection_);
+    }
     selection.Set(ids);
 }
 
@@ -388,9 +433,21 @@ private:
         paint.setStrokeCap(SkPaint::kRound_Cap);
         paint.setStrokeJoin(SkPaint::kRound_Join);
         if (branch_) {
-            const auto    x = left + kDisclosureWidth * .5f;
-            static const auto open = SkPath::Polygon({{-3, -1.5f}, {0, 1.5f}, {3, -1.5f}}, false);
-            static const auto closed = SkPath::Polygon({{-1.5f, -3}, {1.5f, 0}, {-1.5f, 3}}, false);
+            const auto        x    = left + kDisclosureWidth * .5f;
+            static const auto open = SkPath::Polygon(
+                {
+                    {-3, -1.5f},
+                    { 0,  1.5f},
+                    { 3, -1.5f}
+            },
+                false);
+            static const auto closed = SkPath::Polygon(
+                {
+                    {-1.5f, -3},
+                    { 1.5f,  0},
+                    {-1.5f,  3}
+            },
+                false);
             SkAutoCanvasRestore restore(&canvas, true);
             canvas.translate(x, middle);
             canvas.drawPath(expanded_ ? open : closed, paint);
@@ -437,11 +494,26 @@ private:
             return;
         }
         static const auto folder = SkPath::Polygon(
-            {{0, 10}, {0, 0}, {4, 0}, {5.5f, 2}, {12, 2}, {12, 10}}, true);
+            {
+                {   0, 10},
+                {   0,  0},
+                {   4,  0},
+                {5.5f,  2},
+                {  12,  2},
+                {  12, 10}
+        },
+            true);
         static const auto file = SkPathBuilder()
-                                     .moveTo(2, 10).lineTo(2, -1).lineTo(7, -1)
-                                     .lineTo(10.5f, 2.5f).lineTo(10.5f, 10).close()
-                                     .moveTo(7, -1).lineTo(7, 2.5f).lineTo(10.5f, 2.5f).detach();
+                                     .moveTo(2, 10)
+                                     .lineTo(2, -1)
+                                     .lineTo(7, -1)
+                                     .lineTo(10.5f, 2.5f)
+                                     .lineTo(10.5f, 10)
+                                     .close()
+                                     .moveTo(7, -1)
+                                     .lineTo(7, 2.5f)
+                                     .lineTo(10.5f, 2.5f)
+                                     .detach();
         SkAutoCanvasRestore restore(&canvas, true);
         canvas.translate(left + 2, center - 5);
         canvas.drawPath(branch_ ? folder : file, paint);
@@ -523,7 +595,9 @@ TreeView::~TreeView() {
  * @return True for a recognized valid property.
  */
 bool TreeView::SetAttribute(std::string_view name, std::string_view value) {
-    if (name == "accessibility-label") return list_->SetAttribute(name, value);
+    if (name == "accessibility-label") {
+        return list_->SetAttribute(name, value);
+    }
     if (reading_model_) {
         return false;
     }
@@ -656,9 +730,15 @@ bool TreeView::SetNodes(std::span<const TreeNode> nodes, ReadLabel readLabel) {
     const auto anchor    = GetVisibleNode(oldRow);
     const auto before    = selection_;
     const auto oldCount  = GetSelectedCount();
-    if (binding_) selected_->SetPoints({});
-    else if (model_) selected_->Remap(*model_, *next);
-    // Retire the old row binder before changing the mapping it addresses.
+    if (binding_) {
+        selected_->SetPoints({});
+    } else if (model_) {
+        selected_->Remap(*model_, *next);
+    }
+
+    /*
+     * Retire the old row binder before changing the mapping it addresses.
+     */
     static_cast<void>(list_->SetItems(0, {}, {}));
     model_      = std::move(next);
     read_label_ = std::move(readLabel);
@@ -1351,7 +1431,9 @@ void TreeView::ScrollTo(double offset, std::chrono::milliseconds duration) {
         return;
     }
 
-    // Cancel input momentum before the programmatic motion owns the offset.
+    /*
+     * Cancel input momentum before the programmatic motion owns the offset.
+     */
     list_->ScrollTo(from);
     scroll_animation_ = Animate(
         {.duration_ = duration, .easing_ = Easing::EaseInOut()},
@@ -2008,7 +2090,9 @@ void TreeView::NotifySelection(std::optional<std::uint64_t> previous, bool membe
         return;
     }
     const auto primary = selection_;
-    if (binding_ && (membershipChanged || previous != primary)) PushSelection();
+    if (binding_ && (membershipChanged || previous != primary)) {
+        PushSelection();
+    }
     if (membershipChanged && HasEventSubscriber(kSelectionSetChanged)) {
         static_cast<void>(EmitEvent(kSelectionSetChanged, static_cast<double>(GetSelectedCount())));
     }

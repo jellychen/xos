@@ -56,6 +56,12 @@ bool TreeSelection::SetPoints(std::span<const std::uint32_t> points) {
     return SetIntervals(std::move(next), points.size());
 }
 
+/**
+ * @brief Half-open preorder spans. Count excludes disabled and collapsed members.
+ * @param next Replacement state.
+ * @param count Number of entries in the range.
+ * @return True if the change to intervals was accepted.
+ */
 bool TreeSelection::SetIntervals(Intervals next, std::size_t count) {
     if (count_ == count && ranges_ == next) {
         return false;
@@ -160,8 +166,11 @@ void TreeSelection::Remap(const TreeModel& previous, const TreeModel& next) {
                 first.reset();
             }
         };
-        // Only enabled, visible rows can break a selection interval. A collapsed branch
-        // or disabled rows between consecutive selected rows take no extra interval storage.
+
+        /*
+         * Only enabled, visible rows can break a selection interval. A collapsed branch
+         * or disabled rows between consecutive selected rows take no extra interval storage.
+         */
         for (std::uint32_t index = 0; index < next.Size(); index = next.NextVisible(index)) {
             if (!next.Get(index).enabled_) {
                 continue;

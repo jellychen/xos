@@ -69,7 +69,9 @@ std::optional<Theme::Attributes> Theme::GetAttributes(
  * @return True when the complete list resolves.
  */
 bool Theme::MergeStyleList(std::string_view names, Attributes& attributes) const {
-    // An exact match preserves a legacy style whose name itself contains whitespace.
+    /*
+     * An exact match preserves a legacy style whose name itself contains whitespace.
+     */
     if (names.empty() || styles_.contains(names)) {
         return Merge(names, attributes);
     }

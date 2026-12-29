@@ -25,10 +25,10 @@ namespace XOS::UI::Detail {
         return SkRect::MakeEmpty();
     }
     const auto horizontal = bounds.width() / source.width();
-    const auto vertical = bounds.height() / source.height();
-    const auto scale = cover ? std::max(horizontal, vertical) : std::min(horizontal, vertical);
-    const auto width = source.width() * scale;
-    const auto height = source.height() * scale;
+    const auto vertical   = bounds.height() / source.height();
+    const auto scale      = cover ? std::max(horizontal, vertical) : std::min(horizontal, vertical);
+    const auto width      = source.width() * scale;
+    const auto height     = source.height() * scale;
     return SkRect::MakeXYWH(
         bounds.centerX() - width / 2, bounds.centerY() - height / 2, width, height);
 }

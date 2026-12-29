@@ -16,7 +16,9 @@ constexpr wl_message kDestroy{"destroy", "", nullptr};
 /**
  * @brief Fractional-scale events in native opcode order.
  */
-constexpr wl_message kScaleEvents[]{{"preferred_scale", "u", nullptr}};
+constexpr wl_message kScaleEvents[]{
+    {"preferred_scale", "u", nullptr}
+};
 
 /**
  * @brief Per-surface object used to receive the compositor scale.
@@ -37,8 +39,8 @@ const wl_message    kScaleRequests[]{
  */
 constexpr wl_message kViewportRequests[]{
     kDestroy,
-    {"set_source", "ffff", nullptr},
-    {"set_destination", "ii", nullptr},
+    {     "set_source", "ffff", nullptr},
+    {"set_destination",   "ii", nullptr},
 };
 
 /**
@@ -57,7 +59,8 @@ const wl_message    kViewporterRequests[]{
 
 }
 
-const wl_interface kScaleManager{"wp_fractional_scale_manager_v1", 1, 2, kScaleRequests, 0, nullptr};
+const wl_interface
+    kScaleManager{"wp_fractional_scale_manager_v1", 1, 2, kScaleRequests, 0, nullptr};
 const wl_interface kViewporter{"wp_viewporter", 1, 2, kViewporterRequests, 0, nullptr};
 
 /**
@@ -68,8 +71,8 @@ const wl_interface kViewporter{"wp_viewporter", 1, 2, kViewporterRequests, 0, nu
  * @param data Borrowed listener state.
  * @return Owned scale proxy, or null when setup fails.
  */
-wl_proxy* ObserveScale(
-    wl_proxy* manager, wl_surface* surface, void (**listener)(void), void* data) {
+wl_proxy*
+ObserveScale(wl_proxy* manager, wl_surface* surface, void (**listener)(void), void* data) {
     auto* scale = wl_proxy_marshal_flags(manager, 1, &kSurfaceScale, 1, 0, nullptr, surface);
     if (scale && wl_proxy_add_listener(scale, listener, data) < 0) {
         Destroy(scale);

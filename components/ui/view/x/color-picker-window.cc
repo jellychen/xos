@@ -9,17 +9,17 @@
 #include "dialog.h"
 #include "dialog-theme.h"
 
-#include "backend/application.h"
-#include "backend/text-input-event.h"
-#include "backend/window.h"
-#include "builder/layout-builder.h"
-#include "intl/localization-manager.h"
-#include "view/attr/attributes.h"
-#include "view/attr/theme-session.h"
-#include "view/base/element-group.h"
-#include "view/base/element-host.h"
-#include "view/controller/basic/button.h"
-#include "view/controller/basic/text-field.h"
+#include "../../backend/application.h"
+#include "../../backend/text-input-event.h"
+#include "../../backend/window.h"
+#include "../../builder/layout-builder.h"
+#include "../../intl/localization-manager.h"
+#include "../attr/attributes.h"
+#include "../attr/theme-session.h"
+#include "../base/element-group.h"
+#include "../base/element-host.h"
+#include "../controller/basic/button.h"
+#include "../controller/basic/text-field.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -39,13 +39,15 @@ using Detail::ColorPickerSurface;
 using Kind = ColorPickerSurface::Kind;
 
 constexpr std::array<std::string_view, 4> kChannels{"red", "green", "blue", "alpha"};
-constexpr std::size_t kHex = kChannels.size();
-constexpr std::size_t kFieldCount = kHex + 1;
-constexpr int kTitleHeight = 34;
-constexpr int kBodyInset = 6;
+constexpr std::size_t                     kHex         = kChannels.size();
+constexpr std::size_t                     kFieldCount  = kHex + 1;
+constexpr int                             kTitleHeight = 34;
+constexpr int                             kBodyInset   = 6;
 
-// The plane absorbs variations in available height. Neither invalid input nor changing
-// the number of digits in a value can move a track under the pointer.
+/*
+ * The plane absorbs variations in available height. Neither invalid input nor changing
+ * the number of digits in a value can move a track under the pointer.
+ */
 constexpr auto kLayout = R"xml(
 <Flex width="100%" height="100%" background="@color/stage" padding-horizontal="14">
   <Flex id="picker-titlebar" window-drag="true" margin-horizontal="-14" background="@color/stage"
@@ -111,35 +113,77 @@ constexpr auto kLayout = R"xml(
   </Flex>
 </Flex>)xml";
 
+/**
+ * @brief Derive the picker palette for the current appearance.
+ * @param appearance Active system or application appearance.
+ * @return Shared theme session, or null if unavailable.
+ */
 std::shared_ptr<ThemeSession> MakeTheme(WindowAppearance appearance) {
     Theme theme;
     Detail::InstallDialogTheme(theme, appearance);
     const bool rtl = LocalizationManager::GetInstance().GetDirection() == "rtl";
-    theme.SetStyle("ChannelValue", {
-        {"width", "36"}, {"font-size", "12"}, {"text-align", rtl ? "left" : "right"},
-        {"text-color", "@color/ink"}
+    theme.SetStyle(
+        "ChannelValue",
+        {
+            {     "width",                   "36"},
+            { "font-size",                   "12"},
+            {"text-align", rtl ? "left" : "right"},
+            {"text-color",           "@color/ink"}
     });
-    theme.SetStyle("ColorEntry", {
-        {"flex-direction", "row"}, {"align-items", "center"}, {"flex-grow", "1"},
-        {"min-width", "0"}, {"background", "@color/recess"}, {"corner-radius", "8"},
-        {"border-width", "hairline"}, {"border-color", "@color/field-line"}
+    theme.SetStyle(
+        "ColorEntry",
+        {
+            {"flex-direction",               "row"},
+            {   "align-items",            "center"},
+            {     "flex-grow",                 "1"},
+            {     "min-width",                 "0"},
+            {    "background",     "@color/recess"},
+            { "corner-radius",                 "8"},
+            {  "border-width",          "hairline"},
+            {  "border-color", "@color/field-line"}
     });
-    theme.SetStyle("ChannelLetter", {
-        {"width", "16"}, {"text-align", "right"}, {"font-size", "11"},
-        {"font-weight", "600"}, {"text-color", "@color/muted"}
+    theme.SetStyle(
+        "ChannelLetter",
+        {
+            {      "width",           "16"},
+            { "text-align",        "right"},
+            {  "font-size",           "11"},
+            {"font-weight",          "600"},
+            { "text-color", "@color/muted"}
     });
-    theme.SetStyle("ChannelInput", {
-        {"height", "28"}, {"font-size", "12"}, {"max-length", "8"}, {"margin-left", "-2"},
-        {"padding-horizontal", "0"}, {"direction", "ltr"}
-    }, "DialogInlineInput");
+    theme.SetStyle(
+        "ChannelInput",
+        {
+            {            "height",  "28"},
+            {         "font-size",  "12"},
+            {        "max-length",   "8"},
+            {       "margin-left",  "-2"},
+            {"padding-horizontal",   "0"},
+            {         "direction", "ltr"}
+    },
+        "DialogInlineInput");
     return std::make_shared<ThemeSession>(std::move(theme));
 }
 
 constexpr std::array<SkColor, 10> kPresets{
-    0xFF191919, 0xFFFFFFFF, 0xFFEB4D57, 0xFFFA873E, 0xFFF6BE34,
-    0xFF35B677, 0xFF28B9C6, 0xFF3265E8, 0xFF825AEA, 0xFFA05C9F,
+    0xFF191919,
+    0xFFFFFFFF,
+    0xFFEB4D57,
+    0xFFFA873E,
+    0xFFF6BE34,
+    0xFF35B677,
+    0xFF28B9C6,
+    0xFF3265E8,
+    0xFF825AEA,
+    0xFFA05C9F,
 };
 
+/**
+ * @brief Format the caption shown on the color picker.
+ * @param id Stable identifier for the target.
+ * @param fallback Fallback.
+ * @return Display caption for the picker window.
+ */
 std::string Caption(std::string_view id, std::string_view fallback) {
     const auto& language = LocalizationManager::GetInstance();
     return language.Format(id).value_or(std::string(fallback));
@@ -166,7 +210,9 @@ std::string FormatEntry(SkColor color) {
  */
 std::optional<SkColor> ParseEntry(std::string_view text, U8CPU alpha) noexcept {
     const auto first = text.find_first_not_of(" \t");
-    if (first == text.npos) return {};
+    if (first == text.npos) {
+        return {};
+    }
     text = text.substr(first, text.find_last_not_of(" \t") - first + 1);
     if (text.starts_with('#')) {
         text.remove_prefix(1);
@@ -198,14 +244,42 @@ SkColor ContrastingInk(SkColor color) {
     return luminance > .179 ? SK_ColorBLACK : SK_ColorWHITE;
 }
 
-/** Shared vector artwork so the two small actions also work in builds without SVG. */
+/**
+ * @brief Shared vector artwork so the two small actions also work in builds without SVG.
+ */
 class PickerIcon final : public Element {
 public:
-    enum class Action { COPY, RESET };
 
-    PickerIcon(Action action, SkColor ink) : action_(action), ink_(ink) {}
+    /**
+     * @brief User action to dispatch for the current interaction.
+     */
+    enum class Action {
+        /**
+         * @brief Copy action for the color picker window.
+         */
+        COPY,
+
+        /**
+         * @brief Reset action for the color picker window.
+         */
+        RESET
+    };
+
+    /**
+     * @brief Initialize the picker icon.
+     * @param action Action to perform.
+     * @param ink Foreground color for drawing.
+     */
+    PickerIcon(Action action, SkColor ink) : action_(action), ink_(ink) {
+    }
 
 private:
+
+    /**
+     * @brief Paint the visible content in local coordinates using the current interaction state.
+     * @param canvas Canvas borrowed for the drawing operation.
+     * @param bounds Rectangle delimiting the operation.
+     */
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
         SkPaint pen;
         pen.setColor(ink_);
@@ -231,98 +305,284 @@ private:
         }
     }
 
+    /**
+     * @brief Action associated with user activation.
+     */
     Action action_;
+
+    /**
+     * @brief Foreground color used for text and vector marks.
+     */
     SkColor ink_;
 };
 
-/** A single source of truth for sRGB bytes. Keep continuous HSV positions between edits. */
+/**
+ * @brief A single source of truth for sRGB bytes. Keep continuous HSV positions between edits.
+ */
 struct PickerState {
-    enum class Source { SURFACE, HEX, RGBA };
-    enum class CopyStatus { IDLE, COPIED, FAILED };
+    /**
+     * @brief Origin of the change used to prevent feedback loops.
+     */
+    enum class Source {
+        /**
+         * @brief Surface source for the color picker window.
+         */
+        SURFACE,
 
+        /**
+         * @brief Hex source for the color picker window.
+         */
+        HEX,
+
+        /**
+         * @brief Rgba source for the color picker window.
+         */
+        RGBA
+    };
+
+    /**
+     * @brief Feedback shown after copying the current value.
+     */
+    enum class CopyStatus {
+        /**
+         * @brief No operation is pending.
+         */
+        IDLE,
+
+        /**
+         * @brief Copied copy status for the color picker window.
+         */
+        COPIED,
+
+        /**
+         * @brief Failed copy status for the color picker window.
+         */
+        FAILED
+    };
+
+    /**
+     * @brief Initial color restored by reset.
+     */
     SkColor original_ = SK_ColorBLACK;
+
+    /**
+     * @brief Color used when painting the current content.
+     */
     SkColor color_ = SK_ColorBLACK;
+
+    /**
+     * @brief Hue, saturation and value of the current selection.
+     */
     std::array<float, 3> hsv_{};
+
+    /**
+     * @brief Initial color in HSV coordinates for reset and comparison.
+     */
     std::array<float, 3> original_hsv_{};
+
+    /**
+     * @brief Hue angle in degrees for the current color.
+     */
     int hue_degrees_ = -1;
+
+    /**
+     * @brief Opacity displayed as a percentage from zero to one hundred.
+     */
     int opacity_percent_ = -1;
+
+    /**
+     * @brief Invalid input state used for field validation feedback.
+     */
     unsigned invalid_ = 0;
+
+    /**
+     * @brief Input field currently receiving keyboard events.
+     */
     std::size_t focused_ = kFieldCount;
+
+    /**
+     * @brief Whether the current choice differs from the initial color.
+     */
     bool can_reset_ = false;
+
+    /**
+     * @brief Feedback for the latest copy operation.
+     */
     CopyStatus copy_status_ = CopyStatus::IDLE;
+
+    /**
+     * @brief Task runner used to schedule picker updates.
+     */
     Common::SequencedTaskRunner runner_;
+
+    /**
+     * @brief Temporary success or error indication.
+     */
     Common::TaskTicket feedback_;
+
+    /**
+     * @brief Shared theme retained while the color picker window needs it.
+     */
     std::shared_ptr<ThemeSession> theme_;
+
+    /**
+     * @brief Temporary feedback shown before committing a change.
+     */
     ColorPickerWindow::Preview preview_;
+
+    /**
+     * @brief Editable channel values synchronized with the color surface.
+     */
     std::array<std::weak_ptr<TextField>, kFieldCount> fields_;
+
+    /**
+     * @brief Interactive color selection surfaces.
+     */
     std::array<std::weak_ptr<ColorPickerSurface>, 4> surfaces_;
+
+    /**
+     * @brief Available color swatches.
+     */
     std::array<std::weak_ptr<Button>, kPresets.size()> presets_;
-    std::weak_ptr<Label> hue_, opacity_, heading_, hint_;
-    std::weak_ptr<Button> copy_, reset_, apply_;
 
-    ~PickerState() { feedback_.Cancel(); }
+    /**
+     * @brief Label showing the current hue.
+     */
+    std::weak_ptr<Label> hue_;
 
-    /** Keep a single focus ring around the label and editor, even in error states. */
+    /**
+     * @brief Label showing the alpha channel.
+     */
+    std::weak_ptr<Label> opacity_;
+
+    /**
+     * @brief Heading associated with the active color representation.
+     */
+    std::weak_ptr<Label> heading_;
+
+    /**
+     * @brief Short help or validation message for the color input.
+     */
+    std::weak_ptr<Label> hint_;
+
+    /**
+     * @brief Button that copies the current color to the clipboard.
+     */
+    std::weak_ptr<Button> copy_;
+
+    /**
+     * @brief Button that restores the initial color.
+     */
+    std::weak_ptr<Button> reset_;
+
+    /**
+     * @brief Button that confirms the selected color.
+     */
+    std::weak_ptr<Button> apply_;
+
+    /**
+     * @brief Release the resources retained by the picker state instance.
+     */
+    ~PickerState() {
+        feedback_.Cancel();
+    }
+
+    /**
+     * @brief Keep a single focus ring around the label and editor, even in error states.
+     * @param index Zero-based position in the collection.
+     */
     void StyleField(std::size_t index) const {
         const auto field = fields_[index].lock();
-        if (!field || !field->GetParent()) return;
-        const bool error = invalid_ & (1u << index);
+        if (!field || !field->GetParent()) {
+            return;
+        }
+        const bool error   = invalid_ & (1u << index);
         const bool focused = index == focused_;
-        const auto color = theme_->GetTheme().Resolve(
-            error ? "@color/error" : focused ? "@color/focus" : "@color/field-line");
+        const auto color   = theme_->GetTheme().Resolve(
+            error     ? "@color/error"
+            : focused ? "@color/focus"
+                      : "@color/field-line");
         if (color) {
             field->GetParent()->SetAttribute("border-width", error || focused ? "1" : "hairline");
             field->GetParent()->SetAttribute("border-color", *color);
         }
     }
 
+    /**
+     * @brief Update feedback for the current picker state.
+     */
     void RefreshStatus() const {
         if (auto heading = heading_.lock()) {
             heading->SetVisible(!invalid_ && copy_status_ != CopyStatus::FAILED);
-            heading->SetText(copy_status_ == CopyStatus::COPIED
-                ? Caption("ui.color_picker.copied", "Copied")
-                : Caption("ui.color_picker.presets", "Presets"));
+            heading->SetText(
+                copy_status_ == CopyStatus::COPIED ? Caption("ui.color_picker.copied", "Copied")
+                                                   : Caption("ui.color_picker.presets", "Presets"));
         }
         if (auto hint = hint_.lock()) {
             hint->SetVisible(invalid_ || copy_status_ == CopyStatus::FAILED);
             if (invalid_ & (1u << kHex)) {
                 hint->SetText(Caption("ui.color_picker.hex_error", "Use 6 RGB or 8 RGBA digits"));
             } else if (invalid_) {
-                hint->SetText(Caption("ui.color_picker.byte_error", "Enter a number from 0 to 255"));
+                hint->SetText(
+                    Caption("ui.color_picker.byte_error", "Enter a number from 0 to 255"));
             } else if (copy_status_ == CopyStatus::FAILED) {
                 hint->SetText(Caption("ui.color_picker.copy_error", "Could not copy color"));
             }
         }
     }
 
+    /**
+     * @brief Refresh reset feedback against the original color.
+     */
     void UpdateReset() {
         const bool enabled = invalid_ || color_ != original_ || hsv_ != original_hsv_;
-        if (can_reset_ == enabled) return;
+        if (can_reset_ == enabled) {
+            return;
+        }
         can_reset_ = enabled;
-        if (auto reset = reset_.lock()) reset->SetEnabled(enabled);
+        if (auto reset = reset_.lock()) {
+            reset->SetEnabled(enabled);
+        }
     }
 
+    /**
+     * @brief Apply the current picker appearance to the confirmation button.
+     */
     void StyleApply() const {
         if (auto apply = apply_.lock()) {
             apply->SetEnabled(!invalid_);
-            apply->SetAttribute("icon-color", invalid_
-                ? theme_->GetTheme().Resolve("@color/disabled-ink").value_or("original")
-                : "original");
+            apply->SetAttribute(
+                "icon-color",
+                invalid_ ? theme_->GetTheme().Resolve("@color/disabled-ink").value_or("original")
+                         : "original");
         }
     }
 
+    /**
+     * @brief Update the errors.
+     * @param mask Mask for errors.
+     */
     void SetErrors(unsigned mask) {
-        if (invalid_ == mask) return;
+        if (invalid_ == mask) {
+            return;
+        }
         const auto changed = std::exchange(invalid_, mask) ^ mask;
         for (std::size_t i = 0; i < kFieldCount; ++i) {
-            if (changed & (1u << i)) StyleField(i);
+            if (changed & (1u << i)) {
+                StyleField(i);
+            }
         }
         StyleApply();
-        if (auto copy = copy_.lock()) copy->SetEnabled(!mask);
+        if (auto copy = copy_.lock()) {
+            copy->SetEnabled(!mask);
+        }
         RefreshStatus();
         UpdateReset();
     }
 
+    /**
+     * @brief Remove transient validation feedback.
+     */
     void ClearFeedback() {
         if (copy_status_ != CopyStatus::IDLE) {
             feedback_.Cancel();
@@ -331,28 +591,39 @@ struct PickerState {
         }
     }
 
-    /** Respond only after a successful clipboard write. Detached hosts may reject writes. */
+    /**
+     * @brief Respond only after a successful clipboard write. Detached hosts may reject writes.
+     */
     void Copy() {
-        if (invalid_) return;
-        const auto field = fields_[kHex].lock();
-        const auto host = field ? field->GetElementHost() : nullptr;
+        if (invalid_) {
+            return;
+        }
+        const auto field  = fields_[kHex].lock();
+        const auto host   = field ? field->GetElementHost() : nullptr;
         const auto window = host ? host->GetWindow() : nullptr;
-        const auto text = FormatEntry(color_);
-        const bool ok = window && window->SetClipboardText(std::u16string(text.begin(), text.end()));
+        const auto text   = FormatEntry(color_);
+        const bool ok =
+            window && window->SetClipboardText(std::u16string(text.begin(), text.end()));
         feedback_.Cancel();
         copy_status_ = ok ? CopyStatus::COPIED : CopyStatus::FAILED;
         RefreshStatus();
     }
 
+    /**
+     * @brief Synchronize the picker inputs with the current color.
+     */
     void UpdateValues() {
-        const auto show = [](const std::weak_ptr<Label>& slot, const char* key, int value,
-                             const char* suffix) {
-            if (auto label = slot.lock()) {
-                const auto text = LocalizationManager::GetInstance().Format(
-                    key, {{"value", static_cast<std::int64_t>(value)}});
-                label->SetText(text ? *text : std::to_string(value) + suffix);
-            }
-        };
+        const auto show =
+            [](const std::weak_ptr<Label>& slot, const char* key, int value, const char* suffix) {
+                if (auto label = slot.lock()) {
+                    const auto text = LocalizationManager::GetInstance().Format(
+                        key,
+                        {
+                            {"value", static_cast<std::int64_t>(value)}
+                    });
+                    label->SetText(text ? *text : std::to_string(value) + suffix);
+                }
+            };
         const int degrees = static_cast<int>(std::lround(hsv_[0]));
         if (degrees != hue_degrees_) {
             hue_degrees_ = degrees;
@@ -365,14 +636,23 @@ struct PickerState {
         }
     }
 
+    /**
+     * @brief Convert the current picker channels to byte values.
+     * @param color Color to apply.
+     * @return Four channels expressed as byte values.
+     */
     static std::array<unsigned, 4> Bytes(SkColor color) noexcept {
         return {SkColorGetR(color), SkColorGetG(color), SkColorGetB(color), SkColorGetA(color)};
     }
 
-    /** Never rewrite the field being typed into, or feed 8-bit rounding back into a drag. */
+    /**
+     * @brief Never rewrite the field being typed into, or feed 8-bit rounding back into a drag.
+     * @param color Color to apply.
+     * @param source Source of the operation.
+     */
     void Update(SkColor color, Source source = Source::SURFACE) {
         const auto previous = std::exchange(color_, color);
-        const bool first = hue_degrees_ == -1;
+        const bool first    = hue_degrees_ == -1;
         ClearFeedback();
         if (source != Source::HEX) {
             if (auto field = fields_[kHex].lock()) {
@@ -381,7 +661,7 @@ struct PickerState {
         }
         if (source != Source::RGBA) {
             const auto values = Bytes(color);
-            const auto old = Bytes(previous);
+            const auto old    = Bytes(previous);
             for (std::size_t i = 0; i < values.size(); ++i) {
                 if (first || invalid_ || values[i] != old[i]) {
                     if (auto field = fields_[i].lock()) {
@@ -394,7 +674,9 @@ struct PickerState {
         UpdateValues();
         UpdateReset();
         for (const auto& weak : surfaces_) {
-            if (auto surface = weak.lock()) surface->SetChannels(hsv_, color);
+            if (auto surface = weak.lock()) {
+                surface->SetChannels(hsv_, color);
+            }
         }
         if (first || previous != color) {
             for (std::size_t i = 0; i < kPresets.size(); ++i) {
@@ -404,38 +686,61 @@ struct PickerState {
                     }
                 }
             }
-            if (!first && preview_) preview_(color);
+            if (!first && preview_) {
+                preview_(color);
+            }
         }
     }
 
+    /**
+     * @brief Update the rgb.
+     * @param color Color to apply.
+     * @param source Source of the operation.
+     */
     void SetRgb(SkColor color, Source source = Source::SURFACE) {
-        // Alpha-only edits must not move the plane marker or jump from 360° to 0°.
+        /*
+         * Alpha-only edits must not move the plane marker or jump from 360° to 0°.
+         */
         if (SkColorSetA(color_, 255) != SkColorSetA(color, 255)) {
             std::array<float, 3> next;
             SkColorToHSV(color, next.data());
-            if (next[2] == 0) next[1] = hsv_[1];
-            if (next[1] == 0 || next[2] == 0) next[0] = hsv_[0];
+            if (next[2] == 0) {
+                next[1] = hsv_[1];
+            }
+            if (next[1] == 0 || next[2] == 0) {
+                next[0] = hsv_[0];
+            }
             hsv_ = next;
         }
         Update(color, source);
     }
 
+    /**
+     * @brief Recompute the picker state from hue, saturation and value.
+     */
     void UpdateHsv() {
         auto hsv = hsv_;
-        if (hsv[0] == 360.f) hsv[0] = 0;
+        if (hsv[0] == 360.f) {
+            hsv[0] = 0;
+        }
         Update(SkHSVToColor(SkColorGetA(color_), hsv.data()));
     }
 
-    /** Validate all four drafts together. A second field cannot silently commit a bad first one. */
+    /**
+     * @brief Validate all four drafts together. A second field cannot silently commit a bad first
+     * one.
+     */
     void EditChannels() {
         ClearFeedback();
-        unsigned mask = 0;
+        unsigned                mask = 0;
         std::array<unsigned, 4> rgba{};
         for (std::size_t i = 0; i < rgba.size(); ++i) {
             const auto field = fields_[i].lock();
-            if (!field) return;
-            const auto text = field->GetText();
-            const auto end = text.data() + text.size();
+            if (!field) {
+                return;
+            }
+            const auto text        = field->GetText();
+            const auto end         = text.data() + text.size();
             const auto [stop, err] = std::from_chars(text.data(), end, rgba[i]);
             if (err != std::errc{} || stop != end || rgba[i] > 255 || text.size() > 3) {
                 mask |= 1u << i;
@@ -448,6 +753,11 @@ struct PickerState {
         }
     }
 
+    /**
+     * @brief Update the appearance.
+     * @param appearance Active system or application appearance.
+     * @param updateTheme Update theme for appearance.
+     */
     void SetAppearance(WindowAppearance appearance, bool updateTheme) {
         if (updateTheme) {
             Theme next = theme_->GetTheme();
@@ -455,9 +765,13 @@ struct PickerState {
             static_cast<void>(theme_->SetTheme(std::move(next)));
         }
         StyleApply();
-        for (std::size_t i = 0; i < kFieldCount; ++i) StyleField(i);
+        for (std::size_t i = 0; i < kFieldCount; ++i) {
+            StyleField(i);
+        }
         for (const auto& weak : surfaces_) {
-            if (auto surface = weak.lock()) surface->SetAppearance(appearance);
+            if (auto surface = weak.lock()) {
+                surface->SetAppearance(appearance);
+            }
         }
         for (const auto& weak : presets_) {
             if (auto button = weak.lock()) {
@@ -469,12 +783,12 @@ struct PickerState {
             return Detail::ParseColor(fill.value_or("")).value_or(SK_ColorBLACK);
         };
         if (auto copy = copy_.lock()) {
-            copy->SetIconView(std::make_unique<PickerIcon>(PickerIcon::Action::COPY,
-                ink("@color/glyph")));
+            copy->SetIconView(
+                std::make_unique<PickerIcon>(PickerIcon::Action::COPY, ink("@color/glyph")));
         }
         if (auto reset = reset_.lock()) {
-            reset->SetIconView(std::make_unique<PickerIcon>(PickerIcon::Action::RESET,
-                ink("@color/mark")));
+            reset->SetIconView(
+                std::make_unique<PickerIcon>(PickerIcon::Action::RESET, ink("@color/mark")));
         }
     }
 };
@@ -506,18 +820,27 @@ std::string ColorPickerWindow::FormatHex(SkColor color) {
 
 namespace {
 
-/** Build the same controls for an embedded chooser and an owner-modal window. */
+/**
+ * @brief Build the same controls for an embedded chooser and an owner-modal window.
+ * @param initial Initial.
+ * @param completed Completion handler for the request.
+ * @param preview Preview handler for intermediate changes.
+ * @param appearance Active system or application appearance.
+ * @return Picker controls and their shared interaction state.
+ */
 std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPicker(
     SkColor                       initial,
     ColorPickerWindow::Completion completed,
     ColorPickerWindow::Preview    preview,
     WindowAppearance              appearance) {
     std::string error;
-    auto state = std::make_shared<PickerState>();
-    state->theme_ = MakeTheme(appearance);
-    auto root = std::dynamic_pointer_cast<ElementGroup>(
+    auto        state = std::make_shared<PickerState>();
+    state->theme_     = MakeTheme(appearance);
+    auto root         = std::dynamic_pointer_cast<ElementGroup>(
         BuildLayoutXml(kLayout, {.theme_session_ = state->theme_}, error));
-    if (!root) return {};
+    if (!root) {
+        return {};
+    }
     root->FindViewById("picker-titlebar")->SetVisible(false);
     root->FindViewById("plane")->SetAttribute("margin-top", std::to_string(kBodyInset));
 
@@ -527,22 +850,24 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
     const auto label = [&](std::string_view id) {
         return std::dynamic_pointer_cast<Label>(root->FindViewById(id));
     };
-    const auto apply = button("apply");
-    const auto cancel = button("cancel");
-    const auto reset = button("reset");
-    const auto copy = button("copy");
+    const auto apply   = button("apply");
+    const auto cancel  = button("cancel");
+    const auto reset   = button("reset");
+    const auto copy    = button("copy");
     const auto presets = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById("presets"));
-    if (!apply || !cancel || !reset || !copy || !presets) return {};
-    state->apply_ = apply;
-    state->reset_ = reset;
-    state->copy_ = copy;
-    state->heading_ = label("presets-label");
-    state->hint_ = label("hex-hint");
-    state->hue_ = label("hue-value");
-    state->opacity_ = label("opacity-value");
+    if (!apply || !cancel || !reset || !copy || !presets) {
+        return {};
+    }
+    state->apply_    = apply;
+    state->reset_    = reset;
+    state->copy_     = copy;
+    state->heading_  = label("presets-label");
+    state->hint_     = label("hex-hint");
+    state->hue_      = label("hue-value");
+    state->opacity_  = label("opacity-value");
     state->original_ = initial;
     SkColorToHSV(initial, state->original_hsv_.data());
-    state->hsv_ = state->original_hsv_;
+    state->hsv_     = state->original_hsv_;
     state->preview_ = std::move(preview);
 
     label("hex-label")->SetText(Caption("ui.color_picker.hex_short", "HEX"));
@@ -559,36 +884,52 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
         state->Copy();
         state->feedback_ = state->runner_.TryPostCancelableAt(
             Common::SequencedTaskRunner::Task([weak = std::weak_ptr(state)] {
-                if (auto live = weak.lock()) live->ClearFeedback();
-            }), Window::Clock::now() + std::chrono::milliseconds(1500));
+                if (auto live = weak.lock()) {
+                    live->ClearFeedback();
+                }
+            }),
+            Window::Clock::now() + std::chrono::milliseconds(1500));
     });
 
     const std::array names{
-        Caption("ui.color_picker.red", "Red"), Caption("ui.color_picker.green", "Green"),
-        Caption("ui.color_picker.blue", "Blue"), Caption("ui.color_picker.alpha", "Alpha"),
+        Caption("ui.color_picker.red", "Red"),
+        Caption("ui.color_picker.green", "Green"),
+        Caption("ui.color_picker.blue", "Blue"),
+        Caption("ui.color_picker.alpha", "Alpha"),
         Caption("ui.color_picker.hex", "Hexadecimal color")};
     for (std::size_t i = 0; i < kFieldCount; ++i) {
-        const auto id = i == kHex ? std::string_view("hex") : kChannels[i];
-        auto field = std::dynamic_pointer_cast<TextField>(root->FindViewById(id));
-        if (!field) return {};
+        const auto id    = i == kHex ? std::string_view("hex") : kChannels[i];
+        auto       field = std::dynamic_pointer_cast<TextField>(root->FindViewById(id));
+        if (!field) {
+            return {};
+        }
         state->fields_[i] = field;
         field->SetAttribute("accessibility-label", names[i]);
-        // A first click on a small channel or its prefix selects the complete byte.
-        // Further clicks inside the editor place the caret as usual.
-        field->GetParent()->AddEventListener("pointer-down", EventPhase::CAPTURE,
-            [state, i](ViewEvent& event) {
-                if (dynamic_cast<Button*>(&event.GetTarget())) return;
+
+        /*
+         * A first click on a small channel or its prefix selects the complete byte.
+         * Further clicks inside the editor place the caret as usual.
+         */
+        field->GetParent()->AddEventListener(
+            "pointer-down", EventPhase::CAPTURE, [state, i](ViewEvent& event) {
+                if (dynamic_cast<Button*>(&event.GetTarget())) {
+                    return;
+                }
                 const auto input = state->fields_[i].lock();
-                if (!input || input->HasMarkedText()) return;
-                if (&event.GetTarget() == input.get() && (state->focused_ == i || i == kHex)) return;
+                if (!input || input->HasMarkedText()) {
+                    return;
+                }
+                if (&event.GetTarget() == input.get() && (state->focused_ == i || i == kHex)) {
+                    return;
+                }
                 if (input->RequestFocus()) {
                     input->SetSelection(0, std::numeric_limits<std::size_t>::max());
                     event.PreventDefault();
                 }
             });
         for (bool focused : {false, true}) {
-            field->AddEventListener(focused ? "focus" : "blur", EventPhase::TARGET,
-                [state, i, focused](ViewEvent&) {
+            field->AddEventListener(
+                focused ? "focus" : "blur", EventPhase::TARGET, [state, i, focused](ViewEvent&) {
                     if (focused || state->focused_ == i) {
                         state->focused_ = focused ? i : kFieldCount;
                     }
@@ -614,42 +955,57 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
         }
     }
 
-    const auto attach = [&](std::size_t index, std::string_view id, Kind kind,
+    const auto attach = [&](std::size_t                       index,
+                            std::string_view                  id,
+                            Kind                              kind,
                             ColorPickerSurface::ChangeHandler change = {}) {
-        const auto slot = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById(id));
-        auto surface = std::make_shared<ColorPickerSurface>(kind, std::move(change));
+        const auto slot    = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById(id));
+        auto       surface = std::make_shared<ColorPickerSurface>(kind, std::move(change));
         surface->SetSize("100%", "100%");
         if (kind == Kind::PREVIEW) {
             surface->SetOriginalColor(initial);
         } else if (kind == Kind::HUE) {
             surface->SetAttribute("accessibility-label", Caption("ui.color_picker.hue", "Hue"));
         } else if (kind == Kind::OPACITY) {
-            surface->SetAttribute("accessibility-label", Caption("ui.color_picker.opacity", "Opacity"));
+            surface->SetAttribute(
+                "accessibility-label", Caption("ui.color_picker.opacity", "Opacity"));
         }
         state->surfaces_[index] = surface;
         return slot && slot->AddChild(surface);
     };
-    if (!attach(0, "plane", Kind::PLANE, [state](float saturation, float value) {
-            state->hsv_[1] = saturation;
-            state->hsv_[2] = value;
-            state->UpdateHsv();
-        }) ||
-        !attach(1, "hue", Kind::HUE, [state](float hue, float) {
-            state->hsv_[0] = hue * 360;
-            state->UpdateHsv();
-        }) ||
-        !attach(2, "opacity", Kind::OPACITY, [state](float alpha, float) {
-            state->Update(SkColorSetA(state->color_, std::lround(alpha * 255)));
-        }) ||
+    if (!attach(
+            0,
+            "plane",
+            Kind::PLANE,
+            [state](float saturation, float value) {
+                state->hsv_[1] = saturation;
+                state->hsv_[2] = value;
+                state->UpdateHsv();
+            }) ||
+        !attach(
+            1,
+            "hue",
+            Kind::HUE,
+            [state](float hue, float) {
+                state->hsv_[0] = hue * 360;
+                state->UpdateHsv();
+            }) ||
+        !attach(
+            2,
+            "opacity",
+            Kind::OPACITY,
+            [state](float alpha, float) {
+                state->Update(SkColorSetA(state->color_, std::lround(alpha * 255)));
+            }) ||
         !attach(3, "preview", Kind::PREVIEW)) {
         return {};
     }
 
     for (std::size_t i = 0; i < kPresets.size(); ++i) {
-        const auto color = kPresets[i];
-        const auto hex = ColorPickerWindow::FormatHex(color);
-        const auto ink = ContrastingInk(color);
-        auto swatch = std::make_shared<Button>();
+        const auto color  = kPresets[i];
+        const auto hex    = ColorPickerWindow::FormatHex(color);
+        const auto ink    = ContrastingInk(color);
+        auto       swatch = std::make_shared<Button>();
         swatch->SetSize(SkSize::Make(20, 20));
         swatch->SetAttribute("min-height", "20");
         swatch->SetAttribute("padding-horizontal", "0");
@@ -664,7 +1020,9 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
         swatch->SetAttribute("accessibility-label", hex);
         swatch->SetOnClick([state, color] { state->SetRgb(color); });
         state->presets_[i] = swatch;
-        if (!presets->AddChild(swatch)) return {};
+        if (!presets->AddChild(swatch)) {
+            return {};
+        }
     }
 
     state->RefreshStatus();
@@ -672,30 +1030,45 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
     state->Update(initial);
 
     const auto finish = [completed = std::move(completed)](std::optional<SkColor> color) {
-        if (completed) completed(color);
+        if (completed) {
+            completed(color);
+        }
     };
     apply->SetOnClick([state, finish] {
-        if (!state->invalid_) finish(state->color_);
+        if (!state->invalid_) {
+            finish(state->color_);
+        }
     });
     cancel->SetOnClick([finish] { finish(std::nullopt); });
     const auto handleKeys = [state, finish](ViewEvent& event) {
         const auto* command = std::get_if<TextCommand>(&event.GetValue());
-        if (!command) return;
+        if (!command) {
+            return;
+        }
         auto* field = dynamic_cast<TextField*>(&event.GetTarget());
-        if (field && field->HasMarkedText()) return;
+        if (field && field->HasMarkedText()) {
+            return;
+        }
         if (*command == TextCommand::ESCAPE) {
             event.PreventDefault();
             finish(std::nullopt);
         } else if (*command == TextCommand::ENTER && !dynamic_cast<Button*>(&event.GetTarget())) {
             event.PreventDefault();
-            if (!state->invalid_) finish(state->color_);
+            if (!state->invalid_) {
+                finish(state->color_);
+            }
         } else if (field && (*command == TextCommand::UP || *command == TextCommand::DOWN)) {
             for (std::size_t i = 0; i < kChannels.size(); ++i) {
-                if (state->fields_[i].lock().get() != field) continue;
+                if (state->fields_[i].lock().get() != field) {
+                    continue;
+                }
                 event.PreventDefault();
-                if (state->invalid_) return;
-                const int current = PickerState::Bytes(state->color_)[i];
-                const auto next = std::clamp(current + (*command == TextCommand::UP ? 1 : -1), 0, 255);
+                if (state->invalid_) {
+                    return;
+                }
+                const int  current = PickerState::Bytes(state->color_)[i];
+                const auto next =
+                    std::clamp(current + (*command == TextCommand::UP ? 1 : -1), 0, 255);
                 const auto text = std::to_string(next);
                 static_cast<void>(field->SetText(text));
                 field->SetSelection(0, text.size());
@@ -711,14 +1084,34 @@ std::pair<std::shared_ptr<ElementGroup>, std::shared_ptr<PickerState>> BuildPick
 
 }
 
+/**
+ * @brief Embed a fresh picker with an application callback.
+ * @param completed Completion handler for the request.
+ * @param preview Preview handler for intermediate changes.
+ * @param appearance Active system or application appearance.
+ * @return Shared element group, or null if unavailable.
+ */
 std::shared_ptr<ElementGroup> ColorPickerWindow::CreateContent(
-    Completion completed, Preview preview, WindowAppearance appearance) {
-    return CreateContent(kDefaultColor, std::move(completed), std::move(preview), appearance);
+    Completion       completed,
+    Preview          preview,
+    WindowAppearance appearance) {
+    return CreateContent(default_color_, std::move(completed), std::move(preview), appearance);
 }
 
+/**
+ * @brief Open with the default color and an optional live preview.
+ * @param app Application responsible for dispatching window events.
+ * @param options Configuration for this request.
+ * @param completed Completion handler for the request.
+ * @param preview Preview handler for intermediate changes.
+ * @return Shared window, or null if unavailable.
+ */
 std::shared_ptr<Window> ColorPickerWindow::Open(
-    Application& app, WindowOptions options, Completion completed, Preview preview) {
-    return Open(app, std::move(options), kDefaultColor, std::move(completed), std::move(preview));
+    Application&  app,
+    WindowOptions options,
+    Completion    completed,
+    Preview       preview) {
+    return Open(app, std::move(options), default_color_, std::move(completed), std::move(preview));
 }
 
 /**
@@ -752,7 +1145,9 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
     SkColor       initial,
     Completion    completed,
     Preview       preview) {
-    if (!options.owner_ || options.owner_->IsClosed()) return {};
+    if (!options.owner_ || options.owner_->IsClosed()) {
+        return {};
+    }
     auto initialAppearance = options.owner_->GetAppearance();
     if (options.frame_dark_ && !initialAppearance.increased_contrast_) {
         initialAppearance.dark_ = *options.frame_dark_;
@@ -767,28 +1162,32 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
                 window->Close();
             }
         },
-        std::move(preview), initialAppearance);
+        std::move(preview),
+        initialAppearance);
     if (!content) {
         return {};
     }
     state->runner_ = app.GetTaskRunner();
-    // Keep the AppKit window mask for system corners and shadow. All platforms draw
-    // the same draggable heading, including before the first appearance notification.
-    const bool mac = app.GetBackend() == BackendKind::APPKIT;
+
+    /*
+     * Keep the AppKit window mask for system corners and shadow. All platforms draw
+     * the same draggable heading, including before the first appearance notification.
+     */
+    const bool mac    = app.GetBackend() == BackendKind::APPKIT;
     const bool titled = mac && !options.borderless_ && !options.layered_;
-    const bool nativeButtons = titled && options.custom_title_bar_ &&
-                               !options.hide_titlebar_buttons_ && options.closable_;
-    options.custom_title_bar_ = nativeButtons;
+    const bool nativeButtons =
+        titled && options.custom_title_bar_ && !options.hide_titlebar_buttons_ && options.closable_;
+    options.custom_title_bar_             = nativeButtons;
     options.extend_content_into_titlebar_ = titled;
-    options.hide_titlebar_buttons_ = !nativeButtons;
-    options.borderless_ = !titled;
-    options.tool_window_ = false; // Dialog supplies the modal tool role.
+    options.hide_titlebar_buttons_        = !nativeButtons;
+    options.borderless_                   = !titled;
+    options.tool_window_                  = false;  // Dialog supplies the modal tool role.
     if (nativeButtons && options.titlebar_button_center_ <= 0) {
         options.titlebar_button_center_ = kTitleHeight * .5f;
     }
-    const auto size = GetContentSize();
-    options.width_ = size.width();
-    options.height_ = size.height() + kTitleHeight - kBodyInset;
+    const auto size    = GetContentSize();
+    options.width_     = size.width();
+    options.height_    = size.height() + kTitleHeight - kBodyInset;
     options.resizable_ = false;
     if (options.title_.empty() || options.title_ == WindowOptions{}.title_) {
         options.title_ = Caption("ui.color_picker.title", "Choose color");
@@ -807,25 +1206,33 @@ std::shared_ptr<Window> ColorPickerWindow::Open(
     });
     if (window) {
         *dialog = window;
-        window->SetAppearanceCallback(
-            [heading = std::weak_ptr(bar), picker = std::weak_ptr(state), dialog, nativeButtons,
-             dark = options.frame_dark_](WindowAppearance appearance) {
-                const auto model = picker.lock();
-                const auto host = dialog->lock();
-                if (!model || !host) return;
-                if (dark && !appearance.increased_contrast_) appearance.dark_ = *dark;
-                if (nativeButtons) {
-                    const auto controls = host->GetTitleBarButtonsBounds();
-                    const int inset = controls.isEmpty() ? 14 : int(std::ceil(controls.right())) + 8;
-                    if (auto strip = heading.lock()) {
-                        strip->SetAttribute("padding-horizontal", std::to_string(inset));
-                    }
+        window->SetAppearanceCallback([heading = std::weak_ptr(bar),
+                                       picker  = std::weak_ptr(state),
+                                       dialog,
+                                       nativeButtons,
+                                       dark = options.frame_dark_](WindowAppearance appearance) {
+            const auto model = picker.lock();
+            const auto host  = dialog->lock();
+            if (!model || !host) {
+                return;
+            }
+            if (dark && !appearance.increased_contrast_) {
+                appearance.dark_ = *dark;
+            }
+            if (nativeButtons) {
+                const auto controls = host->GetTitleBarButtonsBounds();
+                const int  inset = controls.isEmpty() ? 14 : int(std::ceil(controls.right())) + 8;
+                if (auto strip = heading.lock()) {
+                    strip->SetAttribute("padding-horizontal", std::to_string(inset));
                 }
-                model->SetAppearance(appearance, true);
-            });
+            }
+            model->SetAppearance(appearance, true);
+        });
         content->Layout(SkSize::Make(options.width_, options.height_));
         if (const auto entry = state->fields_[kHex].lock()) {
-            if (entry->RequestFocus()) entry->SetSelection(0, entry->GetText().size());
+            if (entry->RequestFocus()) {
+                entry->SetSelection(0, entry->GetText().size());
+            }
         }
     }
     return window;

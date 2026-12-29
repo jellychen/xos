@@ -16,18 +16,22 @@ enum class WindowFrameAction {
      * @brief Ask the application to close the window.
      */
     CLOSE,
+
     /**
      * @brief Ask the system to iconify the window.
      */
     MINIMIZE,
+
     /**
      * @brief Ask the system to maximize the window.
      */
     MAXIMIZE,
+
     /**
      * @brief Recover a minimized window or return a maximized window to its normal size.
      */
     RESTORE,
+
     /**
      * @brief Ask the window manager to raise this window once.
      */

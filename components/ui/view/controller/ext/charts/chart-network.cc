@@ -373,7 +373,10 @@ void ChartPlot::DrawSankey(SkCanvas& canvas, const Charts& view) {
         const auto throughput = std::max(incoming[node], outgoing[node]);
         weights[node]         = throughput > 0 ? throughput : std::max(points[node].y_, 1.);
     }
-    // Scale relative weights to avoid dividing the plot height by a subnormal flow.
+
+    /*
+     * Scale relative weights to avoid dividing the plot height by a subnormal flow.
+     */
     const double unit = *std::ranges::max_element(weights);
     for (auto& weight : weights) {
         weight /= unit;

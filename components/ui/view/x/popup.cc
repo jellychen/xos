@@ -5,7 +5,7 @@
 
 #include "popup.h"
 
-#include "view/base/element-host.h"
+#include "../base/element-host.h"
 
 #include <utility>
 
@@ -24,7 +24,10 @@ void Popup::AnimateContent(Element& content) {
         return;
     }
     static const auto easing = Easing::CubicBezier(.2, .72, .27, 1).value_or(Easing::EaseOut());
-    // Keep the panel and its input bounds stationary, including on the first visible frame.
+
+    /*
+     * Keep the panel and its input bounds stationary, including on the first visible frame.
+     */
     content.SetOpacity(opacity * .82f);
     if (content.AnimateOpacity(opacity, std::chrono::milliseconds(144), easing) == 0) {
         content.SetOpacity(opacity);

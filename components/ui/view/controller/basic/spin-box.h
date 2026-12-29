@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_SPIN_BOX_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_SPIN_BOX_H
 
-#include "view/base/element-group.h"
+#include "../../base/element-group.h"
 
 #include <cstdint>
 

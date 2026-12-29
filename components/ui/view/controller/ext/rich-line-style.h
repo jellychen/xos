@@ -34,18 +34,22 @@ enum class RichLineAlignment : std::uint8_t {
      * @brief Inherit the control's default alignment.
      */
     INHERIT,
+
     /**
      * @brief Align to the left edge.
      */
     LEFT,
+
     /**
      * @brief Align to the right edge.
      */
     RIGHT,
+
     /**
      * @brief Center each visual line.
      */
     CENTER,
+
     /**
      * @brief Distribute spaces within wrapped lines.
      */
@@ -60,18 +64,22 @@ enum class RichListMarker : std::uint8_t {
      * @brief Ordinary paragraph.
      */
     NONE,
+
     /**
      * @brief Bulleted item.
      */
     BULLET,
+
     /**
      * @brief Numbered item.
      */
     ORDERED,
+
     /**
      * @brief Unchecked checklist item.
      */
     UNCHECKED,
+
     /**
      * @brief Checked checklist item.
      */
@@ -84,6 +92,7 @@ enum class RichListMarker : std::uint8_t {
 struct RichLineStyle {
     /**
      * @brief Compare line styles when retaining unchanged text blocks.
+     * @return True when both values compare equal.
      */
     bool operator==(const RichLineStyle&) const = default;
 

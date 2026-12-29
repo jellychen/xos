@@ -5,8 +5,8 @@
 
 #include "carousel.h"
 
-#include "backend/pointer-event.h"
-#include "backend/text-input-event.h"
+#include "../../../backend/pointer-event.h"
+#include "../../../backend/text-input-event.h"
 
 #include <algorithm>
 #include <cmath>
@@ -54,6 +54,8 @@ void Carousel::Rearm() noexcept {
 
 /**
  * @brief Advance on the host's paint clock and use a single deadline while idle.
+ * @param now Now.
+ * @return True when another animation frame is needed.
  */
 bool Carousel::OnFrame(Window::Clock::time_point now) {
     if (transition_start_) {
@@ -111,6 +113,8 @@ void Carousel::OnPointerLeave() noexcept {
 
 /**
  * @brief Return the relevant local pointer coordinate.
+ * @param event Input or control event being dispatched.
+ * @return Pointer coordinate along the scrolling axis.
  */
 double Carousel::PointerAxis(const PointerEvent& event) const noexcept {
     return options_.direction_ == CarouselDirection::HORIZONTAL ? event.x_ : event.y_;
@@ -118,6 +122,8 @@ double Carousel::PointerAxis(const PointerEvent& event) const noexcept {
 
 /**
  * @brief Maintain child click behavior while allowing unused presses to drag the track.
+ * @param event Input or control event being dispatched.
+ * @return True if the control handled the pointer event.
  */
 bool Carousel::OnPointer(const PointerEvent& event) {
     using Type     = PointerEvent::Type;
@@ -199,7 +205,10 @@ bool Carousel::OnPointer(const PointerEvent& event) {
                     ? std::clamp(drag_speed_ * kProjection.count(), -Pitch() * .5, Pitch() * .5)
                     : 0.;
             const auto projected = (axis - anchor + extra) / Pitch();
-            // The logical selection may already be a different page during an interrupted slide.
+
+            /*
+             * The logical selection may already be a different page during an interrupted slide.
+             */
             const auto center  = std::round(drag_origin_);
             auto       landing = std::abs(projected) >= kDragThreshold
                                      ? center - std::copysign(1., projected)
@@ -221,6 +230,7 @@ bool Carousel::OnPointer(const PointerEvent& event) {
 
 /**
  * @brief Indicate the pointer behavior of the passive slide surface.
+ * @return The current default cursor kind.
  */
 CursorKind Carousel::GetDefaultCursorKind() const noexcept {
     if (drag_anchor_) {
@@ -231,6 +241,7 @@ CursorKind Carousel::GetDefaultCursorKind() const noexcept {
 
 /**
  * @brief Allow tab navigation to reach a keyboard-enabled carousel.
+ * @return True if the control is eligible for keyboard focus.
  */
 bool Carousel::AcceptsFocus() const noexcept {
     return options_.keyboard_ && LastIndex() > 0;
@@ -238,6 +249,8 @@ bool Carousel::AcceptsFocus() const noexcept {
 
 /**
  * @brief Route portable directional commands without replacing editable page controls.
+ * @param event Input or control event being dispatched.
+ * @return True if the input was consumed.
  */
 bool Carousel::OnTextInput(const TextInputEvent& event) {
     return event.type_ == TextInputEvent::Type::COMMAND && HandleCommand(event.command_);
@@ -245,6 +258,8 @@ bool Carousel::OnTextInput(const TextInputEvent& event) {
 
 /**
  * @brief Select the prior, next or terminal index for a supported navigation key.
+ * @param command Command associated with this action.
+ * @return True if the event was handled.
  */
 bool Carousel::HandleCommand(TextCommand command) {
     if (!options_.keyboard_ || !current_) {

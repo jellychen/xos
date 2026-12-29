@@ -5,7 +5,7 @@
 
 #include "color-picker-surface.h"
 
-#include "backend/text-input-event.h"
+#include "../../backend/text-input-event.h"
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
@@ -28,10 +28,19 @@
 namespace XOS::UI::Detail {
 namespace {
 
-/** Construct gradients in unit coordinates so the same shader survives a resize or RTL change. */
+/**
+ * @brief Construct gradients in unit coordinates so the same shader survives a resize or RTL
+ * change.
+ * @param colors Colors.
+ * @param vertical True for a vertical orientation.
+ * @return Shader describing the color ramp.
+ */
 template <std::size_t Count>
 sk_sp<SkShader> MakeRamp(const std::array<SkColor, Count>& colors, bool vertical = false) {
-    const SkPoint stops[]{{0, 0}, vertical ? SkPoint::Make(0, 1) : SkPoint::Make(1, 0)};
+    const SkPoint stops[]{
+        {0, 0},
+        vertical ? SkPoint::Make(0, 1) : SkPoint::Make(1, 0)
+    };
 #if __has_include("include/effects/SkGradient.h")
     std::array<SkColor4f, Count> linear;
     std::ranges::transform(colors, linear.begin(), SkColor4f::FromColor);
@@ -43,6 +52,13 @@ sk_sp<SkShader> MakeRamp(const std::array<SkColor, Count>& colors, bool vertical
 #endif
 }
 
+/**
+ * @brief Paint the color ramp in the supplied control bounds.
+ * @param canvas Canvas borrowed for the drawing operation.
+ * @param bounds Rectangle delimiting the operation.
+ * @param shader Shader.
+ * @param rtl Whether content flows from right to left.
+ */
 void DrawRamp(SkCanvas& canvas, SkRect bounds, const sk_sp<SkShader>& shader, bool rtl = false) {
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.translate(rtl ? bounds.right() : bounds.left(), bounds.top());
@@ -68,8 +84,12 @@ sk_sp<SkShader> MakeCheckerShader(SkColor color) {
     tile.erase(color, SkIRect::MakeXYWH(1, 1, 1, 1));
     tile.setImmutable();
     const auto image = SkImages::RasterFromBitmap(tile);
-    return image ? image->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
-                                     SkSamplingOptions(), SkMatrix::Scale(4, 4)) : nullptr;
+    return image ? image->makeShader(
+                       SkTileMode::kRepeat,
+                       SkTileMode::kRepeat,
+                       SkSamplingOptions(),
+                       SkMatrix::Scale(4, 4))
+                 : nullptr;
 }
 
 /**
@@ -84,7 +104,7 @@ void DrawCheckerboard(SkCanvas& canvas, SkRect bounds, bool dark) {
     paint.setColor(dark ? 0xFF56575B : SK_ColorWHITE);
     canvas.drawRect(bounds, paint);
     static const auto lightMask = MakeCheckerShader(0xFFDDDFE3);
-    static const auto darkMask = MakeCheckerShader(0xFF3D3E42);
+    static const auto darkMask  = MakeCheckerShader(0xFF3D3E42);
     if (const auto& mask = dark ? darkMask : lightMask) {
         SkAutoCanvasRestore restore(&canvas, true);
         canvas.translate(bounds.left(), bounds.top());
@@ -120,17 +140,19 @@ ColorPickerSurface::ColorPickerSurface(Kind kind, ChangeHandler changed)
  * @param color ARGB preview.
  */
 void ColorPickerSurface::SetChannels(const std::array<float, 3>& hsv, SkColor color) noexcept {
-    // Ignore unrelated channel updates so dragging does not invalidate every gradient.
+    /*
+     * Ignore unrelated channel updates so dragging does not invalidate every gradient.
+     */
     const bool alphaChanged = SkColorGetA(color_) != SkColorGetA(color);
-    const bool repaint = kind_ == Kind::PLANE ? hsv_ != hsv
-                         : kind_ == Kind::HUE ? hsv_[0] != hsv[0]
-                                              : color_ != color;
+    const bool repaint      = kind_ == Kind::PLANE ? hsv_ != hsv
+                              : kind_ == Kind::HUE ? hsv_[0] != hsv[0]
+                                                   : color_ != color;
     if ((kind_ == Kind::PLANE && hsv_[0] != hsv[0]) ||
         (kind_ == Kind::OPACITY && SkColorSetA(color_, 255) != SkColorSetA(color, 255))) {
         ramp_.reset();
     }
-    hsv_               = hsv;
-    color_             = color;
+    hsv_   = hsv;
+    color_ = color;
     if (repaint) {
         if (kind_ == Kind::HUE || (kind_ == Kind::OPACITY && alphaChanged)) {
             InvalidateAccessibilityTree();
@@ -205,7 +227,7 @@ void ColorPickerSurface::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     if (track.isEmpty()) {
         return;
     }
-    const float radius = kind_ == Kind::PLANE ? 11.f : kind_ == Kind::PREVIEW ? 10.f : 5.f;
+    const float radius  = kind_ == Kind::PLANE ? 11.f : kind_ == Kind::PREVIEW ? 10.f : 5.f;
     const auto  rounded = SkRRect::MakeRectXY(track, radius, radius);
     {
         SkAutoCanvasRestore restore(&canvas, true);
@@ -216,15 +238,22 @@ void ColorPickerSurface::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
                 const float hue[]{hsv_[0] == 360.f ? 0.f : hsv_[0], 1, 1};
                 ramp_ = MakeRamp(std::array{SK_ColorWHITE, SkHSVToColor(hue)});
             }
-            static const auto shade = MakeRamp(std::array{SK_ColorTRANSPARENT, SK_ColorBLACK}, true);
+            static const auto shade =
+                MakeRamp(std::array{SK_ColorTRANSPARENT, SK_ColorBLACK}, true);
             DrawRamp(canvas, track, ramp_);
             DrawRamp(canvas, track, shade);
             break;
         }
         case Kind::HUE: {
-            static const auto rainbow = MakeRamp(std::array{
-                SK_ColorRED, SK_ColorYELLOW, SK_ColorGREEN, SK_ColorCYAN,
-                SK_ColorBLUE, SK_ColorMAGENTA, SK_ColorRED});
+            static const auto rainbow = MakeRamp(
+                std::array{
+                    SK_ColorRED,
+                    SK_ColorYELLOW,
+                    SK_ColorGREEN,
+                    SK_ColorCYAN,
+                    SK_ColorBLUE,
+                    SK_ColorMAGENTA,
+                    SK_ColorRED});
             DrawRamp(canvas, track, rainbow, IsReversed());
             break;
         }
@@ -286,11 +315,13 @@ void ColorPickerSurface::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         canvas.drawRoundRect(focus, radius + 3, radius + 3, paint);
     }
 
-    // A narrow dark rim keeps the white ring readable on both extremes of every ramp.
-    const auto marker = GetMarker(track);
-    const bool active = dragging_ || marker_hovered_;
-    const float r = active ? 6.5f : 6.f;
-    const float rim = appearance_.increased_contrast_ ? 2.7f : 2.1f;
+    /*
+     * A narrow dark rim keeps the white ring readable on both extremes of every ramp.
+     */
+    const auto  marker = GetMarker(track);
+    const bool  active = dragging_ || marker_hovered_;
+    const float r      = active ? 6.5f : 6.f;
+    const float rim    = appearance_.increased_contrast_ ? 2.7f : 2.1f;
     paint.setStyle(SkPaint::kFill_Style);
     if (kind_ == Kind::PLANE) {
         paint.setColor(SkColorSetA(color_, 255));
@@ -300,12 +331,16 @@ void ColorPickerSurface::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
         paint.setColor(SkHSVToColor(hue));
         canvas.drawCircle(marker.x(), marker.y(), r, paint);
     } else {
-        // At either endpoint the thumb extends past the track. Composite its whole
-        // interior so it never shows half of the surrounding panel.
+        /*
+         * At either endpoint the thumb extends past the track. Composite its whole
+         * interior so it never shows half of the surrounding panel.
+         */
         SkAutoCanvasRestore restore(&canvas, true);
-        const auto center = SkRect::MakeXYWH(marker.x() - r, marker.y() - r, r * 2, r * 2);
+        const auto          center = SkRect::MakeXYWH(marker.x() - r, marker.y() - r, r * 2, r * 2);
         canvas.clipRRect(SkRRect::MakeOval(center), true);
-        if (SkColorGetA(color_) < 255) DrawCheckerboard(canvas, center, appearance_.dark_);
+        if (SkColorGetA(color_) < 255) {
+            DrawCheckerboard(canvas, center, appearance_.dark_);
+        }
         paint.setColor(color_);
         canvas.drawRect(center, paint);
     }
@@ -318,18 +353,33 @@ void ColorPickerSurface::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     canvas.drawCircle(marker.x(), marker.y(), r, paint);
 }
 
+/**
+ * @brief Expose the one-dimensional channels as adjustable native ranges.
+ * @return Role reported to the native accessibility bridge.
+ */
 AccessibilityRole ColorPickerSurface::GetAccessibilityRole() const noexcept {
-    return kind_ == Kind::HUE || kind_ == Kind::OPACITY
-        ? AccessibilityRole::SLIDER : AccessibilityRole::NONE;
+    return kind_ == Kind::HUE || kind_ == Kind::OPACITY ? AccessibilityRole::SLIDER
+                                                        : AccessibilityRole::NONE;
 }
 
+/**
+ * @brief Populate the semantic description consumed by the platform accessibility bridge.
+ * @param node Node being processed in the hierarchy.
+ */
 void ColorPickerSurface::DescribeAccessibility(AccessibilityNode& node) const {
     node.value_ = kind_ == Kind::HUE ? hsv_[0] / 360. : SkColorGetA(color_) / 255.;
 }
 
+/**
+ * @brief Apply a value change requested by assistive technology.
+ * @param value Accessible range value to apply.
+ * @return True if the change to accessible range value was accepted.
+ */
 bool ColorPickerSurface::SetAccessibleRangeValue(double value) {
     if (!changed_ || GetAccessibilityRole() != AccessibilityRole::SLIDER ||
-        !(value >= 0 && value <= 1)) return false;
+        !(value >= 0 && value <= 1)) {
+        return false;
+    }
     changed_(static_cast<float>(value), 0.f);
     return true;
 }
@@ -342,8 +392,8 @@ bool ColorPickerSurface::SetAccessibleRangeValue(double value) {
 bool ColorPickerSurface::OnPointer(const PointerEvent& event) {
     using Type = PointerEvent::Type;
     if (!changed_ || event.type_ == Type::SCROLL || event.type_ == Type::CONTEXT_MENU ||
-        (event.type_ != Type::CANCEL && (!IsEnabled() || !std::isfinite(event.x_) ||
-                                        !std::isfinite(event.y_)))) {
+        (event.type_ != Type::CANCEL &&
+         (!IsEnabled() || !std::isfinite(event.x_) || !std::isfinite(event.y_)))) {
         return false;
     }
     if (event.type_ == Type::CANCEL) {
@@ -357,16 +407,16 @@ bool ColorPickerSurface::OnPointer(const PointerEvent& event) {
     if (track.isEmpty()) {
         return false;
     }
-    const auto marker = GetMarker(track);
-    const auto offset = SkPoint::Make(event.x_, event.y_) - marker;
+    const auto marker       = GetMarker(track);
+    const auto offset       = SkPoint::Make(event.x_, event.y_) - marker;
     const bool insideMarker = offset.x() * offset.x() + offset.y() * offset.y() <= 64.f;
     if (marker_hovered_ != insideMarker) {
         marker_hovered_ = insideMarker;
         Invalidate();
     }
     if (event.type_ == Type::DOWN) {
-        dragging_ = true;
-        grab_offset_ = insideMarker ? offset : SkPoint::Make(0, 0);
+        dragging_     = true;
+        grab_offset_  = insideMarker ? offset : SkPoint::Make(0, 0);
         last_pointer_ = SkPoint::Make(event.x_, event.y_);
         Invalidate();
         if (insideMarker) {
@@ -411,11 +461,14 @@ bool ColorPickerSurface::OnTextInput(const TextInputEvent& event) {
     if (!changed_ || event.type_ != TextInputEvent::Type::COMMAND) {
         return false;
     }
-    // Snap to the displayed unit, avoiding cumulative rounding of 1% to three alpha bytes.
+
+    /*
+     * Snap to the displayed unit, avoiding cumulative rounding of 1% to three alpha bytes.
+     */
     const auto scale = kind_ == Kind::HUE ? 360.f : 100.f;
-    const auto step = event.extend_ ? (kind_ == Kind::HUE ? 10.f : 5.f) : 1.f;
-    float      dx   = 0;
-    float      dy   = 0;
+    const auto step  = event.extend_ ? (kind_ == Kind::HUE ? 10.f : 5.f) : 1.f;
+    float      dx    = 0;
+    float      dy    = 0;
     switch (event.command_) {
     case TextCommand::LEFT:  dx = -step; break;
     case TextCommand::RIGHT: dx = step; break;
@@ -425,15 +478,18 @@ bool ColorPickerSurface::OnTextInput(const TextInputEvent& event) {
     case TextCommand::END:   changed_(1, hsv_[2]); return true;
     default:                 return false;
     }
-    const auto x = kind_ == Kind::PLANE ? hsv_[1]
-                   : kind_ == Kind::HUE ? hsv_[0] / 360.f
-                                        : SkColorGetA(color_) / 255.f;
+    const auto x       = kind_ == Kind::PLANE ? hsv_[1]
+                         : kind_ == Kind::HUE ? hsv_[0] / 360.f
+                                              : SkColorGetA(color_) / 255.f;
     const auto advance = [scale](float fraction, float delta) {
-        if (delta == 0) return fraction;
+        if (delta == 0) {
+            return fraction;
+        }
         return std::clamp((std::round(fraction * scale) + delta) / scale, 0.f, 1.f);
     };
-    changed_(advance(x, (IsReversed() ? -dx : dx) + (kind_ == Kind::PLANE ? 0.f : dy)),
-             advance(hsv_[2], dy));
+    changed_(
+        advance(x, (IsReversed() ? -dx : dx) + (kind_ == Kind::PLANE ? 0.f : dy)),
+        advance(hsv_[2], dy));
     return true;
 }
 

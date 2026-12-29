@@ -45,6 +45,8 @@ thread_local std::vector<NerionHost*> hosts;
 
 /**
  * @brief Defer all producer allocations until an embedded element is actually painted.
+ * @param context Context for the current operation.
+ * @param options Configuration for this request.
  */
 NerionHost::NerionHost(GrDirectContext& context, Nerion::IsolatedOptions options)
     : context_(context), options_(std::move(options)) {
@@ -75,6 +77,8 @@ NerionHost::~NerionHost() {
 
 /**
  * @brief Look up the actual tile replay device, even when several windows are painting.
+ * @param device Native device for this operation.
+ * @return Matching implementation, or null if unavailable.
  */
 NerionHost* NerionHost::Find(GrDirectContext::DirectContextID device) noexcept {
     for (auto* host : hosts) {
@@ -105,6 +109,8 @@ void NerionHost::ReleaseRenderer(const NerionView& view) noexcept {
 
 /**
  * @brief Match the native producer's channel order and texture origin.
+ * @param size Requested dimensions.
+ * @return Shared render surface, or null on allocation failure.
  */
 sk_sp<SkSurface> NerionHost::MakeSurface(SkISize size) const {
     const auto backend = options_.host_.backend_;
@@ -118,6 +124,13 @@ sk_sp<SkSurface> NerionHost::MakeSurface(SkISize size) const {
 
 /**
  * @brief Flush prior consumers, render into a writable texture, and publish its final state.
+ * @param view View involved in this operation.
+ * @param root Root of the hierarchy.
+ * @param surface Native or rendering surface.
+ * @param ratio Ratio.
+ * @param setup Setup.
+ * @param replace Replace.
+ * @return Rendered image, or null when rendering failed.
  */
 sk_sp<SkImage> NerionHost::Draw(
     const NerionView&                             view,
@@ -138,6 +151,7 @@ sk_sp<SkImage> NerionHost::Draw(
      */
     auto texture =
         SkSurfaces::GetBackendTexture(&surface, SkSurfaces::BackendHandleAccess::kDiscardWrite);
+
     /*
      * GetBackendTexture flushes Ganesh work touching this surface. The borrowed image pins
      * it until earlier sampling retires. Submit those commands on the shared queue without

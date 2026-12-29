@@ -7,7 +7,7 @@
 #include "layer-shell.h"
 
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
-#include "backend/platform/linux/wpe-web-view.h"
+#include "../wpe-web-view.h"
 #endif
 
 #include "fractional-scale.h"
@@ -19,11 +19,11 @@
 #include "wayland-connection.h"
 #include "xdg-activation.h"
 #include "xdg-shell.h"
-#include "backend/platform/linux/egl-renderer.h"
-#include "backend/platform/linux/vulkan-surfaces.h"
-#include "backend/pointer-event.h"
+#include "../egl-renderer.h"
+#include "../vulkan-surfaces.h"
+#include "../../../pointer-event.h"
 #include "common/functional/scope-exit.h"
-#include "backend/window-options.h"
+#include "../../../window-options.h"
 
 #include "include/core/SkPixmap.h"
 
@@ -42,8 +42,9 @@ namespace XOS::UI::Detail {
  */
 std::shared_ptr<NativeWebView> WaylandWindow::CreateNativeWebView(
     NativeWebView::ReadyCallback ready) {
-    return IsClosed() ? nullptr : CreateWpeWebView(
-        std::move(ready), egl_ ? egl_->GetActiveDisplay() : EGL_NO_DISPLAY);
+    return IsClosed() ? nullptr
+                      : CreateWpeWebView(
+                            std::move(ready), egl_ ? egl_->GetActiveDisplay() : EGL_NO_DISPLAY);
 }
 #endif
 
@@ -86,21 +87,29 @@ WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& op
             static void (*kScaleListener[])(void) = {
                 reinterpret_cast<void (*)(void)>(OnPreferredScale),
             };
-            fractional_scale_ = WaylandScaling::ObserveScale(
-                scaleManager, surface_, kScaleListener, this);
+            fractional_scale_ =
+                WaylandScaling::ObserveScale(scaleManager, surface_, kScaleListener, this);
             if (!fractional_scale_) {
                 WaylandScaling::Destroy(std::exchange(viewport_, nullptr));
             }
         }
     }
     const bool palette = !IsFocusable() && !options.popup_placement_;
-    // An xdg_toplevel cannot promise never to take focus. Do not silently
-    // turn a nonactivating palette into a regular keyboard recipient.
-    auto* manager = backend_.GetLayerShell();
+
+    /*
+     * An xdg_toplevel cannot promise never to take focus. Do not silently
+     * turn a nonactivating palette into a regular keyboard recipient.
+     */
+    auto*      manager        = backend_.GetLayerShell();
     const bool positionedTool = options.anchor_ && options.tool_window_ && !options.modal_;
-    if (palette && !manager) return;
-    if (positionedTool && IsFocusable() && (!manager || wl_proxy_get_version(manager) < 4)) return;
-    if ((positionedTool || palette || GetRequestedRenderMode() == RenderMode::EXTERNAL) && manager) {
+    if (palette && !manager) {
+        return;
+    }
+    if (positionedTool && IsFocusable() && (!manager || wl_proxy_get_version(manager) < 4)) {
+        return;
+    }
+    if ((positionedTool || palette || GetRequestedRenderMode() == RenderMode::EXTERNAL) &&
+        manager) {
         overlay_ = LayerShell::Create(backend_.GetLayerShell(), surface_, options.always_on_top_);
         if (!overlay_) {
             return;
@@ -127,11 +136,14 @@ WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& op
                 static_cast<void>(static_cast<WaylandWindow*>(data)->RequestClose());
             })};
         wl_proxy_add_listener(overlay_, listeners, this);
-        if (positionedTool && IsFocusable()) LayerShell::EnableOnDemandFocus(overlay_);
+        if (positionedTool && IsFocusable()) {
+            LayerShell::EnableOnDemandFocus(overlay_);
+        }
         LayerShell::Place(overlay_, width_, height_, 0, 0);
         if (options.anchor_ || palette) {
             compositor_anchored_ = true;
-            LayerShell::Anchor(overlay_, static_cast<unsigned>(options.anchor_.value_or(WindowAnchor::CENTER)));
+            LayerShell::Anchor(
+                overlay_, static_cast<unsigned>(options.anchor_.value_or(WindowAnchor::CENTER)));
         }
         wl_surface_commit(surface_);
         return;
@@ -311,6 +323,7 @@ void WaylandWindow::ForwardPointer(PointerEvent event, std::uint32_t serial) {
         ResizeFromEdge(event, serial)) {
         return;
     }
+
     /*
      * Only a live primary button can authorize a later compositor handoff.
      */
@@ -319,7 +332,7 @@ void WaylandWindow::ForwardPointer(PointerEvent event, std::uint32_t serial) {
     } else if (event.type_ == PointerEvent::Type::UP || event.type_ == PointerEvent::Type::CANCEL) {
         drag_serial_ = 0;
     }
-    const auto        previous = std::exchange(move_serial_, serial);
+    const auto             previous = std::exchange(move_serial_, serial);
     XOS::Common::ScopeExit restore([&]() noexcept { move_serial_ = previous; });
     DispatchPointer(event);
 }
@@ -467,15 +480,15 @@ void WaylandWindow::UpdateOutputs(wl_output* removed) {
     if (removed) {
         outputs_.erase(removed);
     }
-    int   scale = 1;
-    float rate  = 0;
-    std::uint64_t selected = 0;
-    std::pair<int,int> origin{};
+    int                 scale    = 1;
+    float               rate     = 0;
+    std::uint64_t       selected = 0;
+    std::pair<int, int> origin{};
     for (auto* native : outputs_) {
         const auto output = backend_.GetOutput(native);
         if (output.scale_ > scale || (output.scale_ == scale && output.refresh_hz_ >= rate)) {
             selected = output.id_;
-            origin = {output.x_, output.y_};
+            origin   = {output.x_, output.y_};
             rate  = output.scale_ > scale ? output.refresh_hz_ : std::max(rate, output.refresh_hz_);
             scale = static_cast<int>(output.scale_);
         }
@@ -483,18 +496,20 @@ void WaylandWindow::UpdateOutputs(wl_output* removed) {
     if (overlay_ && compositor_anchored_ && selected) {
         for (auto* native : outputs_) {
             const auto screen = backend_.GetOutput(native);
-            if (screen.id_ != selected || screen.width_ < 1 || screen.height_ < 1) continue;
+            if (screen.id_ != selected || screen.width_ < 1 || screen.height_ < 1) {
+                continue;
+            }
             if (width_ > screen.width_ || height_ > screen.height_) {
-                static_cast<void>(SetClientSize(std::min(width_, screen.width_),
-                                                std::min(height_, screen.height_)));
+                static_cast<void>(SetClientSize(
+                    std::min(width_, screen.width_), std::min(height_, screen.height_)));
             }
             break;
         }
     }
     const bool moved         = std::exchange(output_origin_, origin) != origin;
     const bool outputChanged = std::exchange(output_id_, selected) != selected;
-    const bool scaleChanged = std::exchange(scale_, scale) != scale;
-    const bool rateChanged  = std::exchange(refresh_hz_, rate) != rate;
+    const bool scaleChanged  = std::exchange(scale_, scale) != scale;
+    const bool rateChanged   = std::exchange(refresh_hz_, rate) != rate;
     if (scaleChanged && !preferred_scale_) {
         needs_geometry_frame_ = true;
         RequestGeometryFrame();
@@ -512,7 +527,7 @@ void WaylandWindow::UpdateOutputs(wl_output* removed) {
  */
 void WaylandWindow::OnDecoration(void* data, wl_proxy* decoration, std::uint32_t mode) {
     static_cast<void>(decoration);
-    constexpr std::uint32_t kServerSide = 2;
+    constexpr std::uint32_t kServerSide                            = 2;
     static_cast<WaylandWindow*>(data)->pending_server_decorations_ = mode == kServerSide;
 }
 
@@ -565,7 +580,10 @@ void WaylandWindow::OnToplevelConfigure(
     int       height,
     wl_array* states) {
     static_cast<void>(toplevel);
-    // xdg_toplevel.state values for the two compositor-controlled geometries.
+
+    /*
+     * xdg_toplevel.state values for the two compositor-controlled geometries.
+     */
     constexpr std::uint32_t kMaximized  = 1;
     constexpr std::uint32_t kFullscreen = 2;
     constexpr std::uint32_t kActivated  = 4;
@@ -574,7 +592,7 @@ void WaylandWindow::OnToplevelConfigure(
     const auto hasState = [&](std::uint32_t state) {
         return std::ranges::find(stateValues, state) != stateValues.end();
     };
-    const bool maximized = hasState(kMaximized);
+    const bool maximized                                  = hasState(kMaximized);
     static_cast<WaylandWindow*>(data)->pending_configure_ = ToplevelConfiguration{
         width, height, maximized || hasState(kFullscreen), maximized, hasState(kActivated)};
 }
@@ -596,20 +614,22 @@ void WaylandWindow::OnClose(void* data, wl_proxy* toplevel) {
  * @param serial Configure serial.
  */
 void WaylandWindow::OnConfigure(void* data, wl_proxy* surface, std::uint32_t serial) {
-    auto& self = *static_cast<WaylandWindow*>(data);
+    auto&      self     = *static_cast<WaylandWindow*>(data);
     const auto retained = self.weak_from_this().lock();
     if (self.IsClosed()) {
         return;
     }
     if (const auto pending = std::exchange(self.pending_configure_, std::nullopt)) {
         const auto [width, height, constrained, maximized, activated] = *pending;
-        self.constrained_ = constrained;
-        self.maximized_   = maximized;
+        self.constrained_                                             = constrained;
+        self.maximized_                                               = maximized;
         if (activated) {
             self.minimize_requested_ = false;
         }
 
-        // On restore, a zero hint lets the client choose its last normal size.
+        /*
+         * On restore, a zero hint lets the client choose its last normal size.
+         */
         const auto defaultWidth  = constrained ? self.width_ : self.normal_width_;
         const auto defaultHeight = constrained ? self.height_ : self.normal_height_;
         self.width_              = width > 0 ? width : defaultWidth;
@@ -626,13 +646,18 @@ void WaylandWindow::OnConfigure(void* data, wl_proxy* surface, std::uint32_t ser
         self.pending_ack_ = serial;
     }
     if (self.frame_stalled_) {
-        // A compositor can wait for our ack before releasing a previous buffer.
+        /*
+         * A compositor can wait for our ack before releasing a previous buffer.
+         */
         wl_display_flush(self.backend_.GetNativeDisplay());
     }
     self.configured_           = true;
     self.needs_geometry_frame_ = true;
-    // xdg_surface.configure does not replace the wl_surface or its frame callback.
-    // A tick arriving just before a resize still drives the newly configured frame.
+
+    /*
+     * xdg_surface.configure does not replace the wl_surface or its frame callback.
+     * A tick arriving just before a resize still drives the newly configured frame.
+     */
     if (self.GetRequestedRenderMode() == RenderMode::EXTERNAL) {
         self.ResetVSync();
     }
@@ -647,7 +672,10 @@ void WaylandWindow::OnConfigure(void* data, wl_proxy* surface, std::uint32_t ser
     if (self.IsClosed()) {
         return;
     }
-    // Paint the latest size after dispatching this batch, including any buffer releases.
+
+    /*
+     * Paint the latest size after dispatching this batch, including any buffer releases.
+     */
     self.RequestGeometryFrame();
 }
 
@@ -659,7 +687,10 @@ void WaylandWindow::OnConfigure(void* data, wl_proxy* surface, std::uint32_t ser
  */
 void WaylandWindow::OnEnter(void* data, wl_surface* surface, wl_output* output) {
     static_cast<void>(surface);
-    // A queued enter may reference an output removed by an earlier registry event.
+
+    /*
+     * A queued enter may reference an output removed by an earlier registry event.
+     */
     if (!output) {
         return;
     }
@@ -777,10 +808,17 @@ bool WaylandWindow::SetNativeAlwaysOnTop(bool enabled) {
     return true;
 }
 
+/**
+ * @brief Apply a window anchor using the platform work area.
+ * @param anchor Reference point or element for positioning.
+ * @return True if the operation succeeds.
+ */
 bool WaylandWindow::PlaceNative(WindowAnchor anchor) {
-    if (!overlay_ || !surface_) return false;
+    if (!overlay_ || !surface_) {
+        return false;
+    }
     compositor_anchored_ = true;
-    overlay_offset_ = {};
+    overlay_offset_      = {};
     LayerShell::Anchor(overlay_, static_cast<unsigned>(anchor));
     wl_surface_commit(surface_);
     return true;
@@ -809,7 +847,10 @@ bool WaylandWindow::SetDesktopPosition(int x, int y) {
             continue;
         }
         compositor_anchored_ = false;
-        // Absolute desktop coordinates include panel reservations.
+
+        /*
+         * Absolute desktop coordinates include panel reservations.
+         */
         wl_proxy_marshal_flags(overlay_, 1, nullptr, 2, 0, 5u);
         wl_proxy_marshal_flags(overlay_, 2, nullptr, 2, 0, -1);
         overlay_offset_ = {x - screen.x_, y - screen.y_};
@@ -828,9 +869,12 @@ WindowMetrics WaylandWindow::GetNativeMetrics() const noexcept {
     if (!configured_ || frame_stalled_) {
         return {};
     }
-    constexpr auto kUnit  = WaylandScaling::kScaleUnit;
+    constexpr auto kUnit = WaylandScaling::kScaleUnit;
     const auto     units = preferred_scale_ ? preferred_scale_ : scale_ * kUnit;
-    // Round positive logical extents to the nearest buffer pixel, with ties rounded up.
+
+    /*
+     * Round positive logical extents to the nearest buffer pixel, with ties rounded up.
+     */
     const auto toPixels = [units](int size) {
         return std::max<std::uint64_t>(
             1, (static_cast<std::uint64_t>(size) * units + kUnit / 2) / kUnit);
@@ -863,9 +907,14 @@ bool WaylandWindow::QueueFrameCallback() {
     return true;
 }
 
+/**
+ * @brief Prepare the native surface before an external renderer presents a frame.
+ */
 void WaylandWindow::PrepareExternalFrame() noexcept {
-    // A clock-only commit still carries the old buffer. Wait until the callback
-    // batch has drained so only the newest viewport reaches the external producer.
+    /*
+     * A clock-only commit still carries the old buffer. Wait until the callback
+     * batch has drained so only the newest viewport reaches the external producer.
+     */
     if (needs_geometry_frame_) {
         ApplyBufferScale();
         needs_geometry_frame_ = false;
@@ -894,7 +943,10 @@ bool WaylandWindow::ArmVSync() {
         if (!QueueFrameCallback()) {
             return false;
         }
-        // An idle surface needs a commit to activate a standalone VSync request.
+
+        /*
+         * An idle surface needs a commit to activate a standalone VSync request.
+         */
         wl_surface_commit(surface_);
     }
     return true;
@@ -915,14 +967,23 @@ void WaylandWindow::ScheduleNativePaint() noexcept {
     PaintFromNativeCallback();
 }
 
+/**
+ * @brief Refresh the compositor role after a registry or capability change.
+ * @return True if the operation succeeds.
+ */
 bool WaylandWindow::UpdateBackdrop() {
     const auto state = GetBackdropState();
-    if (!surface_ || state.requested_ == WindowBackdrop::NONE) return false;
+    if (!surface_ || state.requested_ == WindowBackdrop::NONE) {
+        return false;
+    }
     auto& effects = backend_.BackgroundEffects();
-    if (effects.Provider() == state.provider_) return false;
+    if (effects.Provider() == state.provider_) {
+        return false;
+    }
     effects.Release(surface_, background_effect_, state.provider_);
     background_effect_ = effects.Create(backend_.GetCompositor(), surface_);
-    SetNativeBackdrop(background_effect_ ? state.requested_ : WindowBackdrop::NONE, effects.Provider());
+    SetNativeBackdrop(
+        background_effect_ ? state.requested_ : WindowBackdrop::NONE, effects.Provider());
     return state.provider_ != GetBackdropState().provider_;
 }
 
@@ -954,7 +1015,7 @@ sk_sp<SkSurface> WaylandWindow::AcquireFrameSurface(WindowMetrics metrics) {
                 wl_egl_window_create(surface_, metrics.pixel_width_, metrics.pixel_height_);
             if (egl_window_) {
                 egl_size_ = SkISize::Make(metrics.pixel_width_, metrics.pixel_height_);
-                egl_ = std::make_unique<EglRenderer>(
+                egl_      = std::make_unique<EglRenderer>(
                     display, egl_window_, std::nullopt, NeedsAlphaBuffers(), false);
                 if (!egl_->IsValid()) {
                     RetireEgl();
@@ -963,7 +1024,7 @@ sk_sp<SkSurface> WaylandWindow::AcquireFrameSurface(WindowMetrics metrics) {
         }
     }
     if (egl_) {
-        const auto size = SkISize::Make(metrics.pixel_width_, metrics.pixel_height_);
+        const auto size    = SkISize::Make(metrics.pixel_width_, metrics.pixel_height_);
         const bool resized = size != egl_size_;
         if (resized) {
             wl_egl_window_resize(egl_window_, size.width(), size.height(), 0, 0);
@@ -972,20 +1033,30 @@ sk_sp<SkSurface> WaylandWindow::AcquireFrameSurface(WindowMetrics metrics) {
         if (auto surface = egl_->Acquire(metrics, false)) {
             return surface;
         }
-        // Some EGL providers expose the old extent until a swap. A stale buffer
-        // cannot be swapped to advance it. Reopen this provider at the new size
-        // once before moving to another driver. A fresh window is already sized.
-        if (resized && egl_->IsValid()) ++egl_candidates_;
+
+        /*
+         * Some EGL providers expose the old extent until a swap. A stale buffer
+         * cannot be swapped to advance it. Reopen this provider at the new size
+         * once before moving to another driver. A fresh window is already sized.
+         */
+        if (resized && egl_->IsValid()) {
+            ++egl_candidates_;
+        }
         RetireEgl();
         if (egl_candidates_) {
             RequestFrame();
             return {};
         }
     }
-    // Skip layout and CPU drawing while all raster buffers are held by the compositor.
+
+    /*
+     * Skip layout and CPU drawing while all raster buffers are held by the compositor.
+     */
     if (std::ranges::all_of(
             buffers_, [](const auto& buffer) { return buffer && buffer->IsBusy(); })) {
-        // Do not wait for a buffer release while the compositor is waiting for our ack.
+        /*
+         * Do not wait for a buffer release while the compositor is waiting for our ack.
+         */
         if (auto serial = std::exchange(pending_ack_, std::nullopt)) {
             XdgShell::Acknowledge(shell_surface_, *serial);
             wl_display_flush(backend_.GetNativeDisplay());
@@ -1039,14 +1110,20 @@ bool WaylandWindow::PresentFrameSurface(SkSurface& surface) {
     if (IsVSyncEnabled() && !frame_) {
         QueueFrameCallback();
     }
-    // Both WSI implementations attach the GPU buffer and commit pending scale and callback state.
+
+    /*
+     * Both WSI implementations attach the GPU buffer and commit pending scale and callback state.
+     */
+
 #if defined(NXR_UI_VULKAN)
     const bool submitted = vulkan_ ? vulkan_->Present(surface) : egl_ && egl_->Swap(surface);
 #else
     const bool submitted = egl_ && egl_->Swap(surface);
 #endif
     if (submitted) {
-        // A driver may dispatch a newer configure while swapping the old buffer.
+        /*
+         * A driver may dispatch a newer configure while swapping the old buffer.
+         */
         if (revision == GetPlacementRevision()) {
             OnFrameCommitted();
             return true;
@@ -1054,7 +1131,10 @@ bool WaylandWindow::PresentFrameSurface(SkSurface& surface) {
         RetryGeometryFrame();
         return false;
     }
-    // The GPU surface is still borrowed by the paint scope. Switch targets on the next frame.
+
+    /*
+     * The GPU surface is still borrowed by the paint scope. Switch targets on the next frame.
+     */
     RetryGeometryFrame();
     return false;
 }
@@ -1076,7 +1156,9 @@ ShmBuffer* WaylandWindow::PrepareBuffer(int width, int height) {
         return !buffer || !buffer->IsBusy();
     });
     if (slot == buffers_.end()) {
-        // Wait for a wl_buffer.release before redrawing so a busy compositor cannot spin us.
+        /*
+         * Wait for a wl_buffer.release before redrawing so a busy compositor cannot spin us.
+         */
         frame_stalled_ = true;
         return nullptr;
     }
@@ -1113,7 +1195,9 @@ bool WaylandWindow::CommitBuffer(wl_buffer* buffer) {
     wl_surface_attach(surface_, buffer, 0, 0);
     wl_surface_damage(surface_, 0, 0, width_, height_);
     if (IsVSyncEnabled() && !frame_) {
-        // Include the next tick in the buffer commit so the compositor can schedule both.
+        /*
+         * Include the next tick in the buffer commit so the compositor can schedule both.
+         */
         QueueFrameCallback();
     }
     wl_surface_commit(surface_);
@@ -1125,7 +1209,9 @@ bool WaylandWindow::CommitBuffer(wl_buffer* buffer) {
  * @brief Apply pending scale state in the same commit that attaches the resized buffer.
  */
 void WaylandWindow::ApplyBufferScale() {
-    // Never associate a standalone clock commit with the next window size.
+    /*
+     * Never associate a standalone clock commit with the next window size.
+     */
     if (auto serial = std::exchange(pending_ack_, std::nullopt)) {
         XdgShell::Acknowledge(shell_surface_, *serial);
     }
@@ -1146,8 +1232,10 @@ void WaylandWindow::ApplyBufferScale() {
  */
 void WaylandWindow::OnFrameCommitted() {
     if (needs_geometry_frame_ && mapped_) {
-        // Send the matching buffer and viewport now. The connection pump handles
-        // backpressure on POLLOUT without blocking input on a compositor round trip.
+        /*
+         * Send the matching buffer and viewport now. The connection pump handles
+         * backpressure on POLLOUT without blocking input on a compositor round trip.
+         */
         wl_display_flush(backend_.GetNativeDisplay());
     }
     const bool wasMapped = std::exchange(mapped_, true);
@@ -1209,8 +1297,10 @@ void WaylandWindow::DestroyNative() noexcept {
  */
 bool WaylandWindow::PerformNativeFrameAction(WindowFrameAction action) {
     if (overlay_) {
-        return IsFocusable() && (action == WindowFrameAction::BRING_TO_TOP ||
-                action == WindowFrameAction::ACTIVATE) && RequestActivation();
+        return IsFocusable() &&
+               (action == WindowFrameAction::BRING_TO_TOP ||
+                action == WindowFrameAction::ACTIVATE) &&
+               RequestActivation();
     }
     if (!toplevel_) {
         return false;
@@ -1234,7 +1324,7 @@ bool WaylandWindow::PerformNativeFrameAction(WindowFrameAction action) {
         XdgShell::Maximize(toplevel_, false);
         return true;
     case WindowFrameAction::ACTIVATE: return RequestActivation();
-    case WindowFrameAction::HIDE: return false;
+    case WindowFrameAction::HIDE:     return false;
     case WindowFrameAction::TOGGLE_MAXIMIZE:
         XdgShell::Maximize(toplevel_, !maximized_);
         return true;

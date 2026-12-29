@@ -50,9 +50,8 @@ bool X11DisplayScale::Update(xcb_window_t window, xcb_atom_t atom) {
  * @return Positive desktop scale, defaulting to one.
  */
 float X11DisplayScale::Read() const {
-    const auto resource =
-        xcb_get_property(connection_, false, root_, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING,
-                         0, 32768);
+    const auto resource = xcb_get_property(
+        connection_, false, root_, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING, 0, 32768);
     const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply(
         xcb_get_property_reply(connection_, resource, nullptr), std::free);
     if (!reply || reply->type != XCB_ATOM_STRING || reply->format != 8) {
@@ -62,7 +61,7 @@ float X11DisplayScale::Read() const {
         static_cast<const char*>(xcb_get_property_value(reply.get())),
         xcb_get_property_value_length(reply.get()));
     const std::unique_ptr<std::remove_pointer_t<XrmDatabase>, decltype(&XrmDestroyDatabase)>
-        database(XrmGetStringDatabase(values.c_str()), XrmDestroyDatabase);
+             database(XrmGetStringDatabase(values.c_str()), XrmDestroyDatabase);
     XrmValue value{};
     char*    type = nullptr;
     if (!database || !XrmGetResource(database.get(), "Xft.dpi", "Xft.Dpi", &type, &value) ||
@@ -70,16 +69,15 @@ float X11DisplayScale::Read() const {
         return 1;
     }
     const std::string_view text(value.addr);
-    const auto begin = text.find_first_not_of(" \t\r\n");
+    const auto             begin = text.find_first_not_of(" \t\r\n");
     if (begin == std::string_view::npos) {
         return 1;
     }
     const auto end    = text.data() + text.find_last_not_of(" \t\r\n") + 1;
     float      dpi    = 0;
     const auto parsed = std::from_chars(text.data() + begin, end, dpi);
-    return parsed.ec == std::errc{} && parsed.ptr == end && dpi >= 48 && dpi <= 768
-               ? dpi / 96.f
-               : 1.f;
+    return parsed.ec == std::errc{} && parsed.ptr == end && dpi >= 48 && dpi <= 768 ? dpi / 96.f
+                                                                                    : 1.f;
 }
 
 }

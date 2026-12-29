@@ -5,11 +5,11 @@
 
 #include "element.h"
 
-#include "view/animation/animate.h"
-#include "view/animation/animation-tracks.h"
-#include "view/animation/direct-animation.h"
-#include "view/animation/timeline-membership.h"
-#include "renderer/tile/tile-cache.h"
+#include "../animation/animate.h"
+#include "../animation/animation-tracks.h"
+#include "../animation/direct-animation.h"
+#include "../animation/timeline-membership.h"
+#include "../../renderer/tile/tile-cache.h"
 #include "element-children.h"
 #include "element-host.h"
 
@@ -146,8 +146,8 @@ Element::AnimationId Element::RegisterAnimation(
     AnimationStep                 step,
     std::function<void(Element&)> complete,
     std::chrono::milliseconds     firstSample) {
-    if (!step || !CanStartAnimation() || !Detail::AnimationTimeline::IsValid(options) || firstSample.count() < 0 ||
-        firstSample >= options.duration_ ||
+    if (!step || !CanStartAnimation() || !Detail::AnimationTimeline::IsValid(options) ||
+        firstSample.count() < 0 || firstSample >= options.duration_ ||
         (animations_ && animations_->next_id_ == std::numeric_limits<AnimationId>::max())) {
         return 0;
     }
@@ -265,9 +265,11 @@ Element::AnimationId Element::AnimateProperty(
     const AnimationOptions&       options,
     AnimationStep                 step,
     std::function<void(Element&)> complete) {
-    // Publish property ownership before a listener can replace this track.
+    /*
+     * Publish property ownership before a listener can replace this track.
+     */
     const auto self = weak_from_this().lock();
-    const auto id = RegisterAnimation(options, std::move(step), std::move(complete), {});
+    const auto id   = RegisterAnimation(options, std::move(step), std::move(complete), {});
     if (id != 0) {
         auto& entries             = animations_->entries_;
         entries.back()->property_ = property;
@@ -304,14 +306,28 @@ AnimationHandle Animate(
     return AnimationHandle(owner, target.AnimateValues(values, options, std::move(complete)));
 }
 
+/**
+ * @brief Snapshot the animated properties before changing playback.
+ * @param values Values.
+ * @return Snapshot of the current presentation values.
+ */
 Detail::AnimationPose Element::CaptureAnimationPose(const AnimationValues& values) const noexcept {
     Detail::AnimationPose pose;
-    if (values.HasOpacity()) pose.opacity_ = opacity_;
-    if (values.HasTransform()) pose.transform_ = GetBaseTransform();
-    // Reversing between ticks must not feed the snapped display rectangle back into Yoga.
-    // Resolve relative and automatic lengths once, before replacing them with point values.
+    if (values.HasOpacity()) {
+        pose.opacity_ = opacity_;
+    }
+    if (values.HasTransform()) {
+        pose.transform_ = GetBaseTransform();
+    }
+
+    /*
+     * Reversing between ticks must not feed the snapped display rectangle back into Yoga.
+     * Resolve relative and automatic lengths once, before replacing them with point values.
+     */
     const auto dimension = [](YGValue style, float measured) {
-        if (style.unit == YGUnitPoint) return style.value;
+        if (style.unit == YGUnitPoint) {
+            return style.value;
+        }
         return std::isfinite(measured) ? std::max(0.f, measured) : 0.f;
     };
     if (values.HasWidth()) {
@@ -328,6 +344,8 @@ Detail::AnimationPose Element::CaptureAnimationPose(const AnimationValues& value
  * @param values Validated endpoints and keyframes.
  * @param options Original animation timing and direction.
  * @param complete Optional completion callback.
+ * @param rotation Rotation applied to the content.
+ * @param update Update.
  * @return Track identity or zero if timing was invalid or registration failed.
  */
 Element::AnimationId Element::AnimateValues(
@@ -341,13 +359,21 @@ Element::AnimationId Element::AnimateValues(
     }
     using Detail::AnimationProperty;
     const bool moves = values.HasTransform();
-    unsigned mask = 0;
-    if (values.HasOpacity()) mask |= static_cast<unsigned>(AnimationProperty::OPACITY);
-    if (moves) mask |= static_cast<unsigned>(AnimationProperty::TRANSFORM);
-    if (values.HasWidth()) mask |= static_cast<unsigned>(AnimationProperty::WIDTH);
-    if (values.HasHeight()) mask |= static_cast<unsigned>(AnimationProperty::HEIGHT);
+    unsigned   mask  = 0;
+    if (values.HasOpacity()) {
+        mask |= static_cast<unsigned>(AnimationProperty::OPACITY);
+    }
+    if (moves) {
+        mask |= static_cast<unsigned>(AnimationProperty::TRANSFORM);
+    }
+    if (values.HasWidth()) {
+        mask |= static_cast<unsigned>(AnimationProperty::WIDTH);
+    }
+    if (values.HasHeight()) {
+        mask |= static_cast<unsigned>(AnimationProperty::HEIGHT);
+    }
     const auto property = static_cast<AnimationProperty>(mask);
-    const auto current = CaptureAnimationPose(values);
+    const auto current  = CaptureAnimationPose(values);
     if (moves && options.iterations_ == 1 && !options.reversed_) {
         const Detail::DirectAnimation* previous = nullptr;
         if (animations_ && options.easing_.IsSpring() && options.autoplay_ &&
@@ -367,19 +393,21 @@ Element::AnimationId Element::AnimateValues(
         return AnimateProperty(
             property,
             clock,
-            Detail::DirectAnimation(current, values, options, previous, rotation, std::move(update)),
+            Detail::DirectAnimation(
+                current, values, options, previous, rotation, std::move(update)),
             std::move(complete));
     }
     return AnimateProperty(
         property,
         Detail::AnimationTween::GetTiming(values, options),
-        [tween = Detail::AnimationTween(current, values, options.easing_, rotation),
-         update = std::move(update)](
-            Element& view, double progress) {
+        [tween  = Detail::AnimationTween(current, values, options.easing_, rotation),
+         update = std::move(update)](Element& view, double progress) {
             Detail::AnimationPose sample;
             tween.Sample(sample, progress);
             Detail::AnimationTween::Apply(view, sample);
-            if (update) update(view, progress);
+            if (update) {
+                update(view, progress);
+            }
         },
         std::move(complete));
 }
@@ -462,7 +490,7 @@ bool Element::SeekAnimation(AnimationId id, std::chrono::duration<double, std::m
         return false;
     }
     const auto track    = *found;
-    const auto now = Window::Clock::now();
+    const auto now      = Window::Clock::now();
     const auto progress = track->timeline_.Seek(position, now);
     if (!progress) {
         return false;
@@ -506,9 +534,9 @@ bool Element::RestartAnimation(AnimationId id) {
     if (track->timeline_.IsPaused() && animations_->active_++ == 0) {
         ChangeFrameSources(1, true);
     }
-    const auto now = Window::Clock::now();
+    const auto now      = Window::Clock::now();
     const auto progress = track->timeline_.Restart(now);
-    track->sampled_ = now;
+    track->sampled_     = now;
     ScheduleAnimation(*track);
     track->step_(*this, progress);
     AnnounceAnimation(id);
@@ -547,11 +575,18 @@ bool Element::FinishAnimation(AnimationId id) {
  */
 bool Element::CancelAnimation(AnimationId id) noexcept {
     const auto track = TakeAnimation(id);
-    if (!track) return false;
+    if (!track) {
+        return false;
+    }
     NotifyAnimation(track, AnimationState::CANCELLED);
     return true;
 }
 
+/**
+ * @brief Detach an animation track from the active collection by identity.
+ * @param id Animation identity assigned at creation.
+ * @return Detached track, or null if it is no longer active.
+ */
 std::shared_ptr<Detail::AnimationTrack> Element::TakeAnimation(AnimationId id) noexcept {
     if (!animations_) {
         return {};
@@ -568,94 +603,173 @@ std::shared_ptr<Detail::AnimationTrack> Element::TakeAnimation(AnimationId id) n
     return retired;
 }
 
+/**
+ * @brief Check whether the element can start animation.
+ * @return True when the element can start animation.
+ */
 bool Element::CanStartAnimation() const noexcept {
     for (const auto* view = this; view; view = view->parent_) {
-        if (!view->IsPresented() || view->stopping_animations_) return false;
-        if (view->host_ && view->host_->GetWindow()->IsClosed()) return false;
+        if (!view->IsPresented() || view->stopping_animations_) {
+            return false;
+        }
+        if (view->host_ && view->host_->GetWindow()->IsClosed()) {
+            return false;
+        }
     }
     return true;
 }
 
+/**
+ * @brief Stop tracks that no longer have a live target.
+ */
 void Element::RetireAnimations() noexcept {
-    if (animation_loop_) SetAnimationLoop({});
-    if (state_transition_) StopStateTransition();
+    if (animation_loop_) {
+        SetAnimationLoop({});
+    }
+    if (state_transition_) {
+        StopStateTransition();
+    }
     while (animations_ && !animations_->entries_.empty()) {
         CancelAnimation(animations_->entries_.back()->id_);
     }
-    while (timeline_entry_) timeline_entry_->Retire();
+    while (timeline_entry_) {
+        timeline_entry_->Retire();
+    }
     OnAnimationsStopped();
 }
 
+/**
+ * @brief Stop this view's animations and loop at their current pose, including paused tracks.
+ */
 void Element::StopAnimations() noexcept {
-    if (stopping_animations_) return;
-    const auto self = weak_from_this().lock();
+    if (stopping_animations_) {
+        return;
+    }
+    const auto self      = weak_from_this().lock();
     stopping_animations_ = true;
     RetireAnimations();
     stopping_animations_ = false;
 }
 
+/**
+ * @brief Cancel active animations on the element and its descendants.
+ * @param releaseTiles Release tiles.
+ */
 void Element::StopAnimationTree(bool releaseTiles) noexcept {
     const auto self = weak_from_this().lock();
-    // A cancellation callback can hide or remove its owner during StopAnimations().
-    // Its own registry is already draining, but its children still need retiring.
+
+    /*
+     * A cancellation callback can hide or remove its owner during StopAnimations().
+     * Its own registry is already draining, but its children still need retiring.
+     */
     const bool draining = std::exchange(stopping_animations_, true);
-    if (releaseTiles && tile_cache_) tile_cache_->ReleaseBacking();
-    if (!draining) RetireAnimations();
-    // Cancellation callbacks may move siblings or rebuild the entire subtree.
+    if (releaseTiles && tile_cache_) {
+        tile_cache_->ReleaseBacking();
+    }
+    if (!draining) {
+        RetireAnimations();
+    }
+
+    /*
+     * Cancellation callbacks may move siblings or rebuild the entire subtree.
+     */
     if (const auto snapshot = children_) {
         for (const auto& child : snapshot->order_) {
-            if (child->parent_ == this) child->StopAnimationTree(releaseTiles);
+            if (child->parent_ == this) {
+                child->StopAnimationTree(releaseTiles);
+            }
         }
     }
     stopping_animations_ = draining;
 }
 
+/**
+ * @brief Deliver the initial animation state to registered observers.
+ * @param id Animation identity assigned at creation.
+ */
 void Element::AnnounceAnimation(AnimationId id) noexcept {
-    if (!id || !animations_) return;
+    if (!id || !animations_) {
+        return;
+    }
     const auto found = FindTrack(*animations_, id);
-    if (found == animations_->entries_.end()) return;
-    NotifyAnimation(*found, (*found)->timeline_.IsPaused()
-                                ? AnimationState::PAUSED : AnimationState::RUNNING);
+    if (found == animations_->entries_.end()) {
+        return;
+    }
+    NotifyAnimation(
+        *found, (*found)->timeline_.IsPaused() ? AnimationState::PAUSED : AnimationState::RUNNING);
 }
 
 namespace {
-void DeliverState(const std::shared_ptr<const AnimationStateCallback>& observer,
-                  AnimationState state) noexcept {
-    if (!observer) return;
+/**
+ * @brief Notify the animation listener of a playback state transition.
+ * @param observer Listener for subsequent state changes.
+ * @param state State to apply.
+ */
+void DeliverState(
+    const std::shared_ptr<const AnimationStateCallback>& observer,
+    AnimationState                                       state) noexcept {
+    if (!observer) {
+        return;
+    }
     try {
         (*observer)(state);
     } catch (...) {
-        // An observer cannot interrupt tree teardown or frame-source bookkeeping.
+        /*
+         * An observer cannot interrupt tree teardown or frame-source bookkeeping.
+         */
     }
 }
 }
 
+/**
+ * @brief Attach a state observer to a tracked animation by identity.
+ * @param id Animation identity assigned at creation.
+ * @param callback Handler for subsequent notifications.
+ * @return True if the operation succeeds.
+ */
 bool Element::ObserveAnimation(AnimationId id, AnimationStateCallback callback) {
-    if (!animations_) return false;
+    if (!animations_) {
+        return false;
+    }
     const auto found = FindTrack(*animations_, id);
-    if (found == animations_->entries_.end()) return false;
+    if (found == animations_->entries_.end()) {
+        return false;
+    }
     const auto track = *found;
-    auto observer = callback ? std::make_shared<const AnimationStateCallback>(std::move(callback))
-                             : nullptr;
+    auto       observer =
+        callback ? std::make_shared<const AnimationStateCallback>(std::move(callback)) : nullptr;
     track->observer_ = observer;
-    DeliverState(observer, track->timeline_.IsPaused() ? AnimationState::PAUSED : AnimationState::RUNNING);
+    DeliverState(
+        observer, track->timeline_.IsPaused() ? AnimationState::PAUSED : AnimationState::RUNNING);
     return true;
 }
 
-void Element::NotifyAnimation(const std::shared_ptr<Detail::AnimationTrack>& entry,
-                              AnimationState state) noexcept {
-    // Never keep a registry iterator or vector reference across user callbacks.
-    const auto track = entry;
+/**
+ * @brief Deliver a playback state change for one animation track.
+ * @param entry Directory item being examined.
+ * @param state State to apply.
+ */
+void Element::NotifyAnimation(
+    const std::shared_ptr<Detail::AnimationTrack>& entry,
+    AnimationState                                 state) noexcept {
+    /*
+     * Never keep a registry iterator or vector reference across user callbacks.
+     */
+    const auto track    = entry;
     const auto observer = track->observer_;
     const auto revision = ++track->state_revision_;
-    const auto self = weak_from_this().lock();
+    const auto self     = weak_from_this().lock();
     DeliverState(observer, state);
-    if (track->state_revision_ != revision || !self) return;
+    if (track->state_revision_ != revision || !self) {
+        return;
+    }
     constexpr std::string_view names[]{"running", "paused", "completed", "cancelled"};
     try {
         EmitEvent("animation-state", names[static_cast<unsigned>(state)]);
     } catch (...) {
-        // A throwing event handler must not prevent the other tracks being released.
+        /*
+         * A throwing event handler must not prevent the other tracks being released.
+         */
     }
 }
 
@@ -670,7 +784,9 @@ bool Element::AdvanceAnimations(Window::Clock::time_point timestamp, bool paced)
     const auto  last    = entries.back()->id_;
     std::size_t index   = 0;
     while (index < entries.size()) {
-        // Hold only the active callback alive. Tracks added by callbacks start next frame.
+        /*
+         * Hold only the active callback alive. Tracks added by callbacks start next frame.
+         */
         const auto track = entries[index];
         if (track->id_ > last) {
             break;
@@ -681,17 +797,24 @@ bool Element::AdvanceAnimations(Window::Clock::time_point timestamp, bool paced)
                                     : std::nullopt) {
             track->sampled_ = timestamp;
             track->step_(*this, sample->progress_);
-            // A callback may seek or restart its own track, including at the old endpoint.
+
+            /*
+             * A callback may seek or restart its own track, including at the old endpoint.
+             */
             if (sample->final_ && track->sampled_ == timestamp && !track->timeline_.IsPaused() &&
                 TakeAnimation(track->id_)) {
                 NotifyAnimation(track, AnimationState::COMPLETED);
-                if (track->complete_) track->complete_(*this);
+                if (track->complete_) {
+                    track->complete_(*this);
+                }
             }
         }
         if (index < entries.size() && entries[index] == track) {
             ++index;
         } else {
-            // A callback can cancel any track and move the next surviving one to another slot.
+            /*
+             * A callback can cancel any track and move the next surviving one to another slot.
+             */
             const auto next = std::ranges::upper_bound(
                 entries, track->id_, {}, [](const auto& value) { return value->id_; });
             index = static_cast<std::size_t>(next - entries.begin());
@@ -701,7 +824,9 @@ bool Element::AdvanceAnimations(Window::Clock::time_point timestamp, bool paced)
         return false;
     }
     if (!paced) {
-        // Only new or newly resumed tracks can still be eligible without a display clock.
+        /*
+         * Only new or newly resumed tracks can still be eligible without a display clock.
+         */
         InvalidateAt(timestamp);
         return false;
     }

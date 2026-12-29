@@ -5,8 +5,8 @@
 
 #include "carousel.h"
 
-#include "intl/localization-manager.h"
-#include "view/controller/basic/button.h"
+#include "../../../intl/localization-manager.h"
+#include "../basic/button.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -68,6 +68,10 @@ public:
 
     /**
      * @brief Create a glyph. A zero direction produces an indicator.
+     * @param color Color to apply.
+     * @param direction Direction of traversal.
+     * @param vertical True for a vertical orientation.
+     * @param line Line.
      */
     CarouselGlyph(SkColor color, int direction, bool vertical, bool line)
         : color_(color), direction_(direction), vertical_(vertical), line_(line) {
@@ -77,6 +81,8 @@ private:
 
     /**
      * @brief Draw a compact antialiased vector glyph around the center.
+     * @param canvas Canvas borrowed for the drawing operation.
+     * @param bounds Rectangle delimiting the operation.
      */
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
         SkPaint paint;
@@ -135,6 +141,9 @@ private:
 
 /**
  * @brief Apply a themeable paint color through the shared Button attributes.
+ * @param button Button for color.
+ * @param property Property for color.
+ * @param color Color to apply.
  */
 void SetColor(Button& button, std::string_view property, SkColor color) {
     char text[10]{};
@@ -144,6 +153,11 @@ void SetColor(Button& button, std::string_view property, SkColor color) {
 
 /**
  * @brief Place a compact navigation node without making the surrounding slide area hittable.
+ * @param element Element receiving the operation.
+ * @param x Horizontal coordinate.
+ * @param y Vertical coordinate.
+ * @param width Horizontal extent in the target coordinate space.
+ * @param height Vertical extent in the target coordinate space.
  */
 void Place(Element& element, float x, float y, float width, float height) {
     element.EditLayout([&](YGNodeRef node) {
@@ -158,6 +172,8 @@ void Place(Element& element, float x, float y, float width, float height) {
 
 /**
  * @brief Compute a usable edge inset at both compact and full viewport sizes.
+ * @param viewport Visible portion of the content.
+ * @return Inner bounds after applying the requested spacing.
  */
 float Inset(const SkRect& viewport) noexcept {
     return std::clamp(std::min(viewport.width(), viewport.height()) * .09f, 6.f, kInset);
@@ -165,6 +181,9 @@ float Inset(const SkRect& viewport) noexcept {
 
 /**
  * @brief Place arrow targets on opposite edges while preserving a compact hit area.
+ * @param viewport Visible portion of the content.
+ * @param vertical True for a vertical orientation.
+ * @return Destination rectangle for the arrow glyph.
  */
 std::array<SkRect, 2> ArrowBounds(const SkRect& viewport, bool vertical) noexcept {
     const float width  = viewport.width();
@@ -190,6 +209,12 @@ std::array<SkRect, 2> ArrowBounds(const SkRect& viewport, bool vertical) noexcep
 
 /**
  * @brief Place the indicator rail on its configured edge, avoiding same-edge arrows.
+ * @param viewport Visible portion of the content.
+ * @param placement Placement.
+ * @param count Number of entries in the range.
+ * @param vertical True for a vertical orientation.
+ * @param arrowExtent Arrow extent.
+ * @return Bounds of the dot bounds in the active coordinate space.
  */
 SkRect DotBounds(
     const SkRect&        viewport,
@@ -217,6 +242,10 @@ SkRect DotBounds(
 
 /**
  * @brief Calculate a soft hover fill that retains the glyph's contrast.
+ * @param fill Fill.
+ * @param ink Foreground color for drawing.
+ * @param amount Amount.
+ * @return Color used for selection feedback.
  */
 SkColor Highlight(SkColor fill, SkColor ink, unsigned amount) {
     if (SkColorGetA(fill) == 0) {
@@ -262,6 +291,7 @@ void Carousel::LayoutNavigation() {
 
 /**
  * @brief Present the closest indicators and maintain native accessible button targets.
+ * @param restyle Restyle.
  */
 void Carousel::RefreshNavigation(bool restyle) {
     const auto count    = LastIndex() + 1;

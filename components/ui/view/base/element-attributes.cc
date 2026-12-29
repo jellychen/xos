@@ -5,11 +5,11 @@
 
 #include "element.h"
 
-#include "view/attr/attributes.h"
-#include "view/attr/box-shadow-attributes.h"
-#include "view/attr/layout-attributes.h"
-#include "view/attr/transform-attributes.h"
-#include "renderer/view-decoration.h"
+#include "../attr/attributes.h"
+#include "../attr/box-shadow-attributes.h"
+#include "../attr/layout-attributes.h"
+#include "../attr/transform-attributes.h"
+#include "../../renderer/view-decoration.h"
 #include "include/utils/SkParsePath.h"
 
 #include <array>
@@ -17,12 +17,24 @@
 
 namespace XOS::UI {
 
+/**
+ * @brief Optional plain text shown on hover and keyboard focus. Empty clears the hint.
+ * @param text Text supplied by the caller.
+ */
 void Element::SetTooltip(std::string_view text) {
-    if (GetTooltip() == text) return;
-    if (text.empty()) tooltip_.reset();
-    else if (tooltip_) tooltip_->assign(text);
-    else tooltip_ = std::make_unique<std::string>(text);
-    if (GetStates().Has(ElementState::HOVER) || HasActiveKeyboardFocus()) InvalidateAppearance();
+    if (GetTooltip() == text) {
+        return;
+    }
+    if (text.empty()) {
+        tooltip_.reset();
+    } else if (tooltip_) {
+        tooltip_->assign(text);
+    } else {
+        tooltip_ = std::make_unique<std::string>(text);
+    }
+    if (GetStates().Has(ElementState::HOVER) || HasActiveKeyboardFocus()) {
+        InvalidateAppearance();
+    }
 }
 
 namespace {
@@ -30,15 +42,15 @@ namespace {
 /**
  * @brief Text, formats and tokens used by this implementation.
  */
-constexpr char kNone[]       = "none";
-constexpr char kAuto[]       = "auto";
-constexpr char kClose[]      = "close";
-constexpr char kMinimize[]   = "minimize";
-constexpr char kMaximize[]   = "maximize";
+constexpr char kNone[]           = "none";
+constexpr char kAuto[]           = "auto";
+constexpr char kClose[]          = "close";
+constexpr char kMinimize[]       = "minimize";
+constexpr char kMaximize[]       = "maximize";
 constexpr char kToggleMaximize[] = "toggle-maximize";
-constexpr char kRestore[]    = "restore";
-constexpr char kBringToTop[] = "bring-to-top";
-constexpr char kHairline[]   = "hairline";
+constexpr char kRestore[]        = "restore";
+constexpr char kBringToTop[]     = "bring-to-top";
+constexpr char kHairline[]       = "hairline";
 
 /**
  * @brief Declarative property names.
@@ -186,17 +198,25 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
         return true;
     }
     if (name == kAccessibilityLabelAttribute) {
-        const auto current = accessibility_label_ ? std::string_view(*accessibility_label_)
-                                                  : std::string_view{};
+        const auto current =
+            accessibility_label_ ? std::string_view(*accessibility_label_) : std::string_view{};
         if (current != value) {
-            // A named image loses its semantic role when its description is cleared.
-            if (value.empty()) InvalidateAccessibilityTree();
+            /*
+             * A named image loses its semantic role when its description is cleared.
+             */
+            if (value.empty()) {
+                InvalidateAccessibilityTree();
+            }
             accessibility_label_ = value.empty() ? nullptr : std::make_unique<std::string>(value);
-            if (!value.empty()) InvalidateAccessibilityTree();
+            if (!value.empty()) {
+                InvalidateAccessibilityTree();
+            }
         }
         return true;
     }
-    if (name == "animate") return static_cast<bool>(Animate(value));
+    if (name == "animate") {
+        return static_cast<bool>(Animate(value));
+    }
     if (name == "window-backdrop") {
         const auto role = ParseWindowBackdrop(value);
         return role && SetWindowBackdrop(*role);
@@ -239,7 +259,9 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
         return SetCursorStyle(value);
     }
     if (name == kIdAttribute) {
-        if (id_ != value) id_ = value;
+        if (id_ != value) {
+            id_ = value;
+        }
         return true;
     }
     if (const auto applied = SetDecorationAttribute(name, value)) {
@@ -277,14 +299,27 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
     return true;
 }
 
+/**
+ * @brief Apply any component attribute and report its name, view ID and expected format on
+ * failure.
+ * @param name Attribute name from the layout declaration.
+ * @param value New property value.
+ * @param error Receives diagnostic text on failure.
+ * @return True if the operation succeeds.
+ */
 bool Element::TrySetAttribute(std::string_view name, std::string_view value, std::string& error) {
     if (SetAttribute(name, value)) {
         error.clear();
         return true;
     }
-    // Never include the supplied value here. It can contain password or document contents.
+
+    /*
+     * Never include the supplied value here. It can contain password or document contents.
+     */
     std::string diagnostic;
-    if (!GetId().empty()) diagnostic.append("#").append(GetId()).append(" ");
+    if (!GetId().empty()) {
+        diagnostic.append("#").append(GetId()).append(" ");
+    }
     diagnostic.append("unknown or invalid attribute '").append(name).append("'");
     if (const auto hint = Detail::AttributeHint(name); !hint.empty()) {
         diagnostic.append(" ").append(hint);
@@ -293,6 +328,11 @@ bool Element::TrySetAttribute(std::string_view name, std::string_view value, std
     return false;
 }
 
+/**
+ * @brief Update the layout.
+ * @param attributes Attributes for layout.
+ * @return True if the change to layout was accepted.
+ */
 bool Element::SetLayout(std::span<const LayoutAttribute> attributes) {
     if (attributes.empty()) {
         return true;
@@ -304,6 +344,12 @@ bool Element::SetLayout(std::span<const LayoutAttribute> attributes) {
     return true;
 }
 
+/**
+ * @brief Report the first rejected property and its one-based index. Clear error on success.
+ * @param attributes Attributes for layout.
+ * @param error Receives diagnostic text on failure.
+ * @return True if the change to layout was accepted.
+ */
 bool Element::SetLayout(std::span<const LayoutAttribute> attributes, std::string& error) {
     std::size_t rejected = 0;
     if (!attributes.empty() && !Detail::ApplyLayoutBatch(node_, attributes, &rejected)) {
@@ -314,7 +360,9 @@ bool Element::SetLayout(std::span<const LayoutAttribute> attributes, std::string
         return false;
     }
     error.clear();
-    if (!attributes.empty()) RequestLayoutIfDirty();
+    if (!attributes.empty()) {
+        RequestLayoutIfDirty();
+    }
     return true;
 }
 
@@ -357,8 +405,10 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
     if (name == kBackgroundAttribute || name == kBorderColorAttribute) {
         if (const auto color = Detail::ParseColor(value)) {
             if (name == kBorderColorAttribute) {
-                return SetBorderWidth(decoration_ ? decoration_->border_width_ : 0, *color,
-                                      decoration_ && decoration_->border_physical_);
+                return SetBorderWidth(
+                    decoration_ ? decoration_->border_width_ : 0,
+                    *color,
+                    decoration_ && decoration_->border_physical_);
             }
             SetBackground(*color);
             return true;
@@ -403,14 +453,20 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
             ClearClipPath();
             return true;
         }
-        if (value.empty() || value.find('\0') != std::string_view::npos) return false;
+        if (value.empty() || value.find('\0') != std::string_view::npos) {
+            return false;
+        }
         const bool evenOdd = value.starts_with("evenodd ");
-        if (evenOdd) value.remove_prefix(8);
+        if (evenOdd) {
+            value.remove_prefix(8);
+        }
         SkPath path;
         if (!SkParsePath::FromSVGString(std::string(value).c_str(), &path) || path.isEmpty()) {
             return false;
         }
-        if (evenOdd) path = path.makeFillType(SkPathFillType::kEvenOdd);
+        if (evenOdd) {
+            path = path.makeFillType(SkPathFillType::kEvenOdd);
+        }
         return SetClipPath(path);
     }
     if (name == "layer-color-matrix") {
@@ -419,17 +475,23 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
             return true;
         }
         const auto tokens = ReadTokens<20>(value);
-        if (!tokens) return false;
+        if (!tokens) {
+            return false;
+        }
         std::array<float, 20> matrix;
         for (std::size_t index = 0; index < matrix.size(); ++index) {
             const auto number = Detail::ParseNumber((*tokens)[index]);
-            if (!number) return false;
+            if (!number) {
+                return false;
+            }
             matrix[index] = *number;
         }
         return SetLayerColorMatrix(matrix);
     }
     if (name == "layer-blur") {
-        if (value == kNone) return SetLayerBlur(0);
+        if (value == kNone) {
+            return SetLayerBlur(0);
+        }
         const auto sigma = Detail::ParseNumber(value);
         return sigma && SetLayerBlur(*sigma);
     }
@@ -468,12 +530,25 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
     return {};
 }
 
+/**
+ * @brief Set the material before attaching the root. The native surface owns it thereafter.
+ * @param role Semantic role exposed to the platform.
+ * @return True if the change to window backdrop was accepted.
+ */
 bool Element::SetWindowBackdrop(WindowBackdrop role) {
-    if (parent_ || host_ || !IsValidWindowBackdrop(role)) return false;
-    if (role != GetWindowBackdrop()) EnsureDecoration().window_backdrop_ = role;
+    if (parent_ || host_ || !IsValidWindowBackdrop(role)) {
+        return false;
+    }
+    if (role != GetWindowBackdrop()) {
+        EnsureDecoration().window_backdrop_ = role;
+    }
     return true;
 }
 
+/**
+ * @brief Root declaration for ElementHost::OpenWindow. See Window for the installed material.
+ * @return The current window backdrop.
+ */
 WindowBackdrop Element::GetWindowBackdrop() const noexcept {
     return decoration_ ? decoration_->window_backdrop_ : WindowBackdrop::NONE;
 }

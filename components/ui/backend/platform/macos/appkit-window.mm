@@ -14,11 +14,11 @@
 #endif
 #include "tool-panel.h"
 
-#include "backend/key-event.h"
-#include "backend/pointer-event.h"
-#include "backend/text-input-event.h"
-#include "backend/text-input-state.h"
-#include "backend/window-options.h"
+#include "../../key-event.h"
+#include "../../pointer-event.h"
+#include "../../text-input-event.h"
+#include "../../text-input-state.h"
+#include "../../window-options.h"
 
 #include "common/functional/scope-exit.h"
 
@@ -181,10 +181,15 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  */
 @interface NXRDesktopView : NSView <NXRResizeDelegate, NSTextInputClient, NSDraggingDestination> {
 @public
+
     /**
      * @brief Borrowed backend, cleared before closing the native window.
      */
     AppKitWindow* owner_;
+
+    /**
+     * @brief True between AppKit live resize callbacks, while content tracks the window edges.
+     */
     BOOL live_resize_;
 
     /**
@@ -192,6 +197,10 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
      * @details No grip is stored for client gestures such as dragging a document tab.
      */
     BOOL client_drag_regions_only_;
+
+    /**
+     * @brief Pointer offset captured for a window move, empty while the client handles the drag.
+     */
     std::optional<NSPoint> move_grip_;
 
     /**
@@ -203,7 +212,15 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
      * @brief Requested title bar center for the three native window controls, in points.
      */
     CGFloat button_center_;
+
+    /**
+     * @brief Guards against recursive title bar layout while native button frames are adjusted.
+     */
     BOOL aligning_buttons_;
+
+    /**
+     * @brief Whether a deferred layout still needs to reposition the window buttons.
+     */
     BOOL alignment_pending_;
 
     /**
@@ -245,7 +262,9 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 
 - (void)nxrFullscreenTransition:(BOOL)active {
     live_resize_ = NO;
-    if (owner_) owner_->OnFullscreenTransition(active);
+    if (owner_) {
+        owner_->OnFullscreenTransition(active);
+    }
 }
 
 - (void)windowWillEnterFullScreen:(NSNotification*)notification {
@@ -277,16 +296,21 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 }
 
 - (void)nxrBeginLiveResizeWithEvent:(NSEvent*)event {
-    // Title-bar double clicks and animated zoom can also bracket frame changes
-    // with live-resize notifications. Only a mouse drag may defer native frames.
+    /*
+     * Title-bar double clicks and animated zoom can also bracket frame changes
+     * with live-resize notifications. Only a mouse drag may defer native frames.
+     */
     live_resize_ = event.window == self.window &&
-        (event.type == NSEventTypeLeftMouseDragged ||
-         (event.type == NSEventTypeLeftMouseDown && event.clickCount == 1));
+                   (event.type == NSEventTypeLeftMouseDragged ||
+                    (event.type == NSEventTypeLeftMouseDown && event.clickCount == 1));
 }
 
 - (BOOL)nxrQueueLiveFrame:(NSRect)frame {
-    // Some tracking loops start with an AppKit event before the first drag.
-    if (!live_resize_ && self.inLiveResize && NSApp.currentEvent.type == NSEventTypeLeftMouseDragged) {
+    /*
+     * Some tracking loops start with an AppKit event before the first drag.
+     */
+    if (!live_resize_ && self.inLiveResize &&
+        NSApp.currentEvent.type == NSEventTypeLeftMouseDragged) {
         [self nxrBeginLiveResizeWithEvent:NSApp.currentEvent];
     }
     return live_resize_ && owner_ && owner_->QueueLiveFrame(frame);
@@ -327,7 +351,8 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     if (!accessibility_) {
         accessibility_ = std::make_unique<AppKitAccessibility>();
     }
-    return [accessibility_->GetChildren(*owner_, self) arrayByAddingObjectsFromArray:nativeChildren];
+    return
+        [accessibility_->GetChildren(*owner_, self) arrayByAddingObjectsFromArray:nativeChildren];
 }
 
 /**
@@ -448,16 +473,23 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  */
 - (BOOL)ForwardShortcut:(NSEvent*)event {
     NSString* letters = event.charactersIgnoringModifiers.lowercaseString;
-    // Control can produce an empty or non-printing character even for the
-    // equals key. Preserve printable mappings from other keyboard layouts.
-    const bool controlEquals = (event.modifierFlags & NSEventModifierFlagControl) &&
+
+    /*
+     * Control can produce an empty or non-printing character even for the
+     * equals key. Preserve printable mappings from other keyboard layouts.
+     */
+    const bool controlEquals =
+        (event.modifierFlags & NSEventModifierFlagControl) &&
         (event.keyCode == kVK_ANSI_Equal || event.keyCode == kVK_ANSI_KeypadEquals) &&
         (!letters.length || [letters characterAtIndex:0] < 32 || [letters isEqualToString:@"+"]);
     if (letters.length != 1 && !controlEquals) {
         return NO;
     }
-    // Editors use interpretKeyEvents. Give non-text tools first refusal of navigation
-    // and numeric input before falling back to GetControlCommand below.
+
+    /*
+     * Editors use interpretKeyEvents. Give non-text tools first refusal of navigation
+     * and numeric input before falling back to GetControlCommand below.
+     */
     std::uint32_t symbol = controlEquals ? '=' : [letters characterAtIndex:0];
     switch (event.keyCode) {
     case kVK_Return:
@@ -465,43 +497,50 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     case kVK_Delete:           symbol = 8; break;
     case kVK_ForwardDelete:    symbol = 0xffff; break;
     case kVK_Tab:              symbol = 9; break;
-    default: break;
+    default:                   break;
     }
     if (symbol != 13 && symbol != 8 && symbol != 9 && symbol != 0xffff &&
         symbol != NSUpArrowFunctionKey && symbol != NSDownArrowFunctionKey &&
-        symbol != NSLeftArrowFunctionKey && symbol != NSRightArrowFunctionKey &&
-        symbol != '-' && symbol != ',' && symbol != '=' && symbol != '/' &&
+        symbol != NSLeftArrowFunctionKey && symbol != NSRightArrowFunctionKey && symbol != '-' &&
+        symbol != ',' && symbol != '=' && symbol != '/' &&
         !((event.modifierFlags & NSEventModifierFlagShift) &&
           (symbol == '!' || symbol == '@' || symbol == '#' || symbol == '$')) &&
         symbol != NSF2FunctionKey && symbol != 27 && symbol != ' ' && symbol != '.' &&
-        symbol != NSHomeFunctionKey && symbol != NSPageUpFunctionKey && symbol != NSPageDownFunctionKey &&
-        (symbol < '0' || symbol > '9') && (symbol < 'a' || symbol > 'z')) {
+        symbol != NSHomeFunctionKey && symbol != NSPageUpFunctionKey &&
+        symbol != NSPageDownFunctionKey && (symbol < '0' || symbol > '9') &&
+        (symbol < 'a' || symbol > 'z')) {
         return NO;
     }
-    return owner_->ForwardKeyInput({
-        .code_ = event.keyCode,
-        .symbol_ = symbol == NSF2FunctionKey ? 0xffbfu
-                   : symbol == NSPageUpFunctionKey ? 0xff55u
-                   : symbol == NSPageDownFunctionKey ? 0xff56u : symbol,
-        .pressed_ = event.type == NSEventTypeKeyDown,
-        .shift_ = (event.modifierFlags & NSEventModifierFlagShift) != 0,
-        .control_ = (event.modifierFlags & NSEventModifierFlagControl) != 0,
-        .alt_ = (event.modifierFlags & NSEventModifierFlagOption) != 0,
-        .super_ = (event.modifierFlags & NSEventModifierFlagCommand) != 0});
+    return owner_->ForwardKeyInput(
+        {.code_    = event.keyCode,
+         .symbol_  = symbol == NSF2FunctionKey         ? 0xffbfu
+                     : symbol == NSPageUpFunctionKey   ? 0xff55u
+                     : symbol == NSPageDownFunctionKey ? 0xff56u
+                                                       : symbol,
+         .pressed_ = event.type == NSEventTypeKeyDown,
+         .shift_   = (event.modifierFlags & NSEventModifierFlagShift) != 0,
+         .control_ = (event.modifierFlags & NSEventModifierFlagControl) != 0,
+         .alt_     = (event.modifierFlags & NSEventModifierFlagOption) != 0,
+         .super_   = (event.modifierFlags & NSEventModifierFlagCommand) != 0});
 }
 
-/** @brief Forward independent modifier transitions for held tools without consuming text input. */
+/**
+ * @brief Forward independent modifier transitions for held tools without consuming text input.
+ */
 - (void)flagsChanged:(NSEvent*)event {
-    if(owner_&&(event.keyCode==56||event.keyCode==60)) {
-        const bool shift=(event.modifierFlags&NSEventModifierFlagShift)!=0;
-        if((!shift||!owner_->GetEditorState().enabled_)&&owner_->ForwardKeyInput({
-            .code_=event.keyCode,
-            .symbol_=event.keyCode==56?0xffe1u:0xffe2u,
-            .pressed_=shift,
-            .shift_=shift,
-            .control_=(event.modifierFlags&NSEventModifierFlagControl)!=0,
-            .alt_=(event.modifierFlags&NSEventModifierFlagOption)!=0,
-            .super_=(event.modifierFlags&NSEventModifierFlagCommand)!=0}))return;
+    if (owner_ && (event.keyCode == 56 || event.keyCode == 60)) {
+        const bool shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+        if ((!shift || !owner_->GetEditorState().enabled_) &&
+            owner_->ForwardKeyInput(
+                {.code_    = event.keyCode,
+                 .symbol_  = event.keyCode == 56 ? 0xffe1u : 0xffe2u,
+                 .pressed_ = shift,
+                 .shift_   = shift,
+                 .control_ = (event.modifierFlags & NSEventModifierFlagControl) != 0,
+                 .alt_     = (event.modifierFlags & NSEventModifierFlagOption) != 0,
+                 .super_   = (event.modifierFlags & NSEventModifierFlagCommand) != 0})) {
+            return;
+        }
     }
     [super flagsChanged:event];
 }
@@ -530,20 +569,25 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     const auto state = owner_->GetEditorState();
     const bool shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
     if (event.keyCode == kVK_Tab && (event.modifierFlags & NSEventModifierFlagControl) &&
-        owner_->ForwardKeyInput({.code_ = event.keyCode, .symbol_ = 0xff09, .pressed_ = true,
-                                 .shift_ = shift, .control_ = true})) {
+        owner_->ForwardKeyInput(
+            {.code_    = event.keyCode,
+             .symbol_  = 0xff09,
+             .pressed_ = true,
+             .shift_   = shift,
+             .control_ = true})) {
         return;
     }
     if (event.modifierFlags & NSEventModifierFlagCommand) {
         NSString* letters = event.charactersIgnoringModifiers.lowercaseString;
-        if (letters.length == 1 && owner_->ForwardKeyInput({
-                .code_ = event.keyCode,
-                .symbol_ = [letters characterAtIndex:0],
-                .pressed_ = true,
-                .shift_ = shift,
-                .control_ = (event.modifierFlags & NSEventModifierFlagControl) != 0,
-                .alt_ = (event.modifierFlags & NSEventModifierFlagOption) != 0,
-                .super_ = true})) {
+        if (letters.length == 1 &&
+            owner_->ForwardKeyInput(
+                {.code_    = event.keyCode,
+                 .symbol_  = [letters characterAtIndex:0],
+                 .pressed_ = true,
+                 .shift_   = shift,
+                 .control_ = (event.modifierFlags & NSEventModifierFlagControl) != 0,
+                 .alt_     = (event.modifierFlags & NSEventModifierFlagOption) != 0,
+                 .super_   = true})) {
             return;
         }
         if ([letters isEqualToString:@"c"] &&
@@ -574,6 +618,7 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     }
     constexpr auto kSystemModifiers =
         NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl;
+
     /*
      * Text input and Command chords have already been handled. Offer physical Control
      * and Option gestures to the viewport and let AppKit resolve unclaimed shortcuts.
@@ -812,7 +857,7 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  */
 - (void)mouseDown:(NSEvent*)event {
     move_grip_.reset();
-    client_press_ = client_drag_regions_only_;
+    client_press_   = client_drag_regions_only_;
     auto* responder = self.window.firstResponder;
     if (responder != self && [responder isKindOfClass:NSView.class] &&
         [static_cast<NSView*>(responder) isDescendantOf:self]) {
@@ -849,7 +894,8 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     const auto point = [self convertPoint:sender.draggingLocation fromView:nil];
     return owner_ && (sender.draggingSourceOperationMask & NSDragOperationCopy) &&
                    owner_->CanDropFiles(SkPoint::Make(point.x, point.y))
-               ? NSDragOperationCopy : NSDragOperationNone;
+               ? NSDragOperationCopy
+               : NSDragOperationNone;
 }
 
 /**
@@ -858,15 +904,16 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  * @return True when the component route accepted the files.
  */
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
-    auto owner = owner_ ? owner_->weak_from_this().lock() : nullptr;
-    const auto point = [self convertPoint:sender.draggingLocation fromView:nil];
+    auto                   owner = owner_ ? owner_->weak_from_this().lock() : nullptr;
+    const auto             point = [self convertPoint:sender.draggingLocation fromView:nil];
     XOS::UI::FileDropEvent event{.position_ = SkPoint::Make(point.x, point.y), .paths_ = {}};
     if (!owner || !(sender.draggingSourceOperationMask & NSDragOperationCopy) ||
         !owner->CanDropFiles(event.position_)) {
         return NO;
     }
-    const auto files = [sender.draggingPasteboard readObjectsForClasses:@[NSURL.class]
-        options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    const auto files = [sender.draggingPasteboard
+        readObjectsForClasses:@[ NSURL.class ]
+                      options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
     try {
         for (NSURL* url in files) {
             if (url.isFileURL && url.fileSystemRepresentation) {
@@ -984,7 +1031,9 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     cursor_tracking_ = [[NSTrackingArea alloc]
         initWithRect:NSZeroRect
              options:NSTrackingMouseEnteredAndExited | NSTrackingCursorUpdate |
-                     (owner_ && !owner_->IsFocusable() ? NSTrackingActiveAlways : NSTrackingActiveInActiveApp) | NSTrackingInVisibleRect
+                     (owner_ && !owner_->IsFocusable() ? NSTrackingActiveAlways
+                                                       : NSTrackingActiveInActiveApp) |
+                     NSTrackingInVisibleRect
                owner:self
             userInfo:nil];
     [self addTrackingArea:cursor_tracking_];
@@ -1054,11 +1103,11 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
         switch (event.type) {
         case NSEventTypeRightMouseDown:
         case NSEventTypeRightMouseDragged:
-        case NSEventTypeRightMouseUp: input.button_ = PointerEvent::Button::SECONDARY; break;
+        case NSEventTypeRightMouseUp:      input.button_ = PointerEvent::Button::SECONDARY; break;
         case NSEventTypeOtherMouseDown:
         case NSEventTypeOtherMouseDragged:
-        case NSEventTypeOtherMouseUp: input.button_ = PointerEvent::Button::MIDDLE; break;
-        default: break;
+        case NSEventTypeOtherMouseUp:      input.button_ = PointerEvent::Button::MIDDLE; break;
+        default:                           break;
         }
         if (type == PointerEvent::Type::SCROLL) {
             using Phase          = PointerEvent::ScrollPhase;
@@ -1084,6 +1133,7 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
             }
         }
         owner_->ForwardPointer(input);
+
         /*
          * AppKit can restore its tracking-area cursor for other-button events
          * without a cursorUpdate. Reassert the resolved drag or release cursor.
@@ -1105,7 +1155,8 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 }
 
 - (BOOL)windowShouldZoom:(NSWindow*)sender toFrame:(NSRect)frame {
-    return sender.zoomed || (owner_ && owner_->AllowsFrameAction(XOS::UI::WindowFrameAction::MAXIMIZE));
+    return sender.zoomed ||
+           (owner_ && owner_->AllowsFrameAction(XOS::UI::WindowFrameAction::MAXIMIZE));
 }
 
 /**
@@ -1117,13 +1168,14 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
         return;
     }
     aligning_buttons_ = YES;
+
     /*
      * Extend the transparent titlebar from its top edge before positioning
      * controls. Keep the native border and all hit targets in the window.
      */
-    NSButton* close = [window standardWindowButton:NSWindowCloseButton];
-    NSView* buttons = close.superview;
-    NSView* strip = buttons.superview;
+    NSButton* close   = [window standardWindowButton:NSWindowCloseButton];
+    NSView*   buttons = close.superview;
+    NSView*   strip   = buttons.superview;
     if (strip.superview == self.superview && !close.hidden && strip && buttons) {
         const CGFloat height = std::min(NSHeight(self.bounds), button_center_ * 2);
         if (NSHeight(strip.frame) < height) {
@@ -1132,7 +1184,7 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
                 bounds.origin.y = NSMaxY(bounds) - height;
             }
             bounds.size.height = height;
-            strip.frame = bounds;
+            strip.frame        = bounds;
         }
         if (NSHeight(buttons.frame) < height) {
             buttons.frame = strip.bounds;
@@ -1141,13 +1193,13 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     const CGFloat center = NSMaxY([self convertRect:self.bounds toView:nil]) - button_center_;
     for (const auto type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
         NSButton* button = [window standardWindowButton:type];
-        NSView* parent = button.superview;
+        NSView*   parent = button.superview;
         if (!parent || button.hidden) {
             continue;
         }
-        const CGFloat y = [parent convertPoint:NSMakePoint(0, center) fromView:nil].y;
-        NSRect frame = button.frame;
-        frame.origin.y = y - NSHeight(frame) / 2;
+        const CGFloat y     = [parent convertPoint:NSMakePoint(0, center) fromView:nil].y;
+        NSRect        frame = button.frame;
+        frame.origin.y      = y - NSHeight(frame) / 2;
         if (NSContainsRect(parent.bounds, frame) && !NSEqualRects(button.frame, frame)) {
             [button setFrameOrigin:frame.origin];
         }
@@ -1163,14 +1215,14 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     if (aligning_buttons_ || alignment_pending_ || !owner_) {
         return;
     }
-    alignment_pending_ = YES;
+    alignment_pending_              = YES;
     __weak NXRDesktopView* weakView = self;
     dispatch_async(dispatch_get_main_queue(), ^{
-        NXRDesktopView* view = weakView;
-        if (view && view->owner_) {
-            view->alignment_pending_ = NO;
-            [view AlignTitlebarButtons];
-        }
+      NXRDesktopView* view = weakView;
+      if (view && view->owner_) {
+          view->alignment_pending_ = NO;
+          [view AlignTitlebarButtons];
+      }
     });
 }
 
@@ -1238,7 +1290,9 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 }
 
 - (void)windowDidMiniaturize:(NSNotification*)notification {
-    if (owner_) owner_->ReleaseTileCaches();
+    if (owner_) {
+        owner_->ReleaseTileCaches();
+    }
 }
 
 /**
@@ -1292,7 +1346,10 @@ CVReturn OnCoreVideoTick(
                                      : 0.0;
         const auto posted      = XOS::UI::Window::Clock::now();
         const auto display     = CVDisplayLinkGetCurrentCGDisplay(link);
-        // Capturing the view keeps the Objective-C object alive through UI-thread delivery.
+
+        /*
+         * Capturing the view keeps the Objective-C object alive through UI-thread delivery.
+         */
         dispatch_async(dispatch_get_main_queue(), ^{
           if (view->owner_) {
               view->owner_->OnDisplayTick(nil, displayTime, posted, display);
@@ -1324,24 +1381,24 @@ WindowBackdrop InstallBackdrop(NSWindow* window, NSView* foreground, WindowBackd
     if (@available(macOS 26.0, *)) {
         if (backdrop == WindowBackdrop::GLASS) {
             NSGlassEffectView* glass = [[NSGlassEffectView alloc] initWithFrame:foreground.frame];
-            foreground.frame = glass.bounds;
+            foreground.frame         = glass.bounds;
             foreground.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-            glass.contentView = foreground;
-            window.contentView = glass;
+            glass.contentView           = foreground;
+            window.contentView          = glass;
             return backdrop;
         }
     }
 #endif
-    auto* effect = [[NSVisualEffectView alloc] initWithFrame:foreground.frame];
+    auto* effect    = [[NSVisualEffectView alloc] initWithFrame:foreground.frame];
     effect.material = NSVisualEffectMaterialUnderWindowBackground;
     if (backdrop == WindowBackdrop::SIDEBAR) {
         effect.material = NSVisualEffectMaterialSidebar;
     } else if (backdrop == WindowBackdrop::TRANSIENT) {
         effect.material = NSVisualEffectMaterialPopover;
     }
-    effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-    effect.state = NSVisualEffectStateFollowsWindowActiveState;
-    foreground.frame = effect.bounds;
+    effect.blendingMode         = NSVisualEffectBlendingModeBehindWindow;
+    effect.state                = NSVisualEffectStateFollowsWindowActiveState;
+    foreground.frame            = effect.bounds;
     foreground.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [effect addSubview:foreground];
     window.contentView = effect;
@@ -1357,11 +1414,10 @@ WindowBackdrop InstallBackdrop(NSWindow* window, NSView* foreground, WindowBackd
 AppKitWindow::AppKitWindow(const WindowOptions& options)
     : Window(options, options.popup_placement_.has_value()) {
     SetNativeKeyboardFocus(false);
-    const bool        borderless = options.borderless_ || options.layered_;
+    const bool borderless = options.borderless_ || options.layered_;
     const bool extendContent =
         options.extend_content_into_titlebar_ && !borderless && !options.popup_placement_;
-    NSWindowStyleMask style =
-        borderless ? NSWindowStyleMaskBorderless : NSWindowStyleMaskTitled;
+    NSWindowStyleMask style = borderless ? NSWindowStyleMaskBorderless : NSWindowStyleMaskTitled;
     if (extendContent) {
         style |= NSWindowStyleMaskFullSizeContentView;
     }
@@ -1383,7 +1439,7 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
         if (!borderless && tool && !options.modal_) {
             style |= NSWindowStyleMaskUtilityWindow;
         }
-        auto* panel             = [[NXRToolPanel alloc] initWithContentRect:rect
+        auto* panel = [[NXRToolPanel alloc] initWithContentRect:rect
                                                       styleMask:style
                                                         backing:NSBackingStoreBuffered
                                                           defer:NO];
@@ -1392,9 +1448,9 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
          * A modal panel stays attached to its owner without floating over
          * independent documents or disappearing on application deactivation.
          */
-        panel.floatingPanel     = tool && !options.modal_;
-        panel.hidesOnDeactivate = tool && !options.modal_ &&
-                                  (IsFocusable() || options.popup_placement_.has_value());
+        panel.floatingPanel = tool && !options.modal_;
+        panel.hidesOnDeactivate =
+            tool && !options.modal_ && (IsFocusable() || options.popup_placement_.has_value());
         if (tool) {
             panel.excludedFromWindowsMenu = YES;
             panel.collectionBehavior =
@@ -1407,27 +1463,32 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
                                                          styleMask:style
                                                            backing:NSBackingStoreBuffered
                                                              defer:NO];
-        [(NXRBorderlessWindow*)window_ SetUsesFullDisplayBounds:options.render_mode_ == RenderMode::EXTERNAL];
+        [(NXRBorderlessWindow*)window_
+            SetUsesFullDisplayBounds:options.render_mode_ == RenderMode::EXTERNAL];
     } else {
         window_ = [[NXRDesktopWindow alloc] initWithContentRect:rect
-                                              styleMask:style
-                                                backing:NSBackingStoreBuffered
-                                                  defer:NO];
+                                                      styleMask:style
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:NO];
     }
     if (!window_) {
         return;
     }
-    // Apply the window appearance before AppKit builds the frame and the material view.
-    // A light client inside Dark Aqua would otherwise keep the dark rim and corner treatment.
+
+    /*
+     * Apply the window appearance before AppKit builds the frame and the material view.
+     * A light client inside Dark Aqua would otherwise keep the dark rim and corner treatment.
+     */
     if (@available(macOS 10.14, *)) {
         if (options.frame_dark_.has_value()) {
-            window_.appearance = [NSAppearance appearanceNamed:
-                *options.frame_dark_ ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+            window_.appearance =
+                [NSAppearance appearanceNamed:*options.frame_dark_ ? NSAppearanceNameDarkAqua
+                                                                   : NSAppearanceNameAqua];
         }
     }
     if (extendContent) {
         window_.titlebarAppearsTransparent = YES;
-        window_.titleVisibility = NSWindowTitleHidden;
+        window_.titleVisibility            = NSWindowTitleHidden;
         if (@available(macOS 11.0, *)) {
             window_.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
         }
@@ -1435,28 +1496,39 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
     if (!borderless) {
         const auto configure = [&](NSWindowButton type, WindowFrameAction action) {
             NSButton* button = [window_ standardWindowButton:type];
-            if (!AllowsFrameAction(action)) button.enabled = NO;
-            if (!HasCaptionButtons()) button.hidden = YES;
+            if (!AllowsFrameAction(action)) {
+                button.enabled = NO;
+            }
+            if (!HasCaptionButtons()) {
+                button.hidden = YES;
+            }
         };
         configure(NSWindowCloseButton, WindowFrameAction::CLOSE);
         configure(NSWindowMiniaturizeButton, WindowFrameAction::MINIMIZE);
         configure(NSWindowZoomButton, WindowFrameAction::MAXIMIZE);
     }
-    // Keep an ordered drawable for Metal and AppKit without showing an empty backing.
+
+    /*
+     * Keep an ordered drawable for Metal and AppKit without showing an empty backing.
+     */
     window_.alphaValue = options.render_mode_ == RenderMode::EXTERNAL ? 1 : 0;
     if (borderless) {
-        // Adding NSWindowStyleMaskResizable can enable AppKit's system outline and shadow.
-        window_.hasShadow = tool ||
-                            options.backdrop_ != WindowBackdrop::NONE;
+        /*
+         * Adding NSWindowStyleMaskResizable can enable AppKit's system outline and shadow.
+         */
+        window_.hasShadow = tool || options.backdrop_ != WindowBackdrop::NONE;
     }
     if (options.layered_ || options.popup_placement_ || options.backdrop_ != WindowBackdrop::NONE) {
-        // Keep the window server's background clear so the client alpha reaches the desktop.
+        /*
+         * Keep the window server's background clear so the client alpha reaches the desktop.
+         */
         window_.backgroundColor = NSColor.clearColor;
         window_.opaque          = NO;
     }
     if (options.always_on_top_) {
         SetNativeAlwaysOnTop(true);
     }
+
     /*
      * The transparent system title bar spans the tab strip. Disable its implicit
      * move independently of the client's permission to call Window::BeginMove.
@@ -1502,17 +1574,18 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
         layer.backgroundColor = NSColor.clearColor.CGColor;
         view.layer            = layer;
     }
-    view.wantsLayer             = YES;
-    [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+    view.wantsLayer = YES;
+    [view registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
     if (options.render_mode_ != RenderMode::EXTERNAL) {
         view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
     }
-    content_view_               = view;
+    content_view_       = view;
     const auto backdrop = InstallBackdrop(window_, view, options.backdrop_);
-    const bool liquid = backdrop == WindowBackdrop::GLASS &&
+    const bool liquid   = backdrop == WindowBackdrop::GLASS &&
                         [window_.contentView isKindOfClass:NSClassFromString(@"NSGlassEffectView")];
-    SetNativeBackdrop(backdrop, liquid ? WindowBackdropProvider::APPKIT_LIQUID_GLASS
-                                       : WindowBackdropProvider::APPKIT);
+    SetNativeBackdrop(
+        backdrop,
+        liquid ? WindowBackdropProvider::APPKIT_LIQUID_GLASS : WindowBackdropProvider::APPKIT);
     [NSNotificationCenter.defaultCenter addObserver:view
                                            selector:@selector(systemColorsChanged:)
                                                name:NSSystemColorsDidChangeNotification
@@ -1561,8 +1634,11 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
         [NSApp activateIgnoringOtherApps:YES];
     }
     if (view->button_center_ > 0) {
-        // The titlebar can be laid out independently of the content view.
-        for (const auto type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+        /*
+         * The titlebar can be laid out independently of the content view.
+         */
+        for (const auto type :
+             {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
             NSButton* button = [window_ standardWindowButton:type];
             if (button) {
                 button.postsFrameChangedNotifications = YES;
@@ -1574,7 +1650,10 @@ AppKitWindow::AppKitWindow(const WindowOptions& options)
         }
     }
     [view AlignTitlebarButtons];
-    // The first frame is an initial geometry update and can paint without waiting for VSync.
+
+    /*
+     * The first frame is an initial geometry update and can paint without waiting for VSync.
+     */
     RequestGeometryFrame();
 }
 
@@ -1627,7 +1706,10 @@ bool AppKitWindow::PositionNativeToolPopup(Window& owner, const ToolPopupPlaceme
     if (!screen) {
         return false;
     }
-    // AppKit's screen origin is bottom-left. The shared placement rules use a downward axis.
+
+    /*
+     * AppKit's screen origin is bottom-left. The shared placement rules use a downward axis.
+     */
     const auto work   = screen.visibleFrame;
     const auto result = PlaceToolPopup(
         SkRect::MakeLTRB(
@@ -1657,8 +1739,9 @@ void AppKitWindow::ForwardPointer(PointerEvent event) {
             if (!HasAuxiliaryDrag()) {
                 return;
             }
-        } else if (DispatchAuxiliaryButton(event) || event.type_ == PointerEvent::Type::UP ||
-                   event.button_ == PointerEvent::Button::MIDDLE) {
+        } else if (
+            DispatchAuxiliaryButton(event) || event.type_ == PointerEvent::Type::UP ||
+            event.button_ == PointerEvent::Button::MIDDLE) {
             return;
         } else {
             event.type_ = PointerEvent::Type::CONTEXT_MENU;
@@ -1688,7 +1771,10 @@ void AppKitWindow::ApplyCurrentCursor() {
  */
 bool AppKitWindow::ForwardTextInput(const TextInputEvent& event) {
     auto* view = static_cast<NXRDesktopView*>(content_view_);
-    // Responder commands can arrive after blur even when no IME callback batch is active.
+
+    /*
+     * Responder commands can arrive after blur even when no IME callback batch is active.
+     */
     if (!window_.keyWindow || discarding_composition_ ||
         (view && view->interpreting_session_ && view->interpreting_session_ != editor_session_)) {
         return true;
@@ -1736,34 +1822,48 @@ void AppKitWindow::UpdateNativeInputBlocked(bool blocked) {
         return;
     }
     if (window_ && !modal_input_monitor_) {
-        // Keep the native window in hit testing. An ignored window sends the click to whatever
-        // is underneath it, including windows from other applications.
+        /*
+         * Keep the native window in hit testing. An ignored window sends the click to whatever
+         * is underneath it, including windows from other applications.
+         */
         constexpr NSEventMask kInput =
             NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged |
             NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskRightMouseDragged |
             NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp | NSEventMaskOtherMouseDragged |
-            NSEventMaskScrollWheel | NSEventMaskGesture | NSEventMaskMagnify |
-            NSEventMaskRotate | NSEventMaskSwipe | NSEventMaskPressure | NSEventMaskKeyDown |
-            NSEventMaskKeyUp | NSEventMaskFlagsChanged;
+            NSEventMaskScrollWheel | NSEventMaskGesture | NSEventMaskMagnify | NSEventMaskRotate |
+            NSEventMaskSwipe | NSEventMaskPressure | NSEventMaskKeyDown | NSEventMaskKeyUp |
+            NSEventMaskFlagsChanged;
         __weak NSWindow* guarded = window_;
-        modal_input_monitor_ = [NSEvent addLocalMonitorForEventsMatchingMask:kInput
-           handler:^NSEvent*(NSEvent* event) {
-             NSWindow* window = guarded;
-             return window && event.window == window ? nil : event;
-           }];
+        modal_input_monitor_     = [NSEvent
+            addLocalMonitorForEventsMatchingMask:kInput
+                                         handler:^NSEvent*(NSEvent* event) {
+                                           NSWindow* window = guarded;
+                                           return window && event.window == window ? nil : event;
+                                         }];
     }
     CancelTextComposition();
 }
 
+/**
+ * @brief Query the current zoom state of the native window.
+ * @return True while the window is maximized.
+ */
 bool AppKitWindow::IsWindowMaximized() const noexcept {
     return window_ && window_.zoomed;
 }
 
+/**
+ * @brief Measure the native caption controls for client-side layout.
+ * @return Bounds reserved for the native window controls.
+ */
 SkRect AppKitWindow::GetTitleBarButtonsBounds() const noexcept {
     if (!window_ || !content_view_ || (window_.styleMask & NSWindowStyleMaskFullScreen)) {
         return SkRect::MakeEmpty();
     }
-    // The content view is flipped. Use actual AppKit geometry after toolbar and scale changes.
+
+    /*
+     * The content view is flipped. Use actual AppKit geometry after toolbar and scale changes.
+     */
     SkRect result = SkRect::MakeEmpty();
     for (const auto type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
         NSButton* button = [window_ standardWindowButton:type];
@@ -1773,7 +1873,8 @@ SkRect AppKitWindow::GetTitleBarButtonsBounds() const noexcept {
         const auto frame = NSIntersectionRect(
             content_view_.bounds, [content_view_ convertRect:button.bounds fromView:button]);
         if (!NSIsEmptyRect(frame)) {
-            result.join(SkRect::MakeXYWH(NSMinX(frame), NSMinY(frame), NSWidth(frame), NSHeight(frame)));
+            result.join(
+                SkRect::MakeXYWH(NSMinX(frame), NSMinY(frame), NSWidth(frame), NSHeight(frame)));
         }
     }
     return result;
@@ -1792,6 +1893,7 @@ bool AppKitWindow::BeginNativeMove() {
         static_cast<void>(PerformFrameAction(WindowFrameAction::TOGGLE_MAXIMIZE));
         return true;
     }
+
     /*
      * A client-owned title bar keeps server dragging disabled for the entire
      * gesture. Mouse motion stays with the view that received the initial press.
@@ -1845,7 +1947,9 @@ void AppKitWindow::UpdateNativeTextInput(const TextInputState& state) {
                               : std::nullopt;
     const auto previous = std::exchange(editor_session_, session);
     if (previous && previous != session && !discarding_composition_) {
-        // Cocoa can synchronously call this view while dismissing the previous conversion.
+        /*
+         * Cocoa can synchronously call this view while dismissing the previous conversion.
+         */
         discarding_composition_ = true;
         const XOS::Common::ScopeExit finish([this]() noexcept { discarding_composition_ = false; });
         [content_view_.inputContext discardMarkedText];
@@ -1855,10 +1959,15 @@ void AppKitWindow::UpdateNativeTextInput(const TextInputState& state) {
     }
 }
 
+/**
+ * @brief Defer an interactive resize until the latest client frame can be submitted.
+ * @param frame Frame supplied for presentation.
+ * @return True if the operation succeeds.
+ */
 bool AppKitWindow::QueueLiveFrame(CGRect frame) noexcept {
-    if (applying_live_frame_ || fullscreen_transition_ || !initial_paint_requested_ ||
-        IsClosed() || !window_.visible ||
-        GetRequestedRenderMode() == RenderMode::EXTERNAL || CGRectIsEmpty(frame) ||
+    if (applying_live_frame_ || fullscreen_transition_ || !initial_paint_requested_ || IsClosed() ||
+        !window_.visible || GetRequestedRenderMode() == RenderMode::EXTERNAL ||
+        CGRectIsEmpty(frame) ||
         (!pending_live_frame_ && CGSizeEqualToSize(window_.frame.size, frame.size))) {
         return false;
     }
@@ -1869,64 +1978,93 @@ bool AppKitWindow::QueueLiveFrame(CGRect frame) noexcept {
     return true;
 }
 
+/**
+ * @brief Read the frame metrics.
+ * @return The current frame metrics.
+ */
 WindowMetrics AppKitWindow::GetFrameMetrics() const noexcept {
     auto metrics = GetNativeMetrics();
     if (pending_live_frame_ && metrics.pixel_width_ > 0 && metrics.pixel_height_ > 0) {
-        // Preserve the current title bar inset, including full-size content views.
+        /*
+         * Preserve the current title bar inset, including full-size content views.
+         */
         const auto currentSize = window_.frame.size;
-        auto bounds = content_view_.bounds;
+        auto       bounds      = content_view_.bounds;
         bounds.size.width += pending_live_frame_->size.width - currentSize.width;
         bounds.size.height += pending_live_frame_->size.height - currentSize.height;
-        const auto size = [content_view_ convertRectToBacking:bounds].size;
-        metrics.pixel_width_ = static_cast<int>(std::lround(size.width));
+        const auto size       = [content_view_ convertRectToBacking:bounds].size;
+        metrics.pixel_width_  = static_cast<int>(std::lround(size.width));
         metrics.pixel_height_ = static_cast<int>(std::lround(size.height));
     }
     return metrics;
 }
 
+/**
+ * @brief Update the AppKit frame when the corresponding client pixels are ready.
+ */
 void AppKitWindow::ApplyLiveFrame() noexcept {
     if (!pending_live_frame_ || IsClosed()) {
         return;
     }
-    const auto target = GetFrameMetrics();
-    const auto frame = *std::exchange(pending_live_frame_, std::nullopt);
+    const auto target    = GetFrameMetrics();
+    const auto frame     = *std::exchange(pending_live_frame_, std::nullopt);
     applying_live_frame_ = true;
     [window_ setFrame:frame display:NO];
     applying_live_frame_ = false;
-    const auto actual = GetNativeMetrics();
+    const auto actual    = GetNativeMetrics();
 #if defined(NXR_UI_APPKIT_METAL)
     if (metal_) {
         metal_->UpdateGeometry(actual, content_view_.bounds);
     }
 #endif
-    if (actual.pixel_width_ != target.pixel_width_ || actual.pixel_height_ != target.pixel_height_ ||
-        actual.scale_ != target.scale_) {
+    if (actual.pixel_width_ != target.pixel_width_ ||
+        actual.pixel_height_ != target.pixel_height_ || actual.scale_ != target.scale_) {
         RetryGeometryFrame();
     }
 }
 
+/**
+ * @brief Flush any remaining placement when native tracking stops.
+ */
 void AppKitWindow::EndLiveResize() noexcept {
-    // Never apply an unpainted last drag just because tracking ended. The normal
-    // scheduler keeps this target until ApplyLiveFrame publishes matching pixels.
+    /*
+     * Never apply an unpainted last drag just because tracking ended. The normal
+     * scheduler keeps this target until ApplyLiveFrame publishes matching pixels.
+     */
     if (pending_live_frame_) {
 #if defined(NXR_UI_APPKIT_METAL)
-        // This last target has no windowDidResize notification until we apply it.
-        // Arm the same synchronous fallback as a native fullscreen or zoom frame.
-        if (metal_) metal_geometry_pending_ = true;
+        /*
+         * This last target has no windowDidResize notification until we apply it.
+         * Arm the same synchronous fallback as a native fullscreen or zoom frame.
+         */
+        if (metal_) {
+            metal_geometry_pending_ = true;
+        }
 #endif
         RetryGeometryFrame();
-        if (!updating_layer_) OnPaint();
+        if (!updating_layer_) {
+            OnPaint();
+        }
     }
 }
 
+/**
+ * @brief AppKit owns the frame throughout native fullscreen entry, exit and cancellation.
+ * @param active Whether this state is currently active.
+ */
 void AppKitWindow::OnFullscreenTransition(bool active) noexcept {
-    if (IsClosed()) return;
+    if (IsClosed()) {
+        return;
+    }
     if (active) {
         fullscreen_transition_ = true;
         pending_live_frame_.reset();
         return;
     }
-    // A Space change may update the backing after the final windowDidResize.
+
+    /*
+     * A Space change may update the backing after the final windowDidResize.
+     */
     const auto current = GetNativeMetrics();
     if (!current.MatchesFrame(submitted_geometry_)) {
         OnGeometryChanged();
@@ -1946,19 +2084,26 @@ void AppKitWindow::OnGeometryChanged() noexcept {
 #if defined(NXR_UI_APPKIT_METAL)
     if (metal_) {
         metal_geometry_pending_ = true;
-        // Cover new bounds immediately, keeping old pixels anchored until presentation.
+
+        /*
+         * Cover new bounds immediately, keeping old pixels anchored until presentation.
+         */
         metal_->UpdateGeometry(GetNativeMetrics(), view.bounds);
     }
 #endif
     RequestGeometryFrame();
-    // AppKit may suppress displayIfNeeded while moving the window between Spaces.
-    // Draw directly into its current transaction, including the glass foreground.
+
+    /*
+     * AppKit may suppress displayIfNeeded while moving the window between Spaces.
+     * Draw directly into its current transaction, including the glass foreground.
+     */
     if (fullscreen_transition_ && !updating_layer_ && initial_paint_requested_ &&
         GetRequestedRenderMode() != RenderMode::EXTERNAL) {
         OnPaint();
         return;
     }
     [view setNeedsDisplay:YES];
+
     /*
      * AppKit may resize a visible window outside the mouse tracking loop,
      * including the first drag event and zoom. Publish matching pixels before this
@@ -1995,7 +2140,8 @@ void AppKitWindow::OnAppearanceChanged() noexcept {
             .dark_               = dark,
             .increased_contrast_ = contrast,
             .reduced_motion_ = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion,
-            .reduced_transparency_ = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency};
+            .reduced_transparency_ =
+                NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency};
         if (@available(macOS 11.0, *)) {
             const auto color = [](NSColor* native) -> std::optional<SkColor> {
                 NSColor* srgb = [native colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -2044,7 +2190,7 @@ void AppKitWindow::OnPaint() noexcept {
     }
     const auto retained = weak_from_this().lock();
     updating_layer_     = true;
-    bool synchronize = pending_live_frame_.has_value() || fullscreen_transition_;
+    bool synchronize    = pending_live_frame_.has_value() || fullscreen_transition_;
 #if defined(NXR_UI_APPKIT_METAL)
     synchronize = synchronize || metal_geometry_pending_ ||
                   (metal_ && static_cast<NXRDesktopView*>(content_view_)->live_resize_);
@@ -2055,9 +2201,11 @@ void AppKitWindow::OnPaint() noexcept {
     }
     PaintFromNativeCallback();
 #if defined(NXR_UI_APPKIT_METAL)
-    // During a drag we can hold the window itself. Once AppKit chose the size we
-    // cannot postpone the matching pixels to another tick. A stalled/failed GPU
-    // gets one CPU pass before this transaction closes, never a stretched frame.
+    /*
+     * During a drag we can hold the window itself. Once AppKit chose the size we
+     * cannot postpone the matching pixels to another tick. A stalled/failed GPU
+     * gets one CPU pass before this transaction closes, never a stretched frame.
+     */
     if (synchronize && !IsClosed() && metal_geometry_pending_ && metal_ &&
         (first_frame_revealed_ || pending_live_frame_ || fullscreen_transition_) &&
         (!pending_live_frame_ || !static_cast<NXRDesktopView*>(content_view_)->live_resize_)) {
@@ -2065,7 +2213,9 @@ void AppKitWindow::OnPaint() noexcept {
         RetryGeometryFrame();
         PaintFromNativeCallback();
         raster_retry_ = false;
-        if (!IsClosed() && metal_ && !metal_geometry_pending_) RequestFrame();
+        if (!IsClosed() && metal_ && !metal_geometry_pending_) {
+            RequestFrame();
+        }
     }
 #endif
     if (synchronize) {
@@ -2073,8 +2223,10 @@ void AppKitWindow::OnPaint() noexcept {
     }
     updating_layer_ = false;
     if (pending_frame_action_) {
-        // Zoom and restore can change AppKit's window geometry inside the active layer update.
-        // Let AppKit finish that update before asking it to change the native window state.
+        /*
+         * Zoom and restore can change AppKit's window geometry inside the active layer update.
+         * Let AppKit finish that update before asking it to change the native window state.
+         */
         const auto owner = weak_from_this();
         auto*      loop  = CFRunLoopGetMain();
         CFRunLoopPerformBlock(loop, kCFRunLoopCommonModes, ^{
@@ -2092,14 +2244,18 @@ void AppKitWindow::OnPaint() noexcept {
  * @brief Ask AppKit to update the backing layer in the current run-loop mode.
  */
 void AppKitWindow::ScheduleNativePaint() {
-    // AppKit can call updateLayer while the NSWindow is still being constructed.
+    /*
+     * AppKit can call updateLayer while the NSWindow is still being constructed.
+     */
     initial_paint_requested_ = true;
     if (pending_live_frame_) {
-        // Drive the target directly, outside the old view's updateLayer callback.
+        /*
+         * Drive the target directly, outside the old view's updateLayer callback.
+         */
         OnPaint();
         return;
     }
-    auto* view               = content_view_;
+    auto* view = content_view_;
     [view setNeedsDisplay:YES];
     [view displayIfNeeded];
 }
@@ -2126,8 +2282,9 @@ void AppKitWindow::OnAccessibilityFocusChanged() {
     auto* view = static_cast<NXRDesktopView*>(content_view_);
     if (view && window_.keyWindow) {
         const auto* adapter = view->accessibility_.get();
-        id focused = adapter ? [view accessibilityFocusedUIElement] : nil;
-        NSAccessibilityPostNotification(focused ?: view, NSAccessibilityFocusedUIElementChangedNotification);
+        id          focused = adapter ? [view accessibilityFocusedUIElement] : nil;
+        NSAccessibilityPostNotification(
+            focused ?: view, NSAccessibilityFocusedUIElementChangedNotification);
     }
 }
 
@@ -2156,8 +2313,9 @@ void AppKitWindow::OnScreenChanged() noexcept {
             RequestFrame();
         }
     }
-    if (video_display_link_ && CVDisplayLinkGetCurrentCGDisplay(video_display_link_) !=
-        [window_.screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]) {
+    if (video_display_link_ &&
+        CVDisplayLinkGetCurrentCGDisplay(video_display_link_) !=
+            [window_.screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]) {
         CVDisplayLinkStop(video_display_link_);
         ResetVSync();
         RequestFrame();
@@ -2170,12 +2328,13 @@ void AppKitWindow::OnScreenChanged() noexcept {
  * @param sender AppKit display link, or nil for a Core Video tick.
  * @param nativeTimeSeconds Target presentation timestamp supplied by the OS.
  * @param posted Local enqueue time for a Core Video tick.
+ * @param sourceDisplay Source display.
  */
 void AppKitWindow::OnDisplayTick(
     CADisplayLink*                   sender,
     double                           nativeTimeSeconds,
     std::optional<Clock::time_point> posted,
-    CGDirectDisplayID sourceDisplay) noexcept {
+    CGDirectDisplayID                sourceDisplay) noexcept {
     if (!sender) {
         if (!video_display_link_ || !CVDisplayLinkIsRunning(video_display_link_) ||
             sourceDisplay != CVDisplayLinkGetCurrentCGDisplay(video_display_link_)) {
@@ -2186,8 +2345,11 @@ void AppKitWindow::OnDisplayTick(
         if (sender != display_link_ || sender.paused) {
             return;
         }
-        // Keep the native clock running across consecutive requests. Pause on the first
-        // idle tick so a long paint does not pay a display-link restart on every frame.
+
+        /*
+         * Keep the native clock running across consecutive requests. Pause on the first
+         * idle tick so a long paint does not pay a display-link restart on every frame.
+         */
         if (!std::exchange(display_link_pending_, false)) {
             display_link_.paused = YES;
             return;
@@ -2243,25 +2405,39 @@ bool AppKitWindow::SetClientSize(int width, int height) {
     if (IsClosed() || width < 1 || height < 1 || width > 16384 || height > 16384) {
         return false;
     }
-    // Embedders can resize repeatedly between Pump calls, outside the run loop's pool.
-    // Drain transient AppKit layout and Metal objects as soon as this resize is applied.
+
+    /*
+     * Embedders can resize repeatedly between Pump calls, outside the run loop's pool.
+     * Drain transient AppKit layout and Metal objects as soon as this resize is applied.
+     */
     @autoreleasepool {
         [window_ setContentSize:NSMakeSize(width, height)];
     }
     return true;
 }
 
+/**
+ * @brief Apply a window anchor using the platform work area.
+ * @param anchor Reference point or element for positioning.
+ * @return True if the operation succeeds.
+ */
 bool AppKitWindow::PlaceNative(WindowAnchor anchor) {
-    if (!window_ || window_.miniaturized || (window_.styleMask & NSWindowStyleMaskFullScreen)) return false;
+    if (!window_ || window_.miniaturized || (window_.styleMask & NSWindowStyleMaskFullScreen)) {
+        return false;
+    }
     NSScreen* screen = window_.screen ?: NSScreen.mainScreen;
-    if (!screen) return false;
+    if (!screen) {
+        return false;
+    }
     const auto work = screen.visibleFrame;
-    const auto old = window_.frame;
-    const auto rect = Detail::AnchorFrame(anchor, SkIRect::MakeWH(NSWidth(work), NSHeight(work)),
-                                           NSWidth(old), NSHeight(old));
-    if (rect.isEmpty()) return false;
-    const auto frame = NSMakeRect(NSMinX(work) + rect.left(), NSMaxY(work) - rect.bottom(),
-                                  rect.width(), rect.height());
+    const auto old  = window_.frame;
+    const auto rect = Detail::AnchorFrame(
+        anchor, SkIRect::MakeWH(NSWidth(work), NSHeight(work)), NSWidth(old), NSHeight(old));
+    if (rect.isEmpty()) {
+        return false;
+    }
+    const auto frame = NSMakeRect(
+        NSMinX(work) + rect.left(), NSMaxY(work) - rect.bottom(), rect.width(), rect.height());
     [window_ setFrame:frame display:window_.visible];
     return NSContainsRect(work, window_.frame);
 }
@@ -2280,13 +2456,21 @@ bool AppKitWindow::SetDesktopPosition(int x, int y) {
     return true;
 }
 
+/**
+ * @brief Read the current client area in desktop coordinates.
+ * @return Client rectangle in desktop coordinates.
+ */
 std::optional<SkRect> AppKitWindow::GetDesktopClientBounds() const {
     if (IsClosed() || !window_ || !window_.visible || window_.miniaturized) {
         return std::nullopt;
     }
-    const auto rect = [window_ convertRectToScreen:[content_view_ convertRect:content_view_.bounds toView:nil]];
-    return SkRect::MakeXYWH(NSMinX(rect), NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(rect),
-                            NSWidth(rect), NSHeight(rect));
+    const auto rect = [window_ convertRectToScreen:[content_view_ convertRect:content_view_.bounds
+                                                                       toView:nil]];
+    return SkRect::MakeXYWH(
+        NSMinX(rect),
+        NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(rect),
+        NSWidth(rect),
+        NSHeight(rect));
 }
 
 /**
@@ -2324,8 +2508,10 @@ bool AppKitWindow::ArmVSync() {
         return false;
     }
     if (@available(macOS 14, *)) {
-        // Keep one screen clock across key-window changes and renderer recovery so an
-        // outstanding tick survives focus transfers without a worker-thread relaying it.
+        /*
+         * Keep one screen clock across key-window changes and renderer recovery so an
+         * outstanding tick survives focus transfers without a worker-thread relaying it.
+         */
         if (display_link_screen_ != screen) {
             [display_link_ invalidate];
             display_link_        = [screen displayLinkWithTarget:content_view_
@@ -2395,8 +2581,10 @@ sk_sp<SkSurface> AppKitWindow::AcquireFrameSurface(WindowMetrics metrics) {
 #if defined(NXR_UI_APPKIT_METAL)
     if (metal_ && !raster_retry_) {
         if (metal_->IsValid()) {
-            // Configure the target bounds once, before requesting the corresponding texture.
-            // A second size change after present can discard the just-submitted drawable.
+            /*
+             * Configure the target bounds once, before requesting the corresponding texture.
+             * A second size change after present can discard the just-submitted drawable.
+             */
             auto bounds = content_view_.bounds;
             if (pending_live_frame_) {
                 bounds.size.width += pending_live_frame_->size.width - window_.frame.size.width;
@@ -2405,16 +2593,25 @@ sk_sp<SkSurface> AppKitWindow::AcquireFrameSurface(WindowMetrics metrics) {
             const bool resizing = pending_live_frame_.has_value() || metal_geometry_pending_ ||
                                   static_cast<NXRDesktopView*>(content_view_)->live_resize_;
             using Presentation = MetalRenderer::Presentation;
-            // A resize may overtake the first drawable before its reveal callback.
+
+            /*
+             * A resize may overtake the first drawable before its reveal callback.
+             */
             auto presentation = Presentation::ASYNC;
-            if (fullscreen_transition_) presentation = Presentation::FULLSCREEN;
-            else if (pending_live_frame_) presentation = Presentation::RETAINED;
-            else if (first_frame_revealed_ && resizing) presentation = Presentation::TRANSACTION;
+            if (fullscreen_transition_) {
+                presentation = Presentation::FULLSCREEN;
+            } else if (pending_live_frame_) {
+                presentation = Presentation::RETAINED;
+            } else if (first_frame_revealed_ && resizing) {
+                presentation = Presentation::TRANSACTION;
+            }
             if (auto surface = metal_->Acquire(metrics, bounds, presentation)) {
                 return surface;
             }
             if (metal_->IsValid()) {
-                // A busy drawable pool or obsolete size can recover at the next native tick.
+                /*
+                 * A busy drawable pool or obsolete size can recover at the next native tick.
+                 */
                 if (!metal_retry_pending_ && window_.visible) {
                     metal_retry_pending_ = RequestVSync([this](Clock::time_point) {
                         metal_retry_pending_ = false;
@@ -2422,21 +2619,28 @@ sk_sp<SkSurface> AppKitWindow::AcquireFrameSurface(WindowMetrics metrics) {
                     });
                     if (!metal_retry_pending_) {
                         const auto owner = weak_from_this();
-                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC),
-                                       dispatch_get_main_queue(), ^{
-                            if (const auto window = owner.lock()) {
-                                window->RequestFrame();
-                            }
-                        });
+                        dispatch_after(
+                            dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC),
+                            dispatch_get_main_queue(),
+                            ^{
+                              if (const auto window = owner.lock()) {
+                                  window->RequestFrame();
+                              }
+                            });
                     }
                 }
                 return nullptr;
             }
         }
-        // Keep the existing backing layer, view, responder and native subviews in place.
+
+        /*
+         * Keep the existing backing layer, view, responder and native subviews in place.
+         */
         metal_.reset();
     }
-    if (!raster_) raster_ = std::make_unique<AppKitRasterRenderer>();
+    if (!raster_) {
+        raster_ = std::make_unique<AppKitRasterRenderer>();
+    }
 #endif
     const bool opaque = window_.opaque;
     if (auto shared = shared_raster_.Acquire(metrics, opaque)) {
@@ -2457,7 +2661,7 @@ bool AppKitWindow::PresentFrameSurface(SkSurface& surface) {
     }
     const auto initial = first_frame_revealed_ ? std::nullopt : std::optional(GetFrameMetrics());
     if (metal_->Present(surface, weak_from_this(), initial)) {
-        submitted_geometry_ = GetFrameMetrics();
+        submitted_geometry_     = GetFrameMetrics();
         metal_geometry_pending_ = false;
         ApplyLiveFrame();
         if (HasPendingDisplayPaint() && !IsClosed() &&
@@ -2467,11 +2671,16 @@ bool AppKitWindow::PresentFrameSurface(SkSurface& surface) {
         return true;
     }
     if (metal_->IsValid()) {
-        // A timeout leaves the previous contents attached until the next paced paint.
+        /*
+         * A timeout leaves the previous contents attached until the next paced paint.
+         */
         RequestFrame();
         return false;
     }
-    // The current paint still has a Skia surface wrapping the native drawable.
+
+    /*
+     * The current paint still has a Skia surface wrapping the native drawable.
+     */
     RetryGeometryFrame();
     return false;
 }
@@ -2485,8 +2694,10 @@ void AppKitWindow::FinishFrameSurface() noexcept {
     if (metal_ && !raster_retry_) {
         metal_->Finish();
         if (pending_live_frame_) {
-            // A skipped live submission must keep both the previous pixels and their geometry.
-            // The next display tick will acquire a texture for the latest pending dimensions.
+            /*
+             * A skipped live submission must keep both the previous pixels and their geometry.
+             * The next display tick will acquire a texture for the latest pending dimensions.
+             */
             metal_->UpdateGeometry(GetNativeMetrics(), content_view_.bounds);
         }
         return;
@@ -2519,7 +2730,9 @@ void AppKitWindow::RevealFirstFrame(WindowMetrics metrics) noexcept {
     const auto current = GetNativeMetrics();
     if (current.pixel_width_ != metrics.pixel_width_ ||
         current.pixel_height_ != metrics.pixel_height_ || current.scale_ != metrics.scale_) {
-        // A resize or display change may finish between submission and native presentation.
+        /*
+         * A resize or display change may finish between submission and native presentation.
+         */
         RetryGeometryFrame();
         return;
     }
@@ -2556,7 +2769,9 @@ bool AppKitWindow::Present(const SkPixmap& pixels) {
         layer.contents      = contents;
         submitted_geometry_ = GetFrameMetrics();
 #if defined(NXR_UI_APPKIT_METAL)
-        if (metal_) metal_->ShowRaster();
+        if (metal_) {
+            metal_->ShowRaster();
+        }
         metal_geometry_pending_ = false;
 #endif
         ApplyLiveFrame();
@@ -2588,7 +2803,7 @@ void AppKitWindow::DestroyNative() noexcept {
     if (!window_) {
         return;
     }
-    NSWindow* parent = window_.parentWindow;
+    NSWindow*  parent            = window_.parentWindow;
     const bool restoreOwnerFocus = IsModal() && window_.keyWindow && NSApp.active;
     UpdateNativeInputBlocked(false);
     if (@available(macOS 14, *)) {
@@ -2611,8 +2826,11 @@ void AppKitWindow::DestroyNative() noexcept {
     [window_ close];
     if (restoreOwnerFocus && NSApp.active && parent.visible) {
         auto* ownerView = static_cast<NXRDesktopView*>(parent.delegate);
-        auto* owner = ownerView ? ownerView->owner_ : nullptr;
-        // A close observer can open another modal. Leave its keyboard ownership intact.
+        auto* owner     = ownerView ? ownerView->owner_ : nullptr;
+
+        /*
+         * A close observer can open another modal. Leave its keyboard ownership intact.
+         */
         if (owner && !owner->IsClosed() && !owner->IsInputBlocked()) {
             [parent makeKeyWindow];
         }
@@ -2622,7 +2840,7 @@ void AppKitWindow::DestroyNative() noexcept {
 #endif
     raster_.reset();
     content_view_ = nil;
-    window_ = nil;
+    window_       = nil;
 }
 
 #pragma clang diagnostic pop
@@ -2665,7 +2883,7 @@ bool AppKitWindow::PerformNativeFrameAction(WindowFrameAction action) {
     case WindowFrameAction::HIDE:            [window_ orderOut:nil]; return true;
     case WindowFrameAction::TOGGLE_MAXIMIZE: [window_ zoom:nil]; return true;
     case WindowFrameAction::BRING_TO_TOP:    [window_ orderFront:nil]; return true;
-    case WindowFrameAction::CLOSE:        return false;
+    case WindowFrameAction::CLOSE:           return false;
     }
     return false;
 }

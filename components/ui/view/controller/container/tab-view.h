@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_CONTAINER_TAB_VIEW_H
 #define NXR_UI_VIEW_CONTROLLER_CONTAINER_TAB_VIEW_H
 
-#include "view/base/element-group.h"
+#include "../../base/element-group.h"
 
 namespace XOS::UI {
 
@@ -128,6 +128,10 @@ private:
      * @brief Caption size of generated selector buttons in logical pixels.
      */
     float tab_font_size_ = 13;
+
+    /**
+     * @brief Whether raised tabs is active for the tab view.
+     */
     bool raised_tabs_ = false;
 };
 

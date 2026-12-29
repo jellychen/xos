@@ -92,22 +92,37 @@ enum class AccessibilityRole {
      */
     LINK,
 
-    /** An adjustable normalized value. */
+    /**
+     * @brief An adjustable normalized value.
+     */
     SLIDER,
 
-    /** A read-only normalized completion value. */
+    /**
+     * @brief A read-only normalized completion value.
+     */
     PROGRESS_BAR,
 
-    /** A non-editable choice with an expandable list. */
+    /**
+     * @brief A non-editable choice with an expandable list.
+     */
     COMBO_BOX,
 
-    /** A named image. Decorative images are omitted. */
+    /**
+     * @brief A named image. Decorative images are omitted.
+     */
     IMAGE,
 
-    /** A standalone named scrollbar with a normalized position. */
+    /**
+     * @brief A standalone named scrollbar with a normalized position.
+     */
     SCROLL_BAR,
 };
 
+/**
+ * @brief Check whether the target is editable range.
+ * @param role Semantic role exposed to the platform.
+ * @return True for an editable numeric range.
+ */
 constexpr bool IsEditableRange(AccessibilityRole role) noexcept {
     return role == AccessibilityRole::SLIDER || role == AccessibilityRole::SCROLL_BAR;
 }
@@ -136,8 +151,14 @@ enum class AccessibilityAction {
      */
     SCROLL_TO_VISIBLE,
 
-    /** Idempotent popup or outline commands. Never commit the highlighted option. */
+    /**
+     * @brief Idempotent popup or outline commands. Never commit the highlighted option.
+     */
     EXPAND,
+
+    /**
+     * @brief Collapse accessibility action for the accessibility node.
+     */
     COLLAPSE,
 };
 
@@ -161,7 +182,8 @@ struct AccessibilityNode {
     std::string name_;
 
     /**
-     * @brief Optional UTF-8 text, checked state or normalized range value. A password has no value here.
+     * @brief Optional UTF-8 text, checked state or normalized range value. A password has no value
+     * here.
      */
     std::variant<std::monostate, bool, std::string, double> value_;
 
@@ -195,14 +217,24 @@ struct AccessibilityNode {
      */
     AccessibilityQuery query_ = AccessibilityQuery::FULL;
 
-    /** Whether the native adapter may move keyboard focus to this control. */
+    /**
+     * @brief Whether the native adapter may move keyboard focus to this control.
+     */
     bool focusable_ = false;
 
-    /** Whether a choice list is open or an outline branch is expanded. */
+    /**
+     * @brief Whether a choice list is open or an outline branch is expanded.
+     */
     bool expanded_ = false;
 
-    /** Zero for a root, absent for flat rows. Leaf rows carry a level too. */
+    /**
+     * @brief Zero for a root, absent for flat rows. Leaf rows carry a level too.
+     */
     std::optional<std::uint32_t> row_level_;
+
+    /**
+     * @brief Whether assistive technology may request expansion of this row.
+     */
     bool row_expandable_ = false;
 };
 

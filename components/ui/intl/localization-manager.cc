@@ -74,6 +74,10 @@ std::optional<std::string> LocalizationManager::GetDirection() const {
     return direction ? std::optional<std::string>(*direction) : std::nullopt;
 }
 
+/**
+ * @brief Copy the configured application language tag.
+ * @return The current locale.
+ */
 std::string LocalizationManager::GetLocale() const {
     const std::shared_lock lock(mutex_);
     return locale_;

@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_BASIC_IMAGE_H
 #define NXR_UI_VIEW_CONTROLLER_BASIC_IMAGE_H
 
-#include "view/base/element.h"
+#include "../../base/element.h"
 
 #include <optional>
 
@@ -39,6 +39,10 @@ public:
      */
     bool SetAttribute(std::string_view name, std::string_view value) override;
 
+    /**
+     * @brief Identify the native accessibility role exposed by this control.
+     * @return Role reported to the native accessibility bridge.
+     */
     [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override {
         return AccessibleImageRole();
     }
@@ -49,11 +53,48 @@ public:
      */
     void SetCover(bool cover) noexcept;
 
-    enum class Fit { CONTAIN, COVER, FILL, TILE };
+    /**
+     * @brief Scaling rule used to map source pixels into the available bounds.
+     */
+    enum class Fit {
+        /**
+         * @brief Scale uniformly until the entire source fits.
+         */
+        CONTAIN,
+
+        /**
+         * @brief Scale uniformly until the destination is filled, clipping excess content.
+         */
+        COVER,
+
+        /**
+         * @brief Stretch the source to both destination dimensions.
+         */
+        FILL,
+
+        /**
+         * @brief Tile fit for the image.
+         */
+        TILE
+    };
+
+    /**
+     * @brief Update the fit.
+     * @param mode Mode for fit.
+     */
     void SetFit(Fit mode) noexcept;
-    /** @brief Set the normalized focal position for contain and cover, centered by default. */
+
+    /**
+     * @brief Set the normalized focal position for contain and cover, centered by default.
+     * @param position Location within the target.
+     * @return True if the change to object position was accepted.
+     */
     bool SetObjectPosition(SkPoint position) noexcept;
-    /** @brief Retain a filter for all image modes, or clear it with nullptr. */
+
+    /**
+     * @brief Retain a filter for all image modes, or clear it with nullptr.
+     * @param filter Filter for color filter.
+     */
     void SetColorFilter(sk_sp<SkColorFilter> filter);
 
     /**
@@ -89,10 +130,29 @@ private:
      */
     sk_sp<SkImage> image_;
 
+    /**
+     * @brief Fit used by the image.
+     */
     Fit fit_ = Fit::CONTAIN;
+
+    /**
+     * @brief Position of the current item within its coordinate system.
+     */
     SkPoint position_{0.5f, 0.5f};
+
+    /**
+     * @brief Tile used by the image.
+     */
     sk_sp<SkShader> tile_;
+
+    /**
+     * @brief Filter used by the image.
+     */
     sk_sp<SkColorFilter> filter_;
+
+    /**
+     * @brief Color applied when compositing the content.
+     */
     std::optional<SkColor> tint_;
 };
 

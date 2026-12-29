@@ -130,6 +130,11 @@ protected:
 private:
 
     /**
+     * @brief Retained for manual and asynchronous previews of a mounted document.
+     */
+    std::filesystem::path asset_directory_;
+
+    /**
      * @brief Record a new source generation and coalesce nearby edits.
      */
     void QueuePreview() noexcept;

@@ -49,12 +49,12 @@ struct SampledFrame {
     /**
      * @brief Retained view receiving the eventual release notification.
      */
-    WPEView* view;
+    WPEView* view_;
 
     /**
      * @brief Retained exported browser buffer.
      */
-    WPEBuffer* buffer;
+    WPEBuffer* buffer_;
 };
 
 /**
@@ -63,9 +63,9 @@ struct SampledFrame {
  */
 void ReleaseSampledFrame(void* state) {
     auto* frame = static_cast<SampledFrame*>(state);
-    wpe_view_buffer_released(frame->view, frame->buffer);
-    g_object_unref(frame->buffer);
-    g_object_unref(frame->view);
+    wpe_view_buffer_released(frame->view_, frame->buffer_);
+    g_object_unref(frame->buffer_);
+    g_object_unref(frame->view_);
     delete frame;
 }
 
@@ -191,7 +191,10 @@ sk_sp<SkImage> CopyDmaBuf(SkCanvas& canvas, WPEView* view, WPEBufferDMABuf* buff
     destination->clear(SK_ColorTRANSPARENT);
     destination->drawImage(source, 0, 0);
     auto result = target->makeImageSnapshot();
-    // The copy divorces the WebKit swapchain from retained tiles and display lists.
+
+    /*
+     * The copy divorces the WebKit swapchain from retained tiles and display lists.
+     */
     GrFlushInfo flush;
     flush.fFinishedProc = ReleaseSampledFrame;
     flush.fFinishedContext =
